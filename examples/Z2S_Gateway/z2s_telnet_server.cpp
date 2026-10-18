@@ -229,6 +229,7 @@ static void handleLogin(const char *password) {
 
 static void onTelnetConnect(String ip) {
   log_i("Telnet: %s connected", ip.c_str());
+  telnet.clearInput();
 
   if (isLockedOut()) {
     telnet.println("\n\r>Console locked after failed logins - try later.");
@@ -245,6 +246,7 @@ static void onTelnetDisconnect(String ip) {
 
 static void onTelnetReconnect(String ip) {
   log_i("Telnet: %s reconnected", ip.c_str());
+  telnet.clearInput();
   // a reconnect is a new client socket: it must log in again
   if (isLockedOut()) {
     telnet.disconnectClient();
