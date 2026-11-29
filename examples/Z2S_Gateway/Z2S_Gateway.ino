@@ -112,7 +112,7 @@ static NetworkServer TestServer(REMOTE_RELAY_PORT);
 static NetworkClient client2;
 char   remote_cmd_request[64];
 
-Supla::Eeprom             eeprom;
+Supla::Eeprom             eeprom(0, 2048);
 //Supla::ESPWifi            wifi;
 Z2S_ESPWifi                 wifi;
 Supla::LittleFsConfig     configSupla(4160);
