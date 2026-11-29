@@ -3399,7 +3399,8 @@ const char *getSuplaEventName(Supla::Event event_id, bool is_condition) {
 
 	for (uint16_t i = 0; i < events_number; i++)
 
-		if ((Supla_events[i].Supla_event_id == event_id) && (Supla_events[i].is_condition == is_condition))
+		if ((Supla_events[i].Supla_event_id == event_id) && 
+				(Supla_events[i].is_condition == is_condition))
 			return Supla_events[i].Supla_event_name;
 	return "Unknown";
 }
@@ -3438,7 +3439,8 @@ const char *getSuplaEventName(Supla::Event event_id, bool is_condition) {
 				"<b>Action:</b> <i>{%s}</i> <b><br>"
 				"on destination channel:</b> <i>[%s]</i> (subaction id %u::%lu)",
 				current_action_counter, Z2S_getActionsNumber(), action.action_name,
-				action.is_enabled ? "enabled" : "disabled", getSuplaEventName(action.src_Supla_event, action.is_condition),
+				action.is_enabled ? "enabled" : "disabled", getSuplaEventName(
+					action.src_Supla_event, action.is_condition),
 				Z2S_Core::getZ2SChannelNameByChannelNumber(action.src_Supla_channel),
 				getSuplaActionName(action.dst_Supla_action),
 				Z2S_Core::getZ2SChannelNameByChannelNumber(action.dst_Supla_channel),
@@ -3603,16 +3605,20 @@ void updateActionDetails(
 	ESPUI.updateSwitcher(
 		action_enabled_switcher, empty_action ? true : action.is_enabled);
 
-	ESPUI.updateText(action_name_text, empty_action ? empty_str : action.action_name);
+	ESPUI.updateText(
+		action_name_text, empty_action ? empty_str : 
+			action.action_name);
 
-	ESPUI.updateText(action_description_text, empty_action ? empty_str : action.action_description);
+	ESPUI.updateText(
+		action_description_text, empty_action ? empty_str : 
+		action.action_description);
 
 	ESPUI.updateSelect(
 	  action_source_channel_selector, empty_action ? -1 : 
 		Z2S_Core::getZ2SChannelIndexByChannelNumber(action.src_Supla_channel));
 
-	long action_id = empty_action ? -1 : action.is_condition ? (0xFFFF + action.src_Supla_event)
-	                                                         : action.src_Supla_event;
+	long action_id = empty_action ? -1 : action.is_condition ? 
+		(0xFFFF + action.src_Supla_event) : action.src_Supla_event;
 	ESPUI.updateSelect(action_event_selector, action_id);
 
 	ESPUI.updateSelect(

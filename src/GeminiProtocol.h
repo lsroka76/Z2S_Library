@@ -51,9 +51,11 @@
   #endif
 #endif
 
-#define GEMINI_SYNC_1          0x5A // 'Z'
-#define GEMINI_SYNC_2          0x32 // '2'
-#define GEMINI_MAX_PAYLOAD     320
+#define GEMINI_SYNC_1           0x5A // 'Z'
+#define GEMINI_SYNC_2           0x32 // '2'
+#define GEMINI_MAX_PAYLOAD      320
+#define GEMINI_PROTOCOL_VERSION 1
+
 
 enum GeminiMsgType : uint8_t {
   // --- S3 Host -> C6 NCP Commands ---
@@ -165,6 +167,7 @@ struct __attribute__((packed)) G_PktEvtStackStarted {
   char     ncp_version[24];
   uint32_t c6_boot_id;
   uint32_t c6_uptime_ms;
+  uint16_t protocol_version;
 };
 
 struct __attribute__((packed)) G_PktNcpOtaWrite {
@@ -409,6 +412,22 @@ struct __attribute__((packed)) G_PktZbStorageReadRsp {
   uint8_t  data[256];
 };
 
+static_assert(sizeof(G_PktEvtStackStarted)         <= GEMINI_MAX_PAYLOAD, "G_PktEvtStackStarted > GEMINI_MAX_PAYLOAD");
+static_assert(sizeof(G_PktNcpOtaWrite)             <= GEMINI_MAX_PAYLOAD, "G_PktNcpOtaWrite > GEMINI_MAX_PAYLOAD");
+static_assert(sizeof(G_PktQueryBasicReq)           <= GEMINI_MAX_PAYLOAD, "G_PktQueryBasicReq > GEMINI_MAX_PAYLOAD");
+static_assert(sizeof(G_PktQueryBasicRsp)           <= GEMINI_MAX_PAYLOAD, "G_PktQueryBasicRsp > GEMINI_MAX_PAYLOAD");
+static_assert(sizeof(G_PktReadAttrMultReq)         <= GEMINI_MAX_PAYLOAD, "G_PktReadAttrMultReq > GEMINI_MAX_PAYLOAD");
+static_assert(sizeof(G_PktReadAttrRsp)             <= GEMINI_MAX_PAYLOAD, "G_PktReadAttrRsp > GEMINI_MAX_PAYLOAD");
+static_assert(sizeof(G_PktWriteAttrReq)            <= GEMINI_MAX_PAYLOAD, "G_PktWriteAttrReq > GEMINI_MAX_PAYLOAD");
+static_assert(sizeof(G_PktConfigReportReq)         <= GEMINI_MAX_PAYLOAD, "G_PktConfigReportReq > GEMINI_MAX_PAYLOAD");
+static_assert(sizeof(G_PktReadReportCfgRsp)        <= GEMINI_MAX_PAYLOAD, "G_PktReadReportCfgRsp > GEMINI_MAX_PAYLOAD");
+static_assert(sizeof(G_PktCustomClusterReq)        <= GEMINI_MAX_PAYLOAD, "G_PktCustomClusterReq > GEMINI_MAX_PAYLOAD");
+static_assert(sizeof(G_PktApsdeRawReq)             <= GEMINI_MAX_PAYLOAD, "G_PktApsdeRawReq > GEMINI_MAX_PAYLOAD");
+static_assert(sizeof(G_PktOtaChunkRsp)             <= GEMINI_MAX_PAYLOAD, "G_PktOtaChunkRsp > GEMINI_MAX_PAYLOAD");
+static_assert(sizeof(G_PktZbStorageReadRsp)        <= GEMINI_MAX_PAYLOAD, "G_PktZbStorageReadRsp > GEMINI_MAX_PAYLOAD");
+static_assert(sizeof(G_PktEvtAttrReport)     + 256 <= GEMINI_MAX_PAYLOAD, "G_PktEvtAttrReport max > GEMINI_MAX_PAYLOAD");
+static_assert(sizeof(G_PktEvtRawCustomCmd)   + 255 <= GEMINI_MAX_PAYLOAD, "G_PktEvtRawCustomCmd max > GEMINI_MAX_PAYLOAD");
+static_assert(sizeof(G_PktEvtCustomClusterCmd)+255 <= GEMINI_MAX_PAYLOAD, "G_PktEvtCustomClusterCmd max > GEMINI_MAX_PAYLOAD");
 
 static inline uint16_t geminiCrc16(const uint8_t *data, size_t len, uint16_t crc = 0xFFFF) {
   while (len--) {
@@ -471,6 +490,10 @@ public:
   static void unlockJoinedDevices();
 
   static uint32_t getQueueDropCount();
+  static uint32_t getCrcErrorCount();
+  static uint32_t getRxTimeoutCount();
+  static uint16_t getNcpProtocolVersion();
+  static bool     isProtocolVersionMatch();
 
 private:
   static void rxTask(void *arg);
@@ -479,13 +502,16 @@ private:
   static void fastWorkerTask(void *arg);
 
   static SemaphoreHandle_t _tx_mutex;
-  static SemaphoreHandle_t _sync_cmd_mutex;
-  static SemaphoreHandle_t _sync_rsp_sem;
-  static volatile uint8_t  _expected_rsp_type;
-  static volatile uint8_t  _active_seq;
-  static void             *_sync_rsp_dest;
-  static uint16_t          _sync_rsp_max_len;
-  static volatile bool     _sync_rsp_ok;
+static SemaphoreHandle_t _sync_cmd_mutex;
+static SemaphoreHandle_t _sync_rsp_sem;
+static volatile uint8_t  _expected_rsp_type;
+static volatile uint8_t  _active_seq;
+static portMUX_TYPE      _sync_lock;
+static volatile bool     _sync_waiting;
+static uint16_t          _sync_rsp_max_len;
+static uint16_t          _sync_rsp_len;
+static uint8_t           _sync_rsp_buf[GEMINI_MAX_PAYLOAD];
+static volatile bool     _sync_rsp_ok;
 
 };
 #endif

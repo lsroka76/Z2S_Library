@@ -42,9 +42,10 @@ static char s_ncp_version[24] = "NCP-1.0.0";
 
 #if defined(USE_GEMINI_PROTOCOL_HOST)
 extern bool Z2S_syncRtcDeviceTable(uint32_t c6_boot_id);
-static volatile int32_t  s_c6_time_offset     = 0;
-static volatile uint32_t s_c6_boot_id         = 0;
-static volatile bool     s_ncp_reset_detected = true;
+static volatile int32_t  s_c6_time_offset       = 0;
+static volatile uint32_t s_c6_boot_id           = 0;
+static volatile bool     s_ncp_reset_detected   = true;
+static volatile uint16_t s_ncp_protocol_version = 0;
 #elif defined(USE_GEMINI_PROTOCOL_NCP)
 #include <esp_random.h>
 static uint32_t          s_c6_boot_id         = 0;
@@ -53,13 +54,20 @@ static StaticSemaphore_t s_zb_begin_mutex_buf = {};
 static volatile bool     s_host_begin_pending = false;
 #endif
 
+static StaticSemaphore_t s_tx_mutex_buf       = {};
+static StaticSemaphore_t s_sync_cmd_mutex_buf = {};
+static StaticSemaphore_t s_sync_rsp_sem_buf   = {};
+
 SemaphoreHandle_t GeminiBridge::_tx_mutex          = nullptr;
 SemaphoreHandle_t GeminiBridge::_sync_cmd_mutex    = nullptr;
 SemaphoreHandle_t GeminiBridge::_sync_rsp_sem      = nullptr;
 volatile uint8_t  GeminiBridge::_expected_rsp_type = 0;
 volatile uint8_t  GeminiBridge::_active_seq        = 0;
-void             *GeminiBridge::_sync_rsp_dest     = nullptr;
+portMUX_TYPE      GeminiBridge::_sync_lock         = portMUX_INITIALIZER_UNLOCKED;
+volatile bool     GeminiBridge::_sync_waiting      = false;
 uint16_t          GeminiBridge::_sync_rsp_max_len  = 0;
+uint16_t          GeminiBridge::_sync_rsp_len      = 0;
+uint8_t           GeminiBridge::_sync_rsp_buf[GEMINI_MAX_PAYLOAD] = {};
 volatile bool     GeminiBridge::_sync_rsp_ok       = false;
 
 static uint8_t           s_coord_ieee[8]       = {};
@@ -90,6 +98,8 @@ struct QueuedCommand {
 static StaticQueue_t     s_cmd_queue_struct = {};
 static QueueHandle_t     s_cmd_queue        = nullptr;
 static volatile uint32_t s_queue_drop_count = 0;
+static volatile uint32_t s_crc_error_count  = 0;
+static volatile uint32_t s_rx_timeout_count = 0;
 
 #if defined(USE_GEMINI_PROTOCOL_NCP)
 #define GEMINI_FAST_MAX_PAYLOAD 24
@@ -99,6 +109,9 @@ struct FastQueuedCommand {
   GeminiFrameHeader hdr;
   uint8_t           payload[GEMINI_FAST_MAX_PAYLOAD];
 };
+
+static_assert(sizeof(G_PktSimpleCmd)       <= GEMINI_FAST_MAX_PAYLOAD, "G_PktSimpleCmd > GEMINI_FAST_MAX_PAYLOAD");
+static_assert(sizeof(G_PktTimeClusterSync) <= GEMINI_FAST_MAX_PAYLOAD, "G_PktTimeClusterSync > GEMINI_FAST_MAX_PAYLOAD");
 
 static StaticQueue_t s_fast_queue_struct = {};
 static uint8_t       s_fast_queue_storage[GEMINI_FAST_QUEUE_LEN * sizeof(FastQueuedCommand)];
@@ -126,12 +139,32 @@ uint32_t GeminiBridge::getQueueDropCount() {
   return s_queue_drop_count;
 }
 
+uint32_t GeminiBridge::getCrcErrorCount() {
+  return s_crc_error_count;
+}
+
+uint32_t GeminiBridge::getRxTimeoutCount() {
+  return s_rx_timeout_count;
+}
+
+uint16_t GeminiBridge::getNcpProtocolVersion() {
+#if defined(USE_GEMINI_PROTOCOL_HOST)
+  return s_ncp_protocol_version;
+#else
+  return GEMINI_PROTOCOL_VERSION;
+#endif
+}
+
+bool GeminiBridge::isProtocolVersionMatch() {
+  return getNcpProtocolVersion() == GEMINI_PROTOCOL_VERSION;
+}
+
 bool GeminiBridge::initUart() {
   if (_tx_mutex != nullptr) return true; // Already initialized
 
-  _tx_mutex       = xSemaphoreCreateMutex();
-  _sync_cmd_mutex = xSemaphoreCreateMutex();
-  _sync_rsp_sem   = xSemaphoreCreateBinary();
+  _tx_mutex       = xSemaphoreCreateMutexStatic(&s_tx_mutex_buf);
+  _sync_cmd_mutex = xSemaphoreCreateMutexStatic(&s_sync_cmd_mutex_buf);
+  _sync_rsp_sem   = xSemaphoreCreateBinaryStatic(&s_sync_rsp_sem_buf);
 
 #if defined(USE_GEMINI_PROTOCOL_NCP)
   s_zb_begin_mutex = xSemaphoreCreateMutexStatic(&s_zb_begin_mutex_buf);
@@ -184,7 +217,17 @@ bool GeminiBridge::initUart() {
   int rts_pin = (GEMINI_PIN_RTS >= 0) ? GEMINI_PIN_RTS : UART_PIN_NO_CHANGE;
   int cts_pin = (GEMINI_PIN_CTS >= 0) ? GEMINI_PIN_CTS : UART_PIN_NO_CHANGE;
 
-  ESP_ERROR_CHECK(uart_driver_install(GEMINI_UART_NUM, 4096, 4096, 0, NULL, 0));
+#if defined(USE_GEMINI_PROTOCOL_HOST)
+  constexpr int      GEMINI_UART_TX_BUF_SIZE = 2048;
+  constexpr uint32_t GEMINI_WRK_STACK        = 6144;
+  constexpr uint32_t GEMINI_RX_STACK         = 3072;
+#else
+  constexpr int      GEMINI_UART_TX_BUF_SIZE = 4096;
+  constexpr uint32_t GEMINI_WRK_STACK        = 8192;
+  constexpr uint32_t GEMINI_RX_STACK         = 4096;
+#endif
+
+  ESP_ERROR_CHECK(uart_driver_install(GEMINI_UART_NUM, 4096, GEMINI_UART_TX_BUF_SIZE, 0, NULL, 0));
   ESP_ERROR_CHECK(uart_param_config(GEMINI_UART_NUM, &uart_cfg));
   ESP_ERROR_CHECK(uart_set_pin(GEMINI_UART_NUM, GEMINI_PIN_TX, GEMINI_PIN_RX, rts_pin, cts_pin));
   vTaskDelay(pdMS_TO_TICKS(20)); // Let TX idle HIGH so peer UART exits BREAK state after reboot
@@ -205,8 +248,8 @@ bool GeminiBridge::initUart() {
   xTaskCreate(fastWorkerTask, "gemini_fast", 4096, nullptr, 14, nullptr);
 #endif
 
-  xTaskCreate(cmdWorkerTask, "gemini_wrk", 6144, nullptr, 12, nullptr);
-  xTaskCreate(rxTask,        "gemini_rx",  3072, nullptr, 18, nullptr);
+  xTaskCreate(cmdWorkerTask, "gemini_wrk", GEMINI_WRK_STACK, nullptr, 12, nullptr);
+  xTaskCreate(rxTask,        "gemini_rx",  GEMINI_RX_STACK,  nullptr, 18, nullptr);
 
   return true;
 }
@@ -241,28 +284,52 @@ bool GeminiBridge::sendFrame(uint8_t msg_type, const void *payload, uint16_t len
 bool GeminiBridge::sendCommandWaitReply(
   uint8_t cmd_type, const void *cmd_payload, uint16_t cmd_len,
   uint8_t expected_rsp_type, void *rsp_buf, uint16_t max_rsp_len,
-  uint32_t timeout_ms)
-{
+  uint32_t timeout_ms) {
+
   if (!_sync_cmd_mutex) return false;
+  if (max_rsp_len > GEMINI_MAX_PAYLOAD) max_rsp_len = GEMINI_MAX_PAYLOAD;
 
   xSemaphoreTake(_sync_cmd_mutex, portMAX_DELAY);
-  xSemaphoreTake(_sync_rsp_sem, 0);
+  xSemaphoreTake(_sync_rsp_sem, 0); // Drop any stale signal
 
-  static uint8_t s_seq = 1;
-  _active_seq        = ++s_seq;
+  static uint8_t s_seq = 0;
+  if (++s_seq == 0) s_seq = 1; // 0 reserved for async frames
+
+  // Arm the wait atomically w.r.t. the RX task
+  portENTER_CRITICAL(&_sync_lock);
+  _active_seq        = s_seq;
   _expected_rsp_type = expected_rsp_type;
-  _sync_rsp_dest     = rsp_buf;
   _sync_rsp_max_len  = max_rsp_len;
+  _sync_rsp_len      = 0;
   _sync_rsp_ok       = false;
+  _sync_waiting      = true;
+  portEXIT_CRITICAL(&_sync_lock);
 
-  sendFrame(cmd_type, cmd_payload, cmd_len, _active_seq);
+  if (!sendFrame(cmd_type, cmd_payload, cmd_len, s_seq)) {
+    portENTER_CRITICAL(&_sync_lock);
+    _sync_waiting      = false;
+    _expected_rsp_type = 0;
+    portEXIT_CRITICAL(&_sync_lock);
+    xSemaphoreGive(_sync_cmd_mutex);
+    return false;
+  }
 
-  bool got_reply = (xSemaphoreTake(_sync_rsp_sem, pdMS_TO_TICKS(timeout_ms)) == pdTRUE) && _sync_rsp_ok;
+  xSemaphoreTake(_sync_rsp_sem, pdMS_TO_TICKS(timeout_ms));
+
+  // Disarm: RX will no longer touch _sync_rsp_buf, so copying below is safe
+  portENTER_CRITICAL(&_sync_lock);
+  _sync_waiting      = false;
   _expected_rsp_type = 0;
-  _sync_rsp_dest     = nullptr;
+  bool     ok        = _sync_rsp_ok;
+  uint16_t len       = _sync_rsp_len;
+  portEXIT_CRITICAL(&_sync_lock);
+
+  if (ok && rsp_buf && len > 0) {
+    memcpy(rsp_buf, _sync_rsp_buf, len);
+  }
 
   xSemaphoreGive(_sync_cmd_mutex);
-  return got_reply;
+  return ok;
 }
 
 void GeminiBridge::setNcpVersion(const char *ver) {
@@ -292,8 +359,9 @@ void GeminiBridge::sendStackStartedEvt() {
   evt.is_factory_new = Zigbee.isFactoryStack() ? 1 : 0;
   snprintf(evt.ncp_version, sizeof(evt.ncp_version), "%.12s R%d U%lu",
            s_ncp_version, (int)esp_reset_reason(), (unsigned long)(millis() / 1000));
-  evt.c6_boot_id   = s_c6_boot_id;
-  evt.c6_uptime_ms = millis();
+  evt.c6_boot_id       = s_c6_boot_id;
+  evt.c6_uptime_ms     = millis();
+  evt.protocol_version = GEMINI_PROTOCOL_VERSION;
   sendFrame(G_EVT_STACK_STARTED, &evt, sizeof(evt));
 #endif
 }
@@ -609,12 +677,20 @@ void GeminiBridge::rxTask(void *arg) {
 
   for (;;) {
     int read_len = uart_read_bytes(GEMINI_UART_NUM, rx_chunk, 1, pdMS_TO_TICKS(20));
-    if (read_len > 0) {
-      int more = uart_read_bytes(GEMINI_UART_NUM, rx_chunk + 1, sizeof(rx_chunk) - 1, 0);
-      if (more > 0) {
-        read_len += more;
+    if (read_len <= 0) {
+      if (state != WAIT_S1) {
+        s_rx_timeout_count++;
+        state = WAIT_S1;
+        pos   = 0;
       }
+      continue;
     }
+
+    int more = uart_read_bytes(GEMINI_UART_NUM, rx_chunk + 1, sizeof(rx_chunk) - 1, 0);
+    if (more > 0) {
+      read_len += more;
+    }
+
     for (int i = 0; i < read_len; i++) {
       uint8_t b = rx_chunk[i];
       switch (state) {
@@ -660,7 +736,9 @@ void GeminiBridge::rxTask(void *arg) {
             if (rx_crc == calc_crc) {
               handleFrame(hdr, payload);
             } else {
-              log_e("GeminiBridge CRC mismatch on msg 0x%02X", hdr.msg_type);
+              s_crc_error_count++;
+              log_e("GeminiBridge CRC mismatch on msg 0x%02X (crc_err=%lu)",
+                    hdr.msg_type, (unsigned long)s_crc_error_count);
             }
             state = WAIT_S1;
           }
@@ -672,13 +750,25 @@ void GeminiBridge::rxTask(void *arg) {
 
 void GeminiBridge::handleFrame(const GeminiFrameHeader &hdr, const uint8_t *payload) {
   if (hdr.msg_type >= 0x80 && hdr.msg_type < 0xA0) {
-    if (hdr.msg_type == _expected_rsp_type && hdr.seq_num == _active_seq) {
-      if (_sync_rsp_dest && hdr.payload_len <= _sync_rsp_max_len) {
-        memcpy(_sync_rsp_dest, payload, hdr.payload_len);
-        _sync_rsp_ok = true;
+    bool wake = false;
+
+    portENTER_CRITICAL(&_sync_lock);
+    if (_sync_waiting &&
+        hdr.msg_type == _expected_rsp_type &&
+        hdr.seq_num  == _active_seq) {
+      if (hdr.payload_len <= _sync_rsp_max_len) {
+        if (hdr.payload_len > 0) {
+          memcpy(_sync_rsp_buf, payload, hdr.payload_len);
+        }
+        _sync_rsp_len = hdr.payload_len;
+        _sync_rsp_ok  = true;
       }
-      xSemaphoreGive(_sync_rsp_sem);
+      _sync_waiting = false; // One reply per request; ignore duplicates
+      wake = true;
     }
+    portEXIT_CRITICAL(&_sync_lock);
+
+    if (wake) xSemaphoreGive(_sync_rsp_sem); // Outside critical section
     return;
   }
 
@@ -883,7 +973,6 @@ void GeminiBridge::cmdWorkerTask(void *arg) {
     switch (item.hdr.msg_type) {
       
       case G_EVT_STACK_STARTED: {
-        
         if (item.hdr.payload_len >= 18) {
           const auto *evt = reinterpret_cast<const G_PktEvtStackStarted *>(p);
           memcpy(s_coord_ieee, evt->coordinator_ieee, 8);
@@ -897,15 +986,24 @@ void GeminiBridge::cmdWorkerTask(void *arg) {
             strncpy(s_ncp_version, evt->ncp_version, sizeof(s_ncp_version) - 1);
             s_ncp_version[sizeof(s_ncp_version) - 1] = '\0';
           }
-          if (item.hdr.payload_len >= sizeof(G_PktEvtStackStarted)) {
+          if (item.hdr.payload_len >= offsetof(G_PktEvtStackStarted, protocol_version)) {
             s_c6_time_offset = (int32_t)evt->c6_uptime_ms - (int32_t)millis();
             if (s_c6_boot_id != evt->c6_boot_id) {
               s_c6_boot_id         = evt->c6_boot_id;
               s_ncp_reset_detected = Z2S_syncRtcDeviceTable(evt->c6_boot_id);
             }
-          } 
-          else {
+          } else {
             s_ncp_reset_detected = Z2S_syncRtcDeviceTable(0);
+          }
+          if (item.hdr.payload_len >= sizeof(G_PktEvtStackStarted)) {
+            s_ncp_protocol_version = evt->protocol_version;
+            if (s_ncp_protocol_version != GEMINI_PROTOCOL_VERSION) {
+              log_w("GeminiBridge protocol mismatch: host=%u, ncp=%u",
+                    (unsigned)GEMINI_PROTOCOL_VERSION,
+                    (unsigned)s_ncp_protocol_version);
+            }
+          } else {
+            s_ncp_protocol_version = 0; // Legacy C6 NCP build
           }
         }
         Zigbee._started   = true;
