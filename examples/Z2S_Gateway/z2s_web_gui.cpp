@@ -1282,36 +1282,11 @@ void fillMemoryUptimeInformation(char *buf, uint16_t buf_max_len) {
 		time_t local_time_info;
 		time(&local_time_info);
 
-		struct tm tm_local = {};
-		localtime_r(&local_time_info, &tm_local);
-
 		char current_time_buffer[25];
 
 		strftime(
-		  current_time_buffer, sizeof(current_time_buffer), "%H:%M [%d.%m.%Y]%t",
-		  &tm_local);
-
-		char solar_info_buffer[72] = {};
-		if (Supla::Clock::IsReady() &&
-		    local_time_info >= Z2S_SOLAR_MIN_VALID_TIME) {
-			Z2S_SunTimes sun = {};
-			if (Z2S_Solar::getToday(tm_local, sun)) {
-				if (sun.has_rise_set) {
-					snprintf(
-					  solar_info_buffer, sizeof(solar_info_buffer),
-					  "<br><b><i>Solar:</i></b> Sunrise %02u:%02u | Sunset %02u:%02u",
-					  static_cast<unsigned>(sun.rise_min / 60),
-					  static_cast<unsigned>(sun.rise_min % 60),
-					  static_cast<unsigned>(sun.set_min / 60),
-					  static_cast<unsigned>(sun.set_min % 60));
-				} else {
-					snprintf(
-					  solar_info_buffer, sizeof(solar_info_buffer),
-					  "<br><b><i>Solar:</i></b> %s",
-					  sun.polar_day ? "Polar day" : "Polar night");
-				}
-			}
-		}
+		  current_time_buffer, 25, "%H:%M [%d.%m.%Y]%t",
+		  localtime(&local_time_info));
 
 		uint32_t Supla_uptime_s = SuplaDevice.uptime.getUptime();
 
@@ -1326,6 +1301,23 @@ void fillMemoryUptimeInformation(char *buf, uint16_t buf_max_len) {
 		uint32_t c6_uptime_h  = (c6_uptime_s % 86400) / 3600;
 		uint32_t c6_uptime_m  = (c6_uptime_s % 3600) / 60;
 		uint32_t c6_uptime_ss = c6_uptime_s % 60;
+
+		char ncp_proto_buf[96] = {};
+		if (!Zigbee.started()) {
+			snprintf(
+			  ncp_proto_buf, sizeof(ncp_proto_buf),
+			  "<span style='color:#f87171'><b>OFFLINE</b></span>");
+		} else if (GeminiBridge::isProtocolVersionMatch()) {
+			snprintf(
+			  ncp_proto_buf, sizeof(ncp_proto_buf),
+			  "v%u (OK)", (unsigned)GeminiBridge::getNcpProtocolVersion());
+		} else {
+			snprintf(
+			  ncp_proto_buf, sizeof(ncp_proto_buf),
+			  "<span style='color:#f87171'><b>v%u != v%u (UPDATE NCP!)</b></span>",
+			  (unsigned)GeminiBridge::getNcpProtocolVersion(),
+			  (unsigned)GEMINI_PROTOCOL_VERSION);
+		}
 #endif
 
 		log_i("\n\rcurrent time %s\n\r", current_time_buffer);
@@ -1340,9 +1332,10 @@ void fillMemoryUptimeInformation(char *buf, uint16_t buf_max_len) {
 		  "%lu dni %02lu:%02lu:%02lu (%lu seconds)"
 #if defined(USE_GEMINI_PROTOCOL_HOST)
 		  "<br><b><i>C6 NCP uptime:</i></b> %lu dni %02lu:%02lu:%02lu (%lu seconds)"
+		  "<br><b><i>Gemini UART:</i></b> %s <b>|</b> "
+		  "drops: %lu <b>|</b> crc_err: %lu <b>|</b> rx_to: %lu"
 #endif
-		  "%s",
-		  ESP.getFreeHeap(), ESP.getMinFreeHeap(),
+		  , ESP.getFreeHeap(), ESP.getMinFreeHeap(),
 		  ESP.getMaxAllocHeap(), GatewayTaskInfo.getCpuUsage(),
 		  ESP.getPsramSize(), ESP.getFreePsram(),
 		  current_time_buffer,
@@ -1350,8 +1343,11 @@ void fillMemoryUptimeInformation(char *buf, uint16_t buf_max_len) {
 		  Supla_uptime_s
 #if defined(USE_GEMINI_PROTOCOL_HOST)
 		  , c6_uptime_d, c6_uptime_h, c6_uptime_m, c6_uptime_ss, c6_uptime_s
+		  , ncp_proto_buf
+		  , (unsigned long)GeminiBridge::getQueueDropCount()
+		  , (unsigned long)GeminiBridge::getCrcErrorCount()
+		  , (unsigned long)GeminiBridge::getRxTimeoutCount()
 #endif
-		  , solar_info_buffer
 		);
 	}
 }

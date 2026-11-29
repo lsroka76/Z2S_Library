@@ -57,6 +57,7 @@ static volatile bool     s_host_begin_pending = false;
 static StaticSemaphore_t s_tx_mutex_buf       = {};
 static StaticSemaphore_t s_sync_cmd_mutex_buf = {};
 static StaticSemaphore_t s_sync_rsp_sem_buf   = {};
+static uint8_t s_tx_frame_buf[sizeof(GeminiFrameHeader) + GEMINI_MAX_PAYLOAD + sizeof(uint16_t)] = {};
 
 SemaphoreHandle_t GeminiBridge::_tx_mutex          = nullptr;
 SemaphoreHandle_t GeminiBridge::_sync_cmd_mutex    = nullptr;
@@ -256,6 +257,7 @@ bool GeminiBridge::initUart() {
 
 bool GeminiBridge::sendFrame(uint8_t msg_type, const void *payload, uint16_t len, uint8_t seq) {
   if (!_tx_mutex || len > GEMINI_MAX_PAYLOAD) return false;
+  if (len > 0 && payload == nullptr) return false;
 
   GeminiFrameHeader hdr = {
     .sync1       = GEMINI_SYNC_1,
@@ -266,19 +268,22 @@ bool GeminiBridge::sendFrame(uint8_t msg_type, const void *payload, uint16_t len
   };
 
   uint16_t crc = geminiCrc16(reinterpret_cast<const uint8_t *>(&hdr), sizeof(hdr));
-  if (len > 0 && payload != nullptr) {
+  if (len > 0) {
     crc = geminiCrc16(static_cast<const uint8_t *>(payload), len, crc);
   }
 
+  const size_t total_len = sizeof(hdr) + len + sizeof(crc);
+
   xSemaphoreTake(_tx_mutex, portMAX_DELAY);
-  uart_write_bytes(GEMINI_UART_NUM, &hdr, sizeof(hdr));
-  if (len > 0 && payload != nullptr) {
-    uart_write_bytes(GEMINI_UART_NUM, payload, len);
+  memcpy(s_tx_frame_buf, &hdr, sizeof(hdr));
+  if (len > 0) {
+    memcpy(s_tx_frame_buf + sizeof(hdr), payload, len);
   }
-  uart_write_bytes(GEMINI_UART_NUM, &crc, sizeof(crc));
+  memcpy(s_tx_frame_buf + sizeof(hdr) + len, &crc, sizeof(crc));
+  int written = uart_write_bytes(GEMINI_UART_NUM, s_tx_frame_buf, total_len);
   xSemaphoreGive(_tx_mutex);
 
-  return true;
+  return (written == (int)total_len);
 }
 
 bool GeminiBridge::sendCommandWaitReply(
