@@ -1282,11 +1282,36 @@ void fillMemoryUptimeInformation(char *buf, uint16_t buf_max_len) {
 		time_t local_time_info;
 		time(&local_time_info);
 
+		struct tm tm_local = {};
+		localtime_r(&local_time_info, &tm_local);
+
 		char current_time_buffer[25];
 
 		strftime(
-		  current_time_buffer, 25, "%H:%M [%d.%m.%Y]%t",
-		  localtime(&local_time_info));
+		  current_time_buffer, sizeof(current_time_buffer), "%H:%M [%d.%m.%Y]%t",
+		  &tm_local);
+
+		char solar_info_buffer[72] = {};
+		if (Supla::Clock::IsReady() &&
+		    local_time_info >= Z2S_SOLAR_MIN_VALID_TIME) {
+			Z2S_SunTimes sun = {};
+			if (Z2S_Solar::getToday(tm_local, sun)) {
+				if (sun.has_rise_set) {
+					snprintf(
+					  solar_info_buffer, sizeof(solar_info_buffer),
+					  "<br><b><i>Solar:</i></b> Sunrise %02u:%02u | Sunset %02u:%02u",
+					  static_cast<unsigned>(sun.rise_min / 60),
+					  static_cast<unsigned>(sun.rise_min % 60),
+					  static_cast<unsigned>(sun.set_min / 60),
+					  static_cast<unsigned>(sun.set_min % 60));
+				} else {
+					snprintf(
+					  solar_info_buffer, sizeof(solar_info_buffer),
+					  "<br><b><i>Solar:</i></b> %s",
+					  sun.polar_day ? "Polar day" : "Polar night");
+				}
+			}
+		}
 
 		uint32_t Supla_uptime_s = SuplaDevice.uptime.getUptime();
 
@@ -1335,7 +1360,8 @@ void fillMemoryUptimeInformation(char *buf, uint16_t buf_max_len) {
 		  "<br><b><i>Gemini UART:</i></b> %s <b>|</b> "
 		  "drops: %lu <b>|</b> crc_err: %lu <b>|</b> rx_to: %lu"
 #endif
-		  , ESP.getFreeHeap(), ESP.getMinFreeHeap(),
+		  "%s",
+		  ESP.getFreeHeap(), ESP.getMinFreeHeap(),
 		  ESP.getMaxAllocHeap(), GatewayTaskInfo.getCpuUsage(),
 		  ESP.getPsramSize(), ESP.getFreePsram(),
 		  current_time_buffer,
@@ -1348,6 +1374,7 @@ void fillMemoryUptimeInformation(char *buf, uint16_t buf_max_len) {
 		  , (unsigned long)GeminiBridge::getCrcErrorCount()
 		  , (unsigned long)GeminiBridge::getRxTimeoutCount()
 #endif
+		  , solar_info_buffer
 		);
 	}
 }
