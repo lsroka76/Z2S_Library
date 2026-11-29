@@ -4893,6 +4893,11 @@ inline constexpr z2s_device_entity_t Z2S_DEVICES_LIST[] PROGMEM = {
 	  .z2s_device_desc_id = Z2S_DEVICE_DESC_IAS_ZONE_SENSOR,
 	  .z2s_device_endpoints_count = 1},
 
+  {	.manufacturer_name = "HEIMAN", .model_name = "COSensor-EF-3.0",
+    .z2s_device_uid = 7950,
+	  .z2s_device_desc_id = Z2S_DEVICE_DESC_IAS_ZONE_SENSOR,
+	  .z2s_device_endpoints_count = 1},
+
   {	.manufacturer_name = "Heiman", .model_name = "GAS_V15",
     .z2s_device_uid = 8000,
 	  .z2s_device_desc_id = Z2S_DEVICE_DESC_IAS_ZONE_SENSOR,
@@ -6461,7 +6466,7 @@ inline constexpr z2s_device_entity_t Z2S_DEVICES_LIST[] PROGMEM = {
 
   {	.manufacturer_name = "_TZ3000_8uaoilu9", .model_name = "TS0502A",
     .z2s_device_uid = 18750,
-	  .z2s_device_desc_id = Z2S_DEVICE_DESC_TUYA_DIMMER_CT_BULB,
+	  .z2s_device_desc_id = Z2S_DEVICE_DESC_TUYA_DIMMER_CT_LIGHT_SOURCE,
 	  .z2s_device_endpoints_count = 1},
 
   {	.manufacturer_name = "_TZB210_ue01a0s2", .model_name = "TS0502B",
@@ -6471,7 +6476,7 @@ inline constexpr z2s_device_entity_t Z2S_DEVICES_LIST[] PROGMEM = {
 
   {	.manufacturer_name = "_TZ3210_pgq2qvyv", .model_name = "TS0502B",
     .z2s_device_uid = 18760,
-	  .z2s_device_desc_id = Z2S_DEVICE_DESC_TUYA_DIMMER_CT_BULB,
+	  .z2s_device_desc_id = Z2S_DEVICE_DESC_TUYA_DIMMER_CT_LIGHT_SOURCE,
 	  .z2s_device_endpoints_count = 1},
 
   {	.manufacturer_name = "_TZB210_eiwanbeb", .model_name = "TS0502B",
@@ -6481,6 +6486,21 @@ inline constexpr z2s_device_entity_t Z2S_DEVICES_LIST[] PROGMEM = {
 
   {	.manufacturer_name = "_TZ3210_0fcr8csz", .model_name = "TS0502B",
     .z2s_device_uid = 18770,
+	  .z2s_device_desc_id = Z2S_DEVICE_DESC_TUYA_DIMMER_CT_LIGHT_SOURCE,
+	  .z2s_device_endpoints_count = 1},
+
+  {	.manufacturer_name = "TZ3000_el5kt5im", .model_name = "TS0502A",
+    .z2s_device_uid = 18775,
+	  .z2s_device_desc_id = Z2S_DEVICE_DESC_TUYA_DIMMER_CT_LIGHT_SOURCE,
+	  .z2s_device_endpoints_count = 1},
+
+  {	.manufacturer_name = "TZ3000_oborybow", .model_name = "TS0502A",
+    .z2s_device_uid = 18780,
+	  .z2s_device_desc_id = Z2S_DEVICE_DESC_TUYA_DIMMER_CT_LIGHT_SOURCE,
+	  .z2s_device_endpoints_count = 1},
+
+  {	.manufacturer_name = "_TZ3000_49qchf10", .model_name = "TS0502A",
+    .z2s_device_uid = 18785,
 	  .z2s_device_desc_id = Z2S_DEVICE_DESC_TUYA_DIMMER_CT_LIGHT_SOURCE,
 	  .z2s_device_endpoints_count = 1},
 
@@ -6687,7 +6707,7 @@ inline constexpr z2s_device_entity_t Z2S_DEVICES_LIST[] PROGMEM = {
 
   {	.manufacturer_name = "_TZB210_rs0ufzwg", .model_name = "TS0505B",
     .z2s_device_uid = 19915,
-	  .z2s_device_desc_id = Z2S_DEVICE_DESC_RGBCCT_LIGHT_SOURCE,//Z2S_DEVICE_DESC_TUYA_RGBW_BULB_MODEL_B,
+	  .z2s_device_desc_id = Z2S_DEVICE_DESC_RGBCCT_LIGHT_SOURCE,
 	  .z2s_device_endpoints_count = 1},
 
   {	.manufacturer_name = "_TZ3210_mja6r5ix", .model_name = "TS0505B",
@@ -6705,9 +6725,14 @@ inline constexpr z2s_device_entity_t Z2S_DEVICES_LIST[] PROGMEM = {
 	  .z2s_device_desc_id = Z2S_DEVICE_DESC_TUYA_RGBW_BULB_MODEL_B,
 	  .z2s_device_endpoints_count = 1},
 
- {	.manufacturer_name = "_TZB210_u3ri0968", .model_name = "TS0505B",
+  {	.manufacturer_name = "_TZB210_u3ri0968", .model_name = "TS0505B",
     .z2s_device_uid = 19940,
-	  .z2s_device_desc_id = Z2S_DEVICE_DESC_RGBCCT_LIGHT_SOURCE, //Z2S_DEVICE_DESC_TUYA_RGBW_BULB_MODEL_B,
+	  .z2s_device_desc_id = Z2S_DEVICE_DESC_RGBCCT_LIGHT_SOURCE,
+	  .z2s_device_endpoints_count = 1},
+
+  {	.manufacturer_name = "_TZ3000_quqaeew6", .model_name = "TS0505B",
+    .z2s_device_uid = 19945,
+	  .z2s_device_desc_id = Z2S_DEVICE_DESC_RGBCCT_LIGHT_SOURCE,
 	  .z2s_device_endpoints_count = 1},
 
   {	.manufacturer_name = "_TZ3210_3lbtuxgp", .model_name = "TS0505B",
@@ -6965,6 +6990,14 @@ inline constexpr z2s_device_entity_t Z2S_DEVICES_LIST[] PROGMEM = {
 
   {	.manufacturer_name = "_TZ3000_5sssic9d", .model_name = "TS0012",
     .z2s_device_uid = 21305,
+	  .z2s_device_desc_id = Z2S_DEVICE_DESC_TUYA_2GANG_SWITCH,
+	  .z2s_device_endpoints_count = 2,
+    .z2s_device_endpoints = { 
+      { 1, 0, 0, Z2S_DEVICE_DESC_TUYA_GANG_SWITCH_1},
+      { 2, 0, 0, Z2S_DEVICE_DESC_TUYA_GANG_SWITCH_1 }}},
+
+  {	.manufacturer_name = "_TZ3000_fvh3pjaz", .model_name = "TS0012",
+    .z2s_device_uid = 21310,
 	  .z2s_device_desc_id = Z2S_DEVICE_DESC_TUYA_2GANG_SWITCH,
 	  .z2s_device_endpoints_count = 2,
     .z2s_device_endpoints = { 
