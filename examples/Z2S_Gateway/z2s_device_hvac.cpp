@@ -147,6 +147,12 @@ uint8_t getZ2SDeviceHvacCmdSet(uint32_t model_id, uint8_t Zb_device_id) {
 
       return hy_cmd_set;
     } break;
+    
+
+    case Z2S_DEVICE_DESC_TS0601_XGFENG: {
+
+      return xgfeng_cmd_set;
+    } break;
 
 
     case Z2S_DEVICE_DESC_SONOFF_TRVZB: {

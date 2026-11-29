@@ -3740,6 +3740,7 @@ void processTuyaDataReport(
     case Z2S_DEVICE_DESC_TS0601_EONE_BATW:
     case Z2S_DEVICE_DESC_TS0601_EONE_230W:
     case Z2S_DEVICE_DESC_TS0601_EONE_E40:
+    case Z2S_DEVICE_DESC_TS0601_XGFENG:
 
       processTuyaHvacDataReport(
         short_addr, endpoint, payload_size, payload, model_id); 
