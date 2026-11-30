@@ -6634,7 +6634,7 @@ inline constexpr z2s_device_entity_t Z2S_DEVICES_LIST[] PROGMEM = {
 	  .z2s_device_desc_id = Z2S_DEVICE_DESC_TUYA_DIMMER_CT_LIGHT_SOURCE,
 	  .z2s_device_endpoints_count = 1},
 
-  {	.manufacturer_name = "TZ3000_oborybow", .model_name = "TS0502A",
+  {	.manufacturer_name = "_TZ3000_oborybow", .model_name = "TS0502A",
     .z2s_device_uid = 18780,
 	  .z2s_device_desc_id = Z2S_DEVICE_DESC_TUYA_DIMMER_CT_LIGHT_SOURCE,
 	  .z2s_device_endpoints_count = 1},
