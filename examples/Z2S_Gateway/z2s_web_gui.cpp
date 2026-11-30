@@ -1292,10 +1292,10 @@ void fillMemoryUptimeInformation(char *buf, uint16_t buf_max_len) {
 		char current_time_buffer[25];
 
 		strftime(
-		  current_time_buffer, sizeof(current_time_buffer), "%H:%M [%d.%m.%Y]%t",
+		  current_time_buffer, sizeof(current_time_buffer), "%H:%M [%d.%m.%Y]",
 		  &tm_local);
 
-		char solar_info_buffer[72] = {};
+		char solar_info_buffer[128] = {};
 		if (Supla::Clock::IsReady() &&
 		    local_time_info >= Z2S_SOLAR_MIN_VALID_TIME) {
 			Z2S_SunTimes sun = {};
@@ -1303,7 +1303,8 @@ void fillMemoryUptimeInformation(char *buf, uint16_t buf_max_len) {
 				if (sun.has_rise_set) {
 					snprintf(
 					  solar_info_buffer, sizeof(solar_info_buffer),
-					  "<br><b><i>Solar:</i></b> Sunrise %02u:%02u | Sunset %02u:%02u",
+					  " <b>| <i>Sunrise:</i></b> %02u:%02u "
+					  "<b>| <i>Sunset:</i></b> %02u:%02u",
 					  static_cast<unsigned>(sun.rise_min / 60),
 					  static_cast<unsigned>(sun.rise_min % 60),
 					  static_cast<unsigned>(sun.set_min / 60),
@@ -1311,7 +1312,7 @@ void fillMemoryUptimeInformation(char *buf, uint16_t buf_max_len) {
 				} else {
 					snprintf(
 					  solar_info_buffer, sizeof(solar_info_buffer),
-					  "<br><b><i>Solar:</i></b> %s",
+					  " <b>| <i>Solar:</i></b> %s",
 					  sun.polar_day ? "Polar day" : "Polar night");
 				}
 			}
@@ -1357,19 +1358,19 @@ void fillMemoryUptimeInformation(char *buf, uint16_t buf_max_len) {
 		  ":</b></i> %u B <b>| <i>MaxAllocHeap:</b></i> %u B<b>| <i>CPU usage:"
 		  "</b></i> %4.1f %%<br><br>"
 		  "<b><i>Total PSRAM:</b></i> %u B <b>| <i>Free PSRAM:</b></i> %u B<br>"
-		  "<b><i>Local time:</i></b> %s<b><i>Supla uptime:</i></b> "
+		  "<b><i>Local time:</i></b> %s%s"
+		  "<br><b><i>Supla uptime:</i></b> "
 		  "%lu dni %02lu:%02lu:%02lu (%lu seconds)"
 #if defined(USE_GEMINI_PROTOCOL_HOST)
 		  "<br><b><i>C6 NCP uptime:</i></b> %lu dni %02lu:%02lu:%02lu (%lu seconds)"
 		  "<br><b><i>Gemini UART:</i></b> %s <b>|</b> "
 		  "drops: %lu <b>|</b> crc_err: %lu <b>|</b> rx_to: %lu <b>|</b> lost: %lu"
 #endif
-		  "%s"
 		  "<br><b><i>Saved channel states:</i></b> %s",
 		  ESP.getFreeHeap(), ESP.getMinFreeHeap(),
 		  ESP.getMaxAllocHeap(), GatewayTaskInfo.getCpuUsage(),
 		  ESP.getPsramSize(), ESP.getFreePsram(),
-		  current_time_buffer,
+		  current_time_buffer, solar_info_buffer,
 		  Supla_uptime_d, Supla_uptime_h, Supla_uptime_m, Supla_uptime_ss,
 		  Supla_uptime_s
 #if defined(USE_GEMINI_PROTOCOL_HOST)
@@ -1380,7 +1381,6 @@ void fillMemoryUptimeInformation(char *buf, uint16_t buf_max_len) {
 		  , (unsigned long)GeminiBridge::getRxTimeoutCount()
 		  , (unsigned long)GeminiBridge::getLinkLostCount()
 #endif
-		  , solar_info_buffer
 		  , Z2S_stateRestoreStatusText()
 		);
 	}
@@ -6217,6 +6217,18 @@ void clusterCallbackCmd() {
 /*****************************************************************************/
 
 void Z2S_loopWebGUI() {
+
+	// The status panel is built before the clock is synced and refreshed only
+	// every 60 s - refresh it once as soon as the time is valid (local time,
+	// sunrise / sunset)
+	static bool clock_valid_shown = false;
+
+	if (!clock_valid_shown && Supla::Clock::IsReady() &&
+	    (time(nullptr) >= Z2S_SOLAR_MIN_VALID_TIME)) {
+
+		clock_valid_shown = true;
+		Z2S_updateWebGUI();
+	}
 
 	if (s_http_ota_restart_pending) {
 		
