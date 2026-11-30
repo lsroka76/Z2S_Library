@@ -750,6 +750,11 @@ void setup() {
 
   cfg->commit();
 
+#ifdef USE_TELNET_CONSOLE
+
+  Z2S_telnetApplyPendingPassword();
+#endif
+
 #ifndef USE_WEB_CONFIG_ON_STARTUP
 
   log_i("no web config on startup - using hardcoded data");
@@ -1147,7 +1152,15 @@ void setup() {
     auto inputGUIDelay = new Supla::Html::CustomParameter(
       Z2S_GUI_ON_START_DELAY_V2, " GUI START DELAY (S)", 30);
 
+#ifdef USE_TELNET_CONSOLE
+
+    new Supla::Html::CustomTextParameter(
+      Z2S_TELNET_NEW_PASSWORD_KEY, "NEW TELNET PASSWORD (or clear)",
+      Z2S_TELNET_PASSWORD_MAX_LEN + 1);
+#endif
+
   }
+
 
   if (isHardwareCapableOfOta() && _enable_cloud_ota) {
     
