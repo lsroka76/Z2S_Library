@@ -7516,6 +7516,21 @@ inline constexpr z2s_device_entity_t Z2S_DEVICES_LIST[] PROGMEM = {
 	  .z2s_device_desc_id = Z2S_DEVICE_DESC_TUYA_PRESENCE_SENSOR_4IN1,
 	  .z2s_device_endpoints_count = 1},
 
+    {	.manufacturer_name = "HOBEIAN", .model_name = "ZG-204ZX",
+    .z2s_device_uid = 23920,
+	  .z2s_device_desc_id = Z2S_DEVICE_DESC_TUYA_PRESENCE_SENSOR_4IN1,
+	  .z2s_device_endpoints_count = 1},
+
+  {	.manufacturer_name = "_TZE200_w0ap83qu", .model_name = "TS0601",
+    .z2s_device_uid = 23925,
+	  .z2s_device_desc_id = Z2S_DEVICE_DESC_TUYA_PRESENCE_SENSOR_4IN1,
+	  .z2s_device_endpoints_count = 1},
+
+  {	.manufacturer_name = "_TZD200_5ziwcyoe", .model_name = "TS0601",
+    .z2s_device_uid = 23930,
+	  .z2s_device_desc_id = Z2S_DEVICE_DESC_TUYA_PRESENCE_SENSOR_4IN1,
+	  .z2s_device_endpoints_count = 1},
+
   {	.manufacturer_name = "HOBEIAN", .model_name = "ZG-204ZV",
     .z2s_device_uid = 24000,
 	  .z2s_device_desc_id = Z2S_DEVICE_DESC_TUYA_PRESENCE_SENSOR_4IN1,

@@ -100,13 +100,11 @@ void msgZ2SDeviceIASzone(
 
   Supla_Z2S_VirtualBinary->setZbDeviceLastSeenMs(millis());
 
-  bool state_changed = (state == !Supla_Z2S_VirtualBinary->getValue()) ?
-   false : true;
-        
-  if (state) 
-    Supla_Z2S_VirtualBinary->extClear(); 
-  else 
-    Supla_Z2S_VirtualBinary->extSet();
+  // state = active (alarm / open / motion / occupancy). The channel value
+  // polarity depends on the Supla function - see setActive().
+  bool state_changed = (state != Supla_Z2S_VirtualBinary->isActive());
+
+  Supla_Z2S_VirtualBinary->setActive(state);
               
   if (state_changed && sendIASNotifications && 
       (!(Supla_Z2S_VirtualBinary->getChannelUserDataFlags() & 

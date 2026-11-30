@@ -45,20 +45,95 @@ public:
     channel.setStateOnline();
   }
 
+  // Raw channel value. Prefer setActive() - it picks the polarity that
+  // matches the channel function.
   void extSet() {
-  
+
     state = true;
     _last_set_ms = millis();
     _last_clear_ms = 0;
   }
 
   void extClear() {
-  
+
     state = false;
     _last_set_ms = 0;
     _last_clear_ms = millis();
   }
-    
+
+  // Supla functions added in protocol 27/29 (flood, motion, binary, smoke,
+  // CO, gas) show value 1 as "active". The older binary functions (opening
+  // sensors, no liquid, hotel card, alarm armament, mail) keep the original
+  // gateway mapping: active (alarm / open) = 0, idle (closed) = 1.
+  static bool isActiveHighFunction(uint32_t channel_function) {
+
+    switch (channel_function) {
+
+      case SUPLA_CHANNELFNC_FLOOD_SENSOR:
+      case SUPLA_CHANNELFNC_MOTION_SENSOR:
+      case SUPLA_CHANNELFNC_BINARY_SENSOR:
+#ifdef SUPLA_CHANNELFNC_SMOKE_SENSOR
+      case SUPLA_CHANNELFNC_SMOKE_SENSOR:
+      case SUPLA_CHANNELFNC_CARBON_MONOXIDE_SENSOR:
+      case SUPLA_CHANNELFNC_GAS_SENSOR:
+#endif
+        return true;
+
+      default:
+        return false;
+    }
+  }
+
+  bool isActiveHigh() {
+
+    return isActiveHighFunction(channel.getDefaultFunction());
+  }
+
+  // active = alarm / open / motion / occupancy - as reported by the device
+  void setActive(bool active) {
+
+    if (active == isActiveHigh())
+      extSet();
+    else
+      extClear();
+
+    _last_active_ms = active ? millis() : 0;
+  }
+
+  bool isActive() {
+
+    return isActiveHigh() ? state : !state;
+  }
+
+  void onInit() override {
+
+    Supla::Sensor::VirtualBinary::onInit();
+    _function_tracking = true;
+  }
+
+  // The user changed the function in Supla Cloud. If that switches between
+  // the two mappings, keep the meaning of the last report (an alarm stays an
+  // alarm) instead of keeping the raw value. Ignored while the channel is
+  // being set up - the function from the record is replaced by the one
+  // from the config before the saved state is loaded.
+  void onFunctionChange(
+    uint32_t current_function, uint32_t new_function) override {
+
+    Supla::Sensor::VirtualBinary::onFunctionChange(
+      current_function, new_function);
+
+    if (_function_tracking &&
+        (isActiveHighFunction(current_function) !=
+         isActiveHighFunction(new_function))) {
+
+      state = !state;
+      log_i("Binary[%d] function %lu -> %lu: value polarity changed, "
+            "value now %d", getChannelNumber(),
+            (unsigned long)current_function, (unsigned long)new_function,
+            state);
+    }
+  }
+
 
   void iterateAlways() override {
 
@@ -89,9 +164,11 @@ public:
           channel.setStateOffline();
       }
     }
-    if (getAutoSetMs() && _last_clear_ms && 
-        (millis_ms - _last_clear_ms > getAutoSetMs()))
-	    extSet();
+    // back to idle some time after the last "active" report (sensors that
+    // never send the idle state)
+    if (getAutoSetMs() && _last_active_ms &&
+        (millis_ms - _last_active_ms > getAutoSetMs()))
+	    setActive(false);
   }
 
   void handleAction(int event, int action) override {
@@ -124,6 +201,8 @@ public:
    
   uint32_t _last_set_ms = 0;
   uint32_t _last_clear_ms = 0;
+  uint32_t _last_active_ms = 0;
+  bool     _function_tracking = false;
 };
 };  // namespace Sensor
 };  // namespace Supla
