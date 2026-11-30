@@ -17,6 +17,8 @@
 #include "GeminiProtocol.h"
 #endif
 
+#include <Z2S_custom_actions_events.h>
+
 #include "z2s_version_info.h"
 
 /*****************************************************************************/
