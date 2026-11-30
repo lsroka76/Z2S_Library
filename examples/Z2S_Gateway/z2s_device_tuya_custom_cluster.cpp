@@ -1511,7 +1511,11 @@ void processTuyaSmokeDetectorReport(
   uint8_t humidity_dp_id  = 0;
   uint8_t battery_state_dp_id = 0;
   uint8_t battery_level_dp_id = 0;
-  uint8_t smoke_detected_value = 1;
+  // DP value of "smoke": 0 for all supported models (z2m: trueFalse0,
+  // 288WZ alarm = enum 0). The binary channel of the models that used 1
+  // here before 1.7.110 keeps "1 = smoke" for every Supla function - see
+  // Z2S_isTuyaGasAlarmChannel()
+  uint8_t smoke_detected_value = 0;
 
   Supla::Element* element_1 = Z2S_findZ2SElement(
     short_addr, endpoint, TUYA_CUSTOM_CLUSTER_EF00, 
@@ -1534,7 +1538,7 @@ void processTuyaSmokeDetectorReport(
       smoke_dp_id = TUYA_SMOKE_DETECTOR_SMOKE_DP;
       ppm_dp_id = TUYA_SMOKE_DETECTOR_PPM_DP;
       battery_level_dp_id = TUYA_SMOKE_DETECTOR_BATTERY_LEVEL_DP;
-      smoke_detected_value = 1;
+      smoke_detected_value = 0;
     } break;
 
 
@@ -1542,7 +1546,7 @@ void processTuyaSmokeDetectorReport(
 
       smoke_dp_id = TUYA_SMOKE_DETECTOR_SMOKE_DP;
       battery_state_dp_id = TUYA_SMOKE_DETECTOR_BATTERY_STATE_DP;
-      smoke_detected_value = 1;
+      smoke_detected_value = 0;
     } break;
 
 
@@ -1561,7 +1565,7 @@ void processTuyaSmokeDetectorReport(
       self_test_dp_id = TUYA_SMOKE_DETECTOR_228WZH_SELF_TEST_DP;
       temperature_dp_id = TUYA_SMOKE_DETECTOR_228WZH_TEMPERATURE_DP;
       humidity_dp_id = TUYA_SMOKE_DETECTOR_228WZH_HUMIDITY_DP;
-      smoke_detected_value = 1;
+      smoke_detected_value = 0;
     } break;
 
 
@@ -1570,7 +1574,7 @@ void processTuyaSmokeDetectorReport(
       smoke_dp_id = TUYA_SMOKE_DETECTOR_HS2SA1_SMOKE_DP;
       battery_state_dp_id = TUYA_SMOKE_DETECTOR_HS2SA1_BATTERY_STATE_DP;
       self_test_dp_id = TUYA_SMOKE_DETECTOR_HS2SA1_SELF_TEST_DP;
-      smoke_detected_value = 1;
+      smoke_detected_value = 0;
     } break;
 
 
@@ -1580,7 +1584,7 @@ void processTuyaSmokeDetectorReport(
       battery_state_dp_id = MOES_SMOKE_DETECTOR_ZSSHMSSD01_BATTERY_STATE_DP;
       self_test_dp_id = MOES_SMOKE_DETECTOR_ZSSHMSSD01_SELF_TEST_DP;
       battery_level_dp_id = MOES_SMOKE_DETECTOR_ZSSHMSSD01_BATTERY_LEVEL_DP;
-      smoke_detected_value = 1;
+      smoke_detected_value = 0;
     } break;
   }
 
@@ -1700,8 +1704,9 @@ void processTuyaCOGasDetectorReport(
   Z2S_readTuyaDPvalue(
     Tuya_read_dp_result, TUYA_CO_DETECTOR_CO_DP, payload_size, payload);
   
+  // DP 1: 0 = gas / CO detected, 1 = normal (z2m: trueFalse0)
   if (Tuya_read_dp_result.is_success)
-    msgZ2SDeviceIASzone(element_1, (Tuya_read_dp_result.dp_value == 1));
+    msgZ2SDeviceIASzone(element_1, (Tuya_read_dp_result.dp_value == 0));
 
   Z2S_readTuyaDPvalue(
     Tuya_read_dp_result, TUYA_CO_DETECTOR_CO_CONC_DP, payload_size, payload);
@@ -1798,8 +1803,9 @@ void processTuyaCOGasDetector2Report(
   Z2S_readTuyaDPvalue(
     Tuya_read_dp_result, TUYA_CO_GAS_DETECTOR_GAS_DP, payload_size, payload);
   
+  // 0 = detected, 1 = normal - same channel value as before 1.7.110
   if (Tuya_read_dp_result.is_success)
-    msgZ2SDeviceIASzone(element_1, (Tuya_read_dp_result.dp_value == 1));
+    msgZ2SDeviceIASzone(element_1, (Tuya_read_dp_result.dp_value == 0));
 
   Z2S_readTuyaDPvalue(
     Tuya_read_dp_result, TUYA_CO_GAS_DETECTOR_GAS_CONC_DP, payload_size, 
@@ -1813,8 +1819,9 @@ void processTuyaCOGasDetector2Report(
   Z2S_readTuyaDPvalue(
     Tuya_read_dp_result, TUYA_CO_GAS_DETECTOR_CO_DP, payload_size, payload);
   
+  // 0 = detected, 1 = normal - same channel value as before 1.7.110
   if (Tuya_read_dp_result.is_success)
-    msgZ2SDeviceIASzone(element_3, (Tuya_read_dp_result.dp_value == 1));
+    msgZ2SDeviceIASzone(element_3, (Tuya_read_dp_result.dp_value == 0));
 
   Z2S_readTuyaDPvalue(
     Tuya_read_dp_result, TUYA_CO_GAS_DETECTOR_CO_CONC_DP, payload_size, 

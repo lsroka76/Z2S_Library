@@ -3,6 +3,37 @@
 
 /*****************************************************************************/
 
+// Tuya alarm channels whose value has always been 1 = detected
+static bool Z2S_isTuyaGasAlarmChannel(uint32_t model_id, int8_t sub_id) {
+
+  switch (model_id) {
+
+    case Z2S_DEVICE_DESC_TUYA_CO_DETECTOR:
+      return (sub_id == TUYA_CO_DETECTOR_CO_SID);
+
+    case Z2S_DEVICE_DESC_TUYA_GAS_DETECTOR:
+      return (sub_id == TUYA_GAS_DETECTOR_GAS_SID);
+
+    case Z2S_DEVICE_DESC_TUYA_CO_GAS_DETECTOR:
+      return (sub_id == TUYA_CO_GAS_DETECTOR_GAS_SID) ||
+             (sub_id == TUYA_CO_GAS_DETECTOR_CO_SID);
+
+    // smoke channel: sub_id -1 (older descs) or TUYA_SMOKE_DETECTOR_SMOKE_SID;
+    // not TUYA_SMOKE_DETECTOR_2 (288WZ) - it already reported "1 = active"
+    case Z2S_DEVICE_DESC_TUYA_SMOKE_DETECTOR:
+    case Z2S_DEVICE_DESC_TUYA_SMOKE_DETECTOR_1:
+    case Z2S_DEVICE_DESC_TUYA_SMOKE_DETECTOR_228WZH:
+    case Z2S_DEVICE_DESC_TUYA_SMOKE_DETECTOR_HS2SA1:
+    case Z2S_DEVICE_DESC_MOES_SMOKE_DETECTOR_ZSSHMSSD01:
+      return (sub_id == -1) || (sub_id == TUYA_SMOKE_DETECTOR_SMOKE_SID);
+
+    default:
+      return false;
+  }
+}
+
+/*****************************************************************************/
+
 void initZ2SDeviceIASzone(
   uint16_t channel_index, z2s_device_params_t* _z2s_channel, 
   Supla::Element *element) {
@@ -29,6 +60,12 @@ void initZ2SDeviceIASzone(
     _z2s_channel->Supla_channel_name);
   Supla_Z2S_VirtualBinary->setDefaultFunction(
     _z2s_channel->Supla_channel_func);
+
+  // Tuya gas / CO / smoke alarms: value 1 = detected for every function (as
+  // before 1.7.110), so channels set to Gas / CO / Smoke / Binary sensor in
+  // Supla Cloud and the default "alarm armament" ones keep their meaning
+  Supla_Z2S_VirtualBinary->setFixedActiveHigh(
+    Z2S_isTuyaGasAlarmChannel(_z2s_channel->model_id, _z2s_channel->sub_id));
 
   if (_z2s_channel->user_data_flags & USER_DATA_FLAG_SET_SORWNS_ON_START) {
     

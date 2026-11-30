@@ -86,7 +86,15 @@ public:
 
   bool isActiveHigh() {
 
-    return isActiveHighFunction(channel.getDefaultFunction());
+    return _fixed_active_high ||
+           isActiveHighFunction(channel.getDefaultFunction());
+  }
+
+  // Channels whose value has always been 1 = active (Tuya gas / CO alarms),
+  // whatever the Supla function - set before the first report.
+  void setFixedActiveHigh(bool fixed_active_high) {
+
+    _fixed_active_high = fixed_active_high;
   }
 
   // active = alarm / open / motion / occupancy - as reported by the device
@@ -122,7 +130,7 @@ public:
     Supla::Sensor::VirtualBinary::onFunctionChange(
       current_function, new_function);
 
-    if (_function_tracking &&
+    if (_function_tracking && !_fixed_active_high &&
         (isActiveHighFunction(current_function) !=
          isActiveHighFunction(new_function))) {
 
@@ -203,6 +211,7 @@ public:
   uint32_t _last_clear_ms = 0;
   uint32_t _last_active_ms = 0;
   bool     _function_tracking = false;
+  bool     _fixed_active_high = false;
 };
 };  // namespace Sensor
 };  // namespace Supla

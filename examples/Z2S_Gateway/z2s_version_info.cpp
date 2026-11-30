@@ -356,7 +356,7 @@ static bool fetchLatestNcpTag(
 
     if (http.begin(client, url)) {
       if (http.GET() == HTTP_CODE_OK) {
-        WiFiClient *stream = http.getStreamPtr();
+        auto *stream = http.getStreamPtr();  // NetworkClient on core 3.x
         stream->setTimeout(3000);
         if (stream->find("ncp-v")) {
           ok = readNcpTag(*stream, tag, tag_size);
@@ -390,7 +390,7 @@ static bool fetchLatestNcpTag(
   int code = http.GET();
 
   if (code == HTTP_CODE_OK) {
-    WiFiClient *stream = http.getStreamPtr();
+    auto *stream = http.getStreamPtr();  // NetworkClient on core 3.x
     stream->setTimeout(3000);
     // release name: "C6 NCP Latest (ncp-vX.Y.Z)"
     if (stream->find("ncp-v")) {
@@ -580,7 +580,7 @@ static void doNcpInstall() {
   } else {
 
     int total = http.getSize();
-    WiFiClient *stream = http.getStreamPtr();
+    auto *stream = http.getStreamPtr();  // NetworkClient on core 3.x
 
     if (!GeminiBridge::hostNcpOtaBegin()) {
       snprintf(msg, sizeof(msg), "C6 NCP: OTA begin refused");
