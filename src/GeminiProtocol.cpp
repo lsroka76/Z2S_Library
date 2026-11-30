@@ -445,8 +445,8 @@ void GeminiBridge::sendStackStartedEvt() {
   esp_zb_get_tx_power(&evt.tx_power);
   esp_zb_lock_release();
   evt.is_factory_new = Zigbee.isFactoryStack() ? 1 : 0;
-  snprintf(evt.ncp_version, sizeof(evt.ncp_version), "%.12s R%d U%lu",
-           s_ncp_version, (int)esp_reset_reason(), (unsigned long)(millis() / 1000));
+  // full version string incl. build date (C6 uptime is sent in c6_uptime_ms)
+  snprintf(evt.ncp_version, sizeof(evt.ncp_version), "%s", s_ncp_version);
   evt.c6_boot_id       = s_c6_boot_id;
   evt.c6_uptime_ms     = millis();
   evt.protocol_version = GEMINI_PROTOCOL_VERSION;
