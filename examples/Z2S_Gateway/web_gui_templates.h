@@ -844,31 +844,31 @@ inline constexpr Supla_event_type_t Supla_events [] PROGMEM = {
 
 	{ .Supla_event_id = Supla::ON_LESS_ALT,
 		.is_condition = true,
-		.Supla_event_name =  "[CONDITION] ON LESS (2ND CHANNEL)" },
+		.Supla_event_name =  "[CONDITION] ON LESS (2ND VALUE)" },
 
 	{ .Supla_event_id = Supla::ON_LESS_EQ_ALT,
 		.is_condition = true,
-		.Supla_event_name =  "[CONDITION] ON LESS EQ (2ND CHANNEL)" },
+		.Supla_event_name =  "[CONDITION] ON LESS EQ (2ND VALUE)" },
 
 	{ .Supla_event_id = Supla::ON_GREATER_ALT,
 		.is_condition = true,
-		.Supla_event_name =  "[CONDITION] ON GREATER (2ND CHANNEL)" },
+		.Supla_event_name =  "[CONDITION] ON GREATER (2ND VALUE)" },
 
 	{ .Supla_event_id = Supla::ON_GREATER_EQ_ALT,
 		.is_condition = true,
-		.Supla_event_name =  "[CONDITION] ON GREATER EQ (2ND CHANNEL)" },
+		.Supla_event_name =  "[CONDITION] ON GREATER EQ (2ND VALUE)" },
 
 	{ .Supla_event_id = Supla::ON_BETWEEN_ALT,
 		.is_condition = true,
-		.Supla_event_name =  "[CONDITION] ON BETWEEN (2ND CHANNEL)" },
+		.Supla_event_name =  "[CONDITION] ON BETWEEN (2ND VALUE)" },
 
 	{ .Supla_event_id = Supla::ON_BETWEEN_EQ_ALT,
 		.is_condition = true,
-		.Supla_event_name =  "[CONDITION] ON BETWEEN EQ (2ND CHANNEL)" },
+		.Supla_event_name =  "[CONDITION] ON BETWEEN EQ (2ND VALUE)" },
 
 	{ .Supla_event_id = Supla::ON_EQUAL_ALT,
 		.is_condition = true,
-		.Supla_event_name =  "[CONDITION] ON EQUAL (2ND CHANNEL)" }
+		.Supla_event_name =  "[CONDITION] ON EQUAL (2ND VALUE)" }
 };
 
 inline constexpr Supla_condition_type_t Supla_conditions [] PROGMEM = {
@@ -895,25 +895,25 @@ inline constexpr Supla_condition_type_t Supla_conditions [] PROGMEM = {
 		.Supla_condition_name =  "ON EQUAL" },
 
 	{ .Supla_condition_id = Supla::ON_LESS_ALT,
-		.Supla_condition_name =  "ON LESS (2ND CHANNEL)" },
+		.Supla_condition_name =  "ON LESS (2ND VALUE)" },
 
 	{ .Supla_condition_id = Supla::ON_LESS_EQ_ALT,
-		.Supla_condition_name =  "ON LESS EQ (2ND CHANNEL)" },
+		.Supla_condition_name =  "ON LESS EQ (2ND VALUE)" },
 
 	{ .Supla_condition_id = Supla::ON_GREATER_ALT,
-		.Supla_condition_name =  "ON GREATER (2ND CHANNEL)" },
+		.Supla_condition_name =  "ON GREATER (2ND VALUE)" },
 
 	{ .Supla_condition_id = Supla::ON_GREATER_EQ_ALT,
-		.Supla_condition_name =  "ON GREATER EQ (2ND CHANNEL)" },
+		.Supla_condition_name =  "ON GREATER EQ (2ND VALUE)" },
 
 	{ .Supla_condition_id = Supla::ON_BETWEEN_ALT,
-		.Supla_condition_name =  "ON BETWEEN (2ND CHANNEL)" },
+		.Supla_condition_name =  "ON BETWEEN (2ND VALUE)" },
 
 	{ .Supla_condition_id = Supla::ON_BETWEEN_EQ_ALT,
-		.Supla_condition_name =  "ON BETWEEN EQ (2ND CHANNEL)" },
+		.Supla_condition_name =  "ON BETWEEN EQ (2ND VALUE)" },
 
 	{ .Supla_condition_id = Supla::ON_EQUAL_ALT,
-		.Supla_condition_name =  "ON EQUAL (2ND CHANNEL)" }
+		.Supla_condition_name =  "ON EQUAL (2ND VALUE)" }
 };
 
 inline constexpr zigbee_attribute_t zigbee_attributes[] PROGMEM = {
