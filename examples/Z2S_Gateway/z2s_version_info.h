@@ -1,5 +1,5 @@
 #ifndef Z2S_VERSION_INFO_H_
-#define Z2S_VERSION_INFO_H_ 
+#define Z2S_VERSION_INFO_H_
 
 /*****************************************************************************/
 
@@ -11,11 +11,22 @@
 
 /*****************************************************************************/
 
-#define Z2S_VERSION "Z2S-1.7.110-30/11/26"
+#define Z2S_VERSION "Z2S-1.7.111-30/11/26"
 
 /*****************************************************************************/
 
-typedef void (*otaProgressCallback)(size_t, size_t);
+// Online (GitHub) firmware update - gateway and, on S3 hosts, the C6 NCP.
+//
+// All network work runs in one background worker task (one job at a time,
+// one GitHub TLS session at a time). The request functions only queue work
+// and return at once; the Update Center page polls Z2S_otaStatusJson().
+
+enum class Z2SOtaTarget : uint8_t {
+  NONE    = 0,
+  GATEWAY = 1,
+  NCP     = 2,  // S3 host only
+  ALL     = 3   // S3 host: NCP first (if newer), then gateway
+};
 
 /*****************************************************************************/
 
@@ -23,30 +34,35 @@ bool isVersionNewer(const char* current, const char* latest);
 
 /*****************************************************************************/
 
-bool isHardwareCapableOfOta();    
+bool isHardwareCapableOfOta();
 
 /*****************************************************************************/
 
-bool checkGitHubForUpdate(
-  char *response_buffer = nullptr, size_t response_buffer_size = 0,
-  char *latest_tag_buffer = nullptr, size_t latest_tag_buffer_size = 0);
+// true when the C6 NCP can be updated from this build (S3 host)
+bool Z2S_otaNcpSupported();
 
 /*****************************************************************************/
 
-void startBackgroundGitHubOtaTask(otaProgressCallback progressCb = nullptr);
+// Must be called from loop() context (Arduino loopTask).
+// check: starts a background version check (gateway + NCP)
+// install: starts an update of the given target; returns false and fills
+//          err when it can't start (no check yet, nothing newer, busy...)
+bool Z2S_otaStartCheck();
+bool Z2S_otaStartInstall(Z2SOtaTarget target, char *err, size_t err_size);
 
 /*****************************************************************************/
 
-void startBackgroundGitHubNcpOtaTask(otaProgressCallback progressCb = nullptr);
+// loop() context - chains "update all" steps, restarts after NCP updates,
+// drives the status LED
+void Z2S_loopOta();
 
 /*****************************************************************************/
 
-void setGitHubOtaProgressCallback(otaProgressCallback progressCb);
+// any context - JSON for GET /ota/status
+size_t Z2S_otaStatusJson(char *buf, size_t buf_size);
+
+bool Z2S_otaIsBusy();
 
 /*****************************************************************************/
 
-void markGuiGitHubOtaRequest(bool requested);
-
-/*****************************************************************************/
-
-#endif  
+#endif

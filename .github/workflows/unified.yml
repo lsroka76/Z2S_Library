@@ -164,6 +164,16 @@ jobs:
           fetch_all_tags: true
           tag_prefix: ${{ inputs.build_mode == 'ncp_only' && 'ncp-v' || 'v' }}
 
+      # Small manifest read by the gateway's online update (Update Center):
+      # the rolling ncp-latest release has no version in its tag
+      - name: Write z2s_manifest.json
+        run: |
+          printf '{"tag":"%s","type":"%s"}\n' \
+            "${{ steps.tag_version.outputs.new_tag }}" \
+            "${{ inputs.build_mode == 'ncp_only' && 'ncp' || 'gateway' }}" \
+            > ./release_bins/z2s_manifest.json
+          cat ./release_bins/z2s_manifest.json
+
       - name: Create GitHub Release
         uses: ncipollo/release-action@v1
         with:
@@ -178,7 +188,7 @@ jobs:
             ---
             **Changelog:**
             ${{ steps.tag_version.outputs.changelog }}
-          artifacts: "./release_bins/*.bin"
+          artifacts: "./release_bins/*.bin,./release_bins/z2s_manifest.json"
 
       # =======================================================================
       # ROLLING NCP-LATEST RELEASE (Stable ncp_only runs only)
@@ -206,7 +216,7 @@ jobs:
             ---
             **Changelog:**
             ${{ steps.tag_version.outputs.changelog }}
-          artifacts: "./release_bins/*.bin"
+          artifacts: "./release_bins/*.bin,./release_bins/z2s_manifest.json"
 
       # =======================================================================
       # SAFEGUARD: ENSURE LATEST BADGE STAYS ON GATEWAY RELEASE (v*)

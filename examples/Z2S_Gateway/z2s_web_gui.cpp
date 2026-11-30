@@ -77,9 +77,6 @@ uint16_t auto_connection_reset_timeout_number;
 uint16_t gateway_mdns_name_text;
 uint16_t gateway_solar_location_text;
 uint16_t use_new_at_model_switcher;
-uint16_t github_ota_button;
-uint16_t github_ota_info_label;
-uint16_t enable_cloud_ota_switcher;
 
 uint16_t wifi_ssid_text;
 uint16_t wifi_pass_text;
@@ -329,7 +326,6 @@ uint16_t ir_code_base64_text;
 
 volatile bool data_ready = false;
 
-volatile bool _github_ota_enabled = false;
 
 /*****************************************************************************/
 
@@ -403,6 +399,18 @@ volatile uint8_t remove_all_devices_counter = 2;
 volatile uint32_t ota_image_size = 0;
 volatile uint32_t ota_image_last_offset = 0;
 volatile uint32_t ota_image_last_update_ms = 0;
+// last Zigbee OTA block served to a device, 0 = no transfer in progress
+volatile uint32_t ota_image_activity_ms = 0;
+
+static constexpr uint32_t ZIGBEE_OTA_IDLE_MS = 120000;
+static constexpr const char Z2S_ZIGBEE_OTA_FILE[] =
+  "/zigbee_ota/zigbee_ota_file.ota";
+
+static bool Z2S_isZigbeeOtaTransferActive() {
+
+	uint32_t activity_ms = ota_image_activity_ms;
+	return (activity_ms != 0) && ((millis() - activity_ms) < ZIGBEE_OTA_IDLE_MS);
+}
 //volatile uint32_t ota_image_last_offset = 0;
 
 enum GuiBuildControlFlag : uint16_t {
@@ -476,9 +484,6 @@ volatile PushoverMessageGUIState previous_pushover_message_gui_state =
 #define GUI_CB_REBUILD_CHANNELS_FLAG 0x0105
 #define GUI_CB_USE_NEW_AT_FLAG 0x0106
 #define GUI_CB_GUI_RESTART_FLAG 0x0107
-#define GUI_CB_GUI_CHECK_GITHUB_OTA_FLAG 0x0108
-#define GUI_CB_GUI_PERFORM_GITHUB_OTA_FLAG 0x0109
-#define GUI_CB_ENABLE_CLOUD_OTA_FLAG 0x010A
 #define GUI_CB_SAVE_SOLAR_LOCATION_FLAG 0x010B
 
 #define GUI_CB_SAVE_FLAG 0x1000
@@ -815,7 +820,6 @@ void enablePushoverTable(bool enable);
 void updatePushoverMessageButtons();
 void sendPushoverMessageRowEdit(uint16_t ui_label_id, int target_row_index);
 
-void guiGitHubOtaProgress(size_t current, size_t total);
 
 /*****************************************************************************/
 
@@ -1580,39 +1584,12 @@ void buildGatewayTabGUI() {
 	  "width: 22%; min-width: 80px; margin: 0 0 10px 2%;");
 
 	auto web_ota_button = ESPUI.addControl(
-	  Control::Type::Button, empty_str, "Gateway firmware update",
+	  Control::Type::Button, empty_str, "Gateway Update Center",
 	  Control::Color::Dark, gatewaytab);
 
 	auto upload_zigbee_ota_file_button = ESPUI.addControl(
 	  Control::Type::Button, empty_str, "Upload Zigbee OTA file",
 	  Control::Color::Alizarin, web_ota_button);
-
-	addEmptyLineLabel(web_ota_button);
-
-	ESPUI.addControl(
-	  Control::Type::Button, empty_str, "Check GitHub gateway firmware version",
-	  Control::Color::Dark, web_ota_button, gatewayCallback,
-	  (void *)GUI_CB_GUI_CHECK_GITHUB_OTA_FLAG);
-
-	github_ota_button = ESPUI.addControl(
-	  Control::Type::Button, empty_str, "GitHub gateway firmware update",
-	  Control::Color::Dark, web_ota_button, gatewayCallback,
-	  (void *)GUI_CB_GUI_PERFORM_GITHUB_OTA_FLAG);
-
-	github_ota_info_label = ESPUI.addControl(
-	  Control::Type::Label, "", empty_str,
-	  Control::Color::Dark, web_ota_button);
-	//ESPUI.getControl(github_ota_info_label)->reserve(60);
-
-	addEmptyLineLabel(web_ota_button);
-
-	enable_cloud_ota_switcher = ESPUI.addControl(
-	  Control::Type::Switcher, "Enable Cloud firmware update",
-	  (long int)0, Control::Color::Dark, web_ota_button,
-	  gatewayCallback, (void *)GUI_CB_ENABLE_CLOUD_OTA_FLAG);
-
-	ESPUI.setElementStyle(
-	  enable_cloud_ota_switcher, "width: 100%; margin: 4px 0;");
 
 	addEmptyLineLabel(web_ota_button);
 
@@ -1631,11 +1608,6 @@ void buildGatewayTabGUI() {
 	
 	ESPUI.updateNumber(force_config_switcher, _force_config_on_start);
 	ESPUI.updateNumber(use_new_at_model_switcher, _use_new_at_model);
-	enableControlStyle(github_ota_button, false);
-	ESPUI.updateNumber(enable_cloud_ota_switcher, _enable_cloud_ota);
-	if (!isHardwareCapableOfOta()) {
-		enableControlStyle(enable_cloud_ota_switcher, false);
-	}
 }
 
 /*****************************************************************************/
@@ -5711,7 +5683,6 @@ void Z2S_startWebGUI() {
 #endif
 
 	GUIstarted = true;
-	setGitHubOtaProgressCallback(guiGitHubOtaProgress);
 	handleGatewayEvent(Z2S_SUPLA_EVENT_ON_GUI_STARTED);
 
 	static bool custom_routes_registered = false;
@@ -5729,14 +5700,160 @@ void Z2S_startWebGUI() {
 			request->send(response);
 		});
 
+		static AsyncWebServerRequest *s_ota_upload_req = nullptr;
+		static bool   s_ota_upload_ok                  = false;
+		static size_t s_ota_max_bytes                  = 0;
+
+		/*-------- Update Center: GitHub online update --------*/
+		// handlers only queue work - the network jobs run in the OTA worker
+
+		server->on("/ota/status", HTTP_GET, [](AsyncWebServerRequest *request) {
+			char json[640];
+			Z2S_otaStatusJson(json, sizeof(json));
+			AsyncWebServerResponse *response =
+			  request->beginResponse(200, "application/json", json);
+			response->addHeader("Cache-Control", "no-store");
+			request->send(response);
+		});
+
+		server->on("/ota/check", HTTP_POST, [](AsyncWebServerRequest *request) {
+			if (Z2S_otaIsBusy()) {
+				request->send(409, "text/plain", "Another update job is running");
+				return;
+			}
+			if (!addGUICommand(gui_cmd_check_github_ota)) {
+				request->send(503, "text/plain", "Gateway busy - try again");
+				return;
+			}
+			request->send(202, "text/plain", "Checking");
+		});
+
+		server->on("/ota/install", HTTP_POST, [](AsyncWebServerRequest *request) {
+			const AsyncWebParameter *p = request->getParam("target");
+			Z2SOtaTarget target = Z2SOtaTarget::NONE;
+			if (p) {
+				if (p->value() == "gateway") target = Z2SOtaTarget::GATEWAY;
+				else if (p->value() == "ncp") target = Z2SOtaTarget::NCP;
+				else if (p->value() == "all") target = Z2SOtaTarget::ALL;
+			}
+			if (target == Z2SOtaTarget::NONE) {
+				request->send(400, "text/plain", "Bad target");
+				return;
+			}
+			if (Z2S_otaIsBusy()) {
+				request->send(409, "text/plain", "Another update job is running");
+				return;
+			}
+			if (!addGUICommand(gui_cmd_perform_github_ota, (int32_t)target)) {
+				request->send(503, "text/plain", "Gateway busy - try again");
+				return;
+			}
+			request->send(202, "text/plain", "Starting");
+		});
+
+		server->on("/ota/cloud", HTTP_POST, [](AsyncWebServerRequest *request) {
+			const AsyncWebParameter *p = request->getParam("on");
+			if (!p) {
+				request->send(400, "text/plain", "Missing parameter");
+				return;
+			}
+			if (!isHardwareCapableOfOta()) {
+				request->send(409, "text/plain", "Hardware not capable of OTA");
+				return;
+			}
+			int32_t on = (p->value() == "1") ? 1 : 0;
+			if (!addGUICommand(gui_cmd_enable_cloud_ota, on)) {
+				request->send(503, "text/plain", "Gateway busy - try again");
+				return;
+			}
+			request->send(202, "text/plain", on ? "Enabling" : "Disabling");
+		});
+
+		/*-------- Update Center: uploaded Zigbee OTA file --------*/
+		// registered before "/zigbee_ota" - that route also matches sub-paths
+
+		server->on("/zigbee_ota/info", HTTP_GET, [](AsyncWebServerRequest *request) {
+
+			esp_zb_ota_image_header_t hdr = {};
+			size_t file_size = 0;
+			size_t hdr_read = 0;
+			bool present = false;
+			bool uploading = false;
+
+			if (Z2S_initLittleFs() && Z2S_lockFs()) {
+				uploading = (s_ota_upload_req != nullptr);
+				if (!uploading && LittleFS.exists(Z2S_ZIGBEE_OTA_FILE)) {
+					File f = LittleFS.open(Z2S_ZIGBEE_OTA_FILE, "r");
+					if (f) {
+						present = true;
+						file_size = f.size();
+						hdr_read = f.read((uint8_t *)&hdr, sizeof(hdr));
+						f.close();
+					}
+				}
+				Z2S_unlockFs();
+			}
+
+			bool valid = (hdr_read == sizeof(hdr)) &&
+			             (hdr.upgrade_file_id == OTA_UPGRADE_FILE_MAGIC_VALUE);
+			bool busy = uploading || Z2S_isZigbeeOtaTransferActive();
+
+			char json[200];
+			snprintf(
+			  json, sizeof(json),
+			  "{\"present\":%d,\"size\":%u,\"mfr\":\"0x%04X\","
+			  "\"type\":\"0x%04X\",\"ver\":\"0x%08lX\",\"valid\":%d,"
+			  "\"busy\":%d}",
+			  present ? 1 : 0, (unsigned)file_size,
+			  valid ? hdr.manufacturer_id : 0, valid ? hdr.image_type : 0,
+			  valid ? (unsigned long)hdr.file_version : 0UL,
+			  valid ? 1 : 0, busy ? 1 : 0);
+
+			AsyncWebServerResponse *response =
+			  request->beginResponse(200, "application/json", json);
+			response->addHeader("Cache-Control", "no-store");
+			request->send(response);
+		});
+
+		server->on("/zigbee_ota/clear", HTTP_POST, [](AsyncWebServerRequest *request) {
+
+			if (Z2S_isZigbeeOtaTransferActive()) {
+				request->send(
+				  409, "text/plain", "The file is being sent to a device");
+				return;
+			}
+
+			// Z2S_initLittleFs() BEFORE Z2S_lockFs() - the mutex is not recursive
+			if (!Z2S_initLittleFs() || !Z2S_lockFs()) {
+				request->send(503, "text/plain", "File system busy - try again");
+				return;
+			}
+
+			int code = 200;
+			const char *msg = "Deleted";
+
+			if (s_ota_upload_req != nullptr) {
+				code = 409;
+				msg = "An upload is in progress";
+			} else if (!LittleFS.exists(Z2S_ZIGBEE_OTA_FILE)) {
+				msg = "No file";
+			} else if (!LittleFS.remove(Z2S_ZIGBEE_OTA_FILE)) {
+				code = 500;
+				msg = "Delete failed";
+			}
+
+			Z2S_unlockFs();
+
+			if (code == 200) {
+				log_i("Zigbee OTA file cleared (%s)", msg);
+			}
+			request->send(code, "text/plain", msg);
+		});
+
 		// Redirect /zigbee_ota to the unified /update#zigbee page
 		server->on("/zigbee_ota", HTTP_GET, [](AsyncWebServerRequest *request) {
 			request->redirect("/update#zigbee");
 		});
-
-		static AsyncWebServerRequest *s_ota_upload_req = nullptr;
-		static bool   s_ota_upload_ok                  = false;
-		static size_t s_ota_max_bytes                  = 0;
 
 		server->on(
 		  "/upload_zigbee_ota", HTTP_POST,
@@ -5760,7 +5877,7 @@ void Z2S_startWebGUI() {
 		  [](AsyncWebServerRequest *request, String filename, size_t index,
 		     uint8_t *data, size_t len, bool final) {
 			  static constexpr const char *OTA_DIR = "/zigbee_ota";
-			  static constexpr const char *OTA_DST = "/zigbee_ota/zigbee_ota_file.ota";
+			  static constexpr const char *OTA_DST = Z2S_ZIGBEE_OTA_FILE;
 			  // Keep headroom for LittleFS COW blocks, Z2S storage, and Supla config
 			  static constexpr size_t OTA_FS_RESERVE_BYTES = 64 * 1024;
 
@@ -5778,6 +5895,12 @@ void Z2S_startWebGUI() {
 			  if (index == 0) {
 				  if (s_ota_upload_req != nullptr && s_ota_upload_req != request) {
 					  log_w("Zigbee OTA upload: another upload is already in progress");
+					  Z2S_unlockFs();
+					  return;
+				  }
+
+				  if (Z2S_isZigbeeOtaTransferActive()) {
+					  log_w("Zigbee OTA upload: file is being sent to a device");
 					  Z2S_unlockFs();
 					  return;
 				  }
@@ -5983,7 +6106,6 @@ void Z2S_stopWebGUI() {
 		ESPUI.WebServer()->end();
 	GUIstarted = false;
 	current_Tuya_payload_label = 0;
-	setGitHubOtaProgressCallback(nullptr);
 }
 
 /*****************************************************************************/
@@ -6094,59 +6216,6 @@ void clusterCallbackCmd() {
 
 /*****************************************************************************/
 
-static int16_t previousOtaProgress = -1;
-
-void guiGitHubOtaProgress(size_t current, size_t total) {
-
-	if (total == 0) {
-		switch (current) {
-			case 0:
-				Z2S_rgbLedRelease();
-				ESPUI.updateLabel(
-					github_ota_info_label, "OTA Successful. Rebooting...");
-				ESPUI.flush(false);
-				break;
-
-			case 1:
-				previousOtaProgress = -1;
-				Z2S_rgbLedOverride(255, 0, 255);
-				ESPUI.updateLabel(
-					github_ota_info_label, "Starting OTA from GitHub...");
-				ESPUI.flush(false);
-				break;
-
-			case 2:
-				Z2S_rgbLedRelease();
-				ESPUI.updateLabel(
-				  github_ota_info_label,
-				  "GitHub OTA failed - check logs for error code!");
-				ESPUI.flush(false);
-				break;
-		}
-		return;
-	}
-
-	int16_t currentOtaProgress = static_cast<int16_t>(
-		(current * 100) / total);
-	if (currentOtaProgress > 100) {
-		currentOtaProgress = 100;
-	}
-
-	if (previousOtaProgress < 0 ||
-	    currentOtaProgress >= (previousOtaProgress + 5) ||
-	    (currentOtaProgress == 100 && previousOtaProgress != 100)) {
-		previousOtaProgress = currentOtaProgress;
-		char ota_info_buffer[64];
-		snprintf(ota_info_buffer, sizeof(ota_info_buffer),
-		         "GitHub OTA progress: %02u%%",
-		         static_cast<unsigned>(currentOtaProgress));
-		ESPUI.updateLabel(github_ota_info_label, ota_info_buffer);
-		ESPUI.flush(false);
-	}
-}
-
-/*****************************************************************************/
-
 void Z2S_loopWebGUI() {
 
 	if (s_http_ota_restart_pending) {
@@ -6183,38 +6252,28 @@ void Z2S_loopWebGUI() {
 
 			case gui_cmd_check_github_ota: {
 
-				char response_buffer[128];
-
-				if (checkGitHubForUpdate(response_buffer, sizeof(response_buffer)) &&
-    				isHardwareCapableOfOta()) {
-  					
-					enableControlStyle(github_ota_button, true);
-  				_github_ota_enabled = true;
-				}
-				ESPUI.updateLabel(github_ota_info_label, response_buffer);
+				if (!Z2S_otaStartCheck())
+					log_w("GitHub check not started - OTA job running");
 			} break;
 
 
 			case gui_cmd_perform_github_ota: {
 
-				if (_github_ota_enabled &&
-				    SuplaDevice.getDeviceMode() == Supla::DEVICE_MODE_NORMAL) {
-					markGuiGitHubOtaRequest(true);
-					SuplaDevice.handleAction(0, Supla::CHECK_SW_UPDATE);
-				}
+				char err[96];
+				Z2S_otaStartInstall(
+				  (Z2SOtaTarget)pending_gui_command.gui_command_value,
+				  err, sizeof(err));
 			} break;
 
 
 			case gui_cmd_enable_cloud_ota: {
 
-				if (!isHardwareCapableOfOta()) {
-					
-					ESPUI.updateNumber(enable_cloud_ota_switcher, 0);
-					break;
-				}
+				uint8_t enable_cloud_ota =
+				  (pending_gui_command.gui_command_value && isHardwareCapableOfOta())
+				  ? 1 : 0;
 
-				uint8_t enable_cloud_ota =ESPUI.getControl(
-					enable_cloud_ota_switcher)->getValueInt() ? 1 : 0;
+				if (enable_cloud_ota == _enable_cloud_ota)
+					break;
 
 				auto cfg = Supla::Storage::ConfigInstance();
 				if (cfg && cfg->setUInt8(Z2S_ENABLE_CLOUD_OTA, enable_cloud_ota)) {
@@ -6228,6 +6287,10 @@ void Z2S_loopWebGUI() {
 
 				_enable_cloud_ota = enable_cloud_ota;
 
+				// Supla server keeps the "update supported" flag once registered,
+				// so only enabling needs a reconnect (first registration). When
+				// disabled again, Z2sGitHubSwUpdate refuses every Cloud request -
+				// Cloud updates can't make a partition backup first.
 				if (_enable_cloud_ota) {
 
 					SuplaDevice.setAutomaticFirmwareUpdateSupported(true);
@@ -9272,14 +9335,22 @@ size_t Z2S_onFillOTABuffer(
 
 	if (ota_buffer == nullptr) {  //for status report
 
-		if (size == ESP_ZB_ZCL_OTA_UPGRADE_SERVER_ABORTED)
+		if (size == ESP_ZB_ZCL_OTA_UPGRADE_SERVER_ABORTED) {
+			ota_image_activity_ms = 0;
 			updateLabel_P(
 			  zigbee_ota_status_label, "OTA file transmission aborted");
-		if (size == ESP_ZB_ZCL_OTA_UPGRADE_SERVER_END)
+		}
+		if (size == ESP_ZB_ZCL_OTA_UPGRADE_SERVER_END) {
+			ota_image_activity_ms = 0;
 			updateLabel_P(
 			  zigbee_ota_status_label, "OTA file transmission finished");
+		}
 		return 0;
 	}
+
+	uint32_t activity_ms = millis();
+	ota_image_activity_ms = activity_ms ? activity_ms : 1;  // 0 = idle
+
 	if (ota_offset == 0) {
 
 		ota_image_last_update_ms = millis();
@@ -9290,7 +9361,7 @@ size_t Z2S_onFillOTABuffer(
 	if (Z2S_initLittleFs()) {
 
 		size_t bytes_read = Z2S_loadBufferFromFile(
-		  "/zigbee_ota/zigbee_ota_file.ota", ota_offset, size, ota_buffer);
+		  Z2S_ZIGBEE_OTA_FILE, ota_offset, size, ota_buffer);
 
 		Z2S_endLittleFs();
 
@@ -9353,7 +9424,7 @@ void startDeviceOTAMain() {
 	Z2S_initLittleFs();
 
 	size_t bytes_read = Z2S_loadBufferFromFile(
-	  "/zigbee_ota/zigbee_ota_file.ota", 0, sizeof(esp_zb_ota_image_header),
+	  Z2S_ZIGBEE_OTA_FILE, 0, sizeof(esp_zb_ota_image_header),
 	  esp_zb_ota_image_header);
 
 	Z2S_endLittleFs();
@@ -11026,26 +11097,6 @@ void gatewayCallback(BasicControl *sender, int type, void *param) {
 			if (type == B_UP) 
 				SuplaDevice.scheduleSoftRestart(500);			
 		} break;
-
-
-		case GUI_CB_GUI_CHECK_GITHUB_OTA_FLAG:
-
-			if (type == B_UP)
-				addGUICommand(gui_cmd_check_github_ota);
-			break;
-
-
-		case GUI_CB_GUI_PERFORM_GITHUB_OTA_FLAG:
-
-			if (type == B_UP)
-				addGUICommand(gui_cmd_perform_github_ota);
-			break;
-
-
-		case GUI_CB_ENABLE_CLOUD_OTA_FLAG:
-
-			addGUICommand(gui_cmd_enable_cloud_ota);
-		break;
 
 
 		case GUI_CB_SAVE_SOLAR_LOCATION_FLAG: {

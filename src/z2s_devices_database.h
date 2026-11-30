@@ -6611,45 +6611,63 @@ inline constexpr z2s_device_entity_t Z2S_DEVICES_LIST[] PROGMEM = {
 	  .z2s_device_desc_id = Z2S_DEVICE_DESC_TUYA_RGBW_BULB_MODEL_A,
 	  .z2s_device_endpoints_count = 1},
 
+  // TS0502A / TS0502B: z2m tuyaLight = standard ZCL level + colour temperature
+  // (the Tuya 0xF0 level command is TS110E only)
   {	.manufacturer_name = "_TZ3000_8uaoilu9", .model_name = "TS0502A",
     .z2s_device_uid = 18750,
-	  .z2s_device_desc_id = Z2S_DEVICE_DESC_TUYA_DIMMER_CT_LIGHT_SOURCE,
-	  .z2s_device_endpoints_count = 1},
+	  .z2s_device_desc_id = Z2S_DEVICE_DESC_TUYA_DIMMER_CT_BULB,
+	  .z2s_device_endpoints_count = 1,
+    // also for lights already paired with the Tuya 0xF0/0xE0 desc
+    .z2s_device_profile_id = Z2S_LIGHT_PROFILE(Z2S_LIGHT_PROFILE_ZCL_CT_500_158) },
 
   {	.manufacturer_name = "_TZB210_ue01a0s2", .model_name = "TS0502B",
     .z2s_device_uid = 18755,
-	  .z2s_device_desc_id = Z2S_DEVICE_DESC_TUYA_DIMMER_CT_LIGHT_SOURCE,
-	  .z2s_device_endpoints_count = 1},
+	  .z2s_device_desc_id = Z2S_DEVICE_DESC_TUYA_DIMMER_CT_BULB,
+	  .z2s_device_endpoints_count = 1,
+    // also for lights already paired with the Tuya 0xF0/0xE0 desc
+    .z2s_device_profile_id = Z2S_LIGHT_PROFILE(Z2S_LIGHT_PROFILE_ZCL_CT_500_158) },
 
   {	.manufacturer_name = "_TZ3210_pgq2qvyv", .model_name = "TS0502B",
     .z2s_device_uid = 18760,
-	  .z2s_device_desc_id = Z2S_DEVICE_DESC_TUYA_DIMMER_CT_LIGHT_SOURCE,
-	  .z2s_device_endpoints_count = 1},
+	  .z2s_device_desc_id = Z2S_DEVICE_DESC_TUYA_DIMMER_CT_BULB,
+	  .z2s_device_endpoints_count = 1,
+    // also for lights already paired with the Tuya 0xF0/0xE0 desc
+    .z2s_device_profile_id = Z2S_LIGHT_PROFILE(Z2S_LIGHT_PROFILE_ZCL_CT_500_158) },
 
   {	.manufacturer_name = "_TZB210_eiwanbeb", .model_name = "TS0502B",
     .z2s_device_uid = 18765,
-	  .z2s_device_desc_id = Z2S_DEVICE_DESC_TUYA_DIMMER_CT_LIGHT_SOURCE,
-	  .z2s_device_endpoints_count = 1},
+	  .z2s_device_desc_id = Z2S_DEVICE_DESC_TUYA_DIMMER_CT_BULB,
+	  .z2s_device_endpoints_count = 1,
+    // also for lights already paired with the Tuya 0xF0/0xE0 desc
+    .z2s_device_profile_id = Z2S_LIGHT_PROFILE(Z2S_LIGHT_PROFILE_ZCL_CT_500_158) },
 
   {	.manufacturer_name = "_TZ3210_0fcr8csz", .model_name = "TS0502B",
     .z2s_device_uid = 18770,
-	  .z2s_device_desc_id = Z2S_DEVICE_DESC_TUYA_DIMMER_CT_LIGHT_SOURCE,
-	  .z2s_device_endpoints_count = 1},
+	  .z2s_device_desc_id = Z2S_DEVICE_DESC_TUYA_DIMMER_CT_BULB,
+	  .z2s_device_endpoints_count = 1,
+    // also for lights already paired with the Tuya 0xF0/0xE0 desc
+    .z2s_device_profile_id = Z2S_LIGHT_PROFILE(Z2S_LIGHT_PROFILE_ZCL_CT_500_158) },
 
   {	.manufacturer_name = "_TZ3000_el5kt5im", .model_name = "TS0502A",
     .z2s_device_uid = 18775,
-	  .z2s_device_desc_id = Z2S_DEVICE_DESC_TUYA_DIMMER_CT_LIGHT_SOURCE,
-	  .z2s_device_endpoints_count = 1},
+	  .z2s_device_desc_id = Z2S_DEVICE_DESC_TUYA_DIMMER_CT_BULB,
+	  .z2s_device_endpoints_count = 1,
+    // also for lights already paired with the Tuya 0xF0/0xE0 desc
+    .z2s_device_profile_id = Z2S_LIGHT_PROFILE(Z2S_LIGHT_PROFILE_ZCL_CT_500_158) },
 
   {	.manufacturer_name = "_TZ3000_oborybow", .model_name = "TS0502A",
     .z2s_device_uid = 18780,
-	  .z2s_device_desc_id = Z2S_DEVICE_DESC_TUYA_DIMMER_CT_LIGHT_SOURCE,
-	  .z2s_device_endpoints_count = 1},
+	  .z2s_device_desc_id = Z2S_DEVICE_DESC_TUYA_DIMMER_CT_BULB,
+	  .z2s_device_endpoints_count = 1,
+    // also for lights already paired with the Tuya 0xF0/0xE0 desc
+    .z2s_device_profile_id = Z2S_LIGHT_PROFILE(Z2S_LIGHT_PROFILE_ZCL_CT_500_158) },
 
   {	.manufacturer_name = "_TZ3000_49qchf10", .model_name = "TS0502A",
     .z2s_device_uid = 18785,
-	  .z2s_device_desc_id = Z2S_DEVICE_DESC_TUYA_DIMMER_CT_LIGHT_SOURCE,
-	  .z2s_device_endpoints_count = 1},
+	  .z2s_device_desc_id = Z2S_DEVICE_DESC_TUYA_DIMMER_CT_BULB,
+	  .z2s_device_endpoints_count = 1,
+    // also for lights already paired with the Tuya 0xF0/0xE0 desc
+    .z2s_device_profile_id = Z2S_LIGHT_PROFILE(Z2S_LIGHT_PROFILE_ZCL_CT_500_158) },
 
   {	.manufacturer_name = "IKEA of Sweden", .model_name = "TRADFRI bulb E27 CWS globe 806lm",
     .z2s_device_uid = 18800,

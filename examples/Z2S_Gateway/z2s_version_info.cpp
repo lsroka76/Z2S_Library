@@ -1,6 +1,8 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 
+#include <atomic>
+
 #include <WiFiClientSecure.h>
 #include <HTTPClient.h>
 #include <HTTPUpdate.h>
@@ -9,61 +11,132 @@
 #include <SuplaDevice.h>
 #include <supla/device/sw_update.h>
 
+// GeminiProtocol.h defines USE_GEMINI_PROTOCOL_HOST on S3 - include it
+// before any #if on that macro
+#if CONFIG_IDF_TARGET_ESP32S3
+#include "GeminiProtocol.h"
+#endif
+
 #include "z2s_version_info.h"
 
 /*****************************************************************************/
 
 extern uint8_t _enable_cloud_ota;
 
+void Z2S_rgbLedOverride(uint8_t r, uint8_t g, uint8_t b);
+void Z2S_rgbLedRelease();
+
 /*****************************************************************************/
 
 static constexpr const char GITHUB_HOST[] = "github.com";
 static constexpr const char GITHUB_LATEST_PATH[] =
   "/lsroka76/Z2S_Library/releases/latest";
+static constexpr const char GITHUB_RELEASES_URL[] =
+  "https://github.com/lsroka76/Z2S_Library/releases/";
 
+// gateway image: same board and the same variant (logs / no_logs) as the
+// running build; releases built in "fast_no_logs" mode have no logs image,
+// so a missing logs image falls back to no_logs
 #if CONFIG_IDF_TARGET_ESP32S3
-static constexpr const char FIRMWARE_URL[] =
-  "https://github.com/lsroka76/Z2S_Library/"
-  "releases/latest/download/Z2S_Gateway.S3_Host.8MB.OTA.no_logs.update_only.bin";
+#define Z2S_GW_ASSET_PREFIX "Z2S_Gateway.S3_Host.8MB.OTA."
 #else
-static constexpr const char FIRMWARE_URL[] =
-  "https://github.com/lsroka76/Z2S_Library/"
-  "releases/latest/download/Z2S_Gateway.8MB.OTA.no_logs.update_only.bin";
+#define Z2S_GW_ASSET_PREFIX "Z2S_Gateway.8MB.OTA."
 #endif
 
-static constexpr const char PARSE_ERR_NO_LOCATION[] =
-  "Parse error: Redirect Location header not found.";
-static constexpr const char PARSE_ERR_BAD_TAG[] =
-  "Parse error: Version tag not found in Location header.";
-static constexpr const char PARSE_ERR_CONN_FAIL[] =
-  "GitHub connection failed.";
+#if defined(CORE_DEBUG_LEVEL) && (CORE_DEBUG_LEVEL > 0)
+#define Z2S_GW_ASSET_VARIANT "logs"
+#else
+#define Z2S_GW_ASSET_VARIANT "no_logs"
+#endif
+
+static constexpr const char GW_ASSET_PREFERRED[] =
+  Z2S_GW_ASSET_PREFIX Z2S_GW_ASSET_VARIANT ".update_only.bin";
+static constexpr const char GW_ASSET_FALLBACK[] =
+  Z2S_GW_ASSET_PREFIX "no_logs.update_only.bin";
+
+// C6 NCP images live in the rolling "ncp-latest" release (unified.yml,
+// ncp_only mode) - never in the gateway's "latest" release
+static constexpr const char NCP_RELEASE_TAG[] = "ncp-latest";
+static constexpr const char NCP_ASSET[] =
+  "Z2S_C6_NCP.4MB.no_logs.update_only.bin";
+static constexpr const char MANIFEST_ASSET[] = "z2s_manifest.json";
+static constexpr const char NCP_API_URL[] =
+  "https://api.github.com/repos/lsroka76/Z2S_Library/releases/tags/"
+  "ncp-latest";
+
+static constexpr uint32_t OTA_WORKER_STACK = 8192;
+static constexpr uint32_t OTA_STREAM_STALL_MS = 15000;
+static constexpr uint32_t OTA_GW_START_TIMEOUT_MS = 15000;
 
 /*****************************************************************************/
 
-static TaskHandle_t otaTaskHandle = nullptr;
+enum class OtaJob : uint8_t { NONE, CHECK, GATEWAY, NCP };
+enum class OtaJobState : uint8_t { IDLE, RUNNING, SUCCESS, FAILED };
 
-/*****************************************************************************/
-
-enum class OtaTaskState : uint8_t {
-  IDLE,
-  RUNNING,
-  SUCCESS,
-  FAILED,
-  NO_UPDATES
+struct OtaShared {
+  // last check
+  bool     checked;
+  bool     check_ok;
+  char     gw_latest[24];
+  bool     gw_newer;
+  char     ncp_latest[24];
+  bool     ncp_newer;
+  char     check_err[80];
+  // current / last job
+  OtaJob      job;
+  OtaJobState job_state;
+  uint32_t    job_seq;      // bumped when a job finishes
+  uint32_t    job_start_ms;
+  size_t      cur;
+  size_t      total;
+  char        msg[96];
 };
 
-static volatile OtaTaskState otaTaskState = OtaTaskState::IDLE;
-static volatile size_t otaCurrentBytes = 0;
-static volatile size_t otaTotalBytes = 0;
-static otaProgressCallback s_guiOtaProgressCb = nullptr;
-static volatile uint32_t s_guiOtaRequestMs = 0;
+static OtaShared s_ota = {};
+static portMUX_TYPE s_ota_mux = portMUX_INITIALIZER_UNLOCKED;
 
-void setGitHubOtaProgressCallback(otaProgressCallback progressCb) {
-  s_guiOtaProgressCb = progressCb;
+static TaskHandle_t s_worker = nullptr;
+static std::atomic<bool> s_worker_busy{false};
+
+// set by Z2S_otaStartInstall(), consumed by Z2sGitHubSwUpdate
+static volatile uint32_t s_gui_gw_request_ms = 0;
+// "update all": gateway follows a successful NCP update
+static volatile bool s_chain_gateway = false;
+
+/*****************************************************************************/
+
+static void setJob(OtaJob job, OtaJobState state, const char *msg) {
+  portENTER_CRITICAL(&s_ota_mux);
+  s_ota.job = job;
+  s_ota.job_state = state;
+  s_ota.job_start_ms = millis();
+  s_ota.cur = 0;
+  s_ota.total = 0;
+  strlcpy(s_ota.msg, msg ? msg : "", sizeof(s_ota.msg));
+  portEXIT_CRITICAL(&s_ota_mux);
 }
 
-void markGuiGitHubOtaRequest(bool requested) {
-  s_guiOtaRequestMs = requested ? (millis() | 1UL) : 0;
+static void finishJob(OtaJobState state, const char *msg) {
+  portENTER_CRITICAL(&s_ota_mux);
+  s_ota.job_state = state;
+  s_ota.job_seq++;
+  strlcpy(s_ota.msg, msg ? msg : "", sizeof(s_ota.msg));
+  portEXIT_CRITICAL(&s_ota_mux);
+}
+
+static void setProgress(size_t cur, size_t total) {
+  portENTER_CRITICAL(&s_ota_mux);
+  s_ota.cur = cur;
+  s_ota.total = total;
+  portEXIT_CRITICAL(&s_ota_mux);
+}
+
+static OtaShared snapshot() {
+  OtaShared copy;
+  portENTER_CRITICAL(&s_ota_mux);
+  copy = s_ota;
+  portEXIT_CRITICAL(&s_ota_mux);
+  return copy;
 }
 
 /*****************************************************************************/
@@ -89,16 +162,31 @@ bool isVersionNewer(const char* current, const char* latest) {
   return latestPatch > currentPatch;
 }
 
+#if defined(USE_GEMINI_PROTOCOL_HOST)
+// installed "NCP-1.4.2-30/1 R1 U5" vs release "ncp-v1.4.3"
+static bool isNcpVersionNewer(const char *installed, const char *latest) {
+  int a = 0, b = 0, c = 0, x = 0, y = 0, z = 0;
+
+  if (sscanf(installed, "NCP-%d.%d.%d", &a, &b, &c) != 3) return true;
+  if (sscanf(latest, "ncp-v%d.%d.%d", &x, &y, &z) != 3) return false;
+
+  if (x != a) return x > a;
+  if (y != b) return y > b;
+  return z > c;
+}
+
+#endif  // USE_GEMINI_PROTOCOL_HOST
+
 /*****************************************************************************/
 
 bool isHardwareCapableOfOta() {
 
   static int8_t cachedResult = -1;
-  
+
   if (cachedResult >= 0) {
     return cachedResult == 1;
   }
-  
+
   uint32_t flashSize = ESP.getFlashChipSize();
 
   if (flashSize < (8 * 1024 * 1024)) {
@@ -127,7 +215,7 @@ bool isHardwareCapableOfOta() {
 
     log_e("OTA Error: Update partition '%s' is too small (%u bytes).",
           update_partition->label, update_partition->size);
-    
+
     cachedResult = 0;
     return false;
   }
@@ -142,27 +230,36 @@ bool isHardwareCapableOfOta() {
 
 /*****************************************************************************/
 
-bool checkGitHubForUpdate(
-  char *response_buffer, size_t response_buffer_size, char *latest_tag_buffer,
-  size_t latest_tag_buffer_size) {
-  
+bool Z2S_otaNcpSupported() {
+#if defined(USE_GEMINI_PROTOCOL_HOST)
+  return true;
+#else
+  return false;
+#endif
+}
+
+bool Z2S_otaIsBusy() {
+  return s_worker_busy.load();
+}
+
+/*****************************************************************************/
+// Network helpers - worker task only
+/*****************************************************************************/
+
+// GitHub answers /releases/latest with a 302 to /releases/tag/vX.Y.Z
+static bool fetchLatestGatewayTag(
+  char *tag, size_t tag_size, char *err, size_t err_size) {
+
   WiFiClientSecure client;
   client.setInsecure();
-  client.setHandshakeTimeout(5); // Handshake timeout is in SECONDS (5s)
-  client.setTimeout(5000);       // Stream/read timeout is in MILLISECONDS (5000ms)
-
-  bool updateAvailable = false;
+  client.setHandshakeTimeout(10);
+  client.setTimeout(5000);
 
   if (!client.connect(GITHUB_HOST, 443)) {
-    if (response_buffer) {
-      snprintf(response_buffer, response_buffer_size, "%s", PARSE_ERR_CONN_FAIL);
-    }
-    log_e("%s", PARSE_ERR_CONN_FAIL);
+    snprintf(err, err_size, "GitHub connection failed");
     return false;
   }
 
-  // Request /releases/latest without following redirects.
-  // GitHub responds with a tiny HTTP 302 Found containing /releases/tag/vX.Y.Z
   client.printf(
     "GET %s HTTP/1.1\r\n"
     "Host: %s\r\n"
@@ -170,191 +267,293 @@ bool checkGitHubForUpdate(
     "Connection: close\r\n\r\n",
     GITHUB_LATEST_PATH, GITHUB_HOST);
 
-  // Wait up to 5000 ms for the first response bytes while yielding to FreeRTOS
-  uint32_t startMs = millis();
-  while (client.connected() && !client.available() && (millis() - startMs < 5000)) {
+  uint32_t start_ms = millis();
+  while (client.connected() && !client.available() &&
+         (millis() - start_ms < 5000)) {
     vTaskDelay(pdMS_TO_TICKS(10));
   }
 
-  // GitHub replies with:
-  // Location: https://github.com/lsroka76/Z2S_Library/releases/tag/vX.Y.Z
-  if (client.find("/releases/tag/")) {
-    char latestTag[32] = {0};
-    size_t len = client.readBytesUntil('\r', latestTag, sizeof(latestTag) - 1);
-    latestTag[len] = '\0';
+  bool ok = false;
 
-    // Strip any trailing quote (if matched in body) or whitespace/newline
+  if (client.find("/releases/tag/")) {
+
+    char latest[24] = {};
+    size_t len = client.readBytesUntil('\r', latest, sizeof(latest) - 1);
+    latest[len] = '\0';
+
     for (size_t i = 0; i < len; ++i) {
-      if (latestTag[i] == '"' || latestTag[i] == '\n' || latestTag[i] == ' ') {
-        latestTag[i] = '\0';
-        len = i;
+      if (latest[i] == '"' || latest[i] == '\n' || latest[i] == ' ') {
+        latest[i] = '\0';
         break;
       }
     }
 
-    if (len > 0) {
-
-      if (latest_tag_buffer && latest_tag_buffer_size > 0) {
-        
-        snprintf(latest_tag_buffer, latest_tag_buffer_size, "%s", latestTag);
-      }
-
-      log_i("Current: %s | Latest: %s", Z2S_VERSION, latestTag);
-      
-      if (isVersionNewer(Z2S_VERSION, latestTag)) {
-        if (response_buffer) {
-          snprintf(
-            response_buffer, response_buffer_size,
-            "New GitHub firmware found:<br>current: %s | latest: %s",
-            Z2S_VERSION, latestTag);
-        }
-        log_i("New firmware release found!");
-        updateAvailable = true;
-      } else {
-        if (response_buffer) {
-          snprintf(
-            response_buffer, response_buffer_size,
-            "No new GitHub firmware found! (latest: %s)", latestTag);
-        }
-      }
+    int x, y, z;
+    if (sscanf(latest, "v%d.%d.%d", &x, &y, &z) == 3) {
+      strlcpy(tag, latest, tag_size);
+      ok = true;
     } else {
-      if (response_buffer) {
-        snprintf(response_buffer, response_buffer_size, "%s", PARSE_ERR_BAD_TAG);
-      }
-      log_e("%s", PARSE_ERR_BAD_TAG);
+      snprintf(err, err_size, "Unexpected release tag '%s'", latest);
     }
   } else {
-    if (response_buffer) {
-      snprintf(response_buffer, response_buffer_size, "%s", PARSE_ERR_NO_LOCATION);
-    }
-    log_e("%s", PARSE_ERR_NO_LOCATION);
+    snprintf(err, err_size, "GitHub latest release redirect not found");
   }
 
   client.stop();
-  return updateAvailable;
+  return ok;
 }
 
 /*****************************************************************************/
 
-void performBackgroundGitHubOta(void *pvParameters) {
+#if defined(USE_GEMINI_PROTOCOL_HOST)
+// reads "ncp-vX.Y.Z" from the stream position on
+static bool readNcpTag(Stream &stream, char *tag, size_t tag_size) {
+
+  char digits[16] = {};
+  size_t n = 0;
+  uint32_t start_ms = millis();
+
+  while (n < sizeof(digits) - 1 && (millis() - start_ms < 3000)) {
+    int c = stream.read();
+    if (c < 0) {
+      vTaskDelay(pdMS_TO_TICKS(5));
+      continue;
+    }
+    if ((c >= '0' && c <= '9') || c == '.') {
+      digits[n++] = (char)c;
+    } else {
+      break;
+    }
+  }
+
+  snprintf(tag, tag_size, "ncp-v%s", digits);
+
+  int x, y, z;
+  return sscanf(tag, "ncp-v%d.%d.%d", &x, &y, &z) == 3;
+}
+
+// version of the rolling ncp-latest release: z2s_manifest.json asset
+// first, GitHub API (release name "... (ncp-vX.Y.Z)") as fallback
+static bool fetchLatestNcpTag(
+  char *tag, size_t tag_size, char *err, size_t err_size) {
+
+  char url[160];
+  bool ok = false;
+
+  {
+    WiFiClientSecure client;
+    client.setInsecure();
+    client.setHandshakeTimeout(10);
+
+    HTTPClient http;
+    http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
+    http.setTimeout(8000);
+
+    snprintf(url, sizeof(url), "%sdownload/%s/%s",
+             GITHUB_RELEASES_URL, NCP_RELEASE_TAG, MANIFEST_ASSET);
+
+    if (http.begin(client, url)) {
+      if (http.GET() == HTTP_CODE_OK) {
+        WiFiClient *stream = http.getStreamPtr();
+        stream->setTimeout(3000);
+        if (stream->find("ncp-v")) {
+          ok = readNcpTag(*stream, tag, tag_size);
+        }
+      }
+      http.end();
+    }
+  }
+
+  if (ok) {
+    return true;
+  }
+
+  log_i("NCP manifest not available - asking GitHub API");
+
+  WiFiClientSecure client;
+  client.setInsecure();
+  client.setHandshakeTimeout(10);
+
+  HTTPClient http;
+  http.setTimeout(8000);
+  http.setUserAgent("ZigBee2Supla-Gateway");
+
+  if (!http.begin(client, NCP_API_URL)) {
+    snprintf(err, err_size, "NCP: GitHub API connection failed");
+    return false;
+  }
+
+  http.addHeader("Accept", "application/vnd.github+json");
+
+  int code = http.GET();
+
+  if (code == HTTP_CODE_OK) {
+    WiFiClient *stream = http.getStreamPtr();
+    stream->setTimeout(3000);
+    // release name: "C6 NCP Latest (ncp-vX.Y.Z)"
+    if (stream->find("ncp-v")) {
+      ok = readNcpTag(*stream, tag, tag_size);
+    }
+    if (!ok) {
+      snprintf(err, err_size, "NCP: version not found in ncp-latest");
+    }
+  } else {
+    snprintf(err, err_size, "NCP: GitHub API HTTP %d", code);
+  }
+
+  http.end();
+  return ok;
+}
+
+#endif  // USE_GEMINI_PROTOCOL_HOST
+
+/*****************************************************************************/
+// Jobs - worker task only
+/*****************************************************************************/
+
+static void doCheck() {
+
+  char gw_tag[24] = {};
+  char err[80] = {};
+
+  bool gw_ok = fetchLatestGatewayTag(gw_tag, sizeof(gw_tag), err, sizeof(err));
+  bool gw_newer = gw_ok && isVersionNewer(Z2S_VERSION, gw_tag);
+
+  char ncp_tag[24] = {};
+  char ncp_err[64] = {};
+  bool ncp_ok = false;
+  bool ncp_newer = false;
+
+#if defined(USE_GEMINI_PROTOCOL_HOST)
+  ncp_ok = fetchLatestNcpTag(ncp_tag, sizeof(ncp_tag), ncp_err, sizeof(ncp_err));
+
+  if (ncp_ok) {
+    // version unknown (C6 never reported - e.g. incompatible firmware):
+    // offer the update so it can be repaired from here
+    bool known = (GeminiBridge::getC6BootId() != 0);
+    ncp_newer = !known ||
+                isNcpVersionNewer(GeminiBridge::getNcpVersion(), ncp_tag);
+  }
+#endif
+
+  char msg[96];
+
+  if (!gw_ok) {
+    snprintf(msg, sizeof(msg), "Check failed: %s", err);
+  } else if (Z2S_otaNcpSupported() && !ncp_ok) {
+    snprintf(msg, sizeof(msg), "Gateway checked; %s", ncp_err);
+  } else if (gw_newer || ncp_newer) {
+    snprintf(msg, sizeof(msg), "Update available");
+  } else {
+    snprintf(msg, sizeof(msg), "Everything is up to date");
+  }
+
+  portENTER_CRITICAL(&s_ota_mux);
+  s_ota.checked = true;
+  s_ota.check_ok = gw_ok;
+  strlcpy(s_ota.gw_latest, gw_ok ? gw_tag : "", sizeof(s_ota.gw_latest));
+  s_ota.gw_newer = gw_newer;
+  strlcpy(s_ota.ncp_latest, ncp_ok ? ncp_tag : "", sizeof(s_ota.ncp_latest));
+  s_ota.ncp_newer = ncp_newer;
+  strlcpy(s_ota.check_err, gw_ok ? ncp_err : err, sizeof(s_ota.check_err));
+  portEXIT_CRITICAL(&s_ota_mux);
+
+  log_i("OTA check: gateway %s (newer %d), NCP %s (newer %d)",
+        gw_ok ? gw_tag : "?", gw_newer, ncp_ok ? ncp_tag : "?", ncp_newer);
+
+  finishJob(gw_ok ? OtaJobState::SUCCESS : OtaJobState::FAILED, msg);
+}
+
+/*****************************************************************************/
+
+static void doGatewayInstall() {
+
+  char tag[24];
+  portENTER_CRITICAL(&s_ota_mux);
+  strlcpy(tag, s_ota.gw_latest, sizeof(tag));
+  portEXIT_CRITICAL(&s_ota_mux);
+
   WiFiClientSecure client;
   client.setInsecure();
   client.setHandshakeTimeout(10);
 
   httpUpdate.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
   httpUpdate.rebootOnUpdate(false);
+  httpUpdate.onProgress([](int cur, int total) {
+    setProgress((size_t)cur, (size_t)total);
+  });
 
-  otaProgressCallback activeOtaProgressCb =
-    reinterpret_cast<otaProgressCallback>(pvParameters);
+  const char *assets[2] = { GW_ASSET_PREFERRED, GW_ASSET_FALLBACK };
+  uint8_t asset_count = (strcmp(GW_ASSET_PREFERRED, GW_ASSET_FALLBACK) == 0)
+                        ? 1 : 2;
 
-  int16_t lastLoggedPct = -10;
+  t_httpUpdate_return ret = HTTP_UPDATE_FAILED;
+  char url[200];
 
-  httpUpdate.onProgress(
-    [activeOtaProgressCb, lastLoggedPct](size_t current, size_t total) mutable {
-      otaCurrentBytes = current;
-      otaTotalBytes = total;
+  for (uint8_t i = 0; i < asset_count; i++) {
 
-      if (activeOtaProgressCb) {
-        activeOtaProgressCb(current, total);
-      } else if (total > 0) {
-        int16_t currentOtaProgress =
-          static_cast<int16_t>((current * 100) / total);
-        if (currentOtaProgress > 100) {
-          currentOtaProgress = 100;
-        }
-        if (currentOtaProgress >= (lastLoggedPct + 10) ||
-            (currentOtaProgress == 100 && lastLoggedPct != 100)) {
-          lastLoggedPct = currentOtaProgress;
-          log_i("OTA Progress: %02d %%", currentOtaProgress);
-        }
-      }
-    });
+    // the exact release that was checked, "latest" if none
+    if (tag[0])
+      snprintf(url, sizeof(url), "%sdownload/%s/%s",
+               GITHUB_RELEASES_URL, tag, assets[i]);
+    else
+      snprintf(url, sizeof(url), "%slatest/download/%s",
+               GITHUB_RELEASES_URL, assets[i]);
 
-  log_i("Starting OTA from GitHub: %s", FIRMWARE_URL);
+    log_i("Gateway OTA from %s", url);
+    setProgress(0, 0);
 
-  if (activeOtaProgressCb) {
-    activeOtaProgressCb(1, 0);
+    ret = httpUpdate.update(client, url);
+
+    if (ret == HTTP_UPDATE_FAILED &&
+        httpUpdate.getLastError() == HTTP_UE_SERVER_FILE_NOT_FOUND &&
+        (i + 1) < asset_count) {
+      log_w("%s not in release - trying %s", assets[i], assets[i + 1]);
+      continue;
+    }
+    break;
   }
 
-  t_httpUpdate_return ret = httpUpdate.update(client, FIRMWARE_URL);
-  OtaTaskState finalState = OtaTaskState::FAILED;
+  httpUpdate.onProgress(nullptr);
+
+  char msg[96];
 
   switch (ret) {
-    case HTTP_UPDATE_FAILED:
-      if (activeOtaProgressCb) {
-        activeOtaProgressCb(2, 0);
-      }
-      log_e("OTA Failed. Error (%d): %s",
-            httpUpdate.getLastError(),
-            httpUpdate.getLastErrorString().c_str());
-      finalState = OtaTaskState::FAILED;
-      break;
-
-    case HTTP_UPDATE_NO_UPDATES:
-      log_i("No updates found.");
-      finalState = OtaTaskState::NO_UPDATES;
-      break;
 
     case HTTP_UPDATE_OK:
-      if (activeOtaProgressCb) {
-        activeOtaProgressCb(0, 0);
-      }
-      log_i("OTA Successful. Rebooting...");
-      finalState = OtaTaskState::SUCCESS;
+      log_i("Gateway OTA successful");
+      finishJob(OtaJobState::SUCCESS, "Gateway updated - restarting...");
+      // normally restarted by SuplaDevice when the SW update finishes
       if (SuplaDevice.getDeviceMode() != Supla::DEVICE_MODE_SW_UPDATE) {
         SuplaDevice.scheduleSoftRestart(1000);
       }
       break;
-  }
 
-  log_i("OTA Task finished. Deleting thread.");
-  otaTaskHandle = nullptr;
-  otaTaskState = finalState;
-  vTaskDelete(nullptr);
+    case HTTP_UPDATE_NO_UPDATES:
+      finishJob(OtaJobState::FAILED, "Server reported no update");
+      break;
+
+    default:
+      snprintf(msg, sizeof(msg), "Gateway update failed (%d): %s",
+               httpUpdate.getLastError(),
+               httpUpdate.getLastErrorString().c_str());
+      log_e("%s", msg);
+      finishJob(OtaJobState::FAILED, msg);
+      break;
+  }
 }
 
 /*****************************************************************************/
 
-void startBackgroundGitHubOtaTask(otaProgressCallback progressCb) {
-  if (otaTaskHandle == nullptr) {
-    if (isHardwareCapableOfOta()) {
-      otaCurrentBytes = 0;
-      otaTotalBytes = 0;
-      otaTaskState = OtaTaskState::RUNNING;
-
-      BaseType_t res = xTaskCreate(
-        performBackgroundGitHubOta,
-        "GitHub_OTA",
-        8192,
-        reinterpret_cast<void *>(progressCb),
-        1,
-        &otaTaskHandle);
-
-      if (res != pdPASS) {
-        otaTaskHandle = nullptr;
-        otaTaskState = OtaTaskState::FAILED;
-        log_e("Failed to create OTA task (Out of RAM)!");
-      }
-    } else {
-      otaTaskState = OtaTaskState::FAILED;
-      log_e("Aborting OTA due to hardware limits.");
-    }
-  } else {
-    log_i("OTA is already running in the background!");
-  }
-}
-/*****************************************************************************/
+static void doNcpInstall() {
 
 #if defined(USE_GEMINI_PROTOCOL_HOST)
-#include "GeminiProtocol.h"
 
-static constexpr const char NCP_FIRMWARE_URL[] =
-  "https://github.com/lsroka76/Z2S_Library/"
-  "releases/latest/download/Z2S_C6_NCP.4MB.no_logs.update_only.bin";
+  char url[200];
+  snprintf(url, sizeof(url), "%sdownload/%s/%s",
+           GITHUB_RELEASES_URL, NCP_RELEASE_TAG, NCP_ASSET);
 
-void performBackgroundGitHubNcpOta(void *pvParameters) {
-  otaProgressCallback activeOtaProgressCb =
-    reinterpret_cast<otaProgressCallback>(pvParameters);
+  log_i("C6 NCP OTA from %s", url);
 
   WiFiClientSecure client;
   client.setInsecure();
@@ -364,83 +563,406 @@ void performBackgroundGitHubNcpOta(void *pvParameters) {
   http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
   http.setTimeout(10000);
 
-  log_i("Starting C6 NCP OTA from GitHub: %s", NCP_FIRMWARE_URL);
-  if (activeOtaProgressCb) activeOtaProgressCb(1, 0);
-
+  char msg[96] = "C6 NCP update failed";
   bool success = false;
-  if (http.begin(client, NCP_FIRMWARE_URL)) {
-    int httpCode = http.GET();
-    if (httpCode == HTTP_CODE_OK) {
-      int totalLen = http.getSize();
-      WiFiClient *stream = http.getStreamPtr();
 
-      if (GeminiBridge::hostNcpOtaBegin()) {
-        uint8_t buf[256];
-        int writtenTotal = 0;
-        bool writeOk = true;
+  if (!http.begin(client, url)) {
+    finishJob(OtaJobState::FAILED, "C6 NCP: connection failed");
+    return;
+  }
 
-        while (http.connected() && (totalLen < 0 || writtenTotal < totalLen)) {
-          size_t avail = stream->available();
-          if (avail > 0) {
-            size_t toRead = (avail > sizeof(buf)) ? sizeof(buf) : avail;
-            int readBytes = stream->readBytes(buf, toRead);
-            if (readBytes > 0) {
-              if (!GeminiBridge::hostNcpOtaWrite(buf, readBytes)) {
-                writeOk = false;
-                break;
-              }
-              writtenTotal += readBytes;
-              if (activeOtaProgressCb && totalLen > 0) {
-                activeOtaProgressCb(writtenTotal, totalLen);
-              }
-            }
-          } else {
-            vTaskDelay(pdMS_TO_TICKS(5));
+  int code = http.GET();
+
+  if (code != HTTP_CODE_OK) {
+    snprintf(msg, sizeof(msg), "C6 NCP: download HTTP %d", code);
+  } else {
+
+    int total = http.getSize();
+    WiFiClient *stream = http.getStreamPtr();
+
+    if (!GeminiBridge::hostNcpOtaBegin()) {
+      snprintf(msg, sizeof(msg), "C6 NCP: OTA begin refused");
+    } else {
+
+      static uint8_t buf[1024];
+      size_t written = 0;
+      bool write_ok = true;
+      uint32_t last_data_ms = millis();
+
+      setProgress(0, total > 0 ? (size_t)total : 0);
+
+      while (total < 0 || written < (size_t)total) {
+
+        size_t avail = stream->available();
+
+        if (avail == 0) {
+          if (!http.connected()) break;
+          if (millis() - last_data_ms > OTA_STREAM_STALL_MS) {
+            snprintf(msg, sizeof(msg), "C6 NCP: download stalled at %u B",
+                     (unsigned)written);
+            write_ok = false;
+            break;
           }
+          vTaskDelay(pdMS_TO_TICKS(5));
+          continue;
         }
 
-        if (writeOk && GeminiBridge::hostNcpOtaEnd()) {
+        int n = stream->readBytes(
+          buf, (avail > sizeof(buf)) ? sizeof(buf) : avail);
+
+        if (n <= 0) continue;
+
+        last_data_ms = millis();
+
+        if (!GeminiBridge::hostNcpOtaWrite(buf, (size_t)n)) {
+          snprintf(msg, sizeof(msg), "C6 NCP: write failed at %u B",
+                   (unsigned)written);
+          write_ok = false;
+          break;
+        }
+
+        written += (size_t)n;
+        setProgress(written, total > 0 ? (size_t)total : written);
+      }
+
+      if (write_ok && total > 0 && written < (size_t)total) {
+        snprintf(msg, sizeof(msg), "C6 NCP: download incomplete (%u/%d B)",
+                 (unsigned)written, total);
+        write_ok = false;
+      }
+
+      if (write_ok) {
+        if (GeminiBridge::hostNcpOtaEnd()) {
           success = true;
+        } else {
+          snprintf(msg, sizeof(msg), "C6 NCP: image rejected by C6");
         }
       }
     }
-    http.end();
   }
+
+  http.end();
 
   if (success) {
-    if (activeOtaProgressCb) activeOtaProgressCb(0, 0);
-    log_i("C6 NCP GitHub OTA Successful! Rebooting S3...");
-    SuplaDevice.scheduleSoftRestart(1000);
+    log_i("C6 NCP OTA successful");
+    finishJob(OtaJobState::SUCCESS, "C6 NCP updated");
   } else {
-    if (activeOtaProgressCb) activeOtaProgressCb(2, 0);
-    log_e("C6 NCP GitHub OTA Failed!");
+    log_e("%s", msg);
+    finishJob(OtaJobState::FAILED, msg);
   }
 
-  otaTaskHandle = nullptr;
-  vTaskDelete(nullptr);
-}
+#else
+  finishJob(OtaJobState::FAILED, "C6 NCP update not supported on this build");
 #endif
+}
 
 /*****************************************************************************/
 
-void startBackgroundGitHubNcpOtaTask(otaProgressCallback progressCb) {
-#if defined(USE_GEMINI_PROTOCOL_HOST)
-  if (otaTaskHandle == nullptr) {
-    BaseType_t res = xTaskCreate(
-      performBackgroundGitHubNcpOta,
-      "GitHub_NCP_OTA",
-      8192,
-      reinterpret_cast<void *>(progressCb),
-      1,
-      &otaTaskHandle);
-    if (res != pdPASS) {
-      otaTaskHandle = nullptr;
-      log_e("Failed to create NCP OTA task!");
-    }
+static void otaWorkerTask(void *param) {
+
+  OtaJob job = (OtaJob)(uintptr_t)param;
+
+  switch (job) {
+    case OtaJob::CHECK:   doCheck(); break;
+    case OtaJob::GATEWAY: doGatewayInstall(); break;
+    case OtaJob::NCP:     doNcpInstall(); break;
+    default:              finishJob(OtaJobState::FAILED, "Unknown job"); break;
   }
-#endif
+
+  s_worker = nullptr;
+  s_worker_busy.store(false);
+  vTaskDelete(nullptr);
 }
 
+static bool startWorker(OtaJob job, const char *msg) {
+
+  bool expected = false;
+  if (!s_worker_busy.compare_exchange_strong(expected, true)) {
+    return false;
+  }
+
+  setJob(job, OtaJobState::RUNNING, msg);
+
+  if (xTaskCreate(otaWorkerTask, "Z2S_OTA", OTA_WORKER_STACK,
+                  (void *)(uintptr_t)job, 1, &s_worker) != pdPASS) {
+    s_worker = nullptr;
+    finishJob(OtaJobState::FAILED, "Failed to start OTA task (out of RAM)");
+    s_worker_busy.store(false);
+    return false;
+  }
+  return true;
+}
+
+/*****************************************************************************/
+// Public API - loop() context
+/*****************************************************************************/
+
+bool Z2S_otaStartCheck() {
+  return startWorker(OtaJob::CHECK, "Checking GitHub...");
+}
+
+/*****************************************************************************/
+
+// gateway images go through SuplaDevice's SW update mode (protocols are
+// disconnected, Supla Cloud sees the progress, SuplaDevice restarts)
+static bool requestGatewayUpdateViaSupla(char *err, size_t err_size) {
+
+  if (SuplaDevice.getDeviceMode() != Supla::DEVICE_MODE_NORMAL) {
+    snprintf(err, err_size, "Gateway is not in normal mode");
+    return false;
+  }
+
+  setJob(OtaJob::GATEWAY, OtaJobState::RUNNING, "Starting gateway update...");
+  uint32_t now_ms = millis();
+  s_gui_gw_request_ms = now_ms ? now_ms : 1;  // 0 = no request
+  SuplaDevice.handleAction(0, Supla::CHECK_SW_UPDATE);
+  return true;
+}
+
+static bool startInstallImpl(
+  Z2SOtaTarget target, char *err, size_t err_size);
+
+// refusals are shown on the Update Center page like a failed job
+static void reportRefusal(const char *err) {
+  portENTER_CRITICAL(&s_ota_mux);
+  s_ota.job = OtaJob::NONE;
+  s_ota.job_state = OtaJobState::FAILED;
+  s_ota.job_seq++;
+  strlcpy(s_ota.msg, err, sizeof(s_ota.msg));
+  portEXIT_CRITICAL(&s_ota_mux);
+}
+
+bool Z2S_otaStartInstall(Z2SOtaTarget target, char *err, size_t err_size) {
+
+  char local_err[96];
+  if (!err || err_size == 0) {
+    err = local_err;
+    err_size = sizeof(local_err);
+  }
+  err[0] = '\0';
+
+  bool ok = startInstallImpl(target, err, err_size);
+
+  if (!ok) {
+    if (!err[0]) {
+      snprintf(err, err_size, "Update could not be started");
+    }
+    log_w("OTA install refused: %s", err);
+    // a busy worker keeps its own status
+    if (!Z2S_otaIsBusy()) {
+      reportRefusal(err);
+    }
+  }
+  return ok;
+}
+
+static bool startInstallImpl(
+  Z2SOtaTarget target, char *err, size_t err_size) {
+
+  if (Z2S_otaIsBusy()) {
+    snprintf(err, err_size, "Another update job is running");
+    return false;
+  }
+
+  OtaShared st = snapshot();
+
+  if (st.job == OtaJob::GATEWAY && st.job_state == OtaJobState::RUNNING) {
+    snprintf(err, err_size, "Gateway update is already starting");
+    return false;
+  }
+
+  if (!st.checked || !st.check_ok) {
+    snprintf(err, err_size, "Check for updates first");
+    return false;
+  }
+
+  bool ncp_ok = Z2S_otaNcpSupported() && st.ncp_latest[0] && st.ncp_newer;
+  bool gw_ok = st.gw_newer && isHardwareCapableOfOta();
+
+  switch (target) {
+
+    case Z2SOtaTarget::GATEWAY:
+      if (!isHardwareCapableOfOta()) {
+        snprintf(err, err_size, "Hardware not capable of OTA");
+        return false;
+      }
+      if (!st.gw_newer) {
+        snprintf(err, err_size, "Gateway firmware is up to date");
+        return false;
+      }
+      s_chain_gateway = false;
+      return requestGatewayUpdateViaSupla(err, err_size);
+
+    case Z2SOtaTarget::NCP:
+      if (!ncp_ok) {
+        snprintf(err, err_size, Z2S_otaNcpSupported()
+                 ? "C6 NCP firmware is up to date"
+                 : "C6 NCP update not supported on this build");
+        return false;
+      }
+      s_chain_gateway = false;
+      if (startWorker(OtaJob::NCP, "Updating C6 NCP...")) return true;
+      snprintf(err, err_size, "Failed to start the C6 NCP update");
+      return false;
+
+    case Z2SOtaTarget::ALL:
+      if (ncp_ok) {
+        // C6 first: a new gateway may need the new NCP protocol
+        s_chain_gateway = gw_ok;
+        if (startWorker(OtaJob::NCP, "Updating C6 NCP...")) return true;
+        s_chain_gateway = false;
+        snprintf(err, err_size, "Failed to start the C6 NCP update");
+        return false;
+      }
+      if (gw_ok) {
+        s_chain_gateway = false;
+        return requestGatewayUpdateViaSupla(err, err_size);
+      }
+      snprintf(err, err_size, "Everything is up to date");
+      return false;
+
+    default:
+      snprintf(err, err_size, "Unknown update target");
+      return false;
+  }
+}
+
+/*****************************************************************************/
+
+void Z2S_loopOta() {
+
+  static bool led_override = false;
+  static uint32_t handled_seq = 0;
+
+  OtaShared st = snapshot();
+  bool busy = Z2S_otaIsBusy();
+
+  // status LED - magenta while an image is being written
+  bool flashing = (st.job == OtaJob::GATEWAY || st.job == OtaJob::NCP) &&
+                  st.job_state == OtaJobState::RUNNING;
+
+  if (flashing && !led_override) {
+    Z2S_rgbLedOverride(255, 0, 255);
+    led_override = true;
+  } else if (!flashing && led_override) {
+    Z2S_rgbLedRelease();
+    led_override = false;
+  }
+
+  // gateway update requested but SuplaDevice never started it
+  if (st.job == OtaJob::GATEWAY && st.job_state == OtaJobState::RUNNING &&
+      !busy && s_gui_gw_request_ms != 0 &&
+      (millis() - st.job_start_ms > OTA_GW_START_TIMEOUT_MS)) {
+    s_gui_gw_request_ms = 0;
+    finishJob(OtaJobState::FAILED, "Gateway update did not start");
+  }
+
+  // finished NCP job: continue with the gateway or restart
+  if (st.job_seq != handled_seq && !busy) {
+
+    handled_seq = st.job_seq;
+
+    if (st.job == OtaJob::NCP && st.job_state == OtaJobState::SUCCESS) {
+
+      if (s_chain_gateway) {
+        s_chain_gateway = false;
+        char err[64];
+        if (!requestGatewayUpdateViaSupla(err, sizeof(err))) {
+          finishJob(OtaJobState::FAILED, err);
+          SuplaDevice.scheduleSoftRestart(3000);
+        }
+      } else {
+        // the C6 rebooted into the new firmware - restart the host too
+        SuplaDevice.scheduleSoftRestart(3000);
+      }
+    } else if (st.job == OtaJob::NCP) {
+      s_chain_gateway = false;
+    }
+  }
+}
+
+/*****************************************************************************/
+// Status JSON - any context
+/*****************************************************************************/
+
+static size_t jsonEscape(char *dst, size_t dst_size, const char *src) {
+
+  size_t n = 0;
+  for (; src && *src && n + 2 < dst_size; src++) {
+    char c = *src;
+    if (c == '"' || c == '\\') {
+      dst[n++] = '\\';
+      dst[n++] = c;
+    } else if ((uint8_t)c < 0x20) {
+      dst[n++] = ' ';
+    } else {
+      dst[n++] = c;
+    }
+  }
+  dst[n] = '\0';
+  return n;
+}
+
+static const char *jobName(OtaJob job) {
+  switch (job) {
+    case OtaJob::CHECK:   return "check";
+    case OtaJob::GATEWAY: return "gateway";
+    case OtaJob::NCP:     return "ncp";
+    default:              return "";
+  }
+}
+
+static const char *jobStateName(OtaJobState state) {
+  switch (state) {
+    case OtaJobState::RUNNING: return "running";
+    case OtaJobState::SUCCESS: return "success";
+    case OtaJobState::FAILED:  return "failed";
+    default:                   return "idle";
+  }
+}
+
+size_t Z2S_otaStatusJson(char *buf, size_t buf_size) {
+
+  OtaShared st = snapshot();
+
+  char ncp_cur[32] = "";
+  bool ncp_known = false;
+
+#if defined(USE_GEMINI_PROTOCOL_HOST)
+  ncp_known = (GeminiBridge::getC6BootId() != 0);
+  if (ncp_known) {
+    jsonEscape(ncp_cur, sizeof(ncp_cur), GeminiBridge::getNcpVersion());
+  }
+#endif
+
+  char msg[128];
+  jsonEscape(msg, sizeof(msg), st.msg);
+  char check_err[112];
+  jsonEscape(check_err, sizeof(check_err), st.check_err);
+
+  int n = snprintf(
+    buf, buf_size,
+    "{\"ver\":\"%s\",\"variant\":\"%s\",\"hw\":%d,\"ncp_sup\":%d,"
+    "\"cloud\":%d,\"busy\":%d,\"checked\":%d,\"check_ok\":%d,"
+    "\"check_err\":\"%s\","
+    "\"gw\":{\"latest\":\"%s\",\"newer\":%d},"
+    "\"ncp\":{\"cur\":\"%s\",\"known\":%d,\"latest\":\"%s\",\"newer\":%d},"
+    "\"job\":{\"t\":\"%s\",\"s\":\"%s\",\"cur\":%u,\"total\":%u,"
+    "\"msg\":\"%s\"}}",
+    Z2S_VERSION, Z2S_GW_ASSET_VARIANT, isHardwareCapableOfOta() ? 1 : 0,
+    Z2S_otaNcpSupported() ? 1 : 0, _enable_cloud_ota ? 1 : 0,
+    Z2S_otaIsBusy() ? 1 : 0, st.checked ? 1 : 0, st.check_ok ? 1 : 0,
+    check_err, st.gw_latest, st.gw_newer ? 1 : 0,
+    ncp_cur, ncp_known ? 1 : 0, st.ncp_latest, st.ncp_newer ? 1 : 0,
+    jobName(st.job), jobStateName(st.job_state),
+    (unsigned)st.cur, (unsigned)st.total, msg);
+
+  return (n > 0) ? (size_t)n : 0;
+}
+
+/*****************************************************************************/
+// Supla SW update - Cloud "check" / "update" buttons and the GUI gateway
+// update (CHECK_SW_UPDATE). Non-blocking: network work runs in the worker.
 /*****************************************************************************/
 
 class Z2sGitHubSwUpdate : public Supla::Device::SwUpdate {
@@ -455,183 +977,179 @@ class Z2sGitHubSwUpdate : public Supla::Device::SwUpdate {
       return;
     }
 
-    if (mode == Supla::SwUpdateMode::PeriodicCheckAndUpdate) {
-      finished = true;
-      abort = true;
-      retryAllowed = false;
-      return;
-    }
+    switch (mode) {
 
-    // 1. Supla Cloud "Check for update" button
-    if (mode == Supla::SwUpdateMode::OnlyCheck) {
-      if (!_enable_cloud_ota) {
-        if (sdc) {
-          sdc->addLastStateLog("SW update: Cloud OTA disabled in Web GUI");
-        }
-        notifyFinished(Supla::Device::SwUpdateResult::UP_TO_DATE);
-        finished = true;
-        abort = true;
-        retryAllowed = false;
+      case Supla::SwUpdateMode::PeriodicCheckAndUpdate:
+        // GitHub updates are never installed automatically
+        end(nullptr);
         return;
-      }
 
-      if (!isHardwareCapableOfOta()) {
-        if (sdc) {
-          sdc->addLastStateLog("SW update: hardware not capable of OTA");
-        }
-        notifyFinished(Supla::Device::SwUpdateResult::UP_TO_DATE);
-        finished = true;
-        abort = true;
-        retryAllowed = false;
+      case Supla::SwUpdateMode::OnlyCheck:
+        iterateOnlyCheck();
         return;
-      }
 
-      char latestTag[32] = {};
-      if (checkGitHubForUpdate(nullptr, 0, latestTag, sizeof(latestTag)) &&
-          latestTag[0] != '\0') {
-        size_t verLen = strlen(latestTag) + 1;
-        newVersion = new char[verLen];
-        if (newVersion) {
-          snprintf(newVersion, verLen, "%s", latestTag);
-        }
-
-        char releaseUrl[128] = {};
-        int written = snprintf(
-          releaseUrl, sizeof(releaseUrl),
-          "https://%s/lsroka76/Z2S_Library/releases/tag/%s",
-          GITHUB_HOST, latestTag);
-
-        if (written > 0 &&
-            static_cast<size_t>(written + 1) < SUPLA_URL_PATH_MAXSIZE) {
-          changelogUrl = new char[written + 1];
-          if (changelogUrl) {
-            snprintf(changelogUrl, written + 1, "%s", releaseUrl);
-          }
-        }
-
-        notifyFinished(true);
-      } else {
-        notifyFinished(Supla::Device::SwUpdateResult::UP_TO_DATE);
-      }
-
-      finished = true;
-      abort = true;
-      retryAllowed = false;
-      return;
-    }
-
-    // 2. Supla Cloud or GUI "Start firmware update"
-    if (mode == Supla::SwUpdateMode::CheckAndUpdate) {
-      if (!taskStarted) {
-        uint32_t reqMs = s_guiOtaRequestMs;
-        s_guiOtaRequestMs = 0;
-        bool fromGui = (reqMs != 0) && ((uint32_t)(millis() - reqMs) < 5000);
-
-        if (!_enable_cloud_ota && !fromGui) {
-          if (sdc) {
-            sdc->addLastStateLog("SW update: Cloud OTA disabled in Web GUI");
-          }
-          notifyFinished(false, "Cloud OTA disabled in Web GUI");
-          finished = true;
-          abort = true;
-          retryAllowed = false;
-          return;
-        }
-
-        if (!isHardwareCapableOfOta()) {
-          if (sdc) {
-            sdc->addLastStateLog("SW update: hardware not capable of OTA");
-          }
-          if (s_guiOtaProgressCb) s_guiOtaProgressCb(2, 0);
-          notifyFinished(false, "Hardware not capable of OTA");
-          finished = true;
-          abort = true;
-          retryAllowed = false;
-          return;
-        }
-
-        if (s_guiOtaProgressCb) s_guiOtaProgressCb(1, 0);
-
-        // Cloud clicks check version first; GUI already checked via Check button
-        if (!fromGui) {
-          char latestTag[32] = {};
-          if (!checkGitHubForUpdate(nullptr, 0, latestTag, sizeof(latestTag))) {
-            if (sdc) {
-              sdc->addLastStateLog("SW update: firmware is already up to date");
-            }
-            if (s_guiOtaProgressCb) s_guiOtaProgressCb(2, 0);
-            notifyFinished(Supla::Device::SwUpdateResult::UP_TO_DATE);
-            finished = true;
-            abort = true;
-            retryAllowed = false;
-            return;
-          }
-        }
-
-        startBackgroundGitHubOtaTask(nullptr);
-        if (otaTaskState != OtaTaskState::RUNNING) {
-          if (sdc) {
-            sdc->addLastStateLog("SW update: failed to start GitHub OTA task");
-          }
-          if (s_guiOtaProgressCb) s_guiOtaProgressCb(2, 0);
-          notifyFinished(false, "Failed to start OTA task");
-          finished = true;
-          abort = true;
-          retryAllowed = false;
-          return;
-        }
-
-        taskStarted = true;
-        lastReportedBytes = SIZE_MAX;
-        notifyProgress(0, 0);
+      case Supla::SwUpdateMode::CheckAndUpdate:
+        iterateCheckAndUpdate();
         return;
-      }
 
-      size_t cur = otaCurrentBytes;
-      size_t total = otaTotalBytes;
-      if (cur != lastReportedBytes) {
-        lastReportedBytes = cur;
-        if (s_guiOtaProgressCb && total > 0) {
-          s_guiOtaProgressCb(cur, total);
-        }
-        notifyProgress(static_cast<uint32_t>(cur),
-                       static_cast<uint32_t>(total));
-      }
-
-      OtaTaskState state = otaTaskState;
-      if (state == OtaTaskState::RUNNING) {
+      default:
+        end(nullptr);
         return;
-      }
-
-      otaTaskState = OtaTaskState::IDLE;
-
-      if (state == OtaTaskState::SUCCESS) {
-        if (s_guiOtaProgressCb) s_guiOtaProgressCb(0, 0);
-        notifyProgress(static_cast<uint32_t>(total),
-                       static_cast<uint32_t>(total));
-        notifyFinished(true);
-        finished = true;
-        abort = false;
-      } else {
-        const char *reason = (state == OtaTaskState::NO_UPDATES)
-                                 ? "SW update: no updates found"
-                                 : "SW update: GitHub OTA failed";
-        if (sdc) {
-          sdc->addLastStateLog(reason);
-        }
-        if (s_guiOtaProgressCb) s_guiOtaProgressCb(2, 0);
-        notifyFinished(false, reason);
-        finished = true;
-        abort = true;
-        retryAllowed = false;
-      }
-      return;
     }
   }
 
  private:
-  bool taskStarted = false;
-  size_t lastReportedBytes = 0;
+  enum class Step : uint8_t { START, WAIT_CHECK, WAIT_INSTALL };
+
+  Step step = Step::START;
+  uint32_t job_seq = 0;
+  size_t last_reported_bytes = SIZE_MAX;
+
+  void end(const char *state_log) {
+    if (state_log && sdc) {
+      sdc->addLastStateLog(state_log);
+    }
+    finished = true;
+    abort = true;
+    retryAllowed = false;
+  }
+
+  bool refused(bool from_gui, bool only_check) {
+    if (!_enable_cloud_ota && !from_gui) {
+      if (only_check)
+        notifyFinished(Supla::Device::SwUpdateResult::UP_TO_DATE);
+      else
+        notifyFinished(false, "Cloud OTA disabled in Web GUI");
+      end("SW update: Cloud OTA disabled in Web GUI");
+      return true;
+    }
+    if (!isHardwareCapableOfOta()) {
+      notifyFinished(false, "Hardware not capable of OTA");
+      end("SW update: hardware not capable of OTA");
+      return true;
+    }
+    return false;
+  }
+
+  // starts the worker; false while another job runs (retried next iterate)
+  bool startJob(OtaJob job, const char *msg) {
+    // read before starting - a fast job may finish before startWorker returns
+    uint32_t seq = snapshot().job_seq;
+    if (!startWorker(job, msg)) {
+      return false;
+    }
+    job_seq = seq;
+    return true;
+  }
+
+  bool jobDone(OtaShared &st) {
+    st = snapshot();
+    return !Z2S_otaIsBusy() && st.job_seq != job_seq;
+  }
+
+  void iterateOnlyCheck() {
+    OtaShared st;
+
+    if (step == Step::START) {
+      if (refused(false, true)) return;
+      if (!startJob(OtaJob::CHECK, "Checking GitHub...")) return;
+      step = Step::WAIT_CHECK;
+      return;
+    }
+
+    if (!jobDone(st)) return;
+
+    if (st.check_ok && st.gw_newer && st.gw_latest[0]) {
+
+      size_t len = strlen(st.gw_latest) + 1;
+      newVersion = new char[len];
+      if (newVersion) {
+        snprintf(newVersion, len, "%s", st.gw_latest);
+      }
+
+      char url[128];
+      int written = snprintf(url, sizeof(url), "%stag/%s",
+                             GITHUB_RELEASES_URL, st.gw_latest);
+      if (written > 0 &&
+          static_cast<size_t>(written + 1) < SUPLA_URL_PATH_MAXSIZE) {
+        changelogUrl = new char[written + 1];
+        if (changelogUrl) {
+          snprintf(changelogUrl, written + 1, "%s", url);
+        }
+      }
+      notifyFinished(true);
+      end(nullptr);
+    } else {
+      notifyFinished(Supla::Device::SwUpdateResult::UP_TO_DATE);
+      // a failed check can only be reported as "up to date" - keep the
+      // reason in the device state log
+      end(st.check_ok ? nullptr : "SW update: GitHub check failed");
+    }
+  }
+
+  void iterateCheckAndUpdate() {
+    OtaShared st;
+
+    if (step == Step::START) {
+      uint32_t req_ms = s_gui_gw_request_ms;
+      bool from_gui = (req_ms != 0) && ((millis() - req_ms) < 10000);
+
+      if (refused(from_gui, false)) {
+        s_gui_gw_request_ms = 0;
+        if (from_gui) {
+          finishJob(OtaJobState::FAILED, "Gateway update refused");
+        }
+        return;
+      }
+
+      if (from_gui) {
+        // the GUI already checked the version
+        if (!startJob(OtaJob::GATEWAY, "Updating gateway...")) return;
+        s_gui_gw_request_ms = 0;
+        step = Step::WAIT_INSTALL;
+      } else {
+        if (!startJob(OtaJob::CHECK, "Checking GitHub...")) return;
+        step = Step::WAIT_CHECK;
+      }
+      notifyProgress(0, 0);
+      return;
+    }
+
+    if (step == Step::WAIT_CHECK) {
+      if (!jobDone(st)) return;
+
+      if (!st.check_ok || !st.gw_newer) {
+        notifyFinished(Supla::Device::SwUpdateResult::UP_TO_DATE);
+        end(st.check_ok ? "SW update: firmware is already up to date"
+                        : "SW update: GitHub check failed");
+        return;
+      }
+      if (!startJob(OtaJob::GATEWAY, "Updating gateway...")) return;
+      step = Step::WAIT_INSTALL;
+      return;
+    }
+
+    // WAIT_INSTALL
+    st = snapshot();
+    if (st.cur != last_reported_bytes) {
+      last_reported_bytes = st.cur;
+      notifyProgress(static_cast<uint32_t>(st.cur),
+                     static_cast<uint32_t>(st.total));
+    }
+
+    if (!jobDone(st)) return;
+
+    if (st.job_state == OtaJobState::SUCCESS) {
+      notifyProgress(static_cast<uint32_t>(st.total),
+                     static_cast<uint32_t>(st.total));
+      notifyFinished(true);
+      finished = true;   // SuplaDevice restarts the gateway
+      abort = false;
+    } else {
+      notifyFinished(false, "GitHub OTA failed");
+      end("SW update: GitHub OTA failed");
+    }
+  }
 };
 
 Supla::Device::SwUpdate *Supla::Device::SwUpdate::Create(

@@ -217,25 +217,12 @@ window.buttonclick=function(id,isdown){
   const btn=document.getElementById("btn"+id);
   if(btn&&btn.disabled)return;
   const txt=btn?btn.textContent.trim():"";
-  if(txt==="Gateway firmware update"){
+  if(txt==="Gateway Update Center"){
     if(!isdown)window.location.assign("/update");
     return;
   }
   if(txt==="Upload Zigbee OTA file"){
     if(!isdown)redirect2ZigbeeOTA();
-    return;
-  }
-  if(txt==="GitHub gateway firmware update"){
-    if(!isdown){
-      window.Z2SBackup.confirmAndRun({
-        title:"GitHub Gateway Firmware Update",
-        actionLabel:"Update",
-        onProceed:()=>{
-          sendWs("bdown:"+id);
-          setTimeout(()=>sendWs("bup:"+id),50);
-        }
-      });
-    }
     return;
   }
   sendWs((isdown?"bdown:":"bup:")+id);

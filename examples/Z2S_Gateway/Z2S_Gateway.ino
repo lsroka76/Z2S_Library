@@ -1485,6 +1485,9 @@ void loop() {
   if (Z2S_isGUIStarted())
     Z2S_loopWebGUI();
 
+  // GitHub update jobs: LED, "update all" chaining, restart after NCP update
+  Z2S_loopOta();
+
   if (Zigbee.started() && 
      (millis() - _time_cluster_last_refresh_ms > TIME_CLUSTER_REFRESH_MS)) {
 
