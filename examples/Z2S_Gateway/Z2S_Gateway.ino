@@ -23,6 +23,8 @@
 #include <supla/device/supla_ca_cert.h>
 #include <supla/io.h>
 #include <supla/storage/eeprom.h>
+#include <supla/crc16.h>
+#include <EEPROM.h>
 #include <supla/storage/littlefs_config.h>
 #include <supla/clock/clock.h>
 //#include <supla/actions.h>
@@ -156,6 +158,8 @@ Supla::Sensor::GeneralPurposeMeasurement *cpu_gpm = nullptr;
 bool _restart_scheduled = false;
 
 Z2S_StateRestoreStatus Z2S_stateRestoreStatus = Z2S_StateRestoreStatus::UNKNOWN;
+uint32_t Z2S_stateStorageNeededBytes = 0;
+uint32_t Z2S_stateStorageAvailableBytes = 0;
 static bool _forced_config = false;
 static bool _start_Zigbee = true;
 static bool _zigbee_post_init_done = false;
@@ -697,6 +701,70 @@ static int32_t parse_int(const char *s, size_t len) {
 
 /*****************************************************************************/
 
+// Checks the saved channel states directly in the EEPROM area, before
+// SuplaDevice.begin(). Catches two cases IsStateStorageValid() can't see
+// (it only compares sizes):
+//  - TOO_SMALL: states don't fit in the EEPROM area - the end is cut off on
+//    every save, so the checksum never matches and nothing is restored
+//  - CHECKSUM_ERROR: stored data damaged - supla-device refuses to read it
+// Layout (supla-device SimpleState, storage offset 0): 'SUPLA' tag(5),
+// version(2), sections count(1), then section: type(1), size(2), crc1(2),
+// crc2(2), then <size> bytes of element states.
+// Returns UNKNOWN when nothing is wrong (or nothing is stored yet).
+
+static Z2S_StateRestoreStatus Z2S_checkStateStorageData() {
+
+  constexpr uint32_t STATE_DATA_OFFSET = 15;
+
+  uint32_t available = EEPROM.length();
+  Z2S_stateStorageAvailableBytes = available;
+  Z2S_stateStorageNeededBytes = 0;
+
+  if (available < STATE_DATA_OFFSET)
+    return Z2S_StateRestoreStatus::UNKNOWN;
+
+  const char suplaTag[] = {'S', 'U', 'P', 'L', 'A'};
+  for (uint8_t i = 0; i < sizeof(suplaTag); i++)
+    if (EEPROM.read(i) != (uint8_t)suplaTag[i])
+      return Z2S_StateRestoreStatus::UNKNOWN;     // nothing stored yet
+
+  if (EEPROM.read(7) == 0)                        // no sections
+    return Z2S_StateRestoreStatus::UNKNOWN;
+
+  uint16_t section_size = EEPROM.read(9) | (EEPROM.read(10) << 8);
+  uint16_t crc1 = EEPROM.read(11) | (EEPROM.read(12) << 8);
+  uint16_t crc2 = EEPROM.read(13) | (EEPROM.read(14) << 8);
+
+  Z2S_stateStorageNeededBytes = STATE_DATA_OFFSET + section_size;
+
+  if (Z2S_stateStorageNeededBytes > available) {
+
+    log_e("Saved channel states need %lu bytes, EEPROM area has %lu",
+          (unsigned long)Z2S_stateStorageNeededBytes, 
+          (unsigned long)available);
+    return Z2S_StateRestoreStatus::TOO_SMALL;
+  }
+
+  // supla-device skips the check when the two copies differ or crc is 0
+  if ((crc1 != crc2) || (crc1 == 0))
+    return Z2S_StateRestoreStatus::UNKNOWN;
+
+  uint16_t crc = 0xFFFF;
+  for (uint32_t i = 0; i < section_size; i++)
+    crc = crc16_update(crc, EEPROM.read(STATE_DATA_OFFSET + i));
+
+  if (crc != crc1) {
+
+    log_e("Saved channel states checksum mismatch: stored 0x%04X, "
+          "calculated 0x%04X", crc1, crc);
+    return Z2S_StateRestoreStatus::CHECKSUM_ERROR;
+  }
+
+  return Z2S_StateRestoreStatus::UNKNOWN;
+}
+
+/*****************************************************************************/
+
 void setup() {
 
   esp_log_level_set("*", ESP_LOG_INFO);
@@ -1195,10 +1263,14 @@ void setup() {
       Z2S_stateRestoreStatus = Z2S_StateRestoreStatus::CONFIG_MODE;
     }
     else {
+      // size and checksum first - IsStateStorageValid() only compares sizes
+      Z2S_stateRestoreStatus = Z2S_checkStateStorageData();
+
       // dry run of a state write, compared with what is stored
-      Z2S_stateRestoreStatus = Supla::Storage::IsStateStorageValid() ?
-        Z2S_StateRestoreStatus::RESTORED :
-        Z2S_StateRestoreStatus::NOT_RESTORED;
+      if (Z2S_stateRestoreStatus == Z2S_StateRestoreStatus::UNKNOWN)
+        Z2S_stateRestoreStatus = Supla::Storage::IsStateStorageValid() ?
+          Z2S_StateRestoreStatus::RESTORED :
+          Z2S_StateRestoreStatus::NOT_RESTORED;
     }
     log_i("Saved channel states: %s", Z2S_stateRestoreStatusText());
   }

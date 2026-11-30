@@ -2946,6 +2946,73 @@ inline const Tuya_datapoint_desc_t Tuya_datapoints[] PROGMEM = {
     .Tuya_datapoint_description = "Enter numeric value:<br>"
 																	"0 => turn OFF, 1 => turn ON" },
 
+	{ .z2s_device_desc_id 	 			= Z2S_DEVICE_DESC_TUYA_PRESENCE_SENSOR_ZG204ZX,
+    .Tuya_datapoint_id 		 			= TUYA_PRESENCE_SENSOR_ZG204ZX_MD_SENSITIVITY_DP,
+    .Tuya_datapoint_type 				= TUYA_DP_TYPE_VALUE,
+    .Tuya_datapoint_name 	 			= "Motion Detection Sensitivity",
+    .Tuya_datapoint_description = "Enter numeric value between 0 and 10: <br>"
+									"0 => minimal, 10 => maximal sensitivity" },
+
+	{ .z2s_device_desc_id 	 			= Z2S_DEVICE_DESC_TUYA_PRESENCE_SENSOR_ZG204ZX,
+    .Tuya_datapoint_id 		 			= TUYA_PRESENCE_SENSOR_ZG204ZX_SD_SENSITIVITY_DP,
+    .Tuya_datapoint_type 				= TUYA_DP_TYPE_VALUE,
+    .Tuya_datapoint_name 	 			= "Static Detection Sensitivity",
+    .Tuya_datapoint_description = "Enter numeric value between 0 and 10: <br>"
+									"0 => minimal, 10 => maximal sensitivity" },
+
+	{ .z2s_device_desc_id 	 			= Z2S_DEVICE_DESC_TUYA_PRESENCE_SENSOR_ZG204ZX,
+    .Tuya_datapoint_id 		 			= TUYA_PRESENCE_SENSOR_ZG204ZX_DETECTION_DISTANCE_DP,
+    .Tuya_datapoint_type 				= TUYA_DP_TYPE_VALUE,
+    .Tuya_datapoint_name 	 			= "Detection Distance",
+    .Tuya_datapoint_description = "Enter numeric value between 0 and 500 [cm]" },
+
+	{ .z2s_device_desc_id 	 			= Z2S_DEVICE_DESC_TUYA_PRESENCE_SENSOR_ZG204ZX,
+    .Tuya_datapoint_id 		 			= TUYA_PRESENCE_SENSOR_ZG204ZX_FADING_TIME_DP,
+    .Tuya_datapoint_type 				= TUYA_DP_TYPE_VALUE,
+    .Tuya_datapoint_name 	 			= "Motion Keep Time",
+    .Tuya_datapoint_description = "Time to keep sensor active after detection.<br>"
+									"Enter numeric value between 0 and 28800 [s]" },
+
+	{ .z2s_device_desc_id 	 			= Z2S_DEVICE_DESC_TUYA_PRESENCE_SENSOR_ZG204ZX,
+    .Tuya_datapoint_id 		 			= TUYA_PRESENCE_SENSOR_ZG204ZX_ANTI_INTERFERENCE_DP,
+    .Tuya_datapoint_type 				= TUYA_DP_TYPE_BOOL,
+    .Tuya_datapoint_name 	 			= "Anti-interference function",
+    .Tuya_datapoint_description = "Enter numeric value:<br>"
+									"0 => turn OFF, 1 => turn ON" },
+
+	{ .z2s_device_desc_id 	 			= Z2S_DEVICE_DESC_TUYA_PRESENCE_SENSOR_ZG204ZX,
+    .Tuya_datapoint_id 		 			= TUYA_PRESENCE_SENSOR_ZG204ZX_ILLUMINANCE_INTERVAL_DP,
+    .Tuya_datapoint_type 				= TUYA_DP_TYPE_VALUE,
+    .Tuya_datapoint_name 	 			= "Illuminance sampling interval",
+    .Tuya_datapoint_description = "Enter numeric value between 1 and 720 [min]" },
+
+	{ .z2s_device_desc_id 	 			= Z2S_DEVICE_DESC_TUYA_PRESENCE_SENSOR_ZG204ZX,
+    .Tuya_datapoint_id 		 			= TUYA_PRESENCE_SENSOR_ZG204ZX_TEMPERATURE_UNIT_DP,
+    .Tuya_datapoint_type 				= TUYA_DP_TYPE_ENUM,
+    .Tuya_datapoint_name 	 			= "Temperature unit",
+    .Tuya_datapoint_description = "Enter numeric value:<br>"
+									"0 => Celsius, 1 => Fahrenheit" },
+
+	{ .z2s_device_desc_id 	 			= Z2S_DEVICE_DESC_TUYA_PRESENCE_SENSOR_ZG204ZX,
+    .Tuya_datapoint_id 		 			= TUYA_PRESENCE_SENSOR_ZG204ZX_LED_INDICATOR_MODE_DP,
+    .Tuya_datapoint_type 				= TUYA_DP_TYPE_BOOL,
+    .Tuya_datapoint_name 	 			= "LED indicator",
+    .Tuya_datapoint_description = "Enter numeric value:<br>"
+									"0 => turn OFF, 1 => turn ON" },
+
+	{ .z2s_device_desc_id 	 			= Z2S_DEVICE_DESC_TUYA_PRESENCE_SENSOR_ZG204ZX,
+    .Tuya_datapoint_id 		 			= TUYA_PRESENCE_SENSOR_ZG204ZX_HUMIDITY_CALIBRATION_DP,
+    .Tuya_datapoint_type 				= TUYA_DP_TYPE_VALUE,
+    .Tuya_datapoint_name 	 			= "Humidity calibration",
+    .Tuya_datapoint_description = "Enter numeric value between -30% and 30%" },
+
+	{ .z2s_device_desc_id 	 			= Z2S_DEVICE_DESC_TUYA_PRESENCE_SENSOR_ZG204ZX,
+    .Tuya_datapoint_id 		 			= TUYA_PRESENCE_SENSOR_ZG204ZX_TEMPERATURE_CALIBRATION_DP,
+    .Tuya_datapoint_type 				= TUYA_DP_TYPE_VALUE,
+    .Tuya_datapoint_name 	 			= "Temperature calibration",
+    .Tuya_datapoint_description = "Enter numeric value between -20 and 20: <br>"
+									"1 = 0.1°C" },
+
 	{ .z2s_device_desc_id 	 			= Z2S_DEVICE_DESC_TUYA_PRESENCE_SENSOR_ZG104PLV,
     .Tuya_datapoint_id 		 			= TUYA_PRESENCE_SENSOR_ZG104PLV_SAMPLING_INTERVAL_DP,
     .Tuya_datapoint_type 				= TUYA_DP_TYPE_VALUE,

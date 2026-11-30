@@ -116,6 +116,31 @@
 
 /*****************************************************************************/
 
+//TRV boot (init) sequence states - _init_sequence
+//Purpose: after gateway boot make the TRV take the Supla setpoint and
+//force a fresh running state (heating/idle) report, while TRV setpoint
+//reports are NOT passed to HVAC (stale TRV value must not overwrite Supla).
+
+#define TRV_INIT_DONE       0x00  //normal operation
+#define TRV_INIT_RESTORE    0x01  //send Supla setpoint, wait for echo
+#define TRV_INIT_DRIVE_MIN  0x02  //send minimum setpoint, wait for echo
+#define TRV_INIT_QUERY      0x03  //send Supla setpoint + Tuya query
+#define TRV_INIT_START      0x04  //not started yet (waiting for HVAC on)
+
+#define TRV_INIT_QUERY_RESEND_TICKS     6   //x _refresh_ms = 30 s
+#define TRV_INIT_QUERY_MAX_TICKS        12  //x _refresh_ms = 60 s -> DRIVE_MIN
+#define TRV_INIT_DRIVE_MIN_MAX_TICKS    12  //x _refresh_ms = 60 s -> RESTORE
+#define TRV_INIT_RESTORE_MAX_SENDS      4   //x 3 * _refresh_ms = 60 s -> DONE
+
+//EUROTRONIC host flags (0x4008) bits - same as Z2M
+#define EUROTRONIC_HOST_FLAG_ALWAYS_1     0x01
+#define EUROTRONIC_HOST_FLAG_HEAT         0x04
+#define EUROTRONIC_HOST_FLAG_AUTO         0x10
+#define EUROTRONIC_HOST_FLAG_OFF          0x20
+#define EUROTRONIC_HOST_FLAG_CHILD_LOCK   0x80
+
+/*****************************************************************************/
+
 typedef struct lumi_fff2_cmd_header_s {
 
   uint8_t cmd_start;
@@ -2001,6 +2026,7 @@ protected:
   bool    _trv_temperature_hysteresis_enabled = false;
 
   int32_t _trv_external_sensor_temperature    = INT32_MIN;
+  int32_t _trv_last_external_sent             = INT32_MIN;
   bool _trv_external_sensor_detection_enabled = false;
   bool _trv_external_sensor_present           = false;
   bool _trv_external_sensor_changed           = false;       
@@ -2013,6 +2039,12 @@ protected:
   bool _trv_fixed_temperature_calibration_updated = false;
   bool _calibration_write_pending = false;
   uint32_t _last_calibration_sent_ms = 0;
+  //last calibration target the TRV did not accept (rejected or clamped) -
+  //never re-sent until the target changes
+  int32_t _calibration_not_accepted_target = INT32_MIN;
+  uint32_t _calibration_min_interval_ms = 5 * 60 * 1000;
+  uint32_t _last_calibration_change_ms = 0;
+  bool _calibration_resent = false;
 
   uint8_t _trv_child_lock = 0xFF;
   bool _trv_child_lock_changed = false;
@@ -2046,9 +2078,13 @@ protected:
   bool _hvac_window_opened = false;
   //int32_t  _window_opened_hvac_temperature = INT32_MIN;
 
-  uint8_t _init_sequence = 0; //disabled by default
+  uint8_t _init_sequence = TRV_INIT_DONE; //disabled by default
   uint32_t _init_temperature_setpoint = 0;
   int32_t _stored_temperature_setpoint = INT32_MIN;
+  uint8_t _init_ticks = 0;
+  bool _init_setpoint_confirmed = false;
+  bool _init_running_state_seen = false;
+  uint32_t _init_state_entered_ms = 0;
 
   uint32_t _temperature_ping_ms = 60 * 1000;
   uint32_t _last_temperature_ping_ms = 0;
@@ -2056,7 +2092,7 @@ protected:
   uint32_t _thermostat_ping_ms = 20 * 60 * 1000;
   uint32_t _last_thermostat_ping_ms = 0;
 
-  uint32_t  _external_temperature_ping_ms = 30 * 60 * 1000;
+  uint32_t  _external_temperature_ping_ms = 10 * 60 * 1000;
   uint32_t  _last_external_temperature_ping_ms = 0;
 
   uint32_t _refresh_ms      = 5000;
@@ -2070,6 +2106,16 @@ protected:
 
   bool isForcedTemperatureSet();
   void forceTRVTemperature();
+
+  bool isTuyaCmdSet() const;
+  bool hasTuyaRunningStateDp() const;
+  int32_t quantizeSetpoint(int32_t temperature_setpoint) const;
+
+  void enterInitState(uint8_t init_state, uint32_t millis_ms);
+  void finishInitSequence(const char *reason);
+  bool runInitSequence(uint32_t millis_ms);
+
+  void sendEurotronicHostFlags(uint8_t mode_flag, uint8_t child_lock);
 
   void sendTRVSystemMode(uint8_t trv_system_mode);
   void sendTRVTemperatureSetpoint(int32_t temperature_setpoint);

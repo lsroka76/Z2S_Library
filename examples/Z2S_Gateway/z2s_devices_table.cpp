@@ -2348,6 +2348,7 @@ void Z2S_onIlluminanceReceive(
     case Z2S_DEVICE_DESC_TUYA_PRESENCE_SENSOR_WZM100:
     case Z2S_DEVICE_DESC_TUYA_PRESENCE_SENSOR_SZLR08T:
     case Z2S_DEVICE_DESC_TUYA_PRESENCE_SENSOR_4IN1:
+    case Z2S_DEVICE_DESC_TUYA_PRESENCE_SENSOR_ZG204ZX:
     case Z2S_DEVICE_DESC_TUYA_PRESENCE_SENSOR_5:
     case Z2S_DEVICE_DESC_TUYA_PRESENCE_SENSOR_RELAY: {
 
@@ -8268,7 +8269,8 @@ case Z2S_DEVICE_DESC_LUMI_W500: {
 
 /******************************************************************************/     
 
-      case Z2S_DEVICE_DESC_TUYA_PRESENCE_SENSOR_4IN1: {
+      case Z2S_DEVICE_DESC_TUYA_PRESENCE_SENSOR_4IN1:
+      case Z2S_DEVICE_DESC_TUYA_PRESENCE_SENSOR_ZG204ZX: {
         
         switch (sub_id) {
           
@@ -10482,7 +10484,8 @@ void Z2S_buildSuplaChannels(
 
 /*****************************************************************************/                                         
 
-    case Z2S_DEVICE_DESC_TUYA_PRESENCE_SENSOR_4IN1: {
+    case Z2S_DEVICE_DESC_TUYA_PRESENCE_SENSOR_4IN1:
+    case Z2S_DEVICE_DESC_TUYA_PRESENCE_SENSOR_ZG204ZX: {
       
       Z2S_addZ2SDevice(
         joined_device, TUYA_PRESENCE_SENSOR_PRESENCE_SID, "PRESENCE", 

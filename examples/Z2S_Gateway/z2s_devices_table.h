@@ -208,21 +208,42 @@ enum class Z2S_StateRestoreStatus : uint8_t {
   RESTORED,       // stored states match the channels - restored
   NOT_RESTORED,   // validation failed - all channels started from defaults
   RESET,          // cleared on request (RESET-STATE-STORAGE)
-  CONFIG_MODE     // config mode: channels not created, nothing checked
+  CONFIG_MODE,    // config mode: channels not created, nothing checked
+  CHECKSUM_ERROR, // stored data damaged - supla-device refuses to read it
+  TOO_SMALL       // saved states don't fit in the EEPROM area - they are
+                  // cut off on every save and never restored
 };
 
 extern Z2S_StateRestoreStatus Z2S_stateRestoreStatus;
 
+// bytes the saved states need (header + section) and the EEPROM size;
+// filled at boot, 0 if not known
+extern uint32_t Z2S_stateStorageNeededBytes;
+extern uint32_t Z2S_stateStorageAvailableBytes;
+
 inline const char *Z2S_stateRestoreStatusText() {
+  static char text[112];
   switch (Z2S_stateRestoreStatus) {
     case Z2S_StateRestoreStatus::RESTORED:
-      return "restored";
+      snprintf(text, sizeof(text), "restored (%lu of %lu bytes used)",
+               (unsigned long)Z2S_stateStorageNeededBytes,
+               (unsigned long)Z2S_stateStorageAvailableBytes);
+      return text;
     case Z2S_StateRestoreStatus::NOT_RESTORED:
       return "NOT restored (stored data did not match channels - defaults used)";
     case Z2S_StateRestoreStatus::RESET:
       return "reset on request - defaults used";
     case Z2S_StateRestoreStatus::CONFIG_MODE:
       return "not checked (config mode)";
+    case Z2S_StateRestoreStatus::CHECKSUM_ERROR:
+      return "NOT restored (checksum mismatch - stored data damaged, "
+             "defaults used)";
+    case Z2S_StateRestoreStatus::TOO_SMALL:
+      snprintf(text, sizeof(text),
+               "NOT restored (storage too small: needs %lu of %lu bytes)",
+               (unsigned long)Z2S_stateStorageNeededBytes,
+               (unsigned long)Z2S_stateStorageAvailableBytes);
+      return text;
     default:
       return "unknown";
   }

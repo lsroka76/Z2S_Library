@@ -40,7 +40,7 @@ Supla::Control::Z2S_TRVInterface::Z2S_TRVInterface(
           ts0601_command_sets_table[_trv_commands_set].\
             ts0601_cmd_set_temperature_calibration_factor;
             
-        _init_sequence = 2; //two steps
+        _init_sequence = TRV_INIT_START; //see runInitSequence()
 
         _init_temperature_setpoint = 
           ts0601_command_sets_table[_trv_commands_set].\
@@ -62,13 +62,13 @@ Supla::Control::Z2S_TRVInterface::Z2S_TRVInterface(
 
             //_schedule_trv_temperature_setpoint_magic_number = 550;
             _ready_to_send = false;
-            _init_sequence = 0;
+            _init_sequence = TRV_INIT_DONE;
           break;
 
 
 			case hy_cmd_set:
 				
-			  _init_sequence = 0;
+			  _init_sequence = TRV_INIT_DONE;
 			break;
 
 
@@ -133,6 +133,215 @@ bool Supla::Control::Z2S_TRVInterface::inScheduleMode(){
 bool Supla::Control::Z2S_TRVInterface::isHvacWindowOpened() {
 
   return _hvac_window_opened;
+}
+
+/*****************************************************************************/
+
+bool Supla::Control::Z2S_TRVInterface::isTuyaCmdSet() const {
+
+  return (_trv_commands_set >= saswell_cmd_set) &&
+         (_trv_commands_set < ts0601_cmd_sets_number) &&
+         (ts0601_command_sets_table[_trv_commands_set].ts0601_cmd_set_id ==
+          _trv_commands_set);
+}
+
+/*****************************************************************************/
+
+bool Supla::Control::Z2S_TRVInterface::hasTuyaRunningStateDp() const {
+
+  return isTuyaCmdSet() &&
+    (ts0601_command_sets_table[_trv_commands_set].\
+      ts0601_cmd_set_running_state_dp_id > 0);
+}
+
+/*****************************************************************************/
+
+//Returns the setpoint the TRV will really report after we send
+//temperature_setpoint (same integer math as sendTRVTemperatureSetpoint()
+//and as the Tuya report decoder). Used for all setpoint comparisons, so
+//whole-degree TRVs (factor 1) don't cause endless resending.
+
+int32_t Supla::Control::Z2S_TRVInterface::quantizeSetpoint(
+  int32_t temperature_setpoint) const {
+
+  if (isTuyaCmdSet()) {
+
+    int32_t factor = ts0601_command_sets_table[_trv_commands_set].\
+      ts0601_cmd_set_target_heatsetpoint_factor;
+
+    if (factor > 0)
+      return ((temperature_setpoint * factor) / 100) * 100 / factor;
+  }
+  return temperature_setpoint;
+}
+
+/*****************************************************************************/
+
+void Supla::Control::Z2S_TRVInterface::enterInitState(
+  uint8_t init_state, uint32_t millis_ms) {
+
+  log_i("TRV init sequence: state %u -> %u", _init_sequence, init_state);
+
+  _init_sequence = init_state;
+  _init_ticks = 0;
+  _init_setpoint_confirmed = false;
+  _init_state_entered_ms = millis_ms;
+  _last_refresh_ms = millis_ms - _refresh_ms - 1; //first tick immediately
+
+  if ((init_state == TRV_INIT_QUERY) || (init_state == TRV_INIT_DRIVE_MIN))
+    _init_running_state_seen = false;
+}
+
+/*****************************************************************************/
+
+void Supla::Control::Z2S_TRVInterface::finishInitSequence(const char *reason) {
+
+  log_i("TRV init sequence finished: %s", reason);
+
+  _init_sequence = TRV_INIT_DONE;
+  _init_ticks = 0;
+}
+
+/*****************************************************************************/
+
+//Returns true while the init sequence must block normal processing.
+
+bool Supla::Control::Z2S_TRVInterface::runInitSequence(uint32_t millis_ms) {
+
+  if (_init_sequence == TRV_INIT_DONE)
+    return false;
+
+  if (!_trv_hvac)
+    return true;
+
+  //completion checks - every pass, not only on refresh ticks
+
+  if ((_init_sequence == TRV_INIT_RESTORE) && _init_setpoint_confirmed) {
+
+    finishInitSequence("setpoint confirmed");
+    return false;
+  }
+
+  if ((_init_sequence == TRV_INIT_QUERY) && _init_setpoint_confirmed &&
+      (_init_running_state_seen || !hasTuyaRunningStateDp())) {
+
+    finishInitSequence("query answered");
+    return false;
+  }
+
+  if (_init_sequence == TRV_INIT_START) {
+
+    //HVAC off - nothing to restore yet, let normal processing run
+    //(it mirrors OFF to the TRV); the sequence starts when HVAC goes on
+    if (_trv_hvac->getMode() == SUPLA_HVAC_MODE_OFF)
+      return false;
+
+    _stored_temperature_setpoint = _trv_hvac->getTemperatureSetpointHeat();
+
+    //query first only for TRVs marked as answering Tuya query
+    //(per-device "Tuya query after rejoin" flag); others use the
+    //proven minimum setpoint detour
+    if (_z2s_device && _z2s_device->checkDeviceUserDataFlags(
+          ZBD_USER_DATA_FLAG_TUYA_QUERY_AFTER_REJOIN))
+      enterInitState(TRV_INIT_QUERY, millis_ms);
+    else
+      enterInitState(TRV_INIT_DRIVE_MIN, millis_ms);
+  }
+
+  //BOTR9V-like TRVs: nothing may be sent yet - don't burn attempts
+  if (!_ready_to_send)
+    return true;
+
+  switch (_init_sequence) {
+
+
+    case TRV_INIT_QUERY: {
+
+      if (millis_ms - _last_refresh_ms <= _refresh_ms)
+        return true;
+
+      _last_refresh_ms = millis_ms;
+
+      if (_init_ticks >= TRV_INIT_QUERY_MAX_TICKS) {
+
+        log_i("TRV init: no answer to query - using minimum setpoint detour");
+        enterInitState(TRV_INIT_DRIVE_MIN, millis_ms);
+        return true;
+      }
+
+      if (_trv_system_mode == 0)
+        sendTRVSystemMode(1);
+
+      if ((_init_ticks == 0) || (_init_ticks == TRV_INIT_QUERY_RESEND_TICKS)) {
+
+        _stored_temperature_setpoint = _trv_hvac->getTemperatureSetpointHeat();
+
+        if (!_init_setpoint_confirmed)
+          sendTRVTemperatureSetpoint(_stored_temperature_setpoint);
+      }
+
+      if ((_init_ticks == 1) || (_init_ticks == TRV_INIT_QUERY_RESEND_TICKS + 1))
+        sendTuyaQueryCmd(_short_addr, _endpoint);
+
+      _init_ticks++;
+    } return true;
+
+
+    case TRV_INIT_DRIVE_MIN: {
+
+      if (millis_ms - _last_refresh_ms <= _refresh_ms)
+        return true;
+
+      _last_refresh_ms = millis_ms;
+
+      if (_init_ticks >= TRV_INIT_DRIVE_MIN_MAX_TICKS) {
+
+        log_i("TRV init: minimum setpoint not confirmed - restoring anyway");
+        enterInitState(TRV_INIT_RESTORE, millis_ms);
+        return true;
+      }
+
+      _stored_temperature_setpoint = _trv_hvac->getTemperatureSetpointHeat();
+
+      if (_trv_system_mode == 1)
+        sendTRVTemperatureSetpoint(_init_temperature_setpoint);
+      else
+        sendTRVSystemMode(1);
+
+      _init_ticks++;
+    } return true;
+
+
+    case TRV_INIT_RESTORE: {
+
+      //first send: as soon as the TRV reported its running state after the
+      //minimum detour (or 3 x refresh); next sends every 3 x refresh
+
+      bool first_send_due = (_init_ticks == 0) &&
+        (_init_running_state_seen || !hasTuyaRunningStateDp());
+
+      if (!first_send_due && (millis_ms - _last_refresh_ms <= 3 * _refresh_ms))
+        return true;
+
+      if (_init_ticks >= TRV_INIT_RESTORE_MAX_SENDS) {
+
+        //assume accepted - stops endless resending from normal loop
+        _trv_temperature_setpoint =
+          quantizeSetpoint(_stored_temperature_setpoint);
+        finishInitSequence("setpoint not confirmed - giving up");
+        return false;
+      }
+
+      _last_refresh_ms = millis_ms;
+      _stored_temperature_setpoint = _trv_hvac->getTemperatureSetpointHeat();
+      sendTRVTemperatureSetpoint(_stored_temperature_setpoint);
+      _init_ticks++;
+    } return true;
+
+
+    default:
+      return true;
+  }
 }
 
 /*****************************************************************************/
@@ -369,12 +578,23 @@ void Supla::Control::Z2S_TRVInterface::sendTRVTemperatureCalibration(
         (_trv_commands_set == LUMI_W500_CMD_SET)) {
 
       
-      temperature_calibration = temperature_calibration / 10;
+      int8_t calibration_s8 = (int8_t)constrain(
+        temperature_calibration / 10, -127, 127);
+
       zbGateway.sendAttributeWrite(
-        _short_addr, _endpoint, 
-        ESP_ZB_ZCL_CLUSTER_ID_THERMOSTAT, 
-        ESP_ZB_ZCL_ATTR_THERMOSTAT_LOCAL_TEMPERATURE_CALIBRATION_ID, 
-        ESP_ZB_ZCL_ATTR_TYPE_S8, 1, &temperature_calibration);
+        _short_addr, _endpoint,
+        ESP_ZB_ZCL_CLUSTER_ID_THERMOSTAT,
+        ESP_ZB_ZCL_ATTR_THERMOSTAT_LOCAL_TEMPERATURE_CALIBRATION_ID,
+        ESP_ZB_ZCL_ATTR_TYPE_S8, 1, &calibration_s8);
+
+      //read back - the calibration ACK logic waits for both values
+      uint16_t attributes[2] = {
+        ESP_ZB_ZCL_ATTR_THERMOSTAT_LOCAL_TEMPERATURE_CALIBRATION_ID,
+        ESP_ZB_ZCL_ATTR_THERMOSTAT_LOCAL_TEMPERATURE_ID };
+
+      zbGateway.sendAttributesRead(
+        _short_addr, _endpoint, ESP_ZB_ZCL_CLUSTER_ID_THERMOSTAT, 2,
+        &attributes[0]);
     }
 
     if (_last_cmd_sent_ms == 0)
@@ -709,6 +929,35 @@ void Supla::Control::Z2S_TRVInterface::sendTRVExternalSensorInput(
 
 /*****************************************************************************/
 
+//EUROTRONIC SPZB0001: mode and child lock live in manufacturer specific
+//host flags attribute 0x4008 (U24). Bits as in Z2M: 0x01 always set,
+//0x04 heat (manual), 0x10 auto (schedule), 0x20 off, 0x80 child lock.
+//Like Z2M the whole value is rebuilt (mirror display bit is not kept).
+
+void Supla::Control::Z2S_TRVInterface::sendEurotronicHostFlags(
+  uint8_t mode_flag, uint8_t child_lock) {
+
+  esp_zb_uint24_t eurotronic_host_flags = {};
+
+  eurotronic_host_flags.low = EUROTRONIC_HOST_FLAG_ALWAYS_1 | mode_flag |
+    (child_lock ? EUROTRONIC_HOST_FLAG_CHILD_LOCK : 0);
+  eurotronic_host_flags.high = 0;
+
+  log_i("EUROTRONIC host flags = 0x%06X", eurotronic_host_flags.low);
+
+  zbGateway.sendAttributeWrite(
+    _short_addr, _endpoint, ESP_ZB_ZCL_CLUSTER_ID_THERMOSTAT, 
+    EUROTRONIC_HOST_FLAGS_ID, ESP_ZB_ZCL_ATTR_TYPE_U24, 3, 
+    &eurotronic_host_flags, false, 1, EUROTRONIC_MANUFACTURER_CODE);
+
+  zbGateway.sendAttributeRead(
+    _short_addr, _endpoint, ESP_ZB_ZCL_CLUSTER_ID_THERMOSTAT,
+    EUROTRONIC_HOST_FLAGS_ID, false, ESP_ZB_ZCL_CMD_DIRECTION_TO_SRV, 
+    1, 1, EUROTRONIC_MANUFACTURER_CODE);
+}
+
+/*****************************************************************************/
+
 void Supla::Control::Z2S_TRVInterface::sendTRVSystemMode(
   uint8_t trv_system_mode) {
 
@@ -726,6 +975,12 @@ void Supla::Control::Z2S_TRVInterface::sendTRVSystemMode(
         uint8_t system_mode_dp_id;
         uint8_t system_mode_dp_type;
         uint8_t system_mode_value;
+
+        if (trv_system_mode > 1) {
+
+          log_e("invalid TRV system mode %u", trv_system_mode);
+          return;
+        }
 
         switch (trv_system_mode) {
 
@@ -814,20 +1069,9 @@ void Supla::Control::Z2S_TRVInterface::sendTRVSystemMode(
 
     if (_trv_commands_set == EUROTRONIC_CMD_SET) {
 
-      esp_zb_uint24_t eurotronic_host_flags;
-     
-      eurotronic_host_flags.low = (1 << 0) |
-                                  (1 << ((trv_system_mode == 0) ? 5 : 2)) |
-                                  (1 << ((_trv_child_lock == 1) ? 7 : 0));
-
-      log_i("EUROTRONIC host flags = 0x%04X", eurotronic_host_flags.low);
-
-      zbGateway.sendAttributeWrite(
-        _short_addr, _endpoint, 
-        ESP_ZB_ZCL_CLUSTER_ID_THERMOSTAT, 
-        ESP_ZB_ZCL_ATTR_THERMOSTAT_SYSTEM_MODE_ID, 
-        ESP_ZB_ZCL_ATTR_TYPE_U24, 3, &eurotronic_host_flags,
-        false, 1, EUROTRONIC_MANUFACTURER_CODE);
+      sendEurotronicHostFlags(
+        (trv_system_mode == 0) ? EUROTRONIC_HOST_FLAG_OFF : 
+          EUROTRONIC_HOST_FLAG_HEAT, (_trv_child_lock == 1) ? 1 : 0);
     }
 
     if (_trv_commands_set == LUMI_CMD_SET) {
@@ -876,6 +1120,12 @@ void Supla::Control::Z2S_TRVInterface::sendTRVScheduleMode(
             ts0601_cmd_set_schedule_mode_dp_type;
 
         uint8_t schedule_mode_value;
+
+        if (trv_schedule_mode > 1) {
+
+          log_e("invalid TRV schedule mode %u", trv_schedule_mode);
+          return;
+        }
 
         switch (trv_schedule_mode) {
 
@@ -939,20 +1189,9 @@ void Supla::Control::Z2S_TRVInterface::sendTRVScheduleMode(
 
     if (_trv_commands_set == EUROTRONIC_CMD_SET) {
 
-      esp_zb_uint24_t eurotronic_host_flags;
-
-      eurotronic_host_flags.low = 
-        (1 << 0) |
-        //(1 << ((trv_system_mode == 0) ? 5 : 2)) |
-        (1 << ((trv_schedule_mode == 0) ? 2 : 4)) |
-        (1 << ((_trv_child_lock == 1) ? 7 : 0));
-
-      log_i("EUROTRONIC host flags = 0x%04X", eurotronic_host_flags.low);
-      
-      zbGateway.sendAttributeWrite(
-        _short_addr, _endpoint, ESP_ZB_ZCL_CLUSTER_ID_THERMOSTAT, 
-        ESP_ZB_ZCL_ATTR_THERMOSTAT_SYSTEM_MODE_ID, ESP_ZB_ZCL_ATTR_TYPE_U24, 
-        3, &eurotronic_host_flags, false, 1, EUROTRONIC_MANUFACTURER_CODE);
+      sendEurotronicHostFlags(
+        (trv_schedule_mode == 0) ? EUROTRONIC_HOST_FLAG_HEAT : 
+          EUROTRONIC_HOST_FLAG_AUTO, (_trv_child_lock == 1) ? 1 : 0);
     }
 
     if (_trv_commands_set == LUMI_CMD_SET) {
@@ -1005,34 +1244,34 @@ void Supla::Control::Z2S_TRVInterface::sendTRVChildLock(
       if (ts0601_command_sets_table[_trv_commands_set].
             ts0601_cmd_set_id == _trv_commands_set) {
 
-        uint8_t child_lock_dp_id = 
-          ts0601_command_sets_table[_trv_commands_set].\  
-            ts0601_cmd_set_child_lock_dp_id;
+        if (!send_value) {
 
-        uint8_t child_lock_dp_type = 
-          ts0601_command_sets_table[_trv_commands_set].\
-            ts0601_cmd_set_child_lock_dp_type;
+          //keep-alive: plain ZCL Basic read is answered by the Zigbee
+          //module itself - no Tuya MCU write, no beep, no display wake-up
+          zbGateway.sendAttributeRead(
+            _short_addr, _endpoint, ESP_ZB_ZCL_CLUSTER_ID_BASIC,
+            ESP_ZB_ZCL_ATTR_BASIC_MODEL_IDENTIFIER_ID);
+        } else
+        if ((trv_child_lock == 0) || (trv_child_lock == 1)) {
 
-        uint8_t child_lock_value;
+          uint8_t child_lock_dp_id = 
+            ts0601_command_sets_table[_trv_commands_set].\
+              ts0601_cmd_set_child_lock_dp_id;
 
-        switch (trv_child_lock) {
+          uint8_t child_lock_dp_type = 
+            ts0601_command_sets_table[_trv_commands_set].\
+              ts0601_cmd_set_child_lock_dp_type;
 
-          case 1: {
-
-            child_lock_value = ts0601_command_sets_table[_trv_commands_set].\
-              ts0601_cmd_set_child_lock_dp_value_on;
-          } break;
-
-          case 0: {
-
-            child_lock_value = ts0601_command_sets_table[_trv_commands_set].
+          uint8_t child_lock_value = (trv_child_lock == 1) ?
+            ts0601_command_sets_table[_trv_commands_set].\
+              ts0601_cmd_set_child_lock_dp_value_on :
+            ts0601_command_sets_table[_trv_commands_set].\
               ts0601_cmd_set_child_lock_dp_value_off;
-          } break;
+
+          sendTuyaRequestCmdData(
+            _short_addr, _endpoint, child_lock_dp_id, child_lock_dp_type, 
+            child_lock_value);
         }
-      
-        sendTuyaRequestCmdData(
-          _short_addr, _endpoint, child_lock_dp_id, child_lock_dp_type, 
-          child_lock_value);
    
       } else
         log_e("ts0601_command_sets_table internal mismatch! %02x <> %02x", 
@@ -1075,23 +1314,15 @@ void Supla::Control::Z2S_TRVInterface::sendTRVChildLock(
 
     if (_trv_commands_set == EUROTRONIC_CMD_SET) {
 
-      esp_zb_uint24_t eurotronic_host_flags;
-
-      eurotronic_host_flags.low = (1 << 0) |
-                                  (1 << ((_trv_system_mode == 0) ? 5 : 2)) |
-                                  //(1 << ((trv_schedule_mode == 0) ? 2 : 4) |
-                                  (1 << ((_trv_child_lock == 1) ? 7 : 0));
-
-      log_i("EUROTRONIC host flags = 0x%04X", eurotronic_host_flags.low);
-      
-      if (send_value) {
-
-        zbGateway.sendAttributeWrite(
-          _short_addr, _endpoint, ESP_ZB_ZCL_CLUSTER_ID_THERMOSTAT, 
-          ESP_ZB_ZCL_ATTR_THERMOSTAT_SYSTEM_MODE_ID, ESP_ZB_ZCL_ATTR_TYPE_U24, 
-          3, &eurotronic_host_flags,false, 1, 
-          EUROTRONIC_MANUFACTURER_CODE);
-      }
+      if (send_value)
+        sendEurotronicHostFlags(
+          (_trv_system_mode == 0) ? EUROTRONIC_HOST_FLAG_OFF : 
+            EUROTRONIC_HOST_FLAG_HEAT, (trv_child_lock == 1) ? 1 : 0);
+      else
+        zbGateway.sendAttributeRead(
+          _short_addr, _endpoint, ESP_ZB_ZCL_CLUSTER_ID_THERMOSTAT,
+          EUROTRONIC_HOST_FLAGS_ID, false, ESP_ZB_ZCL_CMD_DIRECTION_TO_SRV, 
+          1, 1, EUROTRONIC_MANUFACTURER_CODE);
     }
 
     if ((_trv_commands_set == LUMI_CMD_SET) ||
@@ -1288,7 +1519,10 @@ void Supla::Control::Z2S_TRVInterface::sendHvacTemperatureSetpoint(
 
   //log_i("temperature_setpoint = %d", temperature_setpoint);
 
-  if (_trv_hvac->isWeeklyScheduleEnabled()) { 
+  if (!_trv_hvac)
+    return;
+
+  if (_trv_hvac->isWeeklyScheduleEnabled()) {
     if ((abs(_trv_hvac->getTemperatureSetpointHeat() - 
         temperature_setpoint) > 40) &&
         (_trv_hvac->getCurrentProgramId() != 0)) {
@@ -1319,27 +1553,48 @@ void Supla::Control::Z2S_TRVInterface::setTRVTemperatureSetpoint(
 
   if (_init_sequence) {
 
+    //TRV setpoint reports never reach HVAC here - they only confirm steps
+
     log_i(
-      "\n\rin init sequence:\n\rtrv_temperature_setpoint = %04d <-> "
-      "_init_temperature_setpoint = %04d", trv_temperature_setpoint,
-      _init_temperature_setpoint);
+      "\n\rin init sequence (state %u):\n\rtrv_temperature_setpoint = %04d, "
+      "_init_temperature_setpoint = %04d, _stored_temperature_setpoint = %04d",
+      _init_sequence, trv_temperature_setpoint, _init_temperature_setpoint,
+      _stored_temperature_setpoint);
 
-    if ((_init_sequence == 2) &&
-        (trv_temperature_setpoint == _init_temperature_setpoint)) {
-      
-      _init_sequence = 1;
-	  _last_refresh_ms = millis();
+    int32_t reported_setpoint = quantizeSetpoint(trv_temperature_setpoint);
+
+    switch (_init_sequence) {
+
+
+      case TRV_INIT_START:
+
+        _trv_temperature_setpoint = trv_temperature_setpoint;
+      break;
+
+
+      case TRV_INIT_DRIVE_MIN:
+
+        if (reported_setpoint ==
+              quantizeSetpoint((int32_t)_init_temperature_setpoint))
+          enterInitState(TRV_INIT_RESTORE, millis());
+      break;
+
+
+      case TRV_INIT_QUERY:
+      case TRV_INIT_RESTORE:
+
+        if ((_stored_temperature_setpoint != INT32_MIN) &&
+            (reported_setpoint ==
+              quantizeSetpoint(_stored_temperature_setpoint))) {
+
+          _init_setpoint_confirmed = true;
+          _trv_temperature_setpoint = trv_temperature_setpoint;
+          _trv_temperature_setpoint_updated = true;
+        }
+      break;
     }
 
-    if ((_init_sequence == 1) &&
-        (_stored_temperature_setpoint ==//(_trv_hvac->getTemperatureSetpointHeat() == 
-          trv_temperature_setpoint)) {
-      
-    _init_sequence = 0;
-
-    _trv_temperature_setpoint = trv_temperature_setpoint;
-    _trv_temperature_setpoint_updated = true;
-    }
+    refreshTimeout();
     return;
   }
 
@@ -1384,6 +1639,9 @@ void Supla::Control::Z2S_TRVInterface::setTRVRunningState(
 
   _trv_running_state = trv_running_state;
   _trv_running_state_updated = true;
+
+  if (_init_sequence)
+    _init_running_state_seen = true;
   refreshTimeout();
 }
 
@@ -1559,10 +1817,12 @@ void Supla::Control::Z2S_TRVInterface::iterateAlways() {
   
   if (_last_seen_ms) {
 
-    if (_last_seen_ms > _last_keep_alive_ms)
+    //signed differences - correct across millis() wrap (49.7 days)
+    if ((int32_t)(_last_seen_ms - _last_keep_alive_ms) > 0)
       _last_keep_alive_ms = _last_seen_ms;
-    
-    if (_last_seen_ms > _last_cmd_sent_ms) {
+
+    if ((_last_cmd_sent_ms == 0) ||
+        ((int32_t)(_last_seen_ms - _last_cmd_sent_ms) > 0)) {
 
       _last_keep_alive_ms = _last_seen_ms;
       
@@ -1606,38 +1866,8 @@ void Supla::Control::Z2S_TRVInterface::iterateAlways() {
 
   int16_t hvacLastTemperature = INT16_MIN;
 
-  if ((_init_sequence == 2) && (millis_ms - _last_refresh_ms > _refresh_ms)) {
-
-    _last_refresh_ms = millis_ms;
-
-    if (_trv_hvac) {
-      _stored_temperature_setpoint = _trv_hvac->getTemperatureSetpointHeat();
-
-      if (_trv_hvac->getMode() != SUPLA_HVAC_MODE_OFF) {
-		  
-        if (_trv_system_mode == 1) 
-		  sendTRVTemperatureSetpoint(_init_temperature_setpoint);
-		else
-		  sendTRVSystemMode(1);
-	  }
-    }
-
-    return; //TODO timeout control
-  }
-
-  if ((_init_sequence == 1) && 
-      ((millis_ms - _last_refresh_ms > (3 *_refresh_ms)) ||
-	    _trv_running_state_updated)) {
-
-    _last_refresh_ms = millis_ms;
-
-    if (_trv_hvac)
-      sendTRVTemperatureSetpoint(_stored_temperature_setpoint); 
-    
-    return;
-  }
-
-  if (_init_sequence)
+  //boot sequence - every state has an attempt limit, see runInitSequence()
+  if (runInitSequence(millis_ms))
     return;
 
   if (_hvac_temperature_setpoint_pending_ms && 
@@ -1712,11 +1942,11 @@ void Supla::Control::Z2S_TRVInterface::iterateAlways() {
 
   }
 
-  if (millis_ms - _last_refresh_ms > _refresh_ms) {
+  if (_trv_hvac && (millis_ms - _last_refresh_ms > _refresh_ms)) {
 
     _last_refresh_ms = millis_ms;
 
-    int32_t hvacTemperatureSetpointHeat = 
+    int32_t hvacTemperatureSetpointHeat =
       _trv_hvac->getTemperatureSetpointHeat();
 
     /**/if (_trv_hvac && _trv_hvac->isHvacFlagForcedOffBySensor()) {
@@ -1754,7 +1984,8 @@ void Supla::Control::Z2S_TRVInterface::iterateAlways() {
 
     if ((_trv_hvac) && (_hvac_temperature_setpoint_pending_ms == 0) &&
         (_trv_hvac->getMode() != SUPLA_HVAC_MODE_OFF) && 
-        (hvacTemperatureSetpointHeat != _trv_temperature_setpoint)) { //??
+        (quantizeSetpoint(hvacTemperatureSetpointHeat) !=
+          quantizeSetpoint(_trv_temperature_setpoint))) {
       
       log_i("setpoint difference detected: hvac = %d, trv = %d", 
             hvacTemperatureSetpointHeat, _trv_temperature_setpoint);
@@ -1835,6 +2066,7 @@ void Supla::Control::Z2S_TRVInterface::iterateAlways() {
             _trv_local_temperature_updated = false;
             _trv_temperature_calibration_updated = false;
             _calibration_write_pending = true;
+            _calibration_resent = false;
             _last_calibration_sent_ms = millis_ms;
             _temperature_calibration_update_attempt = 0;
             sendTRVTemperatureCalibration(0);
@@ -1854,20 +2086,47 @@ void Supla::Control::Z2S_TRVInterface::iterateAlways() {
             if (synced || boot_zero_no_echo) {
               _calibration_write_pending = false;
               _temperature_calibration_update_attempt = 0;
+
+              if (synced && 
+                  (_trv_temperature_calibration != 
+                    _temperature_calibration_offset)) {
+
+                //TRV clamped or rounded our value - don't send it again
+                log_i("Calibration target %ld not accepted (TRV reports %ld)",
+                      _temperature_calibration_offset,
+                      _trv_temperature_calibration);
+                _calibration_not_accepted_target = 
+                  _temperature_calibration_offset;
+              }
             } else {
               _temperature_calibration_update_attempt++;
-              if (_temperature_calibration_update_attempt >= 60) { // 300 s
-                _temperature_calibration_update_attempt = 0;
+              if (_temperature_calibration_update_attempt < 60) // 300 s
+                break;
 
-                if (!_trv_temperature_calibration_updated) {
-                  
-                  log_i("Calibration ACK timeout - resending target %ld",
-                        _temperature_calibration_offset);
-                  _last_calibration_sent_ms = millis_ms;
-                  sendTRVTemperatureCalibration(_temperature_calibration_offset);
-                }
+              _temperature_calibration_update_attempt = 0;
+
+              if (_trv_temperature_calibration_updated) {
+
+                //calibration echoed, local temperature not - accept
+                _calibration_write_pending = false;
+              } else if (!_calibration_resent) {
+
+                log_i("Calibration ACK timeout - resending target %ld",
+                      _temperature_calibration_offset);
+                _calibration_resent = true;
+                _last_calibration_sent_ms = millis_ms;
+                sendTRVTemperatureCalibration(_temperature_calibration_offset);
+                break;
+              } else {
+
+                //no echo twice - TRV rejects this value (out of its range?)
+                log_i("Calibration target %ld rejected - not sending it again",
+                      _temperature_calibration_offset);
+                _calibration_not_accepted_target = 
+                  _temperature_calibration_offset;
+                _calibration_write_pending = false;
+                break;
               }
-              break;
             }
           }
 
@@ -1884,13 +2143,26 @@ void Supla::Control::Z2S_TRVInterface::iterateAlways() {
 
           quantized_offset = constrain(quantized_offset, -1000, 1000);
 
-          if (quantized_offset != _trv_temperature_calibration) {
+          if ((quantized_offset != _trv_temperature_calibration) &&
+              (quantized_offset != _calibration_not_accepted_target)) {
+
+            //limit write rate while the radiator heats up / cools down
+            if (_last_calibration_change_ms &&
+                ((millis_ms - _last_calibration_change_ms) < 
+                  _calibration_min_interval_ms))
+              break;
+
+            _last_calibration_change_ms = millis_ms;
+            if (_last_calibration_change_ms == 0)
+              _last_calibration_change_ms = 1;
+
             _last_temperature_calibration_offset = _temperature_calibration_offset;
             _temperature_calibration_offset = quantized_offset;
 
             _trv_local_temperature_updated = false;
             _trv_temperature_calibration_updated = false;
             _calibration_write_pending = true;
+            _calibration_resent = false;
             _last_calibration_sent_ms = millis_ms;
             _temperature_calibration_update_attempt = 0;
 
@@ -1899,17 +2171,28 @@ void Supla::Control::Z2S_TRVInterface::iterateAlways() {
         } break;
 
         case EXTERNAL_TEMPERATURE_SENSOR_USE_INPUT: {
-      
-          if ((hvacLastTemperature != INT16_MIN) && 
-              ((abs(hvacLastTemperature - _trv_local_temperature) >= 10) || 
-              ((millis_ms - _last_external_temperature_ping_ms) > 
-               _external_temperature_ping_ms))) {
+
+          //compare with the value last SENT, not with TRV local temperature
+          //(some TRVs keep reporting their own sensor - that caused a write
+          //every refresh); periodic refresh keeps the TRV from dropping
+          //back to its internal sensor
+
+          if (_trv_external_sensor_changed)
+            _trv_last_external_sent = INT32_MIN;
+
+          if ((hvacLastTemperature != INT16_MIN) &&
+              ((_trv_last_external_sent == INT32_MIN) ||
+               (abs(hvacLastTemperature - _trv_last_external_sent) >= 10) ||
+               ((millis_ms - _last_external_temperature_ping_ms) >
+                _external_temperature_ping_ms))) {
 
             log_i(
-              "external temperature difference detected %d vs %d",
-              hvacLastTemperature, _trv_local_temperature);
+              "external temperature update %d (last sent %d, TRV local %d)",
+              hvacLastTemperature, _trv_last_external_sent,
+              _trv_local_temperature);
 
             _last_external_temperature_ping_ms = millis_ms;
+            _trv_last_external_sent = hvacLastTemperature;
             sendTRVExternalSensorTemperature(hvacLastTemperature);
           }
         } break;
@@ -1950,6 +2233,8 @@ void Supla::Control::Z2S_TRVInterface::iterateAlways() {
 
       log_i("External sensor switched off - clearing calibration");
 
+      _calibration_not_accepted_target = INT32_MIN;
+      _last_calibration_change_ms = 0;
       sendTRVTemperatureCalibration(0);
     }
   }
@@ -1958,13 +2243,6 @@ void Supla::Control::Z2S_TRVInterface::iterateAlways() {
 
     _last_temperature_ping_ms = millis_ms;
 
-    if (_trv_local_temperature == INT32_MIN) {
-
-     // log_i("No TRV temperature data - sending ",
-       //     _trv_fixed_temperature_calibration);
-            
-        (-27500); //???? TODO
-    }
 
     /*if ((_trv_last_temperature_calibration == INT32_MIN) {
 
@@ -1994,10 +2272,13 @@ void Supla::Control::Z2S_TRVInterface::iterateAlways() {
        (_trv_external_sensor_mode == 
           EXTERNAL_TEMPERATURE_SENSOR_USE_CALIBRATE)) {
       
-      log_i("No external sensor temperature data available - "
-            "clearing TRV calibration");
+      if (_trv_temperature_calibration != 0) {
 
-      sendTRVTemperatureCalibration(0);
+        log_i("No external sensor temperature data available - "
+              "clearing TRV calibration");
+
+        sendTRVTemperatureCalibration(0);
+      }
 
 
       if (_trv_temperature_calibration_updated &&
