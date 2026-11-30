@@ -36,6 +36,7 @@ struct Z2S_LuaStatus {
   size_t       peak_bytes;
   size_t       largest_free_block;
   size_t       script_size;
+  size_t       stack_free_min;     // worker task stack high-water mark (B)
   uint32_t     events_processed;
   uint32_t     events_dropped;
   uint32_t     watchdog_trips;
@@ -52,7 +53,7 @@ class Z2S_LuaEngine {
   static constexpr size_t   MAX_SCRIPT_BYTES         = 16 * 1024;
   static constexpr size_t   MSG_QUEUE_DEPTH          = 32;
   static constexpr size_t   CONSOLE_BUF_SIZE         = 1024;
-  static constexpr uint32_t TASK_STACK_BYTES         = 8192;
+  static constexpr uint32_t TASK_STACK_BYTES         = 12288;
   static constexpr uint32_t TASK_STACK_DEPTH         = TASK_STACK_BYTES / sizeof(StackType_t);
 
   static constexpr uint8_t  MAX_BOOT_CRASHES  = 2;
@@ -140,6 +141,9 @@ class Z2S_LuaEngine {
     bool          watchdog_tripped = false;
   };
 
+  // Queue a control message with force_abort, rolled back on failure
+  bool sendControlMsg(const WorkerMsg& msg, bool to_front);
+
   // Boot-loop crash guard helpers (RTC_NOINIT_ATTR)
   void evaluateRtcGuardOnBoot();
   void markExecEnter();
@@ -192,6 +196,7 @@ class Z2S_LuaEngine {
   size_t        _used_bytes_pub     = 0;
   size_t        _peak_bytes_pub     = 0;
   size_t        _largest_free_pub   = 0;
+  size_t        _stack_free_min_pub = 0;
   size_t        _script_size        = 0;
   uint32_t      _script_loaded_ms   = 0;
   uint32_t      _events_processed   = 0;

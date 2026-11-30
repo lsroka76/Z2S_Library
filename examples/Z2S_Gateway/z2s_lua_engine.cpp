@@ -118,8 +118,10 @@ local sched_armed = false
 local function watch_once(ch, evt)
   local k = tostring(ch) .. ":" .. tostring(evt)
   if not watched[k] then
+    if not z2s.watch(ch, evt) then
+      error("z2s.watch(" .. k .. ") failed - too many watches (max 32)", 3)
+    end
     watched[k] = true
-    z2s.watch(ch, evt)
   end
 end
 
@@ -924,22 +926,38 @@ bool Z2S_LuaEngine::requestReloadFromFS(bool clear_safe_mode, bool is_boot) {
     taskEXIT_CRITICAL(&_stats_mux);
   }
 
-  _ctx.force_abort = true;
-
   WorkerMsg msg{};
   msg.type  = MsgType::RELOAD_FS;
   msg.flags = is_boot ? 1 : 0;
-  return xQueueSend(_msg_queue, &msg, pdMS_TO_TICKS(100)) == pdTRUE;
+  return sendControlMsg(msg, /*to_front=*/false);
+}
+
+// Sets force_abort (to cut a running script short so the worker picks up the
+// message quickly) and queues the message. If queueing fails nobody would
+// ever clear force_abort and every event would be silently ignored while the
+// state still says RUNNING - so roll it back.
+bool Z2S_LuaEngine::sendControlMsg(const WorkerMsg& msg, bool to_front) {
+  _ctx.force_abort = true;
+
+  BaseType_t ok = to_front
+      ? xQueueSendToFront(_msg_queue, &msg, pdMS_TO_TICKS(100))
+      : xQueueSend(_msg_queue, &msg, pdMS_TO_TICKS(100));
+
+  if (ok != pdTRUE) {
+    _ctx.force_abort = false;
+    log_e("[LUA] control message %u not queued (queue full)",
+          static_cast<unsigned>(msg.type));
+    return false;
+  }
+  return true;
 }
 
 bool Z2S_LuaEngine::stopVM() {
   if (!_started || !_msg_queue || _worker_stopped) return false;
 
-  _ctx.force_abort = true;
-
   WorkerMsg msg{};
   msg.type = MsgType::STOP_VM;
-  return xQueueSendToFront(_msg_queue, &msg, pdMS_TO_TICKS(100)) == pdTRUE;
+  return sendControlMsg(msg, /*to_front=*/true);
 }
 
 bool Z2S_LuaEngine::setAutostart(bool enabled) {
@@ -968,11 +986,9 @@ bool Z2S_LuaEngine::deleteScriptAndStop() {
   _safe_mode   = false;
   taskEXIT_CRITICAL(&_stats_mux);
 
-  _ctx.force_abort = true;
-
   WorkerMsg msg{};
   msg.type = MsgType::CLEAR_SCRIPT;
-  return xQueueSend(_msg_queue, &msg, pdMS_TO_TICKS(100)) == pdTRUE;
+  return sendControlMsg(msg, /*to_front=*/false);
 }
 
 bool Z2S_LuaEngine::clearSafeMode(bool reload_now) {
@@ -1062,10 +1078,15 @@ void Z2S_LuaEngine::publishHeapSnapshot() {
     largest = info.largest_free_block;
   }
 
+  // Called only from the worker task -> nullptr = this task
+  size_t stack_free = static_cast<size_t>(
+      uxTaskGetStackHighWaterMark(nullptr)) * sizeof(StackType_t);
+
   taskENTER_CRITICAL(&_stats_mux);
-  _used_bytes_pub   = _ctx.used_bytes;
-  _peak_bytes_pub   = _ctx.peak_bytes;
-  _largest_free_pub = largest;
+  _used_bytes_pub     = _ctx.used_bytes;
+  _peak_bytes_pub     = _ctx.peak_bytes;
+  _largest_free_pub   = largest;
+  _stack_free_min_pub = stack_free;
   taskEXIT_CRITICAL(&_stats_mux);
 }
 
@@ -1080,6 +1101,7 @@ void Z2S_LuaEngine::getStatus(Z2S_LuaStatus& out) {
   out.peak_bytes         = _peak_bytes_pub;
   out.largest_free_block = _largest_free_pub;
   out.script_size        = _script_size;
+  out.stack_free_min     = _stack_free_min_pub;
   out.events_processed   = _events_processed;
   out.events_dropped     = _events_dropped;
   out.watchdog_trips     = _watchdog_trips;
@@ -1149,6 +1171,7 @@ void Z2S_LuaEngine::workerLoop() {
 
   for (;;) {
     if (xQueueReceive(_msg_queue, &msg, pdMS_TO_TICKS(1000)) != pdTRUE) {
+      Z2S_LuaBridge::instance().flushPendingWatches(0);
       maybeHealCrashCounter();
       publishHeapSnapshot();
       continue;
@@ -1391,7 +1414,10 @@ bool Z2S_LuaEngine::loadScriptChunk(
     const char* src, size_t len, const char* name) {
   if (!_lua || !src || len == 0) return false;
 
+  // The parser recurses on the C stack too - cover it with the crash guard
+  markExecEnter();
   int status = luaL_loadbufferx(_lua, src, len, name, "t");
+  markExecExit();
   if (status != LUA_OK) {
     captureLuaError("compile");
     return false;
@@ -1413,6 +1439,10 @@ bool Z2S_LuaEngine::loadScriptChunk(
     captureLuaError("init");
     return false;
   }
+
+  // Watches that did not fit into the command queue during init: push them
+  // now, outside the watchdog, giving loop() time to drain the queue.
+  Z2S_LuaBridge::instance().flushPendingWatches(pdMS_TO_TICKS(50));
 
   // 2. Immediately sync any declared z2s.window() rules if clock is ready
   lua_pushcfunction(_lua, syncWindowsTrampoline);
@@ -1438,6 +1468,9 @@ void Z2S_LuaEngine::handleEvent(const Z2S_LuaEvent& ev) {
   if (!_lua || _state != Z2S_LuaState::RUNNING || _ctx.force_abort) {
     return;
   }
+
+  // Watches created at runtime (z2s.on inside a handler) may be pending
+  Z2S_LuaBridge::instance().flushPendingWatches(0);
 
   DispatchArgs args{&ev, false};
 

@@ -102,6 +102,69 @@ static volatile uint32_t s_queue_drop_count = 0;
 static volatile uint32_t s_crc_error_count  = 0;
 static volatile uint32_t s_rx_timeout_count = 0;
 
+// Link counters for async frames (see GEMINI_SEQ_ASYNC_FLAG)
+static uint8_t           s_tx_link_seq      = 0;     // under _tx_mutex
+static volatile int16_t  s_rx_link_expected = -1;    // -1 = unsynced
+static volatile uint32_t s_link_lost_count  = 0;
+
+#if defined(USE_GEMINI_PROTOCOL_HOST)
+static StaticSemaphore_t s_host_zb_lock_buf = {};
+
+// Function-local static: C++ guarantees one thread-safe initialisation on
+// first use (works even before initUart()), and no FreeRTOS call ever runs
+// inside a critical section.
+static SemaphoreHandle_t hostZbLockHandle() {
+  static SemaphoreHandle_t lock =
+    xSemaphoreCreateRecursiveMutexStatic(&s_host_zb_lock_buf);
+  return lock;
+}
+#endif
+
+bool GeminiBridge::hostZbLockAcquire(TickType_t ticks) {
+#if defined(USE_GEMINI_PROTOCOL_HOST)
+  return xSemaphoreTakeRecursive(hostZbLockHandle(), ticks) == pdTRUE;
+#else
+  (void)ticks;
+  return true;
+#endif
+}
+
+void GeminiBridge::hostZbLockRelease() {
+#if defined(USE_GEMINI_PROTOCOL_HOST)
+  xSemaphoreGiveRecursive(hostZbLockHandle());
+#endif
+}
+
+uint32_t GeminiBridge::getLinkLostCount() {
+  return s_link_lost_count;
+}
+
+void GeminiBridge::resetLinkCounter() {
+  s_rx_link_expected = -1;
+}
+
+// rxTask context: track the peer's async link counter
+static void trackRxLinkSeq(uint8_t msg_type, uint8_t seq) {
+  if ((msg_type >= 0x80) && (msg_type < 0xA0)) return;   // replies echo seq
+  if (!(seq & GEMINI_SEQ_ASYNC_FLAG)) return;             // legacy / sync
+
+  uint8_t counter = seq & 0x7F;
+
+  // The peer just (re)started and its counter restarted: resync, don't count
+  if ((msg_type == G_EVT_STACK_STARTED) || (msg_type == G_CMD_ZB_BEGIN))
+    s_rx_link_expected = -1;
+
+  if (s_rx_link_expected >= 0) {
+    uint8_t lost = (uint8_t)((counter - (uint8_t)s_rx_link_expected) & 0x7F);
+    if (lost != 0) {
+      s_link_lost_count += lost;
+      log_w("GeminiBridge: %u frame(s) lost on the link (total %lu)",
+            (unsigned)lost, (unsigned long)s_link_lost_count);
+    }
+  }
+  s_rx_link_expected = (counter + 1) & 0x7F;
+}
+
 #if defined(USE_GEMINI_PROTOCOL_NCP)
 #define GEMINI_FAST_MAX_PAYLOAD 24
 #define GEMINI_FAST_QUEUE_LEN   16
@@ -259,6 +322,26 @@ bool GeminiBridge::sendFrame(uint8_t msg_type, const void *payload, uint16_t len
   if (!_tx_mutex || len > GEMINI_MAX_PAYLOAD) return false;
   if (len > 0 && payload == nullptr) return false;
 
+  const size_t total_len = sizeof(GeminiFrameHeader) + len + sizeof(uint16_t);
+
+#if defined(USE_GEMINI_PROTOCOL_HOST)
+  // We are (re)starting the NCP's Zigbee stack or resetting it: its link
+  // counter will restart, don't report that as lost frames.
+  if ((msg_type == G_CMD_ZB_BEGIN) || (msg_type == G_CMD_FACTORY_RESET))
+    resetLinkCounter();
+#endif
+
+  xSemaphoreTake(_tx_mutex, portMAX_DELAY);
+
+  // Async frames get the next link counter value (in TX order, hence here).
+  // Replies never do - the peer does not count them, so numbering one would
+  // show up as a false "lost" frame.
+  const bool is_reply = (msg_type >= 0x80) && (msg_type < 0xA0);
+  if ((seq == 0) && !is_reply) {
+    seq = GEMINI_SEQ_ASYNC_FLAG | (s_tx_link_seq & 0x7F);
+    s_tx_link_seq = (s_tx_link_seq + 1) & 0x7F;
+  }
+
   GeminiFrameHeader hdr = {
     .sync1       = GEMINI_SYNC_1,
     .sync2       = GEMINI_SYNC_2,
@@ -272,9 +355,6 @@ bool GeminiBridge::sendFrame(uint8_t msg_type, const void *payload, uint16_t len
     crc = geminiCrc16(static_cast<const uint8_t *>(payload), len, crc);
   }
 
-  const size_t total_len = sizeof(hdr) + len + sizeof(crc);
-
-  xSemaphoreTake(_tx_mutex, portMAX_DELAY);
   memcpy(s_tx_frame_buf, &hdr, sizeof(hdr));
   if (len > 0) {
     memcpy(s_tx_frame_buf + sizeof(hdr), payload, len);
@@ -298,7 +378,8 @@ bool GeminiBridge::sendCommandWaitReply(
   xSemaphoreTake(_sync_rsp_sem, 0); // Drop any stale signal
 
   static uint8_t s_seq = 0;
-  if (++s_seq == 0) s_seq = 1; // 0 reserved for async frames
+  // 1..0x7F: 0 = legacy async, 0x80+ = async link counter
+  if (++s_seq > GEMINI_SEQ_SYNC_MAX) s_seq = 1;
 
   // Arm the wait atomically w.r.t. the RX task
   portENTER_CRITICAL(&_sync_lock);
@@ -481,6 +562,7 @@ bool GeminiBridge::hostNcpOtaEnd() {
   if (!sendCommandWaitReply(G_CMD_NCP_OTA_END, nullptr, 0, G_RSP_STATUS, rsp, sizeof(rsp), 5000)) {
     return false;
   }
+  if (rsp[0] != 0) resetLinkCounter();   // C6 reboots into the new firmware
   return (rsp[0] != 0);
 }
 
@@ -522,6 +604,7 @@ bool GeminiBridge::hostZbStorageEnd() {
   if (!sendCommandWaitReply(G_CMD_ZB_STORAGE_END, nullptr, 0, G_RSP_STATUS, rsp, sizeof(rsp), 10000)) {
     return false;
   }
+  if (rsp[0] != 0) resetLinkCounter();   // C6 reboots with restored storage
   return (rsp[0] != 0);
 }
 
@@ -739,6 +822,7 @@ void GeminiBridge::rxTask(void *arg) {
               calc_crc = geminiCrc16(payload, hdr.payload_len, calc_crc);
             }
             if (rx_crc == calc_crc) {
+              trackRxLinkSeq(hdr.msg_type, hdr.seq_num);
               handleFrame(hdr, payload);
             } else {
               s_crc_error_count++;
@@ -974,7 +1058,10 @@ void GeminiBridge::cmdWorkerTask(void *arg) {
     #if defined(USE_GEMINI_PROTOCOL_HOST)
     // =========================================================================
     // S3 HOST WORKER: Process incoming events from C6 NCP
+    // Runs the Z2S callbacks under the host Zigbee lock - same exclusion as
+    // the Zigbee task gives them on the standalone C6.
     // =========================================================================
+    GeminiBridge::hostZbLockAcquire(portMAX_DELAY);
     switch (item.hdr.msg_type) {
       
       case G_EVT_STACK_STARTED: {
@@ -1171,6 +1258,7 @@ void GeminiBridge::cmdWorkerTask(void *arg) {
         }
       } break;
     }
+    GeminiBridge::hostZbLockRelease();
 
     #elif defined(USE_GEMINI_PROTOCOL_NCP)
     // =========================================================================

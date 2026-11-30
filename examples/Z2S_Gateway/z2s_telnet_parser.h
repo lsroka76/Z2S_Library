@@ -17,4 +17,4 @@
 void Z2S_onTelnetCmd(
   char *cmd, uint8_t params_number, char **param);
 
-#endif Z2S_TELNET_PARSER_H_
+#endif // Z2S_TELNET_PARSER_H_

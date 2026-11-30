@@ -585,13 +585,14 @@ void Z2S_loopLuaWebGUI(bool force) {
     escapeHtml(st.last_error[0] ? st.last_error : "none",
                err_esc, sizeof(err_esc));
 
-    char tel_buf[448];
+    char tel_buf[480];
     int tel_len = snprintf(
         tel_buf, sizeof(tel_buf),
         "State:   %s | Autostart: %s\n"
         "Script:  %u / %u B\n"
         "PSRAM:   %u B used | %u B peak | %u B arena (largest free: %u B)\n"
         "Events:  %lu processed | %lu dropped | %lu watchdog trips\n"
+        "Stack:   %u B min free\n"
         "Error:   %s",
         luaStateName(st.state),
         st.autostart_enabled ? "ON" : "OFF",
@@ -604,6 +605,7 @@ void Z2S_loopLuaWebGUI(bool force) {
         static_cast<unsigned long>(st.events_processed),
         static_cast<unsigned long>(st.events_dropped),
         static_cast<unsigned long>(st.watchdog_trips),
+        static_cast<unsigned>(st.stack_free_min),
         err_esc);
 
     if (tel_len > 0) {

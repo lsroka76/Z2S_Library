@@ -1,1398 +1,1171 @@
-#include "z2s_telnet_parser.h"
+// Z2S telnet console - table-driven command parser
+//
+// Every command is one entry in TELNET_COMMANDS[] (name, alias, argument
+// count, flags, handler, usage, help). The dispatcher checks argument count,
+// handles CONFIRM for destructive commands and prints usage on errors; HELP is
+// generated from the same table, so code and help text cannot drift apart.
+//
+// Input rules (see z2s_telnet_server.cpp):
+//  - command names are case-insensitive, arguments keep their case,
+//  - "double quoted" arguments may contain spaces,
+//  - numbers accept decimal or 0x-hex (channel numbers: decimal only).
 
+#include "z2s_telnet_parser.h"
+#include "z2s_telnet_server.h"
+
+namespace {
+
+/*****************************************************************************/
+// Output helpers
+
+#define TOUT(...) telnet.printf(__VA_ARGS__)
+
+/*****************************************************************************/
+// Argument access & validation (telnet input is untrusted network data)
+
+struct Args {
+  uint8_t n;
+  char  **v;
+
+  bool has(uint8_t i) const { return i < n; }
+  const char *str(uint8_t i) const { return (i < n) ? v[i] : nullptr; }
+  bool is(uint8_t i, const char *literal) const {
+    return (i < n) && (strcasecmp(v[i], literal) == 0);
+  }
+
+  bool u32(uint8_t i, uint32_t &out, uint32_t min, uint32_t max,
+           const char *what, int base = 0) const {
+    const char *s = str(i);
+    char *end = nullptr;
+    if (!s || !*s || (*s == '-')) return fail(s, what, min, max);
+    unsigned long v = strtoul(s, &end, base);
+    if ((end == s) || (*end != '\0') || (v < min) || (v > max))
+      return fail(s, what, min, max);
+    out = (uint32_t)v;
+    return true;
+  }
+
+  bool i32(uint8_t i, int32_t &out, int32_t min, int32_t max,
+           const char *what) const {
+    const char *s = str(i);
+    char *end = nullptr;
+    if (!s || !*s) return failSigned(s, what, min, max);
+    long v = strtol(s, &end, 0);
+    if ((end == s) || (*end != '\0') || (v < min) || (v > max))
+      return failSigned(s, what, min, max);
+    out = (int32_t)v;
+    return true;
+  }
+
+  bool u8(uint8_t i, uint8_t &out, uint8_t min, uint8_t max,
+          const char *what) const {
+    uint32_t v;
+    if (!u32(i, v, min, max, what)) return false;
+    out = (uint8_t)v;
+    return true;
+  }
+
+  bool u16(uint8_t i, uint16_t &out, uint16_t min, uint16_t max,
+           const char *what) const {
+    uint32_t v;
+    if (!u32(i, v, min, max, what)) return false;
+    out = (uint16_t)v;
+    return true;
+  }
+
+  bool channel(uint8_t i, uint8_t &out) const {
+    uint32_t v;
+    if (!u32(i, v, 0, 254, "channel number", 10)) return false;
+    out = (uint8_t)v;
+    return true;
+  }
+
+ private:
+  static bool fail(const char *s, const char *what, uint32_t min,
+                   uint32_t max) {
+    TOUT("\n\rInvalid %s '%s' (expected %lu..%lu)", what, s ? s : "",
+         (unsigned long)min, (unsigned long)max);
+    return false;
+  }
+  static bool failSigned(const char *s, const char *what, int32_t min,
+                         int32_t max) {
+    TOUT("\n\rInvalid %s '%s' (expected %ld..%ld)", what, s ? s : "",
+         (long)min, (long)max);
+    return false;
+  }
+};
+
+// Parse exactly `count` bytes from a hex string ("0A1B2C").
+bool parseHexBytes(const char *hex, uint8_t *out, size_t out_cap,
+                   size_t count) {
+
+  if (!hex || !out || (count > out_cap)) return false;
+  if (strlen(hex) < (count * 2)) return false;
+
+  for (size_t i = 0; i < count; i++) {
+    char byte_str[3] = { hex[i * 2], hex[i * 2 + 1], '\0' };
+    if (!isxdigit((unsigned char)byte_str[0]) ||
+        !isxdigit((unsigned char)byte_str[1]))
+      return false;
+    out[i] = (uint8_t)strtoul(byte_str, nullptr, 16);
+  }
+  return true;
+}
+
+/*****************************************************************************/
+// Named values: symbolic name or (optionally) a number
+
+struct NamedValue {
+  const char *name;
+  uint32_t    value;
+};
+
+template <size_t N>
+bool lookupNamed(const Args &a, uint8_t i, const NamedValue (&table)[N],
+                 uint32_t &out, const char *what, bool allow_number = false,
+                 uint32_t num_max = 0xFFFF) {
+  for (size_t k = 0; k < N; k++) {
+    if (a.is(i, table[k].name)) {
+      out = table[k].value;
+      return true;
+    }
+  }
+  if (allow_number) {
+    const char *s = a.str(i);
+    if (s && isdigit((unsigned char)*s))
+      return a.u32(i, out, 0, num_max, what);
+  }
+  TOUT("\n\rUnknown %s '%s'. Allowed:", what, a.str(i) ? a.str(i) : "");
+  for (size_t k = 0; k < N; k++) TOUT(" %s", table[k].name);
+  if (allow_number) TOUT(" or a number");
+  return false;
+}
+
+const NamedValue ATTRIBUTE_TYPES[] = {
+  {"BOOL", 0x10}, {"8BITMAP", 0x18}, {"16BITMAP", 0x19}, {"32BITMAP", 0x1B},
+  {"U8", 0x20}, {"U16", 0x21}, {"U24", 0x22}, {"U32", 0x23}, {"U48", 0x25},
+  {"S8", 0x28}, {"S16", 0x29}, {"S32", 0x2B},
+  {"ENUM8", 0x30}, {"ENUM16", 0x31}, {"SINGLE", 0x39},
+  {"OCTSTR", 0x41}, {"CHARSTR", 0x42}, {"ARRAY", 0x48}, {"SET", 0x50},
+};
+
+const NamedValue CLUSTER_IDS[] = {
+  {"BASIC", 0x0000}, {"POWER", 0x0001}, {"ONOFF", 0x0006}, {"LEVEL", 0x0008},
+  {"POLL", 0x0020}, {"COVER", 0x0102}, {"THERMOSTAT", 0x0201},
+  {"COLOR", 0x0300}, {"ILLUMINANCE", 0x0400}, {"TEMP", 0x0402},
+  {"PRESSURE", 0x0403}, {"HUMI", 0x0405}, {"OCCUPANCY", 0x0406},
+  {"IAS", 0x0500}, {"SM", 0x0702}, {"EM", 0x0B04},
+};
+
+const NamedValue TIMING_TYPES[] = {
+  {"KEEPALIVE", 0x01}, {"TIMEOUT", 0x02}, {"REFRESH", 0x04},
+};
+
+const NamedValue RGB_MODES[] = {
+  {"HS", 0x01}, {"XY", 0x03}, {"TUYA-HS", 0x11}, {"TUYA-XY", 0x13},
+};
+
+const NamedValue SUPLA_EVENTS[] = {
+  {"ON_TURN_ON", Supla::ON_TURN_ON}, {"ON_TURN_OFF", Supla::ON_TURN_OFF},
+  {"ON_CHANGE", Supla::ON_CHANGE},
+};
+
+const NamedValue SUPLA_ACTIONS[] = {
+  {"TURN_ON", Supla::TURN_ON}, {"TURN_OFF", Supla::TURN_OFF},
+  {"TOGGLE", Supla::TOGGLE}, {"SET", Supla::SET}, {"CLEAR", Supla::CLEAR},
+  {"INCREASE_TEMPERATURE", Supla::INCREASE_TEMPERATURE},
+  {"DECREASE_TEMPERATURE", Supla::DECREASE_TEMPERATURE},
+  {"TOGGLE_OFF_MANUAL_WEEKLY_SCHEDULE_MODES",
+   Supla::TOGGLE_OFF_MANUAL_WEEKLY_SCHEDULE_MODES},
+  {"DIM_W", Supla::DIM_W}, {"BRIGHTEN_W", Supla::BRIGHTEN_W},
+};
+
+const NamedValue SUPLA_CONDITIONS[] = {
+  {"ON_LESS", Supla::ON_LESS}, {"ON_LESS_EQ", Supla::ON_LESS_EQ},
+  {"ON_GREATER", Supla::ON_GREATER}, {"ON_GREATER_EQ", Supla::ON_GREATER_EQ},
+  {"ON_BETWEEN", Supla::ON_BETWEEN}, {"ON_BETWEEN_EQ", Supla::ON_BETWEEN_EQ},
+  {"ON_EQUAL", Supla::ON_EQUAL},
+};
+
+const NamedValue BASIC_ATTRIBUTES[] = {
+  {"MANUFACTURER_NAME", ESP_ZB_ZCL_ATTR_BASIC_MANUFACTURER_NAME_ID},
+  {"MODEL_ID", ESP_ZB_ZCL_ATTR_BASIC_MODEL_IDENTIFIER_ID},
+  {"POWER_SOURCE", ESP_ZB_ZCL_ATTR_BASIC_POWER_SOURCE_ID},
+  {"SW_BUILD_ID", ESP_ZB_ZCL_ATTR_BASIC_SW_BUILD_ID},
+};
+
+// Flags: names map to masks, numbers are BIT INDEXES (0..31) as documented
+// in telnet.md (the old parser mixed both up).
+const NamedValue CHANNEL_FLAGS[] = {
+  {"FLAG_DISABLE_NOTIFICATIONS", USER_DATA_FLAG_DISABLE_NOTIFICATIONS},
+  {"FLAG_TRV_AUTO_TO_SCHEDULE", USER_DATA_FLAG_TRV_AUTO_TO_SCHEDULE},
+  {"FLAG_IAS_MSG_DISABLED", USER_DATA_FLAG_MSG_DISABLED},
+};
+
+const NamedValue ZB_DEVICE_FLAGS[] = {
+  {"ZBD_FLAG_DISABLE_BATTERY_MSG", ZBD_USER_DATA_FLAG_DISABLE_BATTERY_MSG},
+  {"ZBD_FLAG_DISABLE_BATTERY_PERCENTAGE_MSG",
+   ZBD_USER_DATA_FLAG_DISABLE_BATTERY_PERCENTAGE_MSG},
+  {"ZBD_FLAG_DISABLE_BATTERY_VOLTAGE_MSG",
+   ZBD_USER_DATA_FLAG_DISABLE_BATTERY_VOLTAGE_MSG},
+};
+
+bool parseFlagMask(const Args &a, uint8_t i, const NamedValue *table,
+                   size_t count, uint32_t &mask) {
+  for (size_t k = 0; k < count; k++) {
+    if (a.is(i, table[k].name)) {
+      mask = table[k].value;
+      return true;
+    }
+  }
+  uint32_t bit;
+  if (!a.u32(i, bit, 0, 31, "flag bit (0..31) or flag name")) return false;
+  mask = 1UL << bit;
+  return true;
+}
+
+bool parseSetClear(const Args &a, uint8_t i, bool &set) {
+  if (a.is(i, "SET"))   { set = true;  return true; }
+  if (a.is(i, "CLEAR")) { set = false; return true; }
+  TOUT("\n\rExpected SET or CLEAR, got '%s'", a.str(i) ? a.str(i) : "");
+  return false;
+}
+
+// SYNC/ASYNC optional flag at position i, default when absent
+bool parseSync(const Args &a, uint8_t i, bool default_sync) {
+  if (!a.has(i)) return default_sync;
+  return !a.is(i, "ASYNC");
+}
+
+/*****************************************************************************/
+// Device helpers
+
+bool deviceForChannel(uint8_t channel_id, zbg_device_params_t &device) {
+
+  Z2S_Core *z2s_core = Z2S_Core::getZ2SCoreByChannelNumber(channel_id);
+  if (!z2s_core) {
+    TOUT("\n\rNo Zigbee channel #%u", channel_id);
+    return false;
+  }
+  memset(&device, 0, sizeof(device));
+  device.endpoint   = z2s_core->getChannelEndpoint();
+  device.cluster_id = z2s_core->getChannelClusterId();
+  memcpy(device.ieee_addr, z2s_core->getChannelIeeeAddress(),
+         sizeof(esp_zb_ieee_addr_t));
+  device.short_addr = z2s_core->getChannelShortAddress();
+  device.model_id   = z2s_core->getChannelModelId();
+  return true;
+}
+
+Z2S_Core *coreForChannel(uint8_t channel_id) {
+  Z2S_Core *z2s_core = Z2S_Core::getZ2SCoreByChannelNumber(channel_id);
+  if (!z2s_core) TOUT("\n\rNo channel #%u", channel_id);
+  return z2s_core;
+}
+
+/*****************************************************************************/
+// File system & network scan helpers
 
 void printDir(fs::FS &fs, const char *dirname, uint8_t levels) {
 
   File root = fs.open(dirname);
   if (!root) {
-    telnet.println("Failed to open directory");
+    TOUT("\n\rFailed to open directory %s", dirname);
     return;
   }
   if (!root.isDirectory()) {
-    telnet.println("Not a directory");
+    TOUT("\n\r%s is not a directory", dirname);
+    root.close();
     return;
   }
 
   File file = root.openNextFile();
   while (file) {
+    time_t t = file.getLastWrite();
+    struct tm tm_info = {};
+    localtime_r(&t, &tm_info);
+
     if (file.isDirectory()) {
+      TOUT("\n\r- DIR : %s\n\r- LAST WRITE: %d-%02d-%02d %02d:%02d:%02d\n\r",
+           file.name(), tm_info.tm_year + 1900, tm_info.tm_mon + 1,
+           tm_info.tm_mday, tm_info.tm_hour, tm_info.tm_min, tm_info.tm_sec);
 
-      telnet.printf("\n\r- DIR : %s\n\r", file.name());
-      
-      time_t t = file.getLastWrite();
-      struct tm *tmstruct = localtime(&t);
-      
-      telnet.printf(
-        "- LAST WRITE: %d-%02d-%02d %02d:%02d:%02d\n\n\n\r", 
-        (tmstruct->tm_year) + 1900, (tmstruct->tm_mon) + 1, 
-        tmstruct->tm_mday, tmstruct->tm_hour,tmstruct->tm_min, 
-        tmstruct->tm_sec);
+      char sub_path[64];
+      strncpy(sub_path, file.path(), sizeof(sub_path) - 1);
+      sub_path[sizeof(sub_path) - 1] = '\0';
+      file.close();
 
-      if (levels) {
-        printDir(fs, file.path(), levels - 1);
-      }
+      if (levels) printDir(fs, sub_path, levels - 1);
     } else {
-      
-      telnet.printf("-- FILE: %s\n\r-- SIZE: %u\n\r", file.name(), 
-        /*strlen(file.name()) > 24 ? "\t" : "\t\t",*/ file.size());
-      
-      time_t t = file.getLastWrite();
-      struct tm *tmstruct = localtime(&t);
-      telnet.printf(
-        "-- LAST WRITE: %d-%02d-%02d %02d:%02d:%02d\n\n\r", 
-          (tmstruct->tm_year) + 1900, (tmstruct->tm_mon) + 1, 
-          tmstruct->tm_mday, tmstruct->tm_hour,tmstruct->tm_min, 
-          tmstruct->tm_sec);
+      TOUT("\n\r-- FILE: %s  SIZE: %u  LAST WRITE: %d-%02d-%02d "
+           "%02d:%02d:%02d",
+           file.name(), (unsigned)file.size(), tm_info.tm_year + 1900,
+           tm_info.tm_mon + 1, tm_info.tm_mday, tm_info.tm_hour,
+           tm_info.tm_min, tm_info.tm_sec);
+      file.close();
     }
     file = root.openNextFile();
   }
+  root.close();
 }
 
-void Z2S_nwk_scan_neighbourhood(bool toTelnet = false) {
+void localNeighbourScan() {
 
-  char log_line[384];
+#if defined(USE_GEMINI_PROTOCOL_HOST)
+  TOUT("\n\rNWK-SCAN of the local table is not available on S3+C6 builds "
+       "(the table lives on the C6)");
+  return;
+#endif
 
-  esp_zb_nwk_neighbor_info_t nwk_neighbour;
-  esp_zb_nwk_info_iterator_t nwk_iterator = 0;
+  esp_zb_nwk_neighbor_info_t nb;
+  esp_zb_nwk_info_iterator_t it = 0;
+  uint16_t count = 0;
 
-  esp_err_t scan_result = esp_zb_nwk_get_next_neighbor(
-    &nwk_iterator, &nwk_neighbour);
-  
-  if (scan_result == ESP_ERR_NOT_FOUND)
-    log_i_telnet2(
-      "\033[1mZ2S_nwk_scan_neighbourhood scan empty :-(  \033[22m");
+  for (;;) {
+    esp_zb_lock_acquire(portMAX_DELAY);
+    esp_err_t res = esp_zb_nwk_get_next_neighbor(&it, &nb);
+    esp_zb_lock_release();
 
-  while (scan_result == ESP_OK) {
-    
-    sprintf_P(
-      log_line, "Scan neighbour record number - 0x%x:\n\rIEEE ADDRESS\t\t"
-      "%X:%X:%X:%X:%X:%X:%X:%X\n\rSHORT ADDRESS\t\t0x%x\n\rDEPTH"
-      "\t\t\t0x%x\n\rRX_ON_WHEN_IDLE\t\t0x%x\n\rRELATIONSHIP\t\t"
-      "0x%x\n\rLQI\t\t\t%d\n\rRSSI\t\t\t%d\n\rOUTGOING COST\t\t0x%x\n"
-      "\rAGE\t\t\t0x%x\n\rDEVICE TIMEOUT\t\t%lu\n\rTIMEOUT COUNTER\t\t%lu", 
-      nwk_iterator, nwk_neighbour.ieee_addr[7], nwk_neighbour.ieee_addr[6], 
-      nwk_neighbour.ieee_addr[5], nwk_neighbour.ieee_addr[4], 
-      nwk_neighbour.ieee_addr[3], nwk_neighbour.ieee_addr[2], 
-      nwk_neighbour.ieee_addr[1], nwk_neighbour.ieee_addr[0],
-      nwk_neighbour.short_addr, nwk_neighbour.depth, 
-      nwk_neighbour.rx_on_when_idle, nwk_neighbour.relationship,
-      nwk_neighbour.lqi, nwk_neighbour.rssi, nwk_neighbour.outgoing_cost, 
-      nwk_neighbour.age, nwk_neighbour.device_timeout,
-      nwk_neighbour.timeout_counter);
-
-    log_i_telnet2(log_line, toTelnet);
-    
-    scan_result = esp_zb_nwk_get_next_neighbor(&nwk_iterator, &nwk_neighbour);
-  }
-  if (scan_result == ESP_ERR_INVALID_ARG)
-    log_i_telnet2(
-      "Z2S_nwk_scan_neighbourhood error ESP_ERR_INVALID_ARG", toTelnet);
-
-  if (scan_result == ESP_ERR_NOT_FOUND)
-    log_i_telnet2(
-      "Z2S_nwk_scan_neighbourhood scan completed", toTelnet);
-}
-
-void remoteNeighbourhoodTableCb(
-  const esp_zb_zdo_mgmt_lqi_rsp_t *rsp, void *user_ctx) {
-
-  char log_line[384];
-
-  esp_zb_zdo_mgmt_lqi_req_param_t *req = 
-    (esp_zb_zdo_mgmt_lqi_req_param_t *)user_ctx;
-
-  esp_zb_zdp_status_t zdo_status = (esp_zb_zdp_status_t)rsp->status;
-  
-  log_d(
-    "Remote neighbourhood table callback for address 0x%04x with status %d", 
-     req->dst_addr, zdo_status);
-
-  if (zdo_status == ESP_ZB_ZDP_STATUS_SUCCESS) {
-  
-    log_d(
-      "Remote neighbourhood table info: total %d, index %d, count %d", 
-      rsp->neighbor_table_entries, rsp->start_index, 
-      rsp->neighbor_table_list_count);
-
-    if (rsp->neighbor_table_entries == 0) {
-      
-      log_d("No remote neighbourhood table entries found");
+    if (res == ESP_ERR_INVALID_ARG) {
+      TOUT("\n\rNeighbour scan error (invalid argument)");
       return;
     }
+    if (res != ESP_OK) break;
 
-    esp_zb_zdo_neighbor_table_list_record_t *nwk_neighbour = 
-      rsp->neighbor_table_list;
-
-    for (int i = 0; i < rsp->neighbor_table_list_count; i++) {
-    
-      sprintf_P(
-        log_line, "Scan neighbour record number - 0x%x:\n\rIEEE ADDRESS\t\t"
-        "%X:%X:%X:%X:%X:%X:%X:%X\n\rSHORT ADDRESS\t\t0x%x\n\r"
-        "DEVICE TYPE\t\t0x%x\n\rDEPTH\t\t\t0x%x\n\rRX_ON_WHEN_IDLE"
-        "\t\t0x%x\n\rRELATIONSHIP\t\t0x%x\n\rLQI\t\t\t%d\n\r", 
-        rsp->start_index + rsp->neighbor_table_list_count, 
-        nwk_neighbour->extended_addr[7], nwk_neighbour->extended_addr[6], 
-        nwk_neighbour->extended_addr[5], nwk_neighbour->extended_addr[4], 
-        nwk_neighbour->extended_addr[3], nwk_neighbour->extended_addr[2], 
-        nwk_neighbour->extended_addr[1], nwk_neighbour->extended_addr[0],
-        nwk_neighbour->network_addr, nwk_neighbour->device_type,
-        nwk_neighbour->depth, nwk_neighbour->rx_when_idle, 
-        nwk_neighbour->relationship, nwk_neighbour->lqi);
-
-    log_i_telnet2(log_line, true); //toTelnet);  
-
-      nwk_neighbour++;
-    }
-
-    if (rsp->start_index + rsp->neighbor_table_list_count < 
-        rsp->neighbor_table_entries) {
-
-      req->start_index = rsp->start_index + rsp->neighbor_table_list_count;
-      esp_zb_zdo_mgmt_lqi_req(req, remoteNeighbourhoodTableCb, req);
-    }
+    count++;
+    TOUT("\n\r#%u IEEE %02X:%02X:%02X:%02X:%02X:%02X:%02X:%02X short 0x%04X"
+         " depth %u rx_on %u rel %u LQI %d RSSI %d cost %u age %u"
+         " timeout %lu/%lu",
+         count, nb.ieee_addr[7], nb.ieee_addr[6], nb.ieee_addr[5],
+         nb.ieee_addr[4], nb.ieee_addr[3], nb.ieee_addr[2], nb.ieee_addr[1],
+         nb.ieee_addr[0], nb.short_addr, nb.depth, nb.rx_on_when_idle,
+         nb.relationship, nb.lqi, nb.rssi, nb.outgoing_cost, nb.age,
+         (unsigned long)nb.device_timeout, (unsigned long)nb.timeout_counter);
   }
+  TOUT("\n\rNeighbour scan completed, %u entries", count);
 }
 
+// Remote (Mgmt_Lqi_req) results arrive asynchronously in the Zigbee task.
+esp_zb_zdo_mgmt_lqi_req_param_t s_lqi_req;
 
-void Z2S_scanRemoteNeighbourhoodTable(
-  uint16_t short_address, bool toTelnet = false) {
+void remoteNeighbourTableCb(const esp_zb_zdo_mgmt_lqi_rsp_t *rsp,
+                            void *user_ctx) {
 
-  static esp_zb_zdo_mgmt_lqi_req_param_t req;
+  auto *req = static_cast<esp_zb_zdo_mgmt_lqi_req_param_t *>(user_ctx);
 
-  req.start_index = 0;
-  req.dst_addr = short_address;
+  if (rsp->status != ESP_ZB_ZDP_STATUS_SUCCESS) {
+    TOUT("\n\rRemote neighbour table 0x%04X: status %u\n\r>", req->dst_addr,
+         rsp->status);
+    return;
+  }
+  if (rsp->neighbor_table_entries == 0) {
+    TOUT("\n\rRemote neighbour table 0x%04X: empty\n\r>", req->dst_addr);
+    return;
+  }
 
-  esp_zb_zdo_mgmt_lqi_req(&req, remoteNeighbourhoodTableCb, (void *)&req);
-}
+  const esp_zb_zdo_neighbor_table_list_record_t *nb = rsp->neighbor_table_list;
+  for (int i = 0; i < rsp->neighbor_table_list_count; i++, nb++) {
+    TOUT("\n\r0x%04X #%u IEEE %02X:%02X:%02X:%02X:%02X:%02X:%02X:%02X "
+         "short 0x%04X type %u depth %u rx_on %u rel %u LQI %u",
+         req->dst_addr, rsp->start_index + i, nb->extended_addr[7],
+         nb->extended_addr[6], nb->extended_addr[5], nb->extended_addr[4],
+         nb->extended_addr[3], nb->extended_addr[2], nb->extended_addr[1],
+         nb->extended_addr[0], nb->network_addr, nb->device_type, nb->depth,
+         nb->rx_when_idle, nb->relationship, nb->lqi);
+  }
 
-bool getDeviceByChannelNumber(zbg_device_params_t *device, uint8_t channel_id) {
-
-  auto z2s_core = Z2S_Core::getZ2SCoreByChannelNumber(channel_id);
-  
-  if (z2s_core) {
-
-    device->endpoint = z2s_core->getChannelEndpoint();
-    device->cluster_id = z2s_core->getChannelClusterId();
-
-    memcpy(
-      device->ieee_addr, z2s_core->getChannelIeeeAddress(),
-      sizeof(esp_zb_ieee_addr_t));
-
-    device->short_addr = z2s_core->getChannelShortAddress();
-    device->model_id = z2s_core->getChannelModelId();
-  
-
-    telnet.printf(">Device %u\n\r>", device->short_addr);
-    
-    return true;
-
+  uint16_t next = rsp->start_index + rsp->neighbor_table_list_count;
+  if ((rsp->neighbor_table_list_count > 0) &&
+      (next < rsp->neighbor_table_entries)) {
+    req->start_index = next;  // already in the Zigbee task (lock held)
+    esp_zb_zdo_mgmt_lqi_req(req, remoteNeighbourTableCb, req);
   } else {
-    
-    telnet.printf(PSTR(">Invalid channel number %u\n\r>"), channel_id);
-    return false;
+    TOUT("\n\r0x%04X: %u entries\n\r>", req->dst_addr,
+         rsp->neighbor_table_entries);
   }
 }
 
-uint8_t parseAttributeTypeStr(char *attribute_type) {
-  
-  if (strcmp(attribute_type, "BOOL") == 0)
-    return 0x10;
-  else
-  if (strcmp(attribute_type, "8BITMAP") == 0)
-    return 0x18;
-  else
-  if (strcmp(attribute_type, "16BITMAP") == 0)
-    return 0x19;
-  else
-  if (strcmp(attribute_type, "U8") == 0)
-    return 0x20;
-  else
-  if (strcmp(attribute_type, "U16") == 0)
-    return 0x21;
-  else
-  if (strcmp(attribute_type, "U48") == 0)
-    return 0x25;
-  else
-  if (strcmp(attribute_type, "S8") == 0)
-    return 0x28;
-  else
-  if (strcmp(attribute_type, "S16") == 0)
-    return 0x29;
-  else
-  if (strcmp(attribute_type, "ENUM8") == 0)
-    return 0x30;
-  else
-  if (strcmp(attribute_type, "ENUM16") == 0)
-    return 0x31;
-  else
-  if (strcmp(attribute_type, "ARRAY") == 0)
-    return 0x48;
-  else
-  if (strcmp(attribute_type, "SET") == 0)
-    return 0x50;
-  else
-    return strtoul(attribute_type,nullptr, 0);
+/*****************************************************************************/
+// Command handlers
+
+void cmdHelp(const Args &a);
+
+void cmdVersion(const Args &) {
+  TOUT("\n\rGateway version: %s", Z2S_VERSION);
 }
 
-uint16_t parseClusterIdStr(char *cluster_id) {
-  
-  if (strcmp(cluster_id, "ONOFF") == 0)
-    return 0x06;
-  else
-  if (strcmp(cluster_id, "EM") == 0)
-    return 0xB04;
-  else
-  if (strcmp(cluster_id, "SM") == 0)
-    return 0x702;
-  else
-  if (strcmp(cluster_id, "TEMP") == 0)
-    return 0x402;
-  else
-  if (strcmp(cluster_id, "HUMI") == 0)
-    return 0x405;
-  else
-  if (strcmp(cluster_id, "IAS") == 0)
-    return 0x500;
-  else
-  if (strcmp(cluster_id, "LEVEL") == 0)
-    return 0x08;
-  else
-  if (strcmp(cluster_id, "POWER") == 0)
-    return 0x01;
-  else
-  if (strcmp(cluster_id, "COLOR") == 0)
-    return 0x300;
-  else
-  if (strcmp(cluster_id, "PRESSURE") == 0)
-    return 0x403;
-  else
-  if (strcmp(cluster_id, "POLL") == 0)
-    return 0x20;
-  else
-    return strtoul(cluster_id, nullptr, 0);
+void cmdTime(const Args &) {
+  time_t now = time(nullptr);
+  char buf[32];
+  struct tm tm_info = {};
+  localtime_r(&now, &tm_info);
+  strftime(buf, sizeof(buf), "%Y-%m-%d %H:%M:%S", &tm_info);
+  TOUT("\n\rGateway current time: %s", buf);
 }
 
-uint8_t parseTimingsStr(char *cluster_id) {
-  
-  if (strcmp(cluster_id, "KEEPALIVE") == 0)
-    return 0x01;
-  else
-  if (strcmp(cluster_id, "TIMEOUT") == 0)
-    return 0x02;
-  else
-  if (strcmp(cluster_id, "REFRESH") == 0)
-    return 0x04;
-  else
-  if (strcmp(cluster_id, "AUTOSET") == 0)
-    return 0x04;
-  else
-    return 0x00;
+void cmdMemory(const Args &) {
+  TOUT("\n\rFlash chip size:   %u B"
+       "\n\rFree sketch space: %u B"
+       "\n\rHeap size:         %u B"
+       "\n\rFree heap:         %u B"
+       "\n\rMax alloc heap:    %u B"
+       "\n\rMin free heap:     %u B"
+       "\n\rSupla uptime:      %lu s",
+       ESP.getFlashChipSize(), ESP.getFreeSketchSpace(), ESP.getHeapSize(),
+       ESP.getFreeHeap(), ESP.getMaxAllocHeap(), ESP.getMinFreeHeap(),
+       (unsigned long)SuplaDevice.uptime.getUptime());
 }
 
-uint8_t parseRGBModeStr(char *rgb_mode) {
-  
-  if (strcmp(rgb_mode, "HS") == 0)
-    return 0x01;
-  else
-  if (strcmp(rgb_mode, "XY") == 0)
-    return 0x03;
-  else
-  if (strcmp(rgb_mode, "TUYA-HS") == 0)
-    return 0x11;
-  else
-  if (strcmp(rgb_mode, "TUYA-XY") == 0)
-    return 0x13;
-  else
-    return 0x00;
+void cmdTasks(const Args &a) {
+  if (a.is(0, "RESET")) {
+    TOUT("\n\rResetting task stats is not implemented");
+    return;
+  }
+  static char task_info[1024];   // static: keep it off the loop() stack
+  GatewayTaskInfo.get(task_info, sizeof(task_info));
+  telnet.println("");
+  telnet.println(task_info);   // may exceed the printf buffer
 }
 
-uint16_t parseSuplaEventStr(char *Supla_event) {
-  
-  if (strcmp(Supla_event, "ON_TURN_ON") == 0)
-    return Supla::ON_TURN_ON;
-  else
-  if (strcmp(Supla_event, "ON_TURN_OFF") == 0)
-    return Supla::ON_TURN_OFF;
-  else
-  if (strcmp(Supla_event, "ON_CHANGE") == 0)
-    return Supla::ON_CHANGE;
-  else
-    return 0xFFFF;
+void cmdDir(const Args &) {
+  Z2S_initLittleFs();
+  printDir(LittleFS, "/", 3);
 }
 
-uint16_t parseSuplaActionStr(char *Supla_action) {
-  
-  if (strcmp(Supla_action, "TURN_ON") == 0)
-    return Supla::TURN_ON;
-  else
-  if (strcmp(Supla_action, "TURN_OFF") == 0)
-    return Supla::TURN_OFF;
-  else
-  if (strcmp(Supla_action, "TOGGLE") == 0)
-    return Supla::TOGGLE;
-  else
-  if (strcmp(Supla_action, "SET") == 0)
-    return Supla::SET;
-  else
-  if (strcmp(Supla_action, "CLEAR") == 0)
-    return Supla::CLEAR;
-  else
-  if (strcmp(Supla_action, 
-      PSTR("INCREASE_TEMPERATURE")) == 0)
-    return Supla::INCREASE_TEMPERATURE;
-  else
-  if (strcmp(Supla_action, 
-      PSTR("DECREASE_TEMPERATURE")) == 0)
-    return Supla::DECREASE_TEMPERATURE;
-  else
-  if (strcmp(Supla_action, 
-      PSTR("TOGGLE_OFF_MANUAL_WEEKLY_SCHEDULE_MODES")) == 0)
-    return Supla::TOGGLE_OFF_MANUAL_WEEKLY_SCHEDULE_MODES;
-  else
-  if (strcmp(Supla_action, "DIM_W") == 0)
-    return Supla::DIM_W;
-  else
-  if (strcmp(Supla_action, "BRIGHTEN_W") == 0)
-    return Supla::BRIGHTEN_W;
-  else
-    return 0xFFFF;
+void cmdRestart(const Args &a) {
+  uint32_t restart_ms = 1000;
+  if (a.has(0) && !a.u32(0, restart_ms, 0, 600000, "delay (ms)")) return;
+  TOUT("\n\rRestarting gateway in %lu ms!", (unsigned long)restart_ms);
+  Supla::Storage::ConfigInstance()->commit();
+  SuplaDevice.scheduleSoftRestart(restart_ms);
 }
 
-uint16_t parseSuplaConditionStr(char *Supla_condition) {
-  
-  if (strcmp(Supla_condition, "ON_LESS") == 0)
-    return Supla::ON_LESS;
-  else
-  if (strcmp(Supla_condition, "ON_LESS_EQ") == 0)
-    return Supla::ON_LESS_EQ;
-  else
-  if (strcmp(Supla_condition, "ON_GREATER") == 0)
-    return Supla::ON_GREATER;
-  else
-  if (strcmp(Supla_condition, "ON_GREATER_EQ") == 0)
-    return Supla::ON_GREATER_EQ;
-  else
-  if (strcmp(Supla_condition, "ON_BETWEEN") == 0)
-    return Supla::ON_BETWEEN;
-  else
-  if (strcmp(Supla_condition, "ON_BETWEEN_EQ") == 0)
-    return Supla::ON_BETWEEN_EQ;
-  else
-  if (strcmp(Supla_condition, "ON_EQUAL") == 0)
-    return Supla::ON_EQUAL;
-  else
-    return 0xFFFF;
+void cmdOpenNetwork(const Args &a) {
+  uint8_t time_s = 180;
+  if (a.has(0) && !a.u8(0, time_s, 0, 254, "permit-join time (s)")) return;
+  Zigbee.openNetwork(time_s);
+  TOUT("\n\rNetwork %s", time_s ? "opened" : "closed");
+  if (time_s) TOUT(" for %u s", time_s);
 }
 
-uint16_t parseBasicClusterAttributeStr(char *attribute) {
-  
-  if (strcmp(attribute, "MANUFACTURER_NAME") == 0)
-    return ESP_ZB_ZCL_ATTR_BASIC_MANUFACTURER_NAME_ID;
-  else
-  if (strcmp(attribute, "MODEL_ID") == 0)
-    return ESP_ZB_ZCL_ATTR_BASIC_MODEL_IDENTIFIER_ID;
-  else
-  if (strcmp(attribute, "POWER_SOURCE") == 0)
-    return ESP_ZB_ZCL_ATTR_BASIC_POWER_SOURCE_ID;
-  else
-  if (strcmp(attribute, "SW_BUILD_ID") == 0)
-    return ESP_ZB_ZCL_ATTR_BASIC_SW_BUILD_ID;
-  else
-    return 0xFFFF;
+void cmdCloseNetwork(const Args &) {
+  Zigbee.openNetwork(0);
+  TOUT("\n\rNetwork closed");
 }
 
-uint8_t parseDeviceFlagsStr(char *device_flag) {
-  
-  if (strcmp(device_flag, "FLAG_DISABLE_NOTIFICATIONS") == 0)
-    return USER_DATA_FLAG_DISABLE_NOTIFICATIONS;
-  else
-  if (strcmp(device_flag, "FLAG_TRV_AUTO_TO_SCHEDULE") == 0)
-    return USER_DATA_FLAG_TRV_AUTO_TO_SCHEDULE;
-  else
-  if (strcmp(device_flag, "FLAG_IAS_MSG_DISABLED") == 0)
-    return USER_DATA_FLAG_MSG_DISABLED;
-  else
-    return strtoul(device_flag, nullptr, 0);
+void cmdGetPrimaryChannel(const Args &) {
+  esp_zb_lock_acquire(portMAX_DELAY);
+  uint32_t mask = esp_zb_get_primary_network_channel_set();
+  esp_zb_lock_release();
+  TOUT("\n\rZigbee primary channel(s):");
+  for (uint8_t i = 11; i <= 26; i++)
+    if (mask & (1UL << i)) TOUT(" %u", i);
 }
 
-uint8_t parseZbDeviceFlagsStr(char *zbdevice_flag) {
-  
-  if (strcmp(zbdevice_flag, 
-      "ZBD_FLAG_DISABLE_BATTERY_MSG") == 0)
-    return ZBD_USER_DATA_FLAG_DISABLE_BATTERY_MSG;
-  else
-  if (strcmp(zbdevice_flag, 
-      "ZBD_FLAG_DISABLE_BATTERY_PERCENTAGE_MSG") == 0)
-    return ZBD_USER_DATA_FLAG_DISABLE_BATTERY_PERCENTAGE_MSG;
-  else
-  if (strcmp(zbdevice_flag, 
-      "ZBD_FLAG_DISABLE_BATTERY_VOLTAGE_MSG") == 0)
-    return ZBD_USER_DATA_FLAG_DISABLE_BATTERY_VOLTAGE_MSG;
-  else
-    return strtoul(zbdevice_flag, nullptr, 0);
+void cmdSetPrimaryChannel(const Args &a) {
+  uint8_t ch;
+  if (!a.u8(0, ch, 11, 26, "Zigbee channel")) return;
+
+  uint32_t mask = 1UL << ch;
+  if (!Supla::Storage::ConfigInstance()->setUInt32(Z2S_ZIGBEE_PRIMARY_CHANNEL,
+                                                   mask)) {
+    TOUT("\n\rSaving primary channel %u failed!", ch);
+    return;
+  }
+  Supla::Storage::ConfigInstance()->commit();
+  TOUT("\n\rZigbee primary channel %u (mask 0x%08lX) saved. Restarting...",
+       ch, (unsigned long)mask);
+  SuplaDevice.scheduleSoftRestart(1000);
 }
+
+void cmdGetTxPower(const Args &) {
+  int8_t power = 0;
+  esp_zb_lock_acquire(portMAX_DELAY);
+  esp_zb_get_tx_power(&power);
+  esp_zb_lock_release();
+  TOUT("\n\rZigbee TX power: %d dBm", power);
+}
+
+void cmdSetTxPower(const Args &a) {
+  int32_t power = 20;
+  if (a.has(0) && !a.i32(0, power, -24, 20, "TX power (dBm)")) return;
+  esp_zb_lock_acquire(portMAX_DELAY);
+  esp_zb_set_tx_power((int8_t)power);
+  esp_zb_lock_release();
+  TOUT("\n\rZigbee TX power set to %ld dBm", (long)power);
+}
+
+void cmdStartGui(const Args &a) {
+  if (Z2S_isGUIStarted()) {
+    TOUT("\n\rGUI already started!");
+    return;
+  }
+  uint32_t mode = minimal_gui_mode;
+  uint32_t flags = 0;
+  // old parser ignored the mode when flags were given as well
+  if (a.has(0) && !a.u32(0, mode, 0, gui_modes_number - 1, "GUI mode")) return;
+  if (a.has(1) && !a.u32(1, flags, 0, 0xFFFFFFFF, "GUI flags")) return;
+
+  TOUT("\n\rStarting GUI! Mode %lu, flags 0x%04lX", (unsigned long)mode,
+       (unsigned long)flags);
+  if (!Z2S_isGUIBuilt()) Z2S_buildWebGUI((gui_modes_t)mode, flags);
+  Z2S_startWebGUI();
+  Z2S_startUpdateServer();
+  onTuyaCustomClusterReceive(GUI_onTuyaCustomClusterReceive);
+}
+
+void cmdStopGui(const Args &) {
+  if (!Z2S_isGUIStarted()) {
+    TOUT("\n\rGUI not started!");
+    return;
+  }
+  TOUT("\n\rStopping GUI!");
+  Z2S_stopWebGUI();
+}
+
+void cmdListChannels(const Args &) { Z2S_printChannelsTableSlots(true); }
+void cmdListZbDevices(const Args &) { Z2S_printZbDevicesTableSlots(true); }
+
+void cmdRemoveChannel(const Args &a) {
+  uint8_t ch;
+  if (!a.channel(0, ch)) return;
+
+  int16_t slot = Z2S_Core::getZ2SChannelIndexByChannelNumber(ch);
+  if (slot < 0) {
+    TOUT("\n\rNo channel #%u", ch);
+    return;
+  }
+  if (Z2S_removeChannel(slot)) {
+    TOUT("\n\rChannel #%u removed. Restarting...", ch);
+    SuplaDevice.scheduleSoftRestart(1000);
+  } else {
+    TOUT("\n\rRemoving channel #%u failed", ch);
+  }
+}
+
+void cmdDeprecated(const Args &) {
+  TOUT("\n\rThis command is deprecated - use UPDATE-DEVICE-TIMINGS");
+}
+
+void cmdUpdateTimings(const Args &a) {
+  uint8_t ch;
+  uint32_t selector, secs;
+  if (!a.channel(0, ch) ||
+      !lookupNamed(a, 1, TIMING_TYPES, selector, "timing type") ||
+      !a.u32(2, secs, 0, 0xFFFFFFFF / 1000, "time (s)"))
+    return;
+
+  Z2S_Core *core = coreForChannel(ch);
+  if (!core) return;
+
+  switch (selector) {
+    case 0x01: core->setKeepAliveValue(secs); break;
+    case 0x02: core->setTimeoutValue(secs);   break;
+    case 0x04: core->setRefreshValue(secs);   break;
+  }
+  TOUT("\n\rChannel #%u %s set to %lu", ch, a.str(1), (unsigned long)secs);
+}
+
+void cmdUpdateRgbMode(const Args &a) {
+  uint8_t ch;
+  uint32_t mode;
+  if (!a.channel(0, ch) || !lookupNamed(a, 1, RGB_MODES, mode, "RGB mode"))
+    return;
+  Z2S_Core *core = coreForChannel(ch);
+  if (!core) return;
+  core->setRGBColorMode(mode);
+  TOUT("\n\rChannel #%u RGB mode set to %s", ch, a.str(1));
+}
+
+void cmdSetTemp(const Args &a) {
+  uint8_t ch;
+  int32_t temp;
+  if (!a.channel(0, ch) ||
+      !a.i32(1, temp, -27300, 100000, "temperature (x100)"))
+    return;
+
+  // updateDeviceTemperature() expects the channel INDEX, the old parser
+  // passed the channel number
+  int16_t slot = Z2S_Core::getZ2SChannelIndexByChannelNumber(ch);
+  if (slot < 0) {
+    TOUT("\n\rNo channel #%u", ch);
+    return;
+  }
+  updateDeviceTemperature((uint8_t)slot, temp);
+}
+
+void cmdAddAction(const Args &a) {
+  // name src action dst event
+  // name src action dst condition threshold1 threshold2
+  if ((a.n != 5) && (a.n != 7)) {
+    TOUT("\n\rExpected 5 or 7 arguments");
+    return;
+  }
+  uint8_t src, dst;
+  uint32_t action;
+  if (!a.channel(1, src) || !a.channel(3, dst) ||
+      !lookupNamed(a, 2, SUPLA_ACTIONS, action, "Supla action"))
+    return;
+
+  bool ok = false;
+  if (a.n == 5) {
+    uint32_t event;
+    if (!lookupNamed(a, 4, SUPLA_EVENTS, event, "Supla event")) return;
+    ok = Z2S_add_action(a.str(0), src, action, dst, event, false);
+  } else {
+    uint32_t condition;
+    if (!lookupNamed(a, 4, SUPLA_CONDITIONS, condition, "Supla condition"))
+      return;
+    char *end1 = nullptr, *end2 = nullptr;
+    double t1 = strtod(a.str(5), &end1);
+    double t2 = strtod(a.str(6), &end2);
+    if ((end1 == a.str(5)) || *end1 || (end2 == a.str(6)) || *end2) {
+      TOUT("\n\rInvalid threshold value");
+      return;
+    }
+    ok = Z2S_add_action(a.str(0), src, action, dst, condition, true, t1, t2);
+  }
+  TOUT("\n\rAction '%s' %s", a.str(0), ok ? "added" : "NOT added");
+}
+
+void cmdUpdateChannelFlags(const Args &a) {
+  uint8_t ch;
+  bool set;
+  uint32_t mask;
+  if (!a.channel(0, ch) || !parseSetClear(a, 1, set) ||
+      !parseFlagMask(a, 2, CHANNEL_FLAGS,
+                     sizeof(CHANNEL_FLAGS) / sizeof(CHANNEL_FLAGS[0]), mask))
+    return;
+
+  Z2S_Core *core = coreForChannel(ch);
+  if (!core) return;
+
+  bool ok = set ? core->setChannelUserDataFlags(mask)
+                : core->clearChannelUserDataFlags(mask);
+  TOUT("\n\rChannel #%u flags 0x%08lX %s %s", ch, (unsigned long)mask,
+       set ? "set" : "cleared", ok ? "OK" : "FAILED");
+}
+
+void cmdUpdateZbDeviceFlags(const Args &a) {
+  uint8_t ch;
+  bool set;
+  uint32_t mask;
+  if (!a.channel(0, ch) || !parseSetClear(a, 1, set) ||
+      !parseFlagMask(a, 2, ZB_DEVICE_FLAGS,
+                     sizeof(ZB_DEVICE_FLAGS) / sizeof(ZB_DEVICE_FLAGS[0]),
+                     mask))
+    return;
+
+  Z2S_Core *core = coreForChannel(ch);
+  if (!core) return;
+
+  uint8_t slot = core->getZbDeviceId();
+  Z2S_Device *device =
+    (slot < 0xFF) ? Z2S_Device::getZ2SDeviceByDeviceIndex(slot) : nullptr;
+  if (!device) {
+    TOUT("\n\rNo Zigbee device for channel #%u", ch);
+    return;
+  }
+  if (set) device->setDeviceUserDataFlags(mask, false);
+  else     device->clearDeviceUserDataFlags(mask, false);
+
+  TOUT("\n\rZigbee device (channel #%u) flags 0x%08lX %s %s", ch,
+       (unsigned long)mask, set ? "set" : "cleared",
+       device->saveDeviceData() ? "OK" : "- SAVE FAILED");
+}
+
+void cmdUpdateDeviceParams(const Args &a) {
+  uint8_t ch, id;
+  int32_t value;
+  if (!a.channel(0, ch) || !a.u8(1, id, 1, 4, "param id") ||
+      !a.i32(2, value, INT32_MIN, INT32_MAX, "param value"))
+    return;
+  Z2S_Core *core = coreForChannel(ch);
+  if (!core) return;
+
+  switch (id) {
+    case 1: core->setChannelUserData1(value); break;
+    case 2: core->setChannelUserData2(value); break;
+    case 3: core->setChannelUserData3(value); break;
+    case 4: core->setChannelUserData4(value); break;
+  }
+  TOUT("\n\rChannel #%u user data %u = %ld", ch, id, (long)value);
+}
+
+void cmdBindZbDevices(const Args &a) {
+  uint8_t src_slot, dst_slot, src_ep, dst_ep;
+  uint16_t cluster;
+  uint32_t cluster32;
+  if (!a.u8(0, src_slot, 0, Z2S_DEVICES_MAX_NUMBER - 1, "source slot") ||
+      !a.u8(1, dst_slot, 0, Z2S_DEVICES_MAX_NUMBER - 1, "destination slot") ||
+      !a.u8(2, src_ep, 1, 240, "source endpoint") ||
+      !a.u8(3, dst_ep, 1, 240, "destination endpoint") ||
+      !lookupNamed(a, 4, CLUSTER_IDS, cluster32, "cluster", true))
+    return;
+  cluster = (uint16_t)cluster32;
+
+  bool unbind = a.has(5) && (a.is(5, "1") || a.is(5, "UNBIND"));
+
+  Z2S_Device *src = Z2S_Device::getZ2SDeviceByDeviceIndex(src_slot);
+  Z2S_Device *dst = Z2S_Device::getZ2SDeviceByDeviceIndex(dst_slot);
+  if (!src || !dst) {
+    TOUT("\n\rInvalid device slot (source or destination)");
+    return;
+  }
+  zbGateway.bindDevices(src->getDeviceIeeeAddress(),
+                        dst->getDeviceIeeeAddress(),
+                        src->getDeviceShortAddress(), src_ep, dst_ep, cluster,
+                        unbind);
+  TOUT("\n\r%s request sent", unbind ? "Unbind" : "Bind");
+}
+
+void cmdResetZigbeeStack(const Args &) {
+  TOUT("\n\rFactory resetting Zigbee stack...");
+  Zigbee.factoryReset();
+}
+
+void cmdNwkScan(const Args &a) {
+  if (!a.has(0)) {
+    localNeighbourScan();
+    return;
+  }
+#if defined(USE_GEMINI_PROTOCOL_HOST)
+  TOUT("\n\rRemote NWK-SCAN is not available on S3+C6 builds");
+  return;
+#endif
+  uint16_t addr;
+  if (!a.u16(0, addr, 0, 0xFFF7, "short address")) return;
+  s_lqi_req.start_index = 0;
+  s_lqi_req.dst_addr    = addr;
+  esp_zb_lock_acquire(portMAX_DELAY);
+  esp_zb_zdo_mgmt_lqi_req(&s_lqi_req, remoteNeighbourTableCb, &s_lqi_req);
+  esp_zb_lock_release();
+  TOUT("\n\rMgmt_Lqi_req sent to 0x%04X - results follow asynchronously",
+       addr);
+}
+
+void printReadResult() {
+  const esp_zb_zcl_attribute_t *res = zbGateway.getReadAttrLastResult();
+  const uint8_t *bytes = (const uint8_t *)res->data.value;
+  const uint16_t size  = bytes ? res->data.size : 0;
+
+  TOUT("\n\rRead OK - type 0x%02X, size %u", res->data.type, size);
+  if ((res->data.type != ESP_ZB_ZCL_ATTR_TYPE_CHAR_STRING) && (size >= 1) &&
+      (size <= 4)) {
+    uint32_t v = 0;
+    for (uint16_t i = 0; i < size; i++) v |= ((uint32_t)bytes[i]) << (8 * i);
+    TOUT(", value 0x%lX (%lu)", (unsigned long)v, (unsigned long)v);
+    return;
+  }
+  TOUT(", bytes:");
+  for (uint16_t i = 0; i < size; i++) TOUT(" %02X", bytes[i]);
+  if ((res->data.type == ESP_ZB_ZCL_ATTR_TYPE_CHAR_STRING) && (size > 1)) {
+    TOUT("\n\rString: \"");   // ZCL string: first byte is the length
+    for (uint16_t i = 1; (i < size) && (i <= bytes[0]); i++)
+      TOUT("%c", isprint(bytes[i]) ? bytes[i] : '.');
+    TOUT("\"");
+  }
+}
+
+void cmdReadAttribute(const Args &a) {
+  // ch cluster attr [SYNC|ASYNC] [direction] [ddr] [manuf_specific] [manuf_code]
+  uint8_t ch;
+  uint32_t cluster;
+  uint16_t attr, manuf_code = 0;
+  uint8_t direction = ESP_ZB_ZCL_CMD_DIRECTION_TO_SRV, ddr = 1, ms = 0;
+  if (!a.channel(0, ch) ||
+      !lookupNamed(a, 1, CLUSTER_IDS, cluster, "cluster", true) ||
+      !a.u16(2, attr, 0, 0xFFFF, "attribute id"))
+    return;
+  bool sync = parseSync(a, 3, true);
+  if ((a.has(4) && !a.u8(4, direction, 0, 1, "direction")) ||
+      (a.has(5) && !a.u8(5, ddr, 0, 1, "disable default response")) ||
+      (a.has(6) && !a.u8(6, ms, 0, 1, "manufacturer specific")) ||
+      (a.has(7) && !a.u16(7, manuf_code, 0, 0xFFFF, "manufacturer code")))
+    return;
+
+  zbg_device_params_t device;
+  if (!deviceForChannel(ch, device)) return;
+
+  TOUT("\n\rread-attribute ch %u (0x%04X) cluster 0x%04lX attr 0x%04X", ch,
+       device.short_addr, (unsigned long)cluster, attr);
+
+  if (!sync) {
+    zbGateway.sendAttributeRead(&device, cluster, attr, false, direction, ddr,
+                                ms, manuf_code);
+    TOUT("\n\rAsync request sent");
+    return;
+  }
+  if (zbGateway.sendAttributeRead(&device, cluster, attr, true, direction, ddr,
+                                  ms, manuf_code))
+    printReadResult();
+  else
+    TOUT("\n\rReading attribute failed (timeout or error)");
+}
+
+void cmdConfigureReporting(const Args &a) {
+  // ch cluster attr type min max delta [SYNC|ASYNC]
+  uint8_t ch;
+  uint32_t cluster, type;
+  uint16_t attr, min_i, max_i, delta;
+  if (!a.channel(0, ch) ||
+      !lookupNamed(a, 1, CLUSTER_IDS, cluster, "cluster", true) ||
+      !a.u16(2, attr, 0, 0xFFFF, "attribute id") ||
+      !lookupNamed(a, 3, ATTRIBUTE_TYPES, type, "attribute type", true, 0xFF) ||
+      !a.u16(4, min_i, 0, 0xFFFF, "min interval") ||
+      !a.u16(5, max_i, 0, 0xFFFF, "max interval") ||
+      !a.u16(6, delta, 0, 0xFFFF, "delta"))
+    return;
+  bool sync = parseSync(a, 7, true);
+
+  zbg_device_params_t device;
+  if (!deviceForChannel(ch, device)) return;
+
+  bool ok = zbGateway.setClusterReporting(&device, cluster, attr, type, min_i,
+                                          max_i, delta, sync);
+  if (sync)
+    TOUT("\n\rConfigure reporting %s", ok ? "OK" : "FAILED");
+  else
+    TOUT("\n\rConfigure reporting async request sent");
+}
+
+void cmdDeviceDiscovery(const Args &a) {
+  uint8_t ch;
+  if (!a.channel(0, ch)) return;
+  zbg_device_params_t device;
+  if (!deviceForChannel(ch, device)) return;
+  TOUT("\n\rdevice-discovery ch %u short 0x%04X", ch, device.short_addr);
+  zbGateway.zbPrintDeviceDiscovery(&device);
+}
+
+void cmdQueryDeviceInfo(const Args &a) {
+  uint8_t ch;
+  uint32_t attr;
+  if (!a.channel(0, ch) ||
+      !lookupNamed(a, 1, BASIC_ATTRIBUTES, attr, "basic attribute"))
+    return;
+  zbg_device_params_t device;
+  if (!deviceForChannel(ch, device)) return;
+
+  if (!zbGateway.zbQueryDeviceBasicCluster(&device, true, attr)) {
+    TOUT("\n\rQuery failed");
+    return;
+  }
+  auto *data = zbGateway.getQueryBasicClusterData();
+  switch (attr) {
+    case ESP_ZB_ZCL_ATTR_BASIC_MANUFACTURER_NAME_ID:
+      TOUT("\n\r0x%04X manufacturer: %s", device.short_addr,
+           data->zcl_manufacturer_name);
+      break;
+    case ESP_ZB_ZCL_ATTR_BASIC_MODEL_IDENTIFIER_ID:
+      TOUT("\n\r0x%04X model: %s", device.short_addr, data->zcl_model_name);
+      break;
+    case ESP_ZB_ZCL_ATTR_BASIC_POWER_SOURCE_ID:
+      TOUT("\n\r0x%04X power source: 0x%02X", device.short_addr,
+           data->zcl_power_source_id);
+      break;
+    case ESP_ZB_ZCL_ATTR_BASIC_SW_BUILD_ID:
+      TOUT("\n\r0x%04X firmware build: %s", device.short_addr,
+           data->software_build_ID);
+      break;
+  }
+}
+
+void cmdWriteAttribute(const Args &a) {
+  // ch cluster attr type size value [manuf_specific manuf_code]
+  uint8_t ch, ms = 0;
+  uint32_t cluster, type;
+  uint16_t attr, size, manuf_code = 0;
+  static uint8_t payload[64];
+
+  if (!a.channel(0, ch) ||
+      !lookupNamed(a, 1, CLUSTER_IDS, cluster, "cluster", true) ||
+      !a.u16(2, attr, 0, 0xFFFF, "attribute id") ||
+      !lookupNamed(a, 3, ATTRIBUTE_TYPES, type, "attribute type", true, 0xFF) ||
+      !a.u16(4, size, 1, sizeof(payload), "attribute size"))
+    return;
+  if ((a.has(6) && !a.u8(6, ms, 0, 1, "manufacturer specific")) ||
+      (a.has(7) && !a.u16(7, manuf_code, 0, 0xFFFF, "manufacturer code")))
+    return;
+
+  memset(payload, 0, sizeof(payload));
+  bool is_raw = (type >= ESP_ZB_ZCL_ATTR_TYPE_OCTET_STRING) &&
+                (type <= ESP_ZB_ZCL_ATTR_TYPE_BAG);
+
+  if (is_raw) {
+    if (!parseHexBytes(a.str(5), payload, sizeof(payload), size)) {
+      TOUT("\n\rValue must be %u hex bytes (e.g. 0A1B...)", size);
+      return;
+    }
+  } else {
+    if ((size != 1) && (size != 2) && (size != 4)) {
+      TOUT("\n\rNumeric attribute size must be 1, 2 or 4 (use a hex type "
+           "for other sizes)");
+      return;
+    }
+    char *end = nullptr;
+    const char *s = a.str(5);
+    uint32_t v = (*s == '-') ? (uint32_t)strtol(s, &end, 0)
+                             : (uint32_t)strtoul(s, &end, 0);
+    if ((end == s) || *end) {
+      TOUT("\n\rInvalid numeric value '%s'", s);
+      return;
+    }
+    memcpy(payload, &v, size);   // little-endian, as ZCL expects
+  }
+
+  zbg_device_params_t device;
+  if (!deviceForChannel(ch, device)) return;
+
+  TOUT("\n\rwrite-attribute ch %u cluster 0x%04lX attr 0x%04X type 0x%02lX "
+       "size %u:", ch, (unsigned long)cluster, attr, (unsigned long)type, size);
+  for (uint16_t i = 0; i < size; i++) TOUT(" %02X", payload[i]);
+
+  zbGateway.sendAttributeWrite(&device, cluster, attr,
+                               (esp_zb_zcl_attr_type_t)type, size, payload,
+                               false, ms, manuf_code);
+  TOUT("\n\rWrite attribute async request sent");
+}
+
+void cmdCustomCmd(const Args &a) {
+  // ch cluster cmd type size hex [SYNC|ASYNC] [dir] [ddr] [manuf_spec] [manuf_code]
+  uint8_t ch, direction = 0, ddr = 0, ms = 0;
+  uint32_t cluster, type;
+  uint16_t cmd_id, size, manuf_code = 0;
+  static uint8_t payload[64];
+
+  if (!a.channel(0, ch) ||
+      !lookupNamed(a, 1, CLUSTER_IDS, cluster, "cluster", true) ||
+      !a.u16(2, cmd_id, 0, 0xFF, "command id") ||
+      !lookupNamed(a, 3, ATTRIBUTE_TYPES, type, "data type", true, 0xFF) ||
+      !a.u16(4, size, 0, sizeof(payload), "data size"))
+    return;
+  bool sync = parseSync(a, 6, false);
+  if ((a.has(7) && !a.u8(7, direction, 0, 1, "direction")) ||
+      (a.has(8) && !a.u8(8, ddr, 0, 1, "disable default response")) ||
+      (a.has(9) && !a.u8(9, ms, 0, 1, "manufacturer specific")) ||
+      (a.has(10) && !a.u16(10, manuf_code, 0, 0xFFFF, "manufacturer code")))
+    return;
+
+  memset(payload, 0, sizeof(payload));
+  if ((size > 0) && !parseHexBytes(a.str(5), payload, sizeof(payload), size)) {
+    TOUT("\n\rPayload must be %u hex bytes", size);
+    return;
+  }
+
+  zbg_device_params_t device;
+  if (!deviceForChannel(ch, device)) return;
+
+  TOUT("\n\rcustom-cmd ch %u cluster 0x%04lX cmd 0x%02X size %u:", ch,
+       (unsigned long)cluster, cmd_id, size);
+  for (uint16_t i = 0; i < size; i++) TOUT(" %02X", payload[i]);
+
+  bool ok = zbGateway.sendCustomClusterCmd(
+    &device, (int16_t)cluster, cmd_id, (esp_zb_zcl_attr_type_t)type, size,
+    payload, sync, direction, ddr, ms, manuf_code);
+
+  if (sync) TOUT("\n\rCustom command %s", ok ? "acknowledged" : "FAILED");
+  else      TOUT("\n\rCustom command async request sent");
+}
+
+void cmdSetTelnetPassword(const Args &a) {
+  size_t len = strlen(a.str(0));
+  if ((len < Z2S_TELNET_PASSWORD_MIN_LEN) ||
+      (len > Z2S_TELNET_PASSWORD_MAX_LEN)) {
+    TOUT("\n\rPassword must be %u..%u characters (use \"quotes\" for spaces)",
+         (unsigned)Z2S_TELNET_PASSWORD_MIN_LEN,
+         (unsigned)Z2S_TELNET_PASSWORD_MAX_LEN);
+    return;
+  }
+  TOUT(Z2S_telnetSetPassword(a.str(0))
+         ? "\n\rTelnet password set - required from the next login"
+         : "\n\rSaving telnet password FAILED");
+}
+
+void cmdClearTelnetPassword(const Args &) {
+  Z2S_telnetSetPassword(nullptr);
+  TOUT("\n\rTelnet password removed - console is open to your network");
+}
+
+/*****************************************************************************/
+// Command table
+
+enum : uint8_t {
+  CMD_FLAG_CONFIRM = 0x01,   // last argument must be CONFIRM
+  CMD_FLAG_SECRET  = 0x02,   // never log arguments
+};
+
+struct TelnetCommand {
+  const char   *name;
+  const char   *alias;
+  uint8_t       min_args;
+  uint8_t       max_args;
+  uint8_t       flags;
+  void        (*handler)(const Args &);
+  const char   *usage;
+  const char   *help;
+};
+
+const TelnetCommand TELNET_COMMANDS[] = {
+  // --- general
+  {"HELP", "?", 0, 1, 0, cmdHelp, "[command]", "List commands or show details"},
+  {"VERSION", nullptr, 0, 0, 0, cmdVersion, "", "Gateway firmware version"},
+  {"TIME", nullptr, 0, 0, 0, cmdTime, "", "Gateway local time"},
+  {"MEMORY", nullptr, 0, 0, 0, cmdMemory, "", "Heap / flash statistics"},
+  {"TASKS", nullptr, 0, 1, 0, cmdTasks, "", "FreeRTOS task CPU usage"},
+  {"DIR", nullptr, 0, 0, 0, cmdDir, "", "List LittleFS files"},
+  {"RESTART", nullptr, 0, 1, 0, cmdRestart, "[delay_ms]", "Restart gateway"},
+  {"START-GUI", nullptr, 0, 2, 0, cmdStartGui, "[mode] [flags]",
+   "Start web GUI"},
+  {"STOP-GUI", nullptr, 0, 0, 0, cmdStopGui, "", "Stop web GUI"},
+  {"SET-TELNET-PASSWORD", nullptr, 1, 1, CMD_FLAG_SECRET,
+   cmdSetTelnetPassword, "\"password\"", "Set/replace the console password"},
+  {"CLEAR-TELNET-PASSWORD", nullptr, 0, 0, CMD_FLAG_CONFIRM,
+   cmdClearTelnetPassword, "CONFIRM", "Remove the console password"},
+
+  // --- Zigbee network
+  {"OPEN-NETWORK", nullptr, 0, 1, 0, cmdOpenNetwork, "[seconds 0..254]",
+   "Permit joining (default 180 s, 0 closes)"},
+  {"CLOSE-NETWORK", nullptr, 0, 0, 0, cmdCloseNetwork, "", "Stop permit join"},
+  {"GET-ZIGBEE-PRIMARY-CHANNEL", nullptr, 0, 0, 0, cmdGetPrimaryChannel, "",
+   "Show Zigbee channel"},
+  {"SET-ZIGBEE-PRIMARY-CHANNEL", nullptr, 1, 1, CMD_FLAG_CONFIRM,
+   cmdSetPrimaryChannel, "channel(11..26) CONFIRM",
+   "Change Zigbee channel and restart"},
+  {"GET-ZIGBEE-TX-POWER", nullptr, 0, 0, 0, cmdGetTxPower, "",
+   "Show TX power"},
+  {"SET-ZIGBEE-TX-POWER", nullptr, 0, 1, 0, cmdSetTxPower,
+   "[dBm -24..20]", "Set TX power (default 20)"},
+  {"NWK-SCAN", nullptr, 0, 1, 0, cmdNwkScan, "[short_address]",
+   "Neighbour table: local or of a router"},
+  {"RESET-ZIGBEE-STACK", nullptr, 0, 0, CMD_FLAG_CONFIRM, cmdResetZigbeeStack,
+   "CONFIRM", "Factory reset Zigbee stack (all devices must re-pair)"},
+
+  // --- channels & devices
+  {"LIST-CHANNELS", "LIST-DEVICES", 0, 0, 0, cmdListChannels, "",
+   "List Supla channels"},
+  {"LIST-ZB-DEVICES", nullptr, 0, 0, 0, cmdListZbDevices, "",
+   "List Zigbee devices"},
+  {"REMOVE-CHANNEL", nullptr, 1, 1, CMD_FLAG_CONFIRM, cmdRemoveChannel,
+   "channel CONFIRM", "Remove channel and restart"},
+  {"UPDATE-DEVICE-TIMINGS", nullptr, 3, 3, 0, cmdUpdateTimings,
+   "channel KEEPALIVE|TIMEOUT|REFRESH seconds", "Set channel timings"},
+  {"UPDATE-SED-TIMEOUT", nullptr, 0, 12, 0, cmdDeprecated, "",
+   "Deprecated"},
+  {"UPDATE-DEVICE-RGB-MODE", nullptr, 2, 2, 0, cmdUpdateRgbMode,
+   "channel HS|XY|TUYA-HS|TUYA-XY", "Set RGB color mode"},
+  {"SET-TEMP", nullptr, 2, 2, 0, cmdSetTemp, "channel temperature_x100",
+   "Set virtual thermometer value"},
+  {"ADD-ACTION", nullptr, 5, 7, 0, cmdAddAction,
+   "name src action dst event | name src action dst condition t1 t2",
+   "Add local action"},
+  {"UPDATE-CHANNEL-FLAGS", "UPDATE-DEVICE-FLAGS", 3, 3, 0,
+   cmdUpdateChannelFlags, "channel SET|CLEAR bit|FLAG_NAME",
+   "Set/clear channel flag"},
+  {"UPDATE-ZB-DEVICE-FLAGS", nullptr, 3, 3, 0, cmdUpdateZbDeviceFlags,
+   "channel SET|CLEAR bit|ZBD_FLAG_NAME", "Set/clear Zigbee device flag"},
+  {"UPDATE-DEVICE-PARAMS", nullptr, 3, 3, 0, cmdUpdateDeviceParams,
+   "channel param_id(1..4) value", "Set channel user data"},
+  {"BIND-ZB-DEVICES", nullptr, 5, 6, 0, cmdBindZbDevices,
+   "src_slot dst_slot src_ep dst_ep cluster [UNBIND]",
+   "Bind two Zigbee devices"},
+
+  // --- ZCL tools
+  {"READ-ATTRIBUTE", nullptr, 3, 8, 0, cmdReadAttribute,
+   "channel cluster attr [SYNC|ASYNC] [dir] [ddr] [manuf_spec] [manuf_code]",
+   "Read ZCL attribute"},
+  {"WRITE-ATTRIBUTE", nullptr, 6, 8, 0, cmdWriteAttribute,
+   "channel cluster attr type size value [manuf_spec manuf_code]",
+   "Write ZCL attribute (hex value for string types)"},
+  {"CONFIGURE-REPORTING", nullptr, 7, 8, 0, cmdConfigureReporting,
+   "channel cluster attr type min max delta [SYNC|ASYNC]",
+   "Configure attribute reporting"},
+  {"CUSTOM-CMD", nullptr, 6, 11, 0, cmdCustomCmd,
+   "channel cluster cmd type size hex [SYNC|ASYNC] [dir] [ddr] "
+   "[manuf_spec] [manuf_code]", "Send cluster command"},
+  {"DEVICE-DISCOVERY", nullptr, 1, 1, 0, cmdDeviceDiscovery, "channel",
+   "Print endpoints/clusters"},
+  {"QUERY-DEVICE-INFO", nullptr, 2, 2, 0, cmdQueryDeviceInfo,
+   "channel MANUFACTURER_NAME|MODEL_ID|POWER_SOURCE|SW_BUILD_ID",
+   "Read Basic cluster info"},
+};
+
+const size_t TELNET_COMMANDS_COUNT =
+  sizeof(TELNET_COMMANDS) / sizeof(TELNET_COMMANDS[0]);
+
+const TelnetCommand *findCommand(const char *name) {
+  for (size_t i = 0; i < TELNET_COMMANDS_COUNT; i++) {
+    const TelnetCommand &c = TELNET_COMMANDS[i];
+    if ((strcasecmp(name, c.name) == 0) ||
+        (c.alias && (strcasecmp(name, c.alias) == 0)))
+      return &c;
+  }
+  return nullptr;
+}
+
+void printUsage(const TelnetCommand &c) {
+  TOUT("\n\rUsage: %s %s", c.name, c.usage);
+}
+
+void cmdHelp(const Args &a) {
+  if (a.has(0)) {
+    const TelnetCommand *c = findCommand(a.str(0));
+    if (!c) {
+      TOUT("\n\rUnknown command '%s'", a.str(0));
+      return;
+    }
+    TOUT("\n\r%s - %s", c->name, c->help);
+    printUsage(*c);
+    if (c->alias) TOUT("\n\rAlias: %s", c->alias);
+    return;
+  }
+  TOUT("\n\rCommands (case-insensitive, HELP <command> for details):");
+  for (size_t i = 0; i < TELNET_COMMANDS_COUNT; i++) {
+    const TelnetCommand &c = TELNET_COMMANDS[i];
+    TOUT("\n\r  %-27s %s", c.name, c.help);
+  }
+  TOUT("\n\r  %-27s %s", "QUIT", "Disconnect");
+}
+
+}  // namespace
+
+/*****************************************************************************/
+// Entry point called by the telnet server for every authenticated line
 
 void Z2S_onTelnetCmd(char *cmd, uint8_t params_number, char **param) {
-  
-  zbg_device_params_t device;
 
-  uint8_t write_mask;
-  uint16_t write_mask_16;
-  uint32_t write_mask_32;
-  
-  uint8_t custom_cmd_payload[64]; //TODO - include RAW/STRING 0.8.51 increased 10->64
-  uint8_t write_attribute_payload[64];
-
-
-  log_i("cmd: %s, param %s, param %s", cmd, *param != NULL ? *param : "-",
-        *(param+1) != NULL ? *(param+1) : "-" );
-  telnet.printf("\n\rmillis %lu\n\r", millis());
-  if (strcmp(cmd, "OPEN-NETWORK") == 0) {
-
-    uint8_t time = 180;
-    if (*(param))
-      time = strtoul(*param, nullptr, 0);
-    Zigbee.openNetwork(time);
+  const TelnetCommand *c = findCommand(cmd);
+  if (!c) {
+    TOUT("\n\rUnknown command '%s' - type HELP\n\r>", cmd);
     return;
-  } else 
-  if (strcmp(cmd, "GET-ZIGBEE-PRIMARY-CHANNEL") == 0) {
+  }
 
-    uint32_t zb_primary_channel = esp_zb_get_primary_network_channel_set();
-    for (uint8_t i = 11; i <= 26; i++) {
-      if (zb_primary_channel & (1 << i))
-        telnet.printf(PSTR("\n\rZigbee primary channel: %u\n\r>"), i);
-    }
-    return;
-  } else
-  if (strcmp(cmd, "SET-ZIGBEE-PRIMARY-CHANNEL") == 0) {
-    
-    if (params_number < 1)  {
-      telnet.printf(
-        "\n\rset-zigbee-primary-channel zigbee_channel(11-26)\n\r>");
+  // never log arguments of secret commands (passwords)
+  if (c->flags & CMD_FLAG_SECRET)
+    log_i("telnet cmd: %s <hidden>", c->name);
+  else
+    log_i("telnet cmd: %s (%u params)", c->name, params_number);
+
+  Args args{params_number, param};
+
+  if (c->flags & CMD_FLAG_CONFIRM) {
+    if ((args.n == 0) || !args.is(args.n - 1, "CONFIRM")) {
+      TOUT("\n\r%s is destructive - add CONFIRM as the last argument",
+           c->name);
+      printUsage(*c);
+      TOUT("\n\r>");
       return;
     }
-    
-    uint32_t zb_primary_channel = strtoul(*param, nullptr, 0);
+    args.n--;   // strip CONFIRM
+  }
 
-    if ((zb_primary_channel >= 11) && (zb_primary_channel <= 26)) {
-
-      if (Supla::Storage::ConfigInstance()->setUInt32(Z2S_ZIGBEE_PRIMARY_CHANNEL, 
-          (1 << zb_primary_channel))) {
-        
-        telnet.printf(
-          PSTR(
-            "\n\rNew Zigbee primary channel(%u) mask(%x) "
-            "write success! Restarting...\n\r>"), 
-          zb_primary_channel, (1 << zb_primary_channel));
-
-        Supla::Storage::ConfigInstance()->commit();
-        SuplaDevice.scheduleSoftRestart(1000);
-        return;
-      } else {
-        telnet.printf(
-          PSTR(
-            "\n\rNew Zigbee primary channel(%u) mask(%x) write failed!\n\r>"), 
-          zb_primary_channel, (1 << zb_primary_channel));
-        return;
-      }
-    } else { 
-      telnet.printf(
-        "\n\rInvalid value for Zigbee primary channel: %u "
-        "(should be between 11 and 26)\n\r>", zb_primary_channel);
-      return;
-    }
-  } else
-  if (strcmp(cmd, "GET-ZIGBEE-TX-POWER") == 0) {
-
-    int8_t zb_tx_power;
-    esp_zb_get_tx_power(&zb_tx_power);
-    telnet.printf(PSTR("\n\rZigbee TX power: %d\n\r>"), zb_tx_power);
+  if ((args.n < c->min_args) || (args.n > c->max_args)) {
+    TOUT("\n\rWrong number of arguments");
+    printUsage(*c);
+    TOUT("\n\r>");
     return;
-  } else
-  if (strcmp(cmd, "SET-ZIGBEE-TX-POWER") == 0) {
+  }
 
-    int8_t zb_tx_power = 20;
-    if (*(param))
-      zb_tx_power = strtoul(*param, nullptr, 0);
-    if ((zb_tx_power <= 20) && (zb_tx_power>= -24))
-      esp_zb_set_tx_power(zb_tx_power);
-    else
-      telnet.printf("\n\rInvalid TX power value for SET-ZIGBEE-TX-POWER: "
-                    "%d (should be between -24 and +20)\n\r>", zb_tx_power);
-    return;
-  } else
-  if (strcmp(cmd, "VERSION") == 0) {
-
-    telnet.printf("\n\r>Gateway version: %s\n\r>", Z2S_VERSION);
-    return;
-  } else
-  if (strcmp(cmd, "TASKS") == 0) {
-
-    if ((params_number > 0) && (strcmp(*(param), "RESET") == 0)) {
-
-      telnet.printf("\n\r>RESETTING TASKS STATS - not yet implemented\n\r");
-      //vTaskResetState();
-    } else {
-      
-      //telnet.printf("\n\r>TASKS CPU USAGE\n\r");
-      //printTaskInfo(true);
-      //telnet.printf("\n\r>");
-      char task_info[1024];
-      GatewayTaskInfo.get(task_info, sizeof(task_info));
-      telnet.println(task_info);
-    }
-    return;
-  } else
-  if (strcmp(cmd, "DIR") == 0) {
-
-    telnet.printf("\n\r>FILE SYSTEM\n\r");
-    //LittleFS.begin(false);
-    Z2S_initLittleFs();
-    printDir(LittleFS,"/",3);
-    //LittleFS.end();
-    telnet.printf("--------------------\n\r>");
-    return;
-  } else
-  if (strcmp(cmd, "TIME") == 0) {
-
-    time_t now = time(nullptr);
-    telnet.printf("\n\r>Gateway current time: %s\n\r>", ctime(&now));
-    return;
-  } else
-  if (strcmp(cmd, "RESTART") == 0) {
-
-    uint32_t restart_ms = 1000;
-
-    if (params_number > 0)
-      restart_ms = strtoul(*(param), nullptr, 0);
-
-    telnet.printf("\n\rRestarting gateway in %u ms!\n\r", restart_ms);
-
-    Supla::Storage::ConfigInstance()->commit();
-    SuplaDevice.scheduleSoftRestart(restart_ms);
-    return;
-  } else
-  if (strcmp(cmd, "START-GUI") == 0) {
-
-    if (Z2S_isGUIStarted())
-      telnet.printf("GUI already started!");
-    else {
-
-      gui_modes_t gui_mode = minimal_gui_mode;
-      uint32_t gui_custom_flags = 0x0000;
-
-      //GUIstarted = true;
-
-      if (params_number > 1)
-        gui_custom_flags = strtoul(*(param + 1), nullptr, 0);
-      if (params_number == 1)  
-        gui_mode = (gui_modes_t)strtoul(*(param), nullptr, 0);
-
-      telnet.printf("\n\rStarting GUI! Mode %u, flags %04x\n\r>", gui_mode, 
-        gui_custom_flags);
-
-      if (!Z2S_isGUIBuilt())
-        Z2S_buildWebGUI(gui_mode, gui_custom_flags);
-      Z2S_startWebGUI();
-      Z2S_startUpdateServer();
-      onTuyaCustomClusterReceive(GUI_onTuyaCustomClusterReceive);
-    }
-    return;
-  } else
-  if (strcmp(cmd, "STOP-GUI") == 0) {
-
-    if (!Z2S_isGUIStarted())
-      telnet.printf("GUI not started!");
-    else {
-
-      telnet.printf("\n\rStopping GUI!\n\r>");
-      Z2S_stopWebGUI();
-    }
-    return;
-  } else
-  if (strcmp(cmd, "MEMORY") == 0) {
-  
-    telnet.printf(
-      "\n\rmillis %lu"
-      "\n\rMemory information:"
-      "\n\rFlash chip real size: %u B"
-      "\n\rFree Sketch Space: %u B"
-      "\n\rHeapSize: %u B"
-			"\n\rFree Heap: %u B"
-      "\n\rMaxAllocHeap: %u B"
-      "\n\rMinimal Free Heap: %u B"
-			"\n\rSupla uptime: %lu s"
-      "\n\rmillis %lu\n\r\n\r>", 
-      millis(),
-			ESP.getFlashChipSize(), 
-      ESP.getFreeSketchSpace(), 
-      ESP.getHeapSize(),
-      ESP.getFreeHeap(), 
-      ESP.getMaxAllocHeap(),
-      ESP.getMinFreeHeap(), 
-      SuplaDevice.uptime.getUptime(),
-      millis());
-    return;
-  } else
-  if ((strcmp(cmd, "LIST-DEVICES") == 0) ||
-      (strcmp(cmd, "LIST-CHANNELS") == 0)) {
-    Z2S_printChannelsTableSlots(true);
-    return;
-  } else
-  if (strcmp(cmd, "LIST-ZB-DEVICES") == 0) {
-    Z2S_printZbDevicesTableSlots(true);
-    return;
-  } else
-  if (strcmp(cmd,"REMOVE-CHANNEL") == 0) {
-
-    if (params_number < 1)  {
-      telnet.println(">remove-channel channel");
-      return;
-    }
-
-    uint8_t channel_id = strtoul(*(param), nullptr, 0);
-    
-    int16_t channel_number_slot = Z2S_Core::getZ2SChannelIndexByChannelNumber(channel_id);
-    
-    if (channel_number_slot >= 0) {
-      
-      if (Z2S_removeChannel(channel_number_slot)) {
-        log_i("Supla channel #%d removed. Restarting...", channel_id);
-      SuplaDevice.scheduleSoftRestart(1000);
-      }
-    } else {
-      telnet.printf(">Invalid channel number %u\n\r>", channel_id);
-    }  
-    return;
-  } else
-  if (strcmp(cmd,"UPDATE-SED-TIMEOUT") == 0) {
-
-    telnet.println(">command update-sed-timeout depreciated");
-    return;
-  } else
-  if (strcmp(cmd,"UPDATE-DEVICE-TIMINGS") == 0) {
-
-    if (params_number < 3)  {
-      telnet.printf(
-        "\n\rupdate-device-timings channel \"keepalive\"/\"timeout\"/"
-        "\"refresh\"/\"autoset\" time(seconds)");
-      return;
-    }
-
-    uint8_t channel_id = strtoul(*(param), nullptr, 0);
-    uint8_t selector = parseTimingsStr(*(param + 1));
-    uint32_t timings_secs = strtoul(*(param + 2), nullptr, 0);
-
-    Z2S_Core *z2s_core = Z2S_Core::getZ2SCoreByChannelNumber(channel_id);
-    
-    if (z2s_core) {
-
-      switch (selector) {
-
-
-        case 0x01: 
-        
-          z2s_core->setKeepAliveValue(timings_secs);
-        break;
-
-
-        case 0x02: 
-        
-          z2s_core->setTimeoutValue(timings_secs);
-        break;
-
-
-        case 0x04: 
-        
-          z2s_core->setRefreshValue(timings_secs);
-        break;
-      }
-    } else {
-      telnet.printf("\n\rInvalid channel number %u\n\r>", channel_id);
-    }  
-    return;
-  }  else
-  if (strcmp(cmd,"UPDATE-DEVICE-RGB-MODE") == 0) {
-
-    if (params_number < 2)  {
-      telnet.println(
-        ">update-device-rgb-mode channel \"HS\"/\"XY\"/\"TUYA-HS\"/"
-        "\"TUYA-XY\"");
-      return;
-    }
-    uint8_t channel_id = strtoul(*(param), nullptr, 0);
-    uint8_t rgb_mode = parseRGBModeStr(*(param + 1));
-
-    Z2S_Core *z2s_core = Z2S_Core::getZ2SCoreByChannelNumber(channel_id);
-    
-    if (z2s_core) {
-
-        z2s_core->setRGBColorMode(rgb_mode);
-    } else {
-      telnet.printf("\n\rInvalid channel number %u\n\r>", channel_id);
-    }  
-    return;
-  } else
-  if (strcmp(cmd,"SET-TEMP") == 0) {
-
-    if (params_number < 2)  {
-      telnet.println(">set-temp channel temperature*100");
-      return;
-    }
-    uint8_t channel_id  = strtoul(*(param), nullptr, 0);
-    int32_t temperature = strtoul(*(param+1), nullptr, 0);
-
-    
-    if (channel_id >= 0) {
-        updateDeviceTemperature(channel_id, temperature);
-    } else {
-      telnet.printf(">Invalid channel number %u\n\r>", channel_id);
-    }  
-    return;
-  } else
-  if (strcmp(cmd,"ADD-ACTION") == 0) {
-
-    if ((params_number != 5) && (params_number != 7))  {
-      telnet.printf(
-        "\n\radd-action action_name src_channel Supla_action dst_channel"
-        "Supla_event");
-      telnet.printf("\n\ror");
-      telnet.printf(
-        "\n\radd-action action_name src_channel Supla_action "
-        "dst_channel Supla_condition threshold1 threshold2");
-      return;
-    }
-
-    char *action_name        = *(param);
-    uint8_t src_channel_id   = strtoul(*(param+1), nullptr, 0);
-    uint8_t dst_channel_id   = strtoul(*(param+3), nullptr, 0);
-    uint16_t Supla_event     = parseSuplaEventStr(*(param+4));
-    uint16_t Supla_action    = parseSuplaActionStr(*(param+2));
-    uint16_t Supla_condition = parseSuplaConditionStr(*(param+4));
-    bool is_valid_action     = Supla_action < 0xFFFF ? true : false;
-    bool is_valid_event      = Supla_event < 0xFFFF ? true : false;
-    bool is_valid_condition  = Supla_condition < 0xFFFF ? true : false;
-    double threshold_1;      
-    double threshold_2; 
-    
-    if (is_valid_action && is_valid_event)
-      Z2S_add_action(
-        action_name, src_channel_id, Supla_action, dst_channel_id, 
-        Supla_event, false);
-    else
-    if ((params_number == 7) && is_valid_action && is_valid_condition) {
-      threshold_1       = strtod(*(param+5), nullptr);
-      threshold_2       = strtod(*(param+6), nullptr);
-      Z2S_add_action(
-        action_name, src_channel_id, Supla_action, dst_channel_id, 
-        Supla_condition, true, threshold_1, threshold_2);
-    }
-    return;
-  } else
-  /*if (strcmp(cmd,"UPDATE-DEVICE-DESC") == 0) {
-
-    if (params_number < 2)  {
-      telnet.println(">update-device-desc channel device_desc_id");
-      return;
-    }
-
-    uint8_t channel_id = strtoul(*(param), nullptr, 0);
-    uint32_t device_desc_id = strtoul(*(param + 1), nullptr, 0);
-    int16_t channel_number_slot = Z2S_Core::getZ2SChannelIndexByChannelNumber(channel_id);
-    
-    if (channel_number_slot >= 0) {
-        z2s_channels_table_DEP[channel_number_slot].model_id = device_desc_id;
-      if (Z2S_saveChannelsTable()) {
-        log_i("Device(channel %d) description id changed successfully.", channel_id);
-      }
-    } else {
-      telnet.printf(">Invalid channel number %u\n\r>", channel_id);
-    }  
-    return;
-  } else
-  if (strcmp(cmd,"UPDATE-DEVICE-SID") == 0) {
-
-    if (params_number < 2)  {
-      telnet.println(">update-device-sid channel device_sub_id");
-      return;
-    }
-
-    uint8_t channel_id = strtoul(*(param), nullptr, 0);
-    int8_t device_sub_id = strtoul(*(param + 1), nullptr, 0);
-    int16_t channel_number_slot = Z2S_Core::getZ2SChannelIndexByChannelNumber(channel_id);
-    
-    if (channel_number_slot >= 0) {
-        z2s_channels_table_DEP[channel_number_slot].sub_id = device_sub_id;
-      if (Z2S_saveChannelsTable()) {
-        log_i("Device(channel %d) sub id changed successfully.", channel_id);
-      }
-    } else {
-      telnet.printf(">Invalid channel number %u\n\r>", channel_id);
-    }  
-    return;
-  } else
-  if (strcmp(cmd,"UPDATE-CHANNEL-TYPE") == 0) {
-
-    if (params_number < 2)  {
-      telnet.println(">update-channel-type channel Supla_channel_type");
-      return;
-    }
-
-    uint8_t channel_id = strtoul(*(param), nullptr, 0);
-    uint32_t channel_type = strtoul(*(param + 1), nullptr, 0);
-    int16_t channel_number_slot = Z2S_Core::getZ2SChannelIndexByChannelNumber(channel_id);
-    
-    if (channel_number_slot >= 0) {
-        z2s_channels_table_DEP[channel_number_slot].Supla_channel_type = channel_type;
-      if (Z2S_saveChannelsTable()) {
-        log_i("Channel (%02u) type changed successfully.", channel_id);
-      }
-    } else {
-      telnet.printf(">Invalid channel number %u\n\r>", channel_id);
-    }  
-    return;
-  } else
-  if (strcmp(cmd,"CLEAR-BATTERY-LEVEL") == 0) {
-
-    if (params_number < 1)  {
-      telnet.println(">clear-battery-level channel");
-      return;
-    }
-
-    uint8_t channel_id = strtoul(*(param), nullptr, 0);
-          
-    auto element = Supla::Element::getElementByChannelNumber(channel_id);
-
-    if (element) {
-      element->getChannel()->setBatteryLevel(0xFF);
-      telnet.printf(
-        ">Battery level %u\n\r>", element->getChannel()->getBatteryLevel());  
-    }
-    else 
-      telnet.printf(">Invalid channel number %u\n\r>", channel_id);  
-    return;
-  } else
-  if (strcmp(cmd,"UPDATE-CHANNEL-FUNC") == 0) {
-
-    if (params_number < 2)  {
-      telnet.println(">update-channel-type channel Supla_channel_func");
-      return;
-    }
-
-    uint8_t channel_id = strtoul(*(param), nullptr, 0);
-    uint32_t channel_func = strtoul(*(param + 1), nullptr, 0);
-    int16_t channel_number_slot = Z2S_Core::getZ2SChannelIndexByChannelNumber(channel_id);
-    
-    if (channel_number_slot >= 0) {
-        z2s_channels_table_DEP[channel_number_slot].Supla_channel_func = channel_func;
-      if (Z2S_saveChannelsTable()) {
-        log_i("Channel (%02u) function changed successfully.", channel_id);
-      }
-    } else {
-      telnet.printf(">Invalid channel number %u\n\r>", channel_id);
-    }  
-    return;
-  } else*/
-  if ((strcmp(cmd,"UPDATE-DEVICE-FLAGS") == 0) ||
-      (strcmp(cmd,"UPDATE-CHANNEL-FLAGS") == 0)) {
-
-    if (params_number < 3)  {
-      telnet.println(">update-channel-flags channel \"set\"/\"clear\" flag_bit");
-      return;
-    }
-
-    uint8_t channel_id = strtoul(*(param), nullptr, 0);
-    bool flag_set = (strcmp(*(param + 1), "SET") == 0);
-    bool flag_clear = (strcmp(*(param + 1), "CLEAR") == 0);
-    uint8_t bit_id = parseDeviceFlagsStr(*(param + 2));
-
-    auto z2s_core = Z2S_Core::getZ2SCoreByChannelNumber(channel_id);
-    
-    if (z2s_core) {
-
-        bool set_flag_result = false;
-        if (flag_set)
-          set_flag_result = z2s_core->setChannelUserDataFlags(bit_id);
-        if (flag_clear)
-          set_flag_result = z2s_core->clearChannelUserDataFlags(bit_id);
-      if (set_flag_result) {
-        telnet.printf(
-          ">Channel #%d flags changed successfully.\n\r>", channel_id);
-      }
-    } else {
-      telnet.printf(">Invalid channel number %u\n\r>", channel_id);
-    }  
-    return;
-  } else
-    if (strcmp(cmd,"UPDATE-ZB-DEVICE-FLAGS") == 0) {
-
-    if (params_number < 3)  {
-      telnet.println(">update-zb-device-flags channel \"set\"/\"clear\" flag_bit");
-      return;
-    }
-
-    uint8_t channel_id = strtoul(*(param), nullptr, 0);
-    bool flag_set = (strcmp(*(param + 1), "SET") == 0);
-    bool flag_clear = (strcmp(*(param + 1), "CLEAR") == 0);
-    uint8_t bit_id = parseZbDeviceFlagsStr(*(param + 2));
-    
-    auto z2s_core = Z2S_Core::getZ2SCoreByChannelNumber(channel_id);
-    
-    uint8_t zb_device_number_slot = (z2s_core) ? z2s_core->getZbDeviceId() : 
-      0xFF;
-    
-    if (zb_device_number_slot < 0xFF) {
-      Z2S_Device *device = Z2S_Device::getZ2SDeviceByDeviceIndex(
-        zb_device_number_slot);
-
-      if (device) {
-        if (flag_set)
-          device->setDeviceUserDataFlags((1 << bit_id), false);
-
-        if (flag_clear)
-          device->clearDeviceUserDataFlags((1 << bit_id), false);
-
-        if (device->saveDeviceData()) {
-          telnet.printf(
-            "ZB Device(channel %d) global flags changed successfully.\n\r>",
-            channel_id);
-        }
-      } else {
-        telnet.printf(">Device not found for channel %u\n\r>", channel_id);
-      }
-    } else {
-      telnet.printf(">Invalid channel number %u\n\r>", channel_id);
-    }  
-    return;
-    } else
-    if (strcmp(cmd,"BIND-ZB-DEVICES") == 0) {
-
-    if (params_number < 5)  {
-      telnet.println(
-        ">bind-zb-devices src_zb_device_slot dst_zb_device_slot src_endpoint"
-        "dst_endpoint cluster_id");
-      return;
-    }
-
-    uint8_t src_device_slot = strtoul(*(param), nullptr, 0);
-    uint8_t dst_device_slot = strtoul(*(param + 1), nullptr, 0);
-    uint8_t src_endpoint = strtoul(*(param + 2), nullptr, 0);
-    uint8_t dst_endpoint = strtoul(*(param + 3), nullptr, 0);
-    uint16_t cluster_id = strtoul(*(param + 4), nullptr, 0);
-    bool unbind = false;
-    if (params_number >= 6)
-      unbind = strtoul(*(param + 5), nullptr, 0);
-    
-    if ((src_device_slot >= 0) && 
-        (src_device_slot < Z2S_DEVICES_MAX_NUMBER) &&
-        (dst_device_slot >= 0) && 
-        (dst_device_slot < Z2S_DEVICES_MAX_NUMBER)) {
-
-      Z2S_Device *src_device = 
-        Z2S_Device::getZ2SDeviceByDeviceIndex(src_device_slot);
-      Z2S_Device *dst_device = 
-        Z2S_Device::getZ2SDeviceByDeviceIndex(dst_device_slot);
-
-      if (src_device && dst_device) {
-
-        zbGateway.bindDevices(
-          src_device->getDeviceIeeeAddress(), 
-          dst_device->getDeviceIeeeAddress(), 
-          src_device->getDeviceShortAddress(), src_endpoint, 
-          dst_endpoint, cluster_id, unbind);
-
-      } else {
-        telnet.printf("Error - invalid device_slot (source or destination)");
-      }
-    } else {
-      telnet.printf(
-        "Error - device slot not in range [0..%u]\n\r>", 
-        Z2S_DEVICES_MAX_NUMBER);
-    }
-    return;
-  } else
-  if (strcmp(cmd,"UPDATE-DEVICE-PARAMS") == 0) {
-
-    if (params_number < 3)  {
-      telnet.println(">update-device-params channel param_id param_value");
-      return;
-    }
-
-    uint8_t channel_id = strtoul(*(param), nullptr, 0);
-    int8_t param_id = strtoul(*(param + 1), nullptr, 0);
-    int32_t param_value = strtoul(*(param + 2), nullptr, 0);
-    auto z2s_core = Z2S_Core::getZ2SCoreByChannelNumber(channel_id);
-    
-    if (z2s_core) {
-      switch (param_id) {
-        
-        case 1:
-          z2s_core->setChannelUserData1(param_value); 
-        break;
-
-        case 2:
-          z2s_core->setChannelUserData2(param_value); 
-        break;
-
-        case 3:
-          z2s_core->setChannelUserData3(param_value); 
-        break;
-
-        case 4:
-          z2s_core->setChannelUserData4(param_value); 
-        break;
-        
-        
-        default:
-          telnet.printf(
-            ">param_id(%u) should be in range 1...4\n\r>", param_id); 
-        break;
-      }
-      /*if (Z2S_saveChannelsTable()) {
-        log_i(
-          "Device(channel %d) user data daved successfully.", channel_id);
-      }*/
-    } 
-    else {
-      
-      telnet.printf(">Invalid channel number %u\n\r>", channel_id);
-    }  
-    return;
-  } else
-  if (strcmp(cmd, "RESET-ZIGBEE-STACK") == 0) {
-
-    Zigbee.factoryReset();
-    return;
-  } else
-  if (strcmp(cmd,"NWK-SCAN")== 0) {
-    if (params_number < 1)
-      Z2S_nwk_scan_neighbourhood(true);
-    else 
-      Z2S_scanRemoteNeighbourhoodTable(strtoul(*(param), nullptr, 0));
-    return;
-  } else
-  if (strcmp(cmd,"READ-ATTRIBUTE")== 0) {
-    if (params_number < 3)  {
-      telnet.println(">read-attribute channel cluster attribute");
-      return;
-    }
-
-    uint8_t channel_id = strtoul(*(param), nullptr, 0);
-    uint16_t cluster_id = parseClusterIdStr(*(param + 1));
-    uint16_t attribute_id = strtoul(*(param + 2),nullptr, 0);
-    bool sync = (params_number > 3) ? (strcmp(*(param + 3),"ASYNC") == 0 ? false : true) : true;
-    
-    uint8_t disable_default_response = 1;
-    uint8_t manuf_specific = 0;
-    uint16_t manuf_code = 0;
-    
-    uint8_t direction = ESP_ZB_ZCL_CMD_DIRECTION_TO_SRV;
-
-    if (params_number >= 5)
-      direction = strtoul(*(param + 4),nullptr, 0);
-
-    if (params_number >= 6)
-      disable_default_response = strtoul(*(param + 5),nullptr, 0);
-
-    if (params_number >= 7)
-      manuf_specific = strtoul(*(param + 6),nullptr, 0);
-
-    if (params_number >= 8)
-      manuf_code = strtoul(*(param + 7),nullptr, 0);
-
-
-    if (getDeviceByChannelNumber(&device, channel_id)) {
-
-      telnet.printf(">read-attribute %u %u %u\n\r>", channel_id, cluster_id, attribute_id);
-      if (sync) {
-        bool result = zbGateway.sendAttributeRead(
-          &device, cluster_id, attribute_id, true, direction, 
-          disable_default_response, manuf_specific, manuf_code); 
-        if (result) {
-          if (zbGateway.getReadAttrLastResult()->data.type == ESP_ZB_ZCL_ATTR_TYPE_CHAR_STRING) {
-            /*zbstring_t *zbstr = (zbstring_t *)zbGateway.getReadAttrLastResult()->data.value;
-            if (zbstr->len == 0) {
-              telnet.printf(">Reading attribute successful - data type is char string (0x42), string is empty");
-              return;  
-            }
-            char *str_buf = (char *)malloc(zbstr->len + 1);
-            memcpy(str_buf, zbstr->data, zbstr->len);
-            *(str_buf + zbstr->len) = '\0';
-            telnet.printf(">Reading attribute successful - data type is char string (0x42), string length is 0x%u, string data is %s\n\r>", 
-                        zbstr->len, zbstr->data);
-            free(str_buf);*/
-            telnet.printf(">Reading attribute successful - data type is 0x%x, data size is %u\n\r>Data = ", zbGateway.getReadAttrLastResult()->data.type,
-                          zbGateway.getReadAttrLastResult()->data.size);
-            for (int8_t i = 0; i < zbGateway.getReadAttrLastResult()->data.size; i++)
-              telnet.printf("0x%x, ", *(((uint8_t *)zbGateway.getReadAttrLastResult()->data.value) + i));
-            telnet.printf("\n\r");
-          } else
-            telnet.printf(">Reading attribute successful - data value is 0x%x, data type is 0x%x\n\r>", 
-                        *(uint16_t *)zbGateway.getReadAttrLastResult()->data.value, zbGateway.getReadAttrLastResult()->data.type);
-        } else
-          telnet.printf("\n\rReading attribute failed\n\r>");
-      } else {
-        zbGateway.sendAttributeRead(&device, cluster_id, attribute_id, false, direction);
-        telnet.printf("\n\rreadAttribute async request sent\n\r>");
-      }
-    }
-    return;
-  } else
-  if (strcmp(cmd,"CONFIGURE-REPORTING")== 0) {
-    if (params_number < 7)  {
-      telnet.printf(
-        "\n\rconfigure-reporting channel cluster attribute attribute_type "
-        "min_interval max_interval delta\n\r>");
-      return;
-    }
-    uint8_t channel_id = strtoul(*(param), nullptr, 0);
-    uint16_t cluster_id = parseClusterIdStr(*(param + 1));
-    uint16_t attribute_id = strtoul(*(param + 2),nullptr, 0);
-    uint8_t attribute_type = parseAttributeTypeStr(*(param + 3));
-    uint16_t min_interval = strtoul(*(param + 4),nullptr, 0);
-    uint16_t max_interval = strtoul(*(param + 5),nullptr, 0);
-    uint16_t delta = strtoul(*(param + 6),nullptr, 0);
-    bool sync = (params_number > 7) ? 
-      (strcmp(*(param + 7),"ASYNC") == 0 ? false : true) : true;
-    
-    if (getDeviceByChannelNumber(&device, channel_id)) {
-
-      telnet.printf(
-        "\n\rconfigure-reporting %u 0x%X 0x%X 0x%X 0x%X 0x%X 0x%X\n\r>", 
-        channel_id, cluster_id, attribute_id, attribute_type,min_interval,
-        max_interval, delta);
-
-      if (sync) {
-        zbGateway.setClusterReporting(
-          &device, cluster_id, attribute_id, attribute_type, min_interval,
-          max_interval, delta, true); 
-        telnet.printf("\n\rConfigure reporting sync request sent\n\r>");
-      } else {
-        zbGateway.setClusterReporting(
-          &device, cluster_id, attribute_id, attribute_type, min_interval, 
-          max_interval, delta, false); 
-        
-        telnet.printf("\n\rConfigure reporting async request sent\n\r>");
-      }
-    }
-    return;
-  } else
-  if (strcmp(cmd,"DEVICE-DISCOVERY")== 0) {
-    if (params_number < 1)  {
-      telnet.println("device-discovery channel");
-      return;
-    }
-    uint8_t channel_id = strtoul(*(param), nullptr, 0);
-    
-    if (getDeviceByChannelNumber(&device, channel_id)) {
-
-      telnet.printf(">device-discovery %u 0x%X\n\r>", channel_id, device.short_addr);
-      zbGateway.zbPrintDeviceDiscovery(&device); 
-    }
-    return;
-  } else
-  if (strcmp(cmd,"QUERY-DEVICE-INFO")== 0) {
-    if (params_number < 2)  {
-      telnet.println("query-device-info channel \"manufacturer_name\"/\"model_id\"/\"power_source\"/\"sw_build_id\"");
-      return;
-    }
-    uint8_t channel_id = strtoul(*(param), nullptr, 0);
-    uint16_t attribute_id = parseBasicClusterAttributeStr(*(param + 1));
-    
-    if (attribute_id == 0xFFFF) {
-      telnet.printf(">query-device-info error - unrecognized attribute %s\n\r", *(param + 1));
-      return;
-    }
-
-    if (getDeviceByChannelNumber(&device, channel_id)) {
-
-      telnet.printf(">query-device-info channel:%u, short address: 0x%X\n\r>", channel_id, device.short_addr);
-      
-      if (zbGateway.zbQueryDeviceBasicCluster(&device, true, attribute_id)) {
-        switch (attribute_id) {
-          
-
-          case ESP_ZB_ZCL_ATTR_BASIC_MANUFACTURER_NAME_ID:
-            
-            telnet.printf(">Device 0x%X manufacturer name: %s\n\r", 
-                          device.short_addr, 
-                          zbGateway.getQueryBasicClusterData()->zcl_manufacturer_name); break;
-
-
-          case ESP_ZB_ZCL_ATTR_BASIC_MODEL_IDENTIFIER_ID:
-            
-            telnet.printf(">Device 0x%X model name: %s\n\r", 
-                          device.short_addr, 
-                          zbGateway.getQueryBasicClusterData()->zcl_model_name); break;
-
-
-          case ESP_ZB_ZCL_ATTR_BASIC_POWER_SOURCE_ID:
-            
-            telnet.printf(">Device 0x%X power source: 0x%x\n\r", 
-                          device.short_addr, 
-                          zbGateway.getQueryBasicClusterData()->zcl_power_source_id); break;
-
-
-          case ESP_ZB_ZCL_ATTR_BASIC_SW_BUILD_ID:
-            
-            telnet.printf(">Device 0x%X firmware build: %s\n\r", 
-                          device.short_addr, 
-                          zbGateway.getQueryBasicClusterData()->software_build_ID); break;
-        }
-      } else
-
-        telnet.println("read-device-firmware failed :-(");
-    }
-    return;
-  } else
-  if (strcmp(cmd,"WRITE-ATTRIBUTE")== 0) {
-  
-    if (params_number < 6)  {
-      telnet.printf(
-        "\n\rwrite-attribute channel cluster attribute attribute_type "
-        "attribute_size value\n\r>");
-      return;
-    }
-    uint8_t channel_id = strtoul(*(param), nullptr, 0);
-    uint16_t cluster_id = parseClusterIdStr(*(param + 1));
-    uint16_t attribute_id = strtoul(*(param + 2),nullptr, 0);
-    esp_zb_zcl_attr_type_t attribute_type = (esp_zb_zcl_attr_type_t)parseAttributeTypeStr(*(param + 3));
-    uint16_t attribute_size = strtoul(*(param + 4),nullptr, 0);
-    uint8_t manuf_specific = 0;
-    uint16_t manuf_code = 0;
-    
-    if (getDeviceByChannelNumber(&device, channel_id)) {
-
-      telnet.printf(">write-attribute %u 0x%X 0x%X 0x%X 0x%X\n\r>", channel_id, cluster_id, attribute_id, attribute_type,
-                    attribute_size);
-      
-      if (params_number == 8) {
-        manuf_specific = strtoul(*(param + 6),nullptr, 0);
-        manuf_code = strtoul(*(param + 7),nullptr, 0);
-      }
-
-      void *value = nullptr;
-      
-      if ((attribute_type >= ESP_ZB_ZCL_ATTR_TYPE_CHAR_STRING) && (attribute_type <= ESP_ZB_ZCL_ATTR_TYPE_BAG))  {
-        
-        char byte_str[3];
-        byte_str[2] = '\0';
-
-        memset(write_attribute_payload, 0, sizeof(write_attribute_payload));
-
-        for (int i = 0; i < attribute_size/*strlen(*(param + 5))) / 2*/; i++) {
-          memcpy(byte_str,(*(param + 5))  + (i * 2), 2);
-          write_attribute_payload[i] = strtoul(byte_str, nullptr, 16); //here hex base must be explicit
-          telnet.printf("%X:", write_attribute_payload[i]);
-        }
-        value = write_attribute_payload;
-      } else {
-        switch (attribute_size) {
-          case 1: {
-            write_mask = strtoul(*(param + 5),nullptr, 0);
-            value = &write_mask; 
-          } break;
-          case 2: {
-            write_mask_16 = strtoul(*(param + 5),nullptr, 0);
-            value = &write_mask_16; 
-          } break;
-          case 4: {
-            write_mask_32 = strtoul(*(param + 5),nullptr, 0);
-            value = &write_mask_32; 
-          } break;
-        }
-      }
-      if (value)
-        zbGateway.sendAttributeWrite(
-          &device, cluster_id, attribute_id, attribute_type, attribute_size, 
-          value, false, manuf_specific, manuf_code); 
-
-      telnet.printf("\n\rWrite attribute async request sent\n\r>");
-    } 
-    return;
-  } else
-  if (strcmp(cmd,"CUSTOM-CMD")== 0) {
-  
-    if (params_number < 6)  {
-      telnet.println("custom-cmd channel cluster command data_type data_size value");
-      return;
-    }
-    uint8_t channel_id = strtoul(*(param), nullptr, 0);
-    uint16_t cluster_id = parseClusterIdStr(*(param + 1));
-    uint16_t command_id = strtoul(*(param + 2),nullptr, 0);
-    esp_zb_zcl_attr_type_t data_type = 
-      (esp_zb_zcl_attr_type_t)parseAttributeTypeStr(*(param + 3));
-    uint16_t data_size = strtoul(*(param + 4),nullptr, 0);
-    uint8_t direction = 0;
-    uint8_t disable_default_response = 0;
-    uint8_t manuf_specific = 0;
-    uint8_t manuf_code = 0;
-    
-    bool sync = (params_number >= 7) ? 
-                (strcmp(*(param + 6),"ASYNC") == 0 ? false : true) : false;
-
-    if (params_number >= 8) 
-      direction = strtoul(*(param + 7),nullptr, 0);
-
-    if (params_number >= 9)
-      disable_default_response = strtoul(*(param + 8),nullptr, 0);
-
-    if (params_number >= 10)
-      manuf_specific = strtoul(*(param + 9),nullptr, 0);
-
-    if (params_number >= 11)
-      manuf_code = strtoul(*(param + 10),nullptr, 0);
-      
-    if (data_size > sizeof(custom_cmd_payload)) {
-      log_e("Custom command data size(%u) to big(max. %u)!",
-            data_size, sizeof(custom_cmd_payload));
-      return;
-    }
-
-    if (getDeviceByChannelNumber(&device, channel_id)) {
-
-      telnet.printf(">custom-cmd %u 0x%X 0x%X 0x%X 0x%X\n\r>", 
-                    channel_id, cluster_id, command_id, data_type,
-                    data_size);
-      
-      char byte_str[3];
-      byte_str[2] = '\0';
-
-      memset(custom_cmd_payload, 0, sizeof(custom_cmd_payload));
-
-      for (int i = 0; i < data_size/*strlen(*(param + 5))) / 2*/; i++) {
-        memcpy(byte_str,(*(param + 5))  + (i * 2), 2);
-        custom_cmd_payload[i] = strtoul(byte_str, nullptr, 16); //here hex base must be explicit
-        telnet.printf("%X:", custom_cmd_payload[i]);
-      }
-      zbGateway.sendCustomClusterCmd(
-        &device, cluster_id, command_id, data_type, data_size, 
-        custom_cmd_payload, sync, direction, disable_default_response, 
-        manuf_specific, manuf_code); 
-
-      if (!sync) telnet.printf("Custom command async request sent\n\r>");
-    }
-    return;
-  } else
-  if (strcmp(cmd,"READ-RSSI")== 0) {
-  
-    if (params_number < 1)  {
-      telnet.println("read-rssi channel");
-      return;
-    }
-    uint8_t channel_id = strtoul(*(param), nullptr, 0);
-    if (getDeviceByChannelNumber(&device, channel_id)) {
-
-      /*if (zbGateway.sendCustomClusterCmd(
-			  &device, 0x0003, 0x0000, ESP_ZB_ZCL_ATTR_TYPE_NULL, 0, nullptr, 
-        true))
-			  telnet.printf("\n\rdevice: %4X, rssi = %d\n\r>", device.short_addr, 
-        zbGateway.getZbgDeviceUnitLastRssi(device.short_addr));
-      else
-        telnet.printf("\n\rdevice: %4X, rssi query failed!\n\r>", 
-          device.short_addr);*/
-    }
-  } else
-    telnet.printf("\n\rUnrecognized command!\n\r>");
+  c->handler(args);
+  TOUT("\n\r>");
 }
-

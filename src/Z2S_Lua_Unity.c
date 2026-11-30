@@ -21,6 +21,15 @@
 
 #define LUA_CORE
 #define LUA_LIB
+
+/* Limit nested C calls / parser levels so a script hits a catchable
+ * "C stack overflow" error long before the worker task's real stack
+ * (TASK_STACK_BYTES in z2s_lua_engine.h) is exhausted. Default is 200,
+ * which needs far more than the task stack. Check "Stack" in the Lua
+ * telemetry after stress tests and tune together with TASK_STACK_BYTES. */
+#ifndef LUAI_MAXCCALLS
+  #define LUAI_MAXCCALLS 32
+#endif
 #include "../extras/lua55/luaconf.h"
 
 /* Internal VM symbols become static for cross-file inlining & Flash savings */

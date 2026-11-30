@@ -116,14 +116,12 @@ StaticSemaphore_t Z2S_DevicesLock::_mutex_buf = {};
 SemaphoreHandle_t Z2S_DevicesLock::_mutex     = nullptr;
 
 SemaphoreHandle_t Z2S_DevicesLock::getMutex() {
-  if (_mutex == nullptr) {
-    taskENTER_CRITICAL(&Z2S_globalMutex);
-    if (_mutex == nullptr) {
-      _mutex = xSemaphoreCreateRecursiveMutexStatic(&_mutex_buf);
-    }
-    taskEXIT_CRITICAL(&Z2S_globalMutex);
-  }
-  return _mutex;
+  // Function-local static: one thread-safe initialisation (C++11), and the
+  // FreeRTOS create call is not made inside a critical section any more.
+  static SemaphoreHandle_t mtx =
+    xSemaphoreCreateRecursiveMutexStatic(&_mutex_buf);
+  _mutex = mtx;
+  return mtx;
 }
 
 bool Z2S_DevicesLock::lock(TickType_t timeout_ticks) {
@@ -133,8 +131,9 @@ bool Z2S_DevicesLock::lock(TickType_t timeout_ticks) {
 }
 
 void Z2S_DevicesLock::unlock() {
-  if (_mutex != nullptr) {
-    xSemaphoreGiveRecursive(_mutex);
+  SemaphoreHandle_t mtx = getMutex();
+  if (mtx != nullptr) {
+    xSemaphoreGiveRecursive(mtx);
   }
 }
 

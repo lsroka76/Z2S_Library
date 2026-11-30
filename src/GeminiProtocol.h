@@ -56,6 +56,16 @@
 #define GEMINI_MAX_PAYLOAD      320
 #define GEMINI_PROTOCOL_VERSION 1
 
+// Header seq_num usage (backward compatible with seq 0 = "async"):
+//   0x00        async frame from a legacy peer (not numbered)
+//   0x01..0x7F  request/reply correlation of sendCommandWaitReply()
+//   0x80..0xFF  async frame carrying a 7-bit link counter (bit 7 set);
+//               the receiver counts gaps = frames lost on the wire.
+// Replies (0x80..0x9F msg types) echo the request's seq and are never
+// counted.
+#define GEMINI_SEQ_ASYNC_FLAG   0x80
+#define GEMINI_SEQ_SYNC_MAX     0x7F
+
 
 enum GeminiMsgType : uint8_t {
   // --- S3 Host -> C6 NCP Commands ---
@@ -492,6 +502,13 @@ public:
   static uint32_t getQueueDropCount();
   static uint32_t getCrcErrorCount();
   static uint32_t getRxTimeoutCount();
+  // async frames from the peer that never arrived (gaps in the link counter)
+  static uint32_t getLinkLostCount();
+  static void     resetLinkCounter();
+
+  // Host: real replacement for the Zigbee stack lock (see esp_zb_lock_* below)
+  static bool hostZbLockAcquire(TickType_t ticks);
+  static void hostZbLockRelease();
   static uint16_t getNcpProtocolVersion();
   static bool     isProtocolVersionMatch();
 
@@ -521,8 +538,13 @@ static volatile bool     _sync_rsp_ok;
     static inline void esp_coex_wifi_i154_enable() {}
   #endif
 
-  #define esp_zb_lock_acquire(t)                true
-  #define esp_zb_lock_release()                 ((void)0)
+  // On the standalone C6, application code holding esp_zb_lock excludes the
+  // Zigbee task, which is where all Z2S callbacks run. On the S3 the same
+  // callbacks run in the gemini_wrk task, so the lock must be a real mutex
+  // that gemini_wrk also holds while dispatching each event - otherwise
+  // loop()/web GUI code and the callbacks run concurrently.
+  #define esp_zb_lock_acquire(t)                GeminiBridge::hostZbLockAcquire(t)
+  #define esp_zb_lock_release()                 GeminiBridge::hostZbLockRelease()
   #define esp_zb_get_long_address(a)            GeminiBridge::getCoordinatorIeee(a)
   #define esp_zb_get_extended_pan_id(a)         GeminiBridge::getExtendedPanId(a)
   #define esp_zb_get_current_channel()          GeminiBridge::getCurrentChannel()

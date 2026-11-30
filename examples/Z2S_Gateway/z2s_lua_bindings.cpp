@@ -373,15 +373,44 @@ void Z2S_LuaBridge::begin(void (*event_sink)(const Z2S_LuaEvent& ev)) {
   }
 }
 
-bool Z2S_LuaBridge::enqueueCmd(const Z2S_LuaCmd& cmd) {
+bool Z2S_LuaBridge::enqueueCmd(const Z2S_LuaCmd& cmd, TickType_t wait_ticks) {
   if (!_cmd_queue) return false;
-  return xQueueSend(_cmd_queue, &cmd, 0) == pdTRUE;
+  return xQueueSend(_cmd_queue, &cmd, wait_ticks) == pdTRUE;
 }
 
 bool Z2S_LuaBridge::enqueueUnwatchAll() {
+  // Watches of the old script must never be replayed after the unwatch
+  _pending_count = 0;
+
   Z2S_LuaCmd cmd{};
   cmd.type = Z2S_LuaCmdType::UNWATCH_ALL;
-  return enqueueCmd(cmd);
+  // Worker task context: loop() drains the queue, so a short block is safe
+  // and guarantees the old watches are really disabled before new ones.
+  if (!enqueueCmd(cmd, pdMS_TO_TICKS(100))) {
+    log_e("[LUA] UNWATCH_ALL could not be queued - old watches stay active");
+    return false;
+  }
+  return true;
+}
+
+bool Z2S_LuaBridge::flushPendingWatches(TickType_t wait_ticks) {
+  uint8_t sent = 0;
+  while (sent < _pending_count) {
+    if (!enqueueCmd(_pending_watches[sent], wait_ticks)) break;
+    ++sent;
+  }
+  if (sent > 0) {
+    // Keep FIFO order of the remaining entries
+    for (uint8_t i = sent; i < _pending_count; ++i) {
+      _pending_watches[i - sent] = _pending_watches[i];
+    }
+    _pending_count -= sent;
+  }
+  if (_pending_count > 0 && wait_ticks > 0) {
+    log_w("[LUA] %u watch(es) still pending (command queue full)",
+          static_cast<unsigned>(_pending_count));
+  }
+  return _pending_count == 0;
 }
 
 void Z2S_LuaBridge::WatchReceiver::handleAction(int event, int action) {
@@ -758,7 +787,20 @@ int Z2S_LuaBridge::l_watch(lua_State* L) {
   cmd.channel = static_cast<uint8_t>(ch);
   cmd.arg_u32 = evt_id;
 
-  lua_pushboolean(L, instance().enqueueCmd(cmd) ? 1 : 0);
+  auto& br = instance();
+
+  // Keep FIFO order: once something is pending, new watches queue behind it.
+  // Never block here - we are inside the watchdog-timed Lua execution.
+  if (br._pending_count == 0 && br.enqueueCmd(cmd)) {
+    lua_pushboolean(L, 1);
+    return 1;
+  }
+  if (br._pending_count < MAX_WATCHES) {
+    br._pending_watches[br._pending_count++] = cmd;  // flushed by the worker
+    lua_pushboolean(L, 1);
+    return 1;
+  }
+  lua_pushboolean(L, 0);  // more than MAX_WATCHES outstanding
   return 1;
 }
 

@@ -58,8 +58,14 @@ class Z2S_LuaBridge {
 
   static const char* eventAlias(uint16_t supla_evt);
 
-  // Queue an UNWATCH_ALL command (called by worker before reload/stop)
+  // Queue an UNWATCH_ALL command (called by worker before reload/stop).
+  // Blocks up to 100 ms (worker task only) and drops pending watches.
   bool enqueueUnwatchAll();
+
+  // Worker task only, called OUTSIDE Lua execution: push watches that did
+  // not fit into the command queue while the script was running.
+  // Returns true when nothing is left pending.
+  bool flushPendingWatches(TickType_t wait_ticks);
 
   // MUST be called only from Arduino loop() right after SuplaDevice.iterate()
   void drainCommands();
@@ -67,7 +73,7 @@ class Z2S_LuaBridge {
  private:
   Z2S_LuaBridge() = default;
 
-  bool enqueueCmd(const Z2S_LuaCmd& cmd);
+  bool enqueueCmd(const Z2S_LuaCmd& cmd, TickType_t wait_ticks = 0);
 
   // Main-loop execution helpers (never called from Lua worker task)
   void execAction(uint8_t ch, uint32_t raw_action_id);
@@ -110,6 +116,11 @@ class Z2S_LuaBridge {
   QueueHandle_t _cmd_queue = nullptr;
   StaticQueue_t _cmd_queue_struct = {};
   uint8_t       _cmd_queue_storage[CMD_QUEUE_DEPTH * sizeof(Z2S_LuaCmd)] = {};
+
+  // Watches that could not be queued during script execution
+  // (worker task only - no locking needed)
+  Z2S_LuaCmd    _pending_watches[MAX_WATCHES] = {};
+  uint8_t       _pending_count = 0;
 
   WatchReceiver _watch_receiver;
   WatchSlot     _watches[MAX_WATCHES] = {};

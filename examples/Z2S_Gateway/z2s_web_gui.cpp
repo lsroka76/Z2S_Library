@@ -1358,7 +1358,7 @@ void fillMemoryUptimeInformation(char *buf, uint16_t buf_max_len) {
 #if defined(USE_GEMINI_PROTOCOL_HOST)
 		  "<br><b><i>C6 NCP uptime:</i></b> %lu dni %02lu:%02lu:%02lu (%lu seconds)"
 		  "<br><b><i>Gemini UART:</i></b> %s <b>|</b> "
-		  "drops: %lu <b>|</b> crc_err: %lu <b>|</b> rx_to: %lu"
+		  "drops: %lu <b>|</b> crc_err: %lu <b>|</b> rx_to: %lu <b>|</b> lost: %lu"
 #endif
 		  "%s",
 		  ESP.getFreeHeap(), ESP.getMinFreeHeap(),
@@ -1373,6 +1373,7 @@ void fillMemoryUptimeInformation(char *buf, uint16_t buf_max_len) {
 		  , (unsigned long)GeminiBridge::getQueueDropCount()
 		  , (unsigned long)GeminiBridge::getCrcErrorCount()
 		  , (unsigned long)GeminiBridge::getRxTimeoutCount()
+		  , (unsigned long)GeminiBridge::getLinkLostCount()
 #endif
 		  , solar_info_buffer
 		);
