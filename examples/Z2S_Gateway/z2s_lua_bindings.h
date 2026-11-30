@@ -122,6 +122,16 @@ class Z2S_LuaBridge {
   Z2S_LuaCmd    _pending_watches[MAX_WATCHES] = {};
   uint8_t       _pending_count = 0;
 
+  // Distinct (channel, event) pairs watched by the current script - enforces
+  // the MAX_WATCHES limit exactly and drops duplicate z2s.watch() calls.
+  // Worker task only, cleared by enqueueUnwatchAll().
+  struct ScriptWatchKey {
+    uint8_t  channel;
+    uint16_t supla_evt;
+  };
+  ScriptWatchKey _script_watches[MAX_WATCHES] = {};
+  uint8_t        _script_watch_count = 0;
+
   WatchReceiver _watch_receiver;
   WatchSlot     _watches[MAX_WATCHES] = {};
   void (*_event_sink)(const Z2S_LuaEvent& ev) = nullptr;

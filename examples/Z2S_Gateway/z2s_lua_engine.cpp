@@ -115,11 +115,12 @@ static const char Z2S_LUA_PRELUDE[] PROGMEM = R"z2slua(
 local routes, windows, events, watched, ch_want = {}, {}, {}, {}, {}
 local sched_armed = false
 
-local function watch_once(ch, evt)
+local function watch_once(ch, evt, lvl)
   local k = tostring(ch) .. ":" .. tostring(evt)
   if not watched[k] then
     if not z2s.watch(ch, evt) then
-      error("z2s.watch(" .. k .. ") failed - too many watches (max 32)", 3)
+      error("z2s.watch(" .. k .. ") failed - too many watches (max 32)",
+            lvl or 3)
     end
     watched[k] = true
   end
@@ -127,8 +128,9 @@ end
 
 local function ensure_sched()
   if not sched_armed then
-    sched_armed = true
-    watch_once(z2s.GATEWAY, "minute")
+    -- level 4: watch_once <- ensure_sched <- z2s.window/z2s.at <- user
+    watch_once(z2s.GATEWAY, "minute", 4)
+    sched_armed = true   -- only once the watch really exists
   end
 end
 
@@ -724,7 +726,7 @@ bool Z2S_LuaEngine::validateSyntax(
     return runValidateSyntax(src, len, err_out, err_cap, log_to_console);
   }
 
-  // Offload parsing to z2s_lua (8 KB stack) so async_tcp (4 KB stack) never overflows
+  // Offload parsing to z2s_lua (TASK_STACK_BYTES stack) so async_tcp (4 KB stack) never overflows
   if (xSemaphoreTake(_syntax_mtx, pdMS_TO_TICKS(1500)) != pdTRUE) {
     if (err_out && err_cap > 0) snprintf(err_out, err_cap, "Syntax check busy");
     return false;
@@ -1482,6 +1484,11 @@ void Z2S_LuaEngine::handleEvent(const Z2S_LuaEvent& ev) {
   int status = lua_pcall(_lua, 1, 0, 0);
   markExecExit();
   lua_sethook(_lua, nullptr, 0, 0);
+
+  // Watches a handler just added (z2s.on inside a callback) - push them now,
+  // also when the handler failed afterwards, instead of waiting for the next
+  // event or the 1 s idle tick
+  Z2S_LuaBridge::instance().flushPendingWatches(0);
 
   if (status != LUA_OK) {
     if (_ctx.watchdog_tripped && !_ctx.force_abort) {

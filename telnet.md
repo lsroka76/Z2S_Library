@@ -1,351 +1,132 @@
-# Documentation of Telnet commands
+# Telnet console
 
-State for v0.8.0
+The gateway has a telnet console on port 23 (when built with `USE_TELNET_CONSOLE`).
+Type `HELP` for the list of commands, `HELP <command>` for details – the help is generated
+from the same table the gateway uses, so it always matches the firmware.
 
 ## How to connect
 
-Use PuTTY
+Use PuTTY (connection type *Telnet*, port 23) or any telnet client.
 
 ![putty](putty.png)
 
-If you want to copy data from PuTTYY to your system use SHIFT key and select by mouse the text. 
+To copy text from PuTTY select it with the mouse; to paste use SHIFT+INSERT or the right mouse button.
 
-If you want to paste data from your system to PuTTY use SFHIT+INSERT or right mouse click.
+## Password
 
-## Commands list
-
-### 1. **OPEN-NETWORK**
-- **Description**: Opens the Zigbee network for a specified duration.
-- **Parameters**:
-  - `time` (optional): Duration in seconds to keep the network open (default: 180 seconds).
-- **Example**:
+- Without a password the console is open to anyone on your network; every login shows a warning.
+- Set a password (6–32 characters, use quotes for spaces):
   ```
-  OPEN-NETWORK 300
+  SET-TELNET-PASSWORD "my console password"
   ```
+  From the next connection the gateway asks for it. The password is stored hashed (salted SHA-256), never in plain text.
+- 3 wrong passwords lock the console for 1 minute (then 2, 4 … up to 15 minutes).
+- Remove the password: `CLEAR-TELNET-PASSWORD CONFIRM`
+- **Forgot the password?** Put the gateway into Supla config mode (button / power cycles) and fill in
+  **NEW TELNET PASSWORD** – a new password, or `clear` to remove it. It is applied on the next boot.
 
----
+Telnet itself is not encrypted – use it only in your own network.
 
-### 2. **VERSION**
-- **Description**: Displays the gateway version.
-- **Parameters**: None.
-- **Example**:
-  ```
-  VERSION
-  ```
+## Input rules
 
----
+- Command names are case-insensitive (`open-network` = `OPEN-NETWORK`); arguments keep their case.
+- Arguments are separated by spaces; `"double quotes"` allow spaces inside one argument.
+- Numbers: decimal or hex with `0x` (channel numbers: decimal).
+- Destructive commands need `CONFIRM` as the last argument, e.g. `REMOVE-CHANNEL 12 CONFIRM`.
+- Invalid values are rejected with a message instead of being silently truncated.
 
-### 3. **LIST-DEVICES**
-- **Description**: Lists all devices in the Supla devices table.
-- **Parameters**: None.
-- **Example**:
-  ```
-  LIST-DEVICES
-  ```
+## Commands
 
----
+### General
 
-### 4. **LIST-ZB-DEVICES**
-- **Description**: Lists all Zigbee devices in the Zigbee devices table.
-- **Parameters**: None.
-- **Example**:
-  ```
-  LIST-ZB-DEVICES
-  ```
+| Command | Arguments | Description |
+|---|---|---|
+| `HELP` / `?` | `[command]` | List commands or show details |
+| `VERSION` | | Firmware version |
+| `TIME` | | Gateway local time |
+| `MEMORY` | | Heap / flash statistics |
+| `TASKS` | | Task CPU usage |
+| `DIR` | | List LittleFS files |
+| `RESTART` | `[delay_ms]` | Restart the gateway (default 1000 ms) |
+| `START-GUI` | `[mode] [flags]` | Start the web GUI |
+| `STOP-GUI` | | Stop the web GUI |
+| `SET-TELNET-PASSWORD` | `"password"` | Set / replace the console password |
+| `CLEAR-TELNET-PASSWORD` | `CONFIRM` | Remove the console password |
+| `QUIT` / `EXIT` / `LOGOUT` | | Disconnect |
 
----
+### Zigbee network
 
-### 5. **LIST-CHANNELs**
-- **Description**: Placeholder for listing channels (currently not implemented).
-- **Parameters**: None.
-- **Example**:
-  ```
-  LIST-CHANNELs
-  ```
+| Command | Arguments | Description |
+|---|---|---|
+| `OPEN-NETWORK` | `[seconds 0..254]` | Permit joining (default 180 s, 0 closes) |
+| `CLOSE-NETWORK` | | Stop permit join |
+| `GET-ZIGBEE-PRIMARY-CHANNEL` | | Show the Zigbee channel |
+| `SET-ZIGBEE-PRIMARY-CHANNEL` | `channel(11..26) CONFIRM` | Change channel and restart |
+| `GET-ZIGBEE-TX-POWER` | | Show TX power |
+| `SET-ZIGBEE-TX-POWER` | `[dBm -24..20]` | Set TX power (default 20) |
+| `NWK-SCAN` | `[short_address]` | Neighbour table of the coordinator, or of a router (results arrive asynchronously). Not available on S3+C6 builds. |
+| `RESET-ZIGBEE-STACK` | `CONFIRM` | Factory reset of the Zigbee stack – all devices must be paired again |
 
----
+### Channels and devices
 
-### 6. **REMOVE-CHANNEL**
-- **Description**: Removes a channel from the devices table.
-- **Parameters**:
-  - `channel_id`: The ID of the channel to remove.
-- **Example**:
-  ```
-  REMOVE-CHANNEL 5
-  ```
+| Command | Arguments | Description |
+|---|---|---|
+| `LIST-CHANNELS` / `LIST-DEVICES` | | List Supla channels |
+| `LIST-ZB-DEVICES` | | List Zigbee devices |
+| `REMOVE-CHANNEL` | `channel CONFIRM` | Remove a channel and restart |
+| `UPDATE-DEVICE-TIMINGS` | `channel KEEPALIVE\|TIMEOUT\|REFRESH seconds` | Channel timings |
+| `UPDATE-DEVICE-RGB-MODE` | `channel HS\|XY\|TUYA-HS\|TUYA-XY` | RGB color mode |
+| `SET-TEMP` | `channel temperature_x100` | Set a virtual thermometer (`2150` = 21.50 °C) |
+| `ADD-ACTION` | `name src action dst event` or `name src action dst condition t1 t2` | Add a local action |
+| `UPDATE-CHANNEL-FLAGS` / `UPDATE-DEVICE-FLAGS` | `channel SET\|CLEAR bit\|FLAG_NAME` | Channel flags |
+| `UPDATE-ZB-DEVICE-FLAGS` | `channel SET\|CLEAR bit\|ZBD_FLAG_NAME` | Zigbee device flags |
+| `UPDATE-DEVICE-PARAMS` | `channel param_id(1..4) value` | Channel user data |
+| `BIND-ZB-DEVICES` | `src_slot dst_slot src_ep dst_ep cluster [UNBIND]` | Bind / unbind two Zigbee devices |
 
----
+`ADD-ACTION` values – actions: `TURN_ON TURN_OFF TOGGLE SET CLEAR INCREASE_TEMPERATURE DECREASE_TEMPERATURE TOGGLE_OFF_MANUAL_WEEKLY_SCHEDULE_MODES DIM_W BRIGHTEN_W`;
+events: `ON_TURN_ON ON_TURN_OFF ON_CHANGE`; conditions: `ON_LESS ON_LESS_EQ ON_GREATER ON_GREATER_EQ ON_BETWEEN ON_BETWEEN_EQ ON_EQUAL`.
 
-### 7. **UPDATE-SED-TIMEOUT**
-- **Description**: Updates the timeout for a sleepy end device (SED).
-- **Parameters**:
-  - `channel_id`: The ID of the channel.
-  - `timeout`: Timeout value in hours.
-- **Example**:
-  ```
-  UPDATE-SED-TIMEOUT 5 24
-  ```
+Flags – a number is a **bit index** (0..31), a name is the flag itself:
+- channel: `FLAG_DISABLE_NOTIFICATIONS` (bit 5), `FLAG_TRV_AUTO_TO_SCHEDULE` (bit 3), `FLAG_IAS_MSG_DISABLED` (bit 1)
+- Zigbee device: `ZBD_FLAG_DISABLE_BATTERY_MSG` (bit 6), `ZBD_FLAG_DISABLE_BATTERY_PERCENTAGE_MSG` (bit 7), `ZBD_FLAG_DISABLE_BATTERY_VOLTAGE_MSG` (bit 8)
 
----
+```
+UPDATE-CHANNEL-FLAGS 5 SET FLAG_DISABLE_NOTIFICATIONS
+UPDATE-CHANNEL-FLAGS 5 SET 5
+UPDATE-ZB-DEVICE-FLAGS 5 SET ZBD_FLAG_DISABLE_BATTERY_MSG
+```
 
-### 8. **UPDATE-DEVICE-TIMINGS**
-- **Description**: Updates device timing parameters.
-- **Parameters**:
-  - `channel_id`: The ID of the channel.
-  - `timing_type`: One of `"KEEPALIVE"`, `"TIMEOUT"`, or `"REFRESH"`.
-  - `time`: Time in seconds.
-- **Example**:
-  ```
-  UPDATE-DEVICE-TIMINGS 5 KEEPALIVE 3600
-  ```
+### ZCL tools
 
----
+| Command | Arguments |
+|---|---|
+| `READ-ATTRIBUTE` | `channel cluster attr [SYNC\|ASYNC] [direction] [ddr] [manuf_spec] [manuf_code]` |
+| `WRITE-ATTRIBUTE` | `channel cluster attr type size value [manuf_spec manuf_code]` |
+| `CONFIGURE-REPORTING` | `channel cluster attr type min max delta [SYNC\|ASYNC]` |
+| `CUSTOM-CMD` | `channel cluster cmd type size hex [SYNC\|ASYNC] [direction] [ddr] [manuf_spec] [manuf_code]` |
+| `DEVICE-DISCOVERY` | `channel` |
+| `QUERY-DEVICE-INFO` | `channel MANUFACTURER_NAME\|MODEL_ID\|POWER_SOURCE\|SW_BUILD_ID` |
 
-### 9. **UPDATE-DEVICE-RGB-MODE**
-- **Description**: Updates the RGB mode of a device.
-- **Parameters**:
-  - `channel_id`: The ID of the channel.
-  - `rgb_mode`: One of `"HS"`, `"XY"`, `"TUYA-HS"`, or `"TUYA-XY"`.
-- **Example**:
-  ```
-  UPDATE-DEVICE-RGB-MODE 5 HS
-  ```
+- `cluster`: number or `BASIC POWER ONOFF LEVEL POLL COVER THERMOSTAT COLOR ILLUMINANCE TEMP PRESSURE HUMI OCCUPANCY IAS SM EM`
+- `type`: number or `BOOL 8BITMAP 16BITMAP 32BITMAP U8 U16 U24 U32 U48 S8 S16 S32 ENUM8 ENUM16 SINGLE OCTSTR CHARSTR ARRAY SET`
+- `WRITE-ATTRIBUTE`: numeric types take a number and size 1, 2 or 4; string / array types (0x41..0x51) take `size` bytes as hex (max 64).
+- `CUSTOM-CMD`: payload is `size` bytes as hex (max 64); default is ASYNC.
 
----
+```
+READ-ATTRIBUTE 5 ONOFF 0x0000
+WRITE-ATTRIBUTE 5 ONOFF 0x4003 ENUM8 1 0xFF
+CONFIGURE-REPORTING 5 TEMP 0x0000 S16 10 300 50
+CUSTOM-CMD 5 0xEF00 0x00 0x42 4 00010101
+```
 
-### 10. **SET-TEMP**
-- **Description**: Sets the temperature for a device.
-- **Parameters**:
-  - `channel_id`: The ID of the channel.
-  - `temperature`: Temperature value multiplied by 100 (e.g., 2500 for 25.00°C).
-- **Example**:
-  ```
-  SET-TEMP 5 2500
-  ```
+## Changes compared to v0.8.x
 
----
-
-### 11. **UPDATE-DEVICE-DESC**
-- **Description**: Updates the device description ID.
-- **Parameters**:
-  - `channel_id`: The ID of the channel.
-  - `device_desc_id`: The new device description ID.
-- **Example**:
-  ```
-  UPDATE-DEVICE-DESC 5 12345
-  ```
-
----
-
-### 12. **UPDATE-DEVICE-SID**
-- **Description**: Updates the device sub-ID.
-- **Parameters**:
-  - `channel_id`: The ID of the channel.
-  - `device_sub_id`: The new sub-ID.
-- **Example**:
-  ```
-  UPDATE-DEVICE-SID 5 2
-  ```
-
----
-
-### 13. **UPDATE-DEVICE-FLAGS**
-- **Description**: Updates device flags by setting or clearing a specific bit.
-- **Parameters**:
-  - `channel_id`: The ID of the channel.
-  - `action`: `"SET"` or `"CLEAR"`.
-  - `flag_bit`: The bit to set or clear (number or symbolic name). One of `FLAG_DISABLE_NOTIFICATIONS`,`FLAG_TRV_AUTO_TO_SCHEDULE`,`FLAG_IAS_MSG_DISABLED`
-
-- **Description of flags**:
-  -  FLAG_DISABLE_NOTIFICATIONS - disables notficiations when global notifications are enabled
-  - FLAG_TRV_AUTO_TO_SCHEDULE - activates mode, in which enabling AUTO mode in TRV head switches the thermostat in Supla to weekly schedule
-  - FLAG_IAS_MSG_DISABLED - blocks sending changes of IAS to virtual sensor in Supla
-
-- **Example**:
-  ```
-  UPDATE-DEVICE-FLAGS 5 SET 5
-  UPDATE-DEVICE-FLAGS 5 SET FLAG_DISABLE_NOTIFICATIONS
-  ```
-
----
-
-### 14. **UPDATE-DEVICE-PARAMS**
-- **Description**: Updates user-defined parameters for a device.
-- **Parameters**:
-  - `channel_id`: The ID of the channel.
-  - `param_id`: Parameter ID (1 to 4).
-  - `param_value`: The new value for the parameter.
-- **Example**:
-  ```
-  UPDATE-DEVICE-PARAMS 5 1 100
-  ```
-
----
-
-### 15. **RESET-ZIGBEE-STACK**
-- **Description**: Resets the Zigbee stack to factory settings.
-- **Parameters**: None.
-- **Example**:
-  ```
-  RESET-ZIGBEE-STACK
-  ```
-
----
-
-### 16. **NWK-SCAN**
-- **Description**: Scans the Zigbee network for neighboring devices.
-- **Parameters**: None.
-- **Example**:
-  ```
-  NWK-SCAN
-  ```
-
----
-
-### 17. **READ-ATTRIBUTE**
-- **Description**: Reads an attribute from a device.
-- **Parameters**:
-  - `channel_id`: The ID of the channel.
-  - `cluster`: The cluster ID.
-  - `attribute`: The attribute ID.
-  - `sync` (optional): `"ASYNC"` for asynchronous read (default: synchronous).
-- **Example**:
-  ```
-  READ-ATTRIBUTE 5 ONOFF 0x0006
-  ```
-
----
-
-### 18. **CONFIGURE-REPORTING**
-- **Description**: Configures attribute reporting for a device.
-- **Parameters**:
-  - `channel_id`: The ID of the channel.
-  - `cluster`: The cluster ID.
-  - `attribute`: The attribute ID.
-  - `attribute_type`: The attribute type.
-  - `min_interval`: Minimum reporting interval.
-  - `max_interval`: Maximum reporting interval.
-  - `delta`: Change required to trigger a report.
-  - `sync` (optional): `"ASYNC"` for asynchronous configuration (default: synchronous).
-- **Example**:
-  ```
-  CONFIGURE-REPORTING 5 ONOFF 0x0006 BOOL 10 60 1
-  ```
-
----
-
-### 19. **DEVICE-DISCOVERY**
-- **Description**: Discovers a device on the Zigbee network.
-- **Parameters**:
-  - `channel_id`: The ID of the channel.
-- **Example**:
-  ```
-  DEVICE-DISCOVERY 5
-  ```
-
----
-
-### 20. **WRITE-ATTRIBUTE**
-- **Description**: Writes an attribute to a device.
-- **Parameters**:
-  - `channel_id`: The ID of the channel.
-  - `cluster`: The cluster ID.
-  - `attribute`: The attribute ID.
-  - `attribute_type`: The attribute type.
-  - `attribute_size`: The size of the attribute.
-  - `value`: The value to write.
-- **Example**:
-  ```
-  WRITE-ATTRIBUTE 5 ONOFF 0x0006 BOOL 1 1
-  ```
-
----
-
-### 21. **CUSTOM-CMD**
-- **Description**: Sends a custom command to a device.
-- **Parameters**:
-  - `channel_id`: The ID of the channel.
-  - `cluster`: The cluster ID.
-  - `command`: The command ID.
-  - `data_type`: The data type.
-  - `data_size`: The size of the data.
-  - `value`: The value to send (in hexadecimal format).
-- **Example**:
-  ```
-  CUSTOM-CMD 5 ONOFF 0x0001 BOOL 1 01
-  ```
-
----
-
-### 22. **GET-ZIGBEE-PRIMARY-CHANNEL**
-- **Description**: Retrieves the primary Zigbee channel.
-- **Parameters**: None
-- **Example**:
-  ```
-  GET-ZIGBEE-PRIMARY-CHANNEL
-  ```
-
----
-
-### 23. **SET-ZIGBEE-PRIMARY-CHANNEL**
-- **Description**: Sets the primary Zigbee channel.
-- **Parameters**:
-  - `zigbee_channel`: Channel number (11-26).
-- **Example**:
-  ```
-  SET-ZIGBEE-PRIMARY-CHANNEL 15
-  ```
-
----
-
-### 24. **GET-ZIGBEE-TX-POWER**
-- **Description**: Retrieves the current Zigbee transmission power.
-- **Parameters**: None
-- **Example**:
-  ```
-  GET-ZIGBEE-TX-POWER
-  ```
-
----
-
-### 25. **SET-ZIGBEE-TX-POWER**
-- **Description**: Sets the Zigbee transmission power.
-- **Parameters**:
-  - `tx_power`: Transmission power value (-24 to 20).
-- **Example**:
-  ```
-  SET-ZIGBEE-TX-POWER 10
-  ```
-
----
-
-### 26. **QUERY-DEVICE-INFO**
-- **Description**: Queries basic device info.
-- **Parameters**:
-  - `channel_id`: Channel number.
-  - `attribute`: One of `manufacturer_name`, `model_id`, `power_source`, `sw_build_id`.
-- **Example**:
-  ```
-  QUERY-DEVICE-INFO 5 manufacturer_name
-  ```
-
----
-
-### 27. **UPDATE-ZB-DEVICE-FLAGS**
-- **Description**: Updates global device flags by setting or clearing a specific bit.
-- **Parameters**:
-  - `channel_id`: The ID of the channel.
-  - `action`: `"SET"` or `"CLEAR"`.
-  - `flag_bit`: The bit to set or clear (number or symbolic name). One of `ZBD_FLAG_DISABLE_BATTERY_MSG`,`ZBD_FLAG_DISABLE_BATTERY_PERCENTAGE_MSG`,`ZBD_FLAG_DISABLE_BATTERY_VOLTAGE_MSG `
-
-- **Description of flags**:
-  -  ZBD_FLAG_DISABLE_BATTERY_MSG - disables all notifications about battery state
-  - ZBD_FLAG_DISABLE_BATTERY_PERCENTAGE_MSG - disables notification based on percentage value of battery
-  - ZBD_FLAG_DISABLE_BATTERY_VOLTAGE_MSG - disables notifications based on voltage of battery
-- **Example**:
-  ```
-  UPDATE-ZB-DEVICE-FLAGS 5 SET 5
-  UPDATE-ZB-DEVICE-FLAGS 5 SET ZBD_FLAG_DISABLE_BATTERY_MSG
-  ```
-
----
+- Password protection (see above).
+- Arguments are no longer upper-cased; quoted arguments are supported.
+- `REMOVE-CHANNEL`, `SET-ZIGBEE-PRIMARY-CHANNEL`, `RESET-ZIGBEE-STACK` and `CLEAR-TELNET-PASSWORD` need `CONFIRM`.
+- `OPEN-NETWORK` above 254 s is rejected (before, 300 silently became 44 s).
+- Numeric flag values are bit indexes for both flag commands (as documented before; `UPDATE-DEVICE-FLAGS` used them as masks).
+- `SET-TEMP` now updates the right channel.
+- `UPDATE-DEVICE-TIMINGS ... AUTOSET` was removed – it silently changed REFRESH.
+- `READ-RSSI` was removed (it did nothing). `UPDATE-DEVICE-DESC/SID`, `UPDATE-CHANNEL-TYPE/FUNC`, `CLEAR-BATTERY-LEVEL` were already disabled.
+- New: `HELP`, `CLOSE-NETWORK`, `SET-TELNET-PASSWORD`, `CLEAR-TELNET-PASSWORD`.

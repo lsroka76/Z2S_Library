@@ -380,7 +380,8 @@ bool Z2S_LuaBridge::enqueueCmd(const Z2S_LuaCmd& cmd, TickType_t wait_ticks) {
 
 bool Z2S_LuaBridge::enqueueUnwatchAll() {
   // Watches of the old script must never be replayed after the unwatch
-  _pending_count = 0;
+  _pending_count      = 0;
+  _script_watch_count = 0;
 
   Z2S_LuaCmd cmd{};
   cmd.type = Z2S_LuaCmdType::UNWATCH_ALL;
@@ -789,18 +790,32 @@ int Z2S_LuaBridge::l_watch(lua_State* L) {
 
   auto& br = instance();
 
+  // Count distinct (channel, event) pairs of this script: the same limit as
+  // the watch table in execWatch(), so z2s.watch() returns false exactly when
+  // the watch could never be installed. Duplicates cost nothing.
+  const uint8_t  ch_u8  = static_cast<uint8_t>(ch);
+  const uint16_t evt_16 = static_cast<uint16_t>(evt_id);
+  for (uint8_t i = 0; i < br._script_watch_count; ++i) {
+    if ((br._script_watches[i].channel == ch_u8) &&
+        (br._script_watches[i].supla_evt == evt_16)) {
+      lua_pushboolean(L, 1);   // already watched by this script
+      return 1;
+    }
+  }
+  if (br._script_watch_count >= MAX_WATCHES) {
+    lua_pushboolean(L, 0);     // limit reached
+    return 1;
+  }
+
   // Keep FIFO order: once something is pending, new watches queue behind it.
   // Never block here - we are inside the watchdog-timed Lua execution.
-  if (br._pending_count == 0 && br.enqueueCmd(cmd)) {
-    lua_pushboolean(L, 1);
-    return 1;
-  }
-  if (br._pending_count < MAX_WATCHES) {
+  // _pending_watches can't overflow: it holds at most the MAX_WATCHES
+  // distinct watches counted above.
+  if (!((br._pending_count == 0) && br.enqueueCmd(cmd))) {
     br._pending_watches[br._pending_count++] = cmd;  // flushed by the worker
-    lua_pushboolean(L, 1);
-    return 1;
   }
-  lua_pushboolean(L, 0);  // more than MAX_WATCHES outstanding
+  br._script_watches[br._script_watch_count++] = {ch_u8, evt_16};
+  lua_pushboolean(L, 1);
   return 1;
 }
 
