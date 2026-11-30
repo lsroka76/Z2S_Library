@@ -147,6 +147,10 @@ static_assert(sizeof(z2s_zb_device_params_t) == 120,
 
 /*****************************************************************************/
 
+// light_detect_marker / light_detect_flags (z2s_device_params_t)
+#define Z2S_LIGHT_DETECT_MARKER               0x4C  // 'L'
+#define Z2S_LIGHT_DETECT_FLAG_CAPS_KNOWN      0x01  // ColorCapabilities read
+
 typedef struct z2s_device_params_s {
 
   bool                valid_record;
@@ -189,6 +193,16 @@ union {
     struct {
       uint32_t        rgb_color_mode;
       uint8_t         current_scene_id;
+      uint8_t         rgb_reserved_8;
+      uint16_t        rgb_reserved_16;
+      // light capabilities reported by the device (0x0300 attributes
+      // 0x400B/0x400C/0x400A) - valid only if light_detect_marker ==
+      // Z2S_LIGHT_DETECT_MARKER
+      uint16_t        light_ct_cool_mireds;      // ColorTempPhysicalMinMireds
+      uint16_t        light_ct_warm_mireds;      // ColorTempPhysicalMaxMireds
+      uint16_t        light_color_capabilities;  // ColorCapabilities
+      uint8_t         light_detect_flags;        // Z2S_LIGHT_DETECT_FLAG_*
+      uint8_t         light_detect_marker;
     };
     struct {
       int32_t         hvac_fixed_temperature_correction;

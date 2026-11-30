@@ -2614,11 +2614,11 @@ uint16_t getRollerShutterPostCmdPingDelayS() {
     return _z2s_channel.rgb_color_mode;
   }
 
-  void setRGBColorMode(uint32_t rgb_color_mode) {
-    
-    _z2s_channel.rgb_color_mode = rgb_color_mode;
-    saveChannelData();
+  void setRGBColorMode(uint32_t rgb_color_mode, bool save = true) {
 
+    _z2s_channel.rgb_color_mode = rgb_color_mode;
+    if (save)
+      saveChannelData();
   }
 
   uint8_t getCurrentSceneId() {
@@ -2627,9 +2627,76 @@ uint16_t getRollerShutterPostCmdPingDelayS() {
   }
 
   void setCurrentSceneId(uint8_t current_scene_id) {
-    
+
     _z2s_channel.current_scene_id = current_scene_id;
     saveChannelData();
+  }
+
+/*****************************************************************************/
+
+  // light capabilities read from the device (colour temperature range,
+  // ColorCapabilities); setters with save = false only change the record
+  // in memory - call saveChannelData() once after the last one
+
+  bool isLightDetectDataValid() {
+
+    return _z2s_channel.light_detect_marker == Z2S_LIGHT_DETECT_MARKER;
+  }
+
+  void setLightDetectDataValid(bool save = true) {
+
+    _z2s_channel.light_detect_marker = Z2S_LIGHT_DETECT_MARKER;
+    if (save)
+      saveChannelData();
+  }
+
+  uint16_t getLightCTCoolMireds() {
+
+    return _z2s_channel.light_ct_cool_mireds;
+  }
+
+  void setLightCTCoolMireds(uint16_t light_ct_cool_mireds, bool save = true) {
+
+    _z2s_channel.light_ct_cool_mireds = light_ct_cool_mireds;
+    if (save)
+      saveChannelData();
+  }
+
+  uint16_t getLightCTWarmMireds() {
+
+    return _z2s_channel.light_ct_warm_mireds;
+  }
+
+  void setLightCTWarmMireds(uint16_t light_ct_warm_mireds, bool save = true) {
+
+    _z2s_channel.light_ct_warm_mireds = light_ct_warm_mireds;
+    if (save)
+      saveChannelData();
+  }
+
+  uint16_t getLightColorCapabilities() {
+
+    return _z2s_channel.light_color_capabilities;
+  }
+
+  void setLightColorCapabilities(
+    uint16_t light_color_capabilities, bool save = true) {
+
+    _z2s_channel.light_color_capabilities = light_color_capabilities;
+    if (save)
+      saveChannelData();
+  }
+
+  uint8_t getLightDetectFlags() {
+
+    return _z2s_channel.light_detect_flags;
+  }
+
+  void setLightDetectFlags(uint8_t light_detect_flags, bool save = true) {
+
+    _z2s_channel.light_detect_flags = light_detect_flags;
+    if (save)
+      saveChannelData();
   }
 
 /*****************************************************************************/

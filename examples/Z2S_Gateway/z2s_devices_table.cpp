@@ -2470,80 +2470,84 @@ void Z2S_onColorControlReceive(
     "0x%04X, endpoint 0x%02X, attribute id 0x%04X, attribute type 0x%02X", 
     short_addr, endpoint, attribute->id, attribute->data.type);
 
-  Supla::Element* element_1 = Z2S_findZ2SElement(
-    short_addr, endpoint, cluster, SUPLA_CHANNELTYPE_RGBLEDCONTROLLER, 
-    NO_CUSTOM_CMD_SID);
+  // every light channel of the device decides itself what it needs
+  // (unified light class, all channel layouts)
 
-  Z2S_Core *z2s_core_2 = Z2S_findZ2SCore(
-        short_addr, endpoint, cluster, SUPLA_CHANNELTYPE_DIMMER, 
-        DIMMER_FUNC_COLOR_TEMPERATURE_SID);
+  RGBCCTMessage light_msg;
+  uint32_t value;
 
-  Supla::Element* element_3 = Z2S_findZ2SElement(
-    short_addr, endpoint, cluster, SUPLA_CHANNELTYPE_DIMMERANDRGBLED, 
-    NO_CUSTOM_CMD_SID);
-  
-  
   switch (attribute->id) {
 
     //ESP_ZB_ZCL_ATTR_TYPE_U8
-    case ESP_ZB_ZCL_ATTR_COLOR_CONTROL_CURRENT_HUE_ID: {
+    case ESP_ZB_ZCL_ATTR_COLOR_CONTROL_CURRENT_HUE_ID:
 
-      if (element_1)
-        msgZ2SDeviceRGB(element_1, readAttr<uint8_t>(attribute), 0xFF, true);
-      else 
-        log_e("Missing RGB/RGBCCT channel for RGB/RGBCCT device!");
-    } break;
+      light_msg = RGBCCTMessage::HUE_MSG;
+      value = readAttr<uint8_t>(attribute);
+    break;
 
 
     //ESP_ZB_ZCL_ATTR_TYPE_U8
-    case ESP_ZB_ZCL_ATTR_COLOR_CONTROL_CURRENT_SATURATION_ID: {
+    case ESP_ZB_ZCL_ATTR_COLOR_CONTROL_CURRENT_SATURATION_ID:
 
-      if (element_1)
-        msgZ2SDeviceRGB(element_1, 0xFF, readAttr<uint8_t>(attribute), true);
-      else 
-        log_e("Missing RGB/RGBCCT channel for RGB/RGBCCT device!");
-    } break;
+      light_msg = RGBCCTMessage::SATURATION_MSG;
+      value = readAttr<uint8_t>(attribute);
+    break;
 
-    //ESP_ZB_ZCL_ATTR_TYPE_U16
+
+    //ESP_ZB_ZCL_ATTR_TYPE_U16 - mireds
     case ESP_ZB_ZCL_ATTR_COLOR_CONTROL_COLOR_TEMPERATURE_ID:  
-    case 0xE000: {
-      
-      if (z2s_core_2) {
-        msgZ2SDeviceDimmer(
-          z2s_core_2->getZ2SElementPtr(), z2s_core_2->getChannelModelId(), 
-          readAttr<uint16_t>(attribute), true, DimmerMessage::LEGACY_MSG);
-        return;
-      }
 
-      DimmerMessage dimmer_msg = DimmerMessage::COLOR_TEMPERATURE_MSG;
+      light_msg = RGBCCTMessage::COLOR_TEMPERATURE_MSG;
+      value = readAttr<uint16_t>(attribute);
+    break;
 
-      if (attribute->id == 0xE000)
-        dimmer_msg = DimmerMessage::E000_CCT_MSG;
-  
-      z2s_core_2 = Z2S_findZ2SCore(
-        short_addr, endpoint, cluster, SUPLA_CHANNELTYPE_DIMMER, 
-        DIMMER_FUNC_BRIGHTNESS_COLOR_TEMPERATURE_SID);
-  
-      if (z2s_core_2) {
-        msgZ2SDeviceDimmer(
-          z2s_core_2->getZ2SElementPtr(), z2s_core_2->getChannelModelId(),
-          readAttr<uint16_t>(attribute), true, dimmer_msg);
-        return;
-      }
-    } break;
+
+    //Tuya colour temperature 0..1000
+    case 0xE000:
+
+      light_msg = RGBCCTMessage::CCT_1000_MSG;
+      value = readAttr<uint16_t>(attribute);
+    break;
 
 
     //ESP_ZB_ZCL_ATTR_TYPE_8BIT_ENUM
-    case ESP_ZB_ZCL_ATTR_COLOR_CONTROL_COLOR_MODE_ID: {
-  
-      if (element_3) {
-        msgZ2SDeviceRGBCCT(
-          element_3, RGBCCTMessage::COLOR_MODE_MSG, readAttr<uint8_t>(
-            attribute));
-        return;
-      }
-    } break;
+    case ESP_ZB_ZCL_ATTR_COLOR_CONTROL_COLOR_MODE_ID:
+
+      light_msg = RGBCCTMessage::COLOR_MODE_MSG;
+      value = readAttr<uint8_t>(attribute);
+    break;
+
+
+    //ColorCapabilities - bitmap16 (bit 0 HS, bit 3 XY, bit 4 CT)
+    case 0x400A:
+
+      light_msg = RGBCCTMessage::COLOR_CAPABILITIES_MSG;
+      value = readAttr<uint16_t>(attribute);
+    break;
+
+
+    //ColorTempPhysicalMinMireds - U16 (coolest)
+    case 0x400B:
+
+      light_msg = RGBCCTMessage::CT_PHYSICAL_MIN_MSG;
+      value = readAttr<uint16_t>(attribute);
+    break;
+
+
+    //ColorTempPhysicalMaxMireds - U16 (warmest)
+    case 0x400C:
+
+      light_msg = RGBCCTMessage::CT_PHYSICAL_MAX_MSG;
+      value = readAttr<uint16_t>(attribute);
+    break;
+
+
+    default:
+    return;
   }
+
+  if (msgZ2SDeviceLight(short_addr, endpoint, light_msg, value) == 0)
+    log_e("Missing light channel for 0x%04X", short_addr);
 }
 
 /*****************************************************************************/
@@ -4355,27 +4359,12 @@ void Z2S_onOnOffReceive(
     channel_found = true;
   }
 
+  // all light channels of the device (dimmer, CCT, RGB, RGBCCT layouts)
+  if (msgZ2SDeviceLight(
+        short_addr, endpoint, RGBCCTMessage::ON_OFF_STATE_MSG, state) > 0)
+    return;
+
   Z2S_Core *z2s_core = Z2S_findZ2SCore(
-    short_addr, endpoint, cluster, SUPLA_CHANNELTYPE_DIMMER, 
-    DIMMER_FUNC_BRIGHTNESS_SID);
-
-  if (z2s_core) {
-    msgZ2SDeviceDimmer(
-      z2s_core->getZ2SElementPtr(), z2s_core->getChannelModelId(), -1, state);
-    return;
-  }
-
-  z2s_core = Z2S_findZ2SCore(
-    short_addr, endpoint, cluster, SUPLA_CHANNELTYPE_DIMMER, 
-    DIMMER_FUNC_BRIGHTNESS_COLOR_TEMPERATURE_SID);
-
-  if (z2s_core) {
-    msgZ2SDeviceDimmer(
-      z2s_core->getZ2SElementPtr(), z2s_core->getChannelModelId(), -1, state);
-    return;
-  }
-
-  z2s_core = Z2S_findZ2SCore(
     short_addr, endpoint, cluster, SUPLA_CHANNELTYPE_BINARYSENSOR, 
     NO_CUSTOM_CMD_SID);
 
@@ -4391,24 +4380,6 @@ void Z2S_onOnOffReceive(
     return;
   }
  
-  element = Z2S_findZ2SElement(
-    short_addr, endpoint, cluster, SUPLA_CHANNELTYPE_RGBLEDCONTROLLER, 
-    NO_CUSTOM_CMD_SID); 
-
-  if (element) {
-    msgZ2SDeviceRGB(element, 0xFF, 0xFF, state);
-    return;
-  }
-
-  element = Z2S_findZ2SElement(
-    short_addr, endpoint, cluster, SUPLA_CHANNELTYPE_DIMMERANDRGBLED, 
-    NO_CUSTOM_CMD_SID); 
-
-  if (element) {
-    msgZ2SDeviceRGBCCT(element, RGBCCTMessage::ON_OFF_STATE_MSG, state);
-    return;
-  }
-
   element = Z2S_findZ2SElement(
     short_addr, endpoint, cluster, SUPLA_CHANNELTYPE_VALVE_OPENCLOSE, 
     NO_CUSTOM_CMD_SID);
@@ -5237,63 +5208,36 @@ void Z2S_onCurrentLevelReceive(
   uint16_t short_addr, uint16_t endpoint, uint16_t cluster, 
   const esp_zb_zcl_attribute_t *attribute) {
 
-
-  Z2S_Core *z2s_core_1 = Z2S_findZ2SCore(
-    short_addr, endpoint, cluster, SUPLA_CHANNELTYPE_DIMMER, 
-    DIMMER_FUNC_BRIGHTNESS_SID);
-
-  Z2S_Core *z2s_core_2 = Z2S_findZ2SCore(
-    short_addr, endpoint, cluster, SUPLA_CHANNELTYPE_DIMMER, 
-    DIMMER_FUNC_BRIGHTNESS_COLOR_TEMPERATURE_SID);
+  RGBCCTMessage light_msg;
+  uint32_t level;
 
   switch (attribute->id) {
 
 
-    case ESP_ZB_ZCL_ATTR_LEVEL_CONTROL_CURRENT_LEVEL_ID: {
+    case ESP_ZB_ZCL_ATTR_LEVEL_CONTROL_CURRENT_LEVEL_ID:
   
-      uint16_t level = readAttr<uint8_t>(attribute);
-
-      log_i(
-        "0x%04X, endpoint 0x%02X, cluster 0x%04X, current level 0x%02X", 
-        short_addr, endpoint, cluster, level);
-
-      if (z2s_core_1) {
-        
-        msgZ2SDeviceDimmer(
-          z2s_core_1->getZ2SElementPtr(), z2s_core_1->getChannelModelId(), 
-          level, true, DimmerMessage::LEVEL_CONTROL_MSG);
-        return;
-      }
-
-      if (z2s_core_2) {
-        
-        msgZ2SDeviceDimmer(
-          z2s_core_2->getZ2SElementPtr(), z2s_core_2->getChannelModelId(), 
-          level, true, DimmerMessage::LEVEL_CONTROL_MSG);
-        return;
-      }  
-      no_channel_found_error_func(short_addr);
-    } break;
+      light_msg = RGBCCTMessage::LEVEL_CONTROL_MSG;
+      level = readAttr<uint8_t>(attribute);
+    break;
 
 
-    case 0xF000: {
+    case 0xF000: //Tuya level 0..1000
   
-      uint16_t level = readAttr<uint16_t>(attribute);
+      light_msg = RGBCCTMessage::LEVEL_1000_MSG;
+      level = readAttr<uint16_t>(attribute);
+    break;
 
-      log_i(
-        "0x%04X, endpoint 0x%02X, cluster 0x%04X, current level 0x%02X", 
-        short_addr, endpoint, cluster, level);
 
-      if (z2s_core_2) {
-        
-        msgZ2SDeviceDimmer(
-          z2s_core_2->getZ2SElementPtr(), z2s_core_2->getChannelModelId(), 
-          level, true, DimmerMessage::F000_LEVEL_MSG);
-        return;
-      }
-      no_channel_found_error_func(short_addr);
-    } break;
+    default:
+    return;
   }
+
+  log_i(
+    "0x%04X, endpoint 0x%02X, cluster 0x%04X, attribute 0x%04X, level %lu", 
+    short_addr, endpoint, cluster, attribute->id, (unsigned long)level);
+
+  if (msgZ2SDeviceLight(short_addr, endpoint, light_msg, level) == 0)
+    no_channel_found_error_func(short_addr);
 }
 
 /*****************************************************************************/
@@ -7053,9 +6997,12 @@ void Z2S_onDeviceRejoin(uint16_t short_addr, esp_zb_ieee_addr_t ieee_addr) {
     device.endpoint = 0x01;
   }
 
+  //BOTR9V hangs if anything is sent before it finishes sending its
+  //schedule data after rejoin - it reports everything by itself anyway
   if (z2s_device->checkDeviceUserDataFlags(
-    ZBD_USER_DATA_FLAG_TUYA_QUERY_AFTER_REJOIN)) {
-    
+        ZBD_USER_DATA_FLAG_TUYA_QUERY_AFTER_REJOIN) &&
+      (device.model_id != Z2S_DEVICE_DESC_TS0601_BOTR9V)) {
+
     log_i("Tuya query after rejoin");
     
     device.cluster_id = TUYA_PRIVATE_CLUSTER_EF00;
@@ -7966,59 +7913,35 @@ case Z2S_DEVICE_DESC_LUMI_W500: {
       
 /*****************************************************************************/
 
-      case Z2S_DEVICE_DESC_TUYA_LED_DIMMER_F0_E0: {
+      // Lights: one SUPLA_CHANNELTYPE_DIMMERANDRGBLED channel per light; the
+      // default function follows what the model can do (see light table in
+      // z2s_device_rgbcct.cpp). Channels created by older versions (separate
+      // switch / brightness / colour temperature / RGB) keep working.
 
-        addZ2SDeviceVirtualRelay(
-          &zbGateway, device, first_free_slot, NO_CUSTOM_CMD_SID, 
-          "DIMMER SWITCH", SUPLA_CHANNELFNC_LIGHTSWITCH);
+      case Z2S_DEVICE_DESC_TUYA_LED_DIMMER_F0_E0:
+      case Z2S_DEVICE_DESC_TUYA_LED_DIMMER_F0:
+      case Z2S_DEVICE_DESC_DIMMER_CT_LIGHT_SOURCE:
+      case Z2S_DEVICE_DESC_TUYA_DIMMER_CT_LIGHT_SOURCE:
+      case Z2S_DEVICE_DESC_TUYA_RGB_BULB:
+      case Z2S_DEVICE_DESC_TUYA_RGBW_BULB_MODEL_A:
+      case Z2S_DEVICE_DESC_TUYA_RGBW_BULB_MODEL_B:
+      case Z2S_DEVICE_DESC_TUYA_RGBW_BULB_NO_CT:
+      case Z2S_DEVICE_DESC_IKEA_RGBW_BULB:
+      case Z2S_DEVICE_DESC_ADEO_RGBW_BULB:
+      case Z2S_DEVICE_DESC_RGBW_BULB_XY:
+      case Z2S_DEVICE_DESC_PHILIPS_RGBW_BULB:
+      case Z2S_DEVICE_DESC_IKEA_RGBCCT_BULB:
+      case Z2S_DEVICE_DESC_RGBCCT_LIGHT_SOURCE:
+      case Z2S_DEVICE_DESC_RGBCCT_LIGHT_SOURCE_XY:
+      case Z2S_DEVICE_DESC_LUMI_RGBCCT_LIGHT_SOURCE:
+      case Z2S_DEVICE_DESC_TUYA_RGBWCT_LED_EF00:
+      case Z2S_DEVICE_DESC_TUYA_LED_DIMMER:
+      case Z2S_DEVICE_DESC_LED_DIMMER:
+      case Z2S_DEVICE_DESC_IKEA_WW_BULB:
+      case Z2S_DEVICE_DESC_PHILIPS_WW_BULB:
+      case Z2S_DEVICE_DESC_TUYA_RGB_LED_CONTROLLER_XY: {
 
-        first_free_slot = Z2S_findFirstFreeChannelsTableSlot();
-        
-        if (first_free_slot == 0xFF) {
-          
-          devices_table_full_error_func();
-          return ADD_Z2S_DEVICE_STATUS_DT_FWA;
-        }
-
-        addZ2SDeviceDimmer(
-          &zbGateway, device, first_free_slot, DIMMER_FUNC_BRIGHTNESS_SID, 
-          "BRIGHTNESS", SUPLA_CHANNELFNC_DIMMER);
-
-        first_free_slot = Z2S_findFirstFreeChannelsTableSlot();
-        
-        if (first_free_slot == 0xFF) {
-          
-          devices_table_full_error_func();
-          return ADD_Z2S_DEVICE_STATUS_DT_FWA;
-        }
-
-        addZ2SDeviceDimmer(
-          &zbGateway, device, first_free_slot, 
-          DIMMER_FUNC_COLOR_TEMPERATURE_SID, "COLOR TEMPERATURE", 
-          SUPLA_CHANNELFNC_DIMMER);
-
-      } break; 
-
-/*****************************************************************************/     
-
-      case Z2S_DEVICE_DESC_TUYA_LED_DIMMER_F0: {
-
-        addZ2SDeviceVirtualRelay(
-          &zbGateway, device, first_free_slot, NO_CUSTOM_CMD_SID, 
-          "DIMMER SWITCH", SUPLA_CHANNELFNC_LIGHTSWITCH);
-
-        first_free_slot = Z2S_findFirstFreeChannelsTableSlot();
-        
-        if (first_free_slot == 0xFF) {
-          
-          devices_table_full_error_func();
-          return ADD_Z2S_DEVICE_STATUS_DT_FWA;
-        }
-
-        addZ2SDeviceDimmer(
-          &zbGateway, device, first_free_slot, DIMMER_FUNC_BRIGHTNESS_SID, 
-          "BRIGHTNESS", SUPLA_CHANNELFNC_DIMMER);
-
+        addZ2SDeviceRGBCCT(device, first_free_slot, "LIGHT");
       } break; 
 
 /*****************************************************************************/     
@@ -8030,157 +7953,30 @@ case Z2S_DEVICE_DESC_LUMI_W500: {
         switch (sub_id) {
 
 
-          case DIMMER_ON_OFF_SWITCH_SID: {
+          case DIMMER_ON_OFF_SWITCH_SID: //older pairing scheme
 
             addZ2SDeviceVirtualRelay(
               &zbGateway, device, first_free_slot, sub_id, name, func);
-          } break;
+          break;
 
 
-          case DIMMER_FUNC_BRIGHTNESS_SID:
-          case DIMMER_FUNC_COLOR_TEMPERATURE_SID: {
+          default:
 
-            addZ2SDeviceDimmer(
-              &zbGateway, device, first_free_slot, sub_id, name, func);
-          } break;
+            addZ2SDeviceRGBCCT(
+              device, first_free_slot, name ? name : "LIGHT", 
+              SUPLA_CHANNELFNC_DIMMER_CCT);
+          break;
         }
-      } break; 
-
-/*****************************************************************************/     
-
-      case Z2S_DEVICE_DESC_DIMMER_CT_LIGHT_SOURCE:
-      case Z2S_DEVICE_DESC_TUYA_DIMMER_CT_LIGHT_SOURCE: {
-
-        addZ2SDeviceDimmer(
-          device, first_free_slot, sub_id, name, func);
-      } break; 
-
-/*****************************************************************************/     
-
-      case Z2S_DEVICE_DESC_TUYA_RGB_BULB: {
-
-        addZ2SDeviceRGB(
-          &zbGateway,device, first_free_slot, "RGB BULB", 
-          SUPLA_CHANNELFNC_RGBLIGHTING);
-      } break;
-
-/*****************************************************************************/     
-
-      case Z2S_DEVICE_DESC_TUYA_RGBW_BULB_MODEL_A:
-      case Z2S_DEVICE_DESC_TUYA_RGBW_BULB_MODEL_B:
-      //case Z2S_DEVICE_DESC_TUYA_RGBW_BULB_NO_CT:
-      case Z2S_DEVICE_DESC_IKEA_RGBW_BULB:
-      case Z2S_DEVICE_DESC_ADEO_RGBW_BULB:
-      case Z2S_DEVICE_DESC_RGBW_BULB_XY:
-      case Z2S_DEVICE_DESC_PHILIPS_RGBW_BULB: {
-        
-        addZ2SDeviceVirtualRelay(
-          &zbGateway, device, first_free_slot, NO_CUSTOM_CMD_SID, 
-          "RGBW SWITCH", SUPLA_CHANNELFNC_LIGHTSWITCH);
-
-        first_free_slot = Z2S_findFirstFreeChannelsTableSlot();
-
-        if (first_free_slot == 0xFF) {
-
-          devices_table_full_error_func();
-          return ADD_Z2S_DEVICE_STATUS_DT_FWA;
-        }
-
-        addZ2SDeviceDimmer(
-          &zbGateway, device, first_free_slot, DIMMER_FUNC_BRIGHTNESS_SID, 
-          "BRIGHTNESS", SUPLA_CHANNELFNC_DIMMER);
-
-        if (device->model_id != Z2S_DEVICE_DESC_TUYA_RGBW_BULB_NO_CT) {
-
-          first_free_slot = Z2S_findFirstFreeChannelsTableSlot();
-
-          if (first_free_slot == 0xFF) {
-          
-            devices_table_full_error_func();
-            return ADD_Z2S_DEVICE_STATUS_DT_FWA;
-          }
-
-          addZ2SDeviceDimmer(
-            &zbGateway, device, first_free_slot, 
-            DIMMER_FUNC_COLOR_TEMPERATURE_SID, "COLOR TEMPERATURE",
-            SUPLA_CHANNELFNC_DIMMER);
-        }
-
-        first_free_slot = Z2S_findFirstFreeChannelsTableSlot();
-
-        if (first_free_slot == 0xFF) {
-          
-          devices_table_full_error_func();
-          return ADD_Z2S_DEVICE_STATUS_DT_FWA;
-        }
-
-        addZ2SDeviceRGB(
-          &zbGateway, device, first_free_slot, "RGB", 
-          SUPLA_CHANNELFNC_RGBLIGHTING); 
-      } break; 
-
-/*****************************************************************************/     
-
-      case Z2S_DEVICE_DESC_IKEA_RGBCCT_BULB:
-      case Z2S_DEVICE_DESC_RGBCCT_LIGHT_SOURCE:
-      case Z2S_DEVICE_DESC_RGBCCT_LIGHT_SOURCE_XY:
-      case Z2S_DEVICE_DESC_LUMI_RGBCCT_LIGHT_SOURCE:
-      case Z2S_DEVICE_DESC_TUYA_RGBWCT_LED_EF00: {
-        
-        addZ2SDeviceRGBCCT(
-          device, first_free_slot, "RGBCCT", 
-          SUPLA_CHANNELFNC_DIMMER_CCT_AND_RGB); 
-      } break; 
-
-/*****************************************************************************/
-
-      case Z2S_DEVICE_DESC_TUYA_RGBW_BULB_NO_CT: {
-        
-        addZ2SDeviceRGBCCT(
-          device, first_free_slot, "RGBW", 
-          SUPLA_CHANNELFNC_DIMMERANDRGBLIGHTING); 
-      } break; 
-
-/*****************************************************************************/
-
-      case Z2S_DEVICE_DESC_TUYA_LED_DIMMER:
-      case Z2S_DEVICE_DESC_LED_DIMMER:
-      case Z2S_DEVICE_DESC_IKEA_WW_BULB:
-      case Z2S_DEVICE_DESC_PHILIPS_WW_BULB: {
-        
-        addZ2SDeviceDimmer(
-          &zbGateway, device, first_free_slot, DIMMER_FUNC_BRIGHTNESS_SID, 
-          "BRIGHTNESS", SUPLA_CHANNELFNC_DIMMER);
-      } break;
-
-/*****************************************************************************/     
-
-      case Z2S_DEVICE_DESC_TUYA_RGB_LED_CONTROLLER_XY: {
-      
-        addZ2SDeviceVirtualRelay(
-          &zbGateway, device, first_free_slot, NO_CUSTOM_CMD_SID, "RGB SWITCH", 
-          SUPLA_CHANNELFNC_LIGHTSWITCH);
-
-        first_free_slot = Z2S_findFirstFreeChannelsTableSlot();
-
-        if (first_free_slot == 0xFF) {
-          
-          devices_table_full_error_func();
-          return ADD_Z2S_DEVICE_STATUS_DT_FWA;
-        }
-
-        addZ2SDeviceRGB(
-          &zbGateway, device, first_free_slot, "RGB", 
-          SUPLA_CHANNELFNC_RGBLIGHTING); 
       } break; 
 
 /*****************************************************************************/     
 
       case Z2S_DEVICE_DESC_TUYA_DIMMER_DOUBLE_SWITCH:
       
-        addZ2SDeviceDimmer(
-          &zbGateway, device, first_free_slot, sub_id, "DIMMER SWITCH", 
-          SUPLA_CHANNELFNC_DIMMER); 
+        addZ2SDeviceRGBCCT(
+          device, first_free_slot, 
+          (sub_id == TUYA_DOUBLE_DIMMER_SWITCH_2_SID) ? "DIMMER 2" : "DIMMER 1", 
+          SUPLA_CHANNELFNC_DIMMER, sub_id); 
       break;
 
 /*****************************************************************************/     
@@ -9313,9 +9109,8 @@ case Z2S_DEVICE_DESC_LUMI_W500: {
       case Z2S_DEVICE_DESC_SONOFF_SMART_DIMMER: {
 
         
-        addZ2SDeviceDimmer(
-          &zbGateway, device, first_free_slot, DIMMER_FUNC_BRIGHTNESS_SID, 
-          "BRIGHTNESS", SUPLA_CHANNELFNC_DIMMER);
+        addZ2SDeviceRGBCCT(
+          device, first_free_slot, "DIMMER", SUPLA_CHANNELFNC_DIMMER);
 
         first_free_slot = Z2S_findFirstFreeChannelsTableSlot();
         
@@ -9686,17 +9481,11 @@ Supla::ActionHandler *getActionHandlerPtr(uint8_t Supla_channel_number) {
           return (static_cast<Supla::Control::LocalPWM *>(
             Supla_element))->getRealClient();
         }
-        if (z2s_core &&
-            z2s_core->getChannelModelId() ==
-              Z2S_DEVICE_DESC_TUYA_DIMMER_DOUBLE_SWITCH) {
-          return (static_cast<Supla::Control::Z2S_DimmerBase *>(
-            Supla_element))->getRealClient();
-        }
-        return (static_cast<Supla::Control::Z2S_DimmerInterface *>(
+        return (static_cast<Supla::Control::Z2S_RGBCCTInterface *>(
           Supla_element))->getRealClient();
 
       case SUPLA_CHANNELTYPE_RGBLEDCONTROLLER:
-        return (static_cast<Supla::Control::Z2S_RGBInterface *>(
+        return (static_cast<Supla::Control::Z2S_RGBCCTInterface *>(
           Supla_element))->getRealClient();
 
       case SUPLA_CHANNELTYPE_DIMMERANDRGBLED:
@@ -11830,16 +11619,8 @@ case Z2S_DEVICE_DESC_TUYA_3PHASES_V1_ELECTRICITY_METER: {
     case Z2S_DEVICE_DESC_IKEA_WS_BULB: {
 
       Z2S_addZ2SDevice(
-        joined_device, DIMMER_ON_OFF_SWITCH_SID, "DIMMER SWITCH",
-        SUPLA_CHANNELFNC_POWERSWITCH);
-      
-      Z2S_addZ2SDevice(
-        joined_device, DIMMER_FUNC_BRIGHTNESS_SID, "BRIGHTNESS",
-        SUPLA_CHANNELFNC_DIMMER);
-
-      Z2S_addZ2SDevice(
-        joined_device, DIMMER_FUNC_COLOR_TEMPERATURE_SID, "COLOR TEMPERATURE",
-        SUPLA_CHANNELFNC_DIMMER);
+        joined_device, DIMMER_FUNC_BRIGHTNESS_COLOR_TEMPERATURE_SID, "LIGHT",
+        SUPLA_CHANNELFNC_DIMMER_CCT);
     } break;
 
 /*****************************************************************************/

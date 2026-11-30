@@ -5,12 +5,10 @@
  modify it under the terms of the GNU General Public License
  as published by the Free Software Foundation; either version 2
  of the License, or (at your option) any later version.
-
  This program is distributed in the hope that it will be useful,
  but WITHOUT ANY WARRANTY; without even the implied warranty of
  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
  GNU General Public License for more details.
-
  You should have received a copy of the GNU General Public License
  along with this program; if not, write to the Free Software
  Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
@@ -19,37 +17,39 @@
 #ifndef SRC_SUPLA_CONTROL_Z2S_RGBCCT_INTERFACE_H_
 #define SRC_SUPLA_CONTROL_Z2S_RGBCCT_INTERFACE_H_
 
+/*
+  One light class for every Zigbee light (dimmer, CCT, RGB, RGBCCT, Tuya
+  wall dimmer). Which parts are active follows the Supla channel function
+  (DIMMER, DIMMER_CCT, RGBLIGHTING, DIMMERANDRGBLIGHTING, DIMMER_CCT_AND_RGB);
+  how each part is sent to the device follows the light profile
+  (Z2S_LIGHT_PROFILES in z2s_devices_database.h, chosen per device entity
+  or per device desc - see z2s_device_rgbcct.cpp).
+
+  Layouts keep channels created by older versions working unchanged - same
+  Supla channel type and the same number of saved-state bytes, so the
+  Cloud channels and the saved channel states stay valid:
+
+    RGBCCT             SUPLA_CHANNELTYPE_DIMMERANDRGBLED, 12 state bytes
+                       (all new pairings)
+    LEGACY_DIMMER      SUPLA_CHANNELTYPE_DIMMER, slider = brightness, 4 B
+    LEGACY_CCT         SUPLA_CHANNELTYPE_DIMMER, slider = colour temp., 4 B
+    LEGACY_DIMMER_CCT  SUPLA_CHANNELTYPE_DIMMER with DIMMER_CCT, 4 B
+    LEGACY_RGB         SUPLA_CHANNELTYPE_RGBLEDCONTROLLER, 0 B
+    LEGACY_TUYA_GANG   SUPLA_CHANNELTYPE_DIMMER, Tuya 2-gang dimmer, 0 B
+*/
+
 #include <supla/action_handler.h>
 #include <Z2S_custom_actions_events.h>
 #include <supla/channel_element.h>
+
 #include "ZigbeeGateway.h"
 #include "TuyaDatapoints.h"
-
 #include "Z2S_common.h"
+#include "Z2S_light_defs.h"
 
-#define Z2S_SEND_TO_LEVEL_DIMMER              0x00
-#define Z2S_COLOR_TEMPERATURE_DIMMER          0x01
-#define Z2S_TUYA_COLOR_TEMPERATURE_DIMMER     0x02
-#define Z2S_TUYA_F0_CMD_DIMMER                0x03 //LEVEL CONTROL 0 - 1000
-#define Z2S_TUYA_E0_CMD_DIMMER                0x04 //COLOR CLUSTER 0 - 1000
-#define Z2S_PHILIPS_COLOR_TEMPERATURE_DIMMER  0x05
-#define Z2S_TUYA_BRIGHTNESS_DP_DIMMER         0x06 //DP 0-1000
-#define Z2S_TUYA_COLOR_TEMPERATURE_DP_DIMMER  0x07 //DP 0-1000
+/*****************************************************************************/
 
-
-#define Z2S_COLOR_HS_RGB                      0x01
-#define Z2S_COLOR_HS_XY_RGB                   0x02
-#define Z2S_COLOR_XY_RGB                      0x03
-
-#define Z2S_TUYA_COLOR_HS_RGB                 0x11
-#define Z2S_TUYA_COLOR_HS_XY_RGB              0x12
-#define Z2S_TUYA_COLOR_XY_RGB                 0x13
-
-#define Z2S_PHILIPS_COLOR_HS_RGB              0x21
-#define Z2S_PHILIPS_COLOR_HS_XY_RGB           0x22
-#define Z2S_PHILIPS_COLOR_XY_RGB              0x23
-
-#define Z2S_TUYA_DP_COLOR_HS_RGB              0x30
+// protocol constants and light profiles: Z2S_light_defs.h
 
 #define RGBCCT_STATE_OFF                      0x00
 #define RGBCCT_STATE_ON                       0x01
@@ -60,34 +60,63 @@
 #define RGBCCT_COLOR_MODE_CT                  0x02
 #define RGBCCT_COLOR_MODE_UNKNOWN             0xFF
 
-enum class RGBCCTMessage {
+/*****************************************************************************/
 
-  LEGACY_MSG,
-  ON_OFF_STATE_MSG,
-  LEVEL_CONTROL_MSG,
-  COLOR_TEMPERATURE_MSG,
-  HUE_MSG,
-  SATURATION_MSG,
-  COLOR_MODE_MSG
+typedef struct z2s_light_profile_s {
+  uint8_t  level_mode   = Z2S_LIGHT_LEVEL_ZCL;
+  uint8_t  cct_mode     = Z2S_LIGHT_CCT_NONE;
+  uint8_t  color_mode   = Z2S_COLOR_NONE;
+  uint16_t warm_mireds  = 500;  // slider 0 %
+  uint16_t cool_mireds  = 153;  // slider 100 %
+  uint8_t  gang         = 0;    // Tuya 2-gang dimmer: 1 or 2
+  bool     fixed        = false;// chosen per device entity - the range and
+                                // colour mode the device reports are ignored
+} z2s_light_profile_t;
+
+enum class Z2S_LightLayout : uint8_t {
+  RGBCCT = 0,
+  LEGACY_DIMMER,
+  LEGACY_CCT,
+  LEGACY_DIMMER_CCT,
+  LEGACY_RGB,
+  LEGACY_TUYA_GANG
 };
 
+// messages from the device (feedback) - value meaning in comments
+enum class RGBCCTMessage {
+  LEGACY_MSG,
+  ON_OFF_STATE_MSG,       // 0 / 1
+  LEVEL_CONTROL_MSG,      // ZCL CurrentLevel 0..254
+  COLOR_TEMPERATURE_MSG,  // ZCL mireds
+  HUE_MSG,                // ZCL CurrentHue 0..254
+  SATURATION_MSG,         // ZCL CurrentSaturation 0..254
+  COLOR_MODE_MSG,         // ZCL ColorMode 0 HS, 1 XY, 2 CT
+  LEVEL_1000_MSG,         // Tuya level 0..1000 (0xF000, EF00 DP)
+  CCT_1000_MSG,           // Tuya colour temperature 0..1000 (0xE000, DP)
+  COLOR_CAPABILITIES_MSG, // ZCL ColorCapabilities 0x400A (bit 0 HS, 3 XY)
+  CT_PHYSICAL_MIN_MSG,    // ZCL ColorTempPhysicalMinMireds 0x400B (cool)
+  CT_PHYSICAL_MAX_MSG     // ZCL ColorTempPhysicalMaxMireds 0x400C (warm)
+};
+
+/*****************************************************************************/
 
 namespace Supla {
 namespace Control {
-class Z2S_RGBCCTInterface : public ChannelElement, public ActionHandler, 
+
+class Z2S_RGBCCTInterface : public ChannelElement, public ActionHandler,
   public Z2S_Core {
 
 public:
-
-  Z2S_RGBCCTInterface(
-    uint32_t default_function = SUPLA_CHANNELFNC_DIMMER_CCT_AND_RGB);
+  explicit Z2S_RGBCCTInterface(
+    uint32_t default_function = SUPLA_CHANNELFNC_DIMMER_CCT_AND_RGB,
+    Z2S_LightLayout layout = Z2S_LightLayout::RGBCCT);
+  ~Z2S_RGBCCTInterface() override;
 
   void onLoadState() override;
   void onSaveState() override;
 
   ApplyConfigResult applyChannelConfig(
     TSD_ChannelConfig *result, bool local) override;
-
 
   int32_t handleNewValueFromServer(
     TSD_SuplaChannelNewValue *newValue) override;
@@ -98,47 +127,78 @@ public:
 
   virtual void handleAction(int event, int action) override;
 
-  bool isOn() {
+  /***** configuration *****/
 
+  Z2S_LightLayout getLayout() const { return _layout; }
+
+  void setLightProfile(const z2s_light_profile_t &profile);
+
+  // colour temperature range and HS/XY support reported by the device,
+  // stored in the channel record (light_* fields) - applied at boot from
+  // there, read from the device once when missing
+  void loadDetectedCapabilities();
+  const z2s_light_profile_t &getLightProfile() const { return _profile; }
+
+  // limits the functions offered in Supla to what the device can do
+  // (RGBCCT layout only; the current function is always kept)
+  void setSupportedParts(bool dimmer, bool cct, bool rgb);
+
+  void setMinCoolCCT(uint16_t min_cool_cct) {
+    _profile.cool_mireds = min_cool_cct;
+  }
+  void setMaxWarmCCT(uint16_t max_warm_cct) {
+    _profile.warm_mireds = max_warm_cct;
+  }
+
+  /***** control *****/
+
+  bool isOn() {
     return _colorBrightness || _brightness;
   }
 
   void turnOn();
   void turnOnDimmer();
+  void turnOnRGB();
   void turnOff();
+  void toggle();
 
+  // brightness from scripts (Lua) - goes through the normal state path
+  void setDimmerBrightness(uint8_t brightness);
+
+  // raw send, kept for compatibility - does not change the channel state
   virtual void sendValueToDevice(
-    uint8_t red, uint8_t green, uint8_t blue, uint8_t colorBrightness, 
+    uint8_t red, uint8_t green, uint8_t blue, uint8_t colorBrightness,
     uint8_t brightness, uint8_t whiteTemperature);
 
-  virtual void setStateOnServer(bool state);
-  virtual void setDeviceColorMode(uint8_t device_color_mode) {
-    
-    _device_color_mode = device_color_mode;
-  }
+  /***** feedback from the device *****/
 
+  void handleDeviceMessage(RGBCCTMessage msg, uint32_t value);
+
+  // sends the message to every light channel of this device (all layouts,
+  // also old multi-channel setups); sub_id < 0 = any. Returns channels hit.
+  static uint8_t dispatchDeviceMessage(
+    uint16_t short_addr, int16_t endpoint, RGBCCTMessage msg, uint32_t value,
+    int8_t sub_id = -1);
+
+  // kept for compatibility
+  virtual void setStateOnServer(bool state) {
+    handleDeviceMessage(RGBCCTMessage::ON_OFF_STATE_MSG, state ? 1 : 0);
+  }
+  virtual void setDeviceColorMode(uint8_t device_color_mode) {
+    handleDeviceMessage(RGBCCTMessage::COLOR_MODE_MSG, device_color_mode);
+  }
   virtual void setValueOnServer(
     uint8_t red, uint8_t green, uint8_t blue, uint8_t colorBrightness,
     uint8_t brightness, uint8_t whiteTemperature);
 
   void syncDevice();
-
-  void setMinCoolCCT(uint16_t min_cool_cct) {
-
-    _min_cool_cct = min_cool_cct;
-  };
-
-  void setMaxWarmCCT(uint16_t max_warm_cct) {
-
-    _max_warm_cct = max_warm_cct;
-  };
-  
   virtual void ping();
-  
-  
+
 protected:
 
   bool isDimmerSupported() {
+    if (_layout == Z2S_LightLayout::LEGACY_CCT)
+      return true;
     switch (channel.getDefaultFunction()) {
       case SUPLA_CHANNELFNC_DIMMER:
       case SUPLA_CHANNELFNC_DIMMER_CCT:
@@ -161,6 +221,9 @@ protected:
   }
 
   bool isRGBSupported() {
+    if ((_layout != Z2S_LightLayout::RGBCCT) &&
+        (_layout != Z2S_LightLayout::LEGACY_RGB))
+      return false;
     switch (channel.getDefaultFunction()) {
       case SUPLA_CHANNELFNC_RGBLIGHTING:
       case SUPLA_CHANNELFNC_DIMMERANDRGBLIGHTING:
@@ -171,24 +234,69 @@ protected:
     }
   }
 
+  bool isZclDevice() const {
+    return (_profile.level_mode != Z2S_LIGHT_LEVEL_TUYA_RGBWCT) &&
+           (_profile.level_mode != Z2S_LIGHT_LEVEL_TUYA_GANG);
+  }
+
+  // -1 = keep current value
+  void applyTarget(
+    int16_t red, int16_t green, int16_t blue, int16_t colorBrightness,
+    int16_t brightness, int16_t whiteTemperature, bool toggle_on = false,
+    bool instant = false);
+
   void increaseBrightness(int8_t add_to_brightness);
+  void iterateBrightnessAdjustment();
+  void markDeviceUpdate();
+
+  bool needsCapabilityDetection();
+  void applyDetectedCapabilities();
+  void storeDetectedCapabilities();
+
   void sendOnOffCmd(bool state);
+  void sendColorToDevice(
+    uint8_t red, uint8_t green, uint8_t blue, uint8_t colorBrightness);
+  void sendWhiteToDevice(uint8_t brightness, uint8_t whiteTemperature);
+  void sendColorTemperatureToDevice(uint8_t whiteTemperature);
+  void sendTuyaGangBrightness(uint8_t brightness);
+
   bool sendSceneById(uint8_t scene_id);
   bool sendMusicMode(uint8_t mode_id, uint8_t sensitivity);
 
+  Z2S_LightLayout _layout = Z2S_LightLayout::RGBCCT;
+  z2s_light_profile_t _profile;
+
   bool _fresh_start = true;
+  uint8_t _sync_attempts = 0;
+
+  // values reported by the device (0 = not known)
+  uint16_t _device_ct_min_mireds = 0;
+  uint16_t _device_ct_max_mireds = 0;
+  uint16_t _device_color_capabilities = 0;
+  bool     _device_color_capabilities_known = false;
+  uint32_t _detect_store_ms = 0; // store to the record once the burst ends
 
   uint8_t _device_state = RGBCCT_STATE_UNKNOWN;
   uint8_t _device_color_mode = RGBCCT_COLOR_MODE_UNKNOWN;
-
-  uint16_t _min_cool_cct = 153;
-  uint16_t _max_warm_cct = 500;
+  uint8_t _device_hue = 0xFF;
+  uint8_t _device_saturation = 0xFF;
 
   uint32_t _last_ping_ms  = 0;
   uint32_t _last_seen_ms  = 0;
-  uint32_t _last_sync_ms  = 0; 
+  uint32_t _last_sync_ms  = 0;
+  uint32_t _last_send_ms  = 0;
 
+  // 0 off, 1 on, 2 values only, 3 on + values then 2
   uint8_t turnOnOff = 0x00;
+
+  // which part was used last (for TURN_ON / device "on" report)
+  bool _last_active_rgb = false;
+
+  // RGBW_COMMAND_BRIGHTNESS_ADJUSTMENT_*: bit 0 dimmer, bit 1 rgb
+  uint8_t _adjust_mode = 0;
+  int8_t  _adjust_dir_dimmer = 1;
+  int8_t  _adjust_dir_rgb = 1;
+  uint32_t _last_adjust_ms = 0;
 
   uint8_t _last_red = 0;
   uint8_t _last_green = 0;
@@ -196,19 +304,22 @@ protected:
   uint8_t _last_colorBrightness = 0;
   uint8_t _last_brightness= 0;
   uint8_t _last_whiteTemperature = 0;
+
   uint8_t _red = 0;
   uint8_t _green = 255;
   uint8_t _blue = 0;
   uint8_t _colorBrightness = 0;
   uint8_t _brightness = 0;
   uint8_t _whiteTemperature = 0;
-  
+
   uint32_t _lastServerMsgReceivedMs = 0;
   uint32_t _lastDeviceMsgReceivedMs = 0;
 
+  Z2S_RGBCCTInterface *_next_light = nullptr;
+  static Z2S_RGBCCTInterface *_first_light;
 }; //Z2S_RGBCCTInterface
 
-} //Control
-}//Supla
+}; //Control
+}; //Supla
 
-#endif
+#endif //SRC_SUPLA_CONTROL_Z2S_RGBCCT_INTERFACE_H_

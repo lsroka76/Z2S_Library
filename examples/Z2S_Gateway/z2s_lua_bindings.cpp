@@ -18,7 +18,6 @@
 #include <Z2S_common.h>
 #include <Z2S_custom_actions_events.h>
 #include <Z2S_control/Z2S_local_action_handlers.h>
-#include <Z2S_control/Z2S_dimmer_interface.h>
 #include <Z2S_control/Z2S_rgbcct_interface.h>
 #include <Z2S_solar.h>
 
@@ -504,24 +503,12 @@ void Z2S_LuaBridge::execSetBrightness(uint8_t ch, uint8_t pct) {
     return;
   }
 
-  if (sch->getChannelType() == SUPLA_CHANNELTYPE_DIMMER) {
-    if (core && core->getChannelModelId() ==
-                    Z2S_DEVICE_DESC_TUYA_DIMMER_DOUBLE_SWITCH) {
-      TSD_SuplaChannelNewValue nv = {};
-      nv.ChannelNumber = ch;
-      nv.value[0]      = static_cast<char>(pct);
-      el->handleNewValueFromServer(&nv);
-      return;
-    }
-    static_cast<Supla::Control::Z2S_DimmerInterface*>(el)->sendValueToDimmer(pct);
-    return;
-  }
-
-  if (sch->getChannelType() == SUPLA_CHANNELTYPE_DIMMERANDRGBLED) {
-    auto* rgbcct = static_cast<Supla::Control::Z2S_RGBCCTInterface*>(el);
-    rgbcct->sendValueToDevice(
-        sch->getValueRed(), sch->getValueGreen(), sch->getValueBlue(),
-        sch->getValueColorBrightness(), pct, sch->getValueWhiteTemperature());
+  // every Zigbee light (old dimmer channels and new light channels) is the
+  // unified light class - goes through its normal state path
+  if ((sch->getChannelType() == SUPLA_CHANNELTYPE_DIMMER) ||
+      (sch->getChannelType() == SUPLA_CHANNELTYPE_DIMMERANDRGBLED)) {
+    static_cast<Supla::Control::Z2S_RGBCCTInterface*>(el)->
+      setDimmerBrightness(pct);
   }
 }
 

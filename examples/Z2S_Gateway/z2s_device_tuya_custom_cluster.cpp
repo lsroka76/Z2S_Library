@@ -1,7 +1,7 @@
 #include <time.h>
 
 #include "z2s_device_tuya_custom_cluster.h"
-#include "z2s_device_dimmer.h"
+#include "z2s_device_rgbcct.h"
 #include "z2s_device_iaszone.h"
 #include "z2s_device_temphumidity.h"
 #include "z2s_device_general_purpose_measurement.h"
@@ -621,45 +621,48 @@ void processTuyaDoubleDimmerSwitchDataReport(
   uint16_t short_addr, uint8_t endpoint, uint16_t payload_size, 
   uint8_t *payload, uint32_t model_id) {
 
-  int8_t sub_id = ((*(payload + 2)) < 7) ? 
-    TUYA_DOUBLE_DIMMER_SWITCH_1_SID : TUYA_DOUBLE_DIMMER_SWITCH_2_SID; 
-  
-  Supla::Element* element = Z2S_findZ2SElement(
-    short_addr, endpoint, TUYA_CUSTOM_CLUSTER_EF00, SUPLA_CHANNELTYPE_DIMMER,
-    sub_id);
-  
+  (void)(model_id);
+
   Tuya_read_dp_result_t Tuya_read_dp_result = {};
+
+  // gang 1: DP 1 (state), DP 2 (brightness 0..1000)
+  // gang 2: DP 7 (state), DP 8 (brightness 0..1000)
+  // old DIMMER channels and new light channels alike (unified light class)
 
   Z2S_readTuyaDPvalue(
     Tuya_read_dp_result, TUYA_DOUBLE_DIMMER_SWITCH_1_STATE_DP, payload_size,
     payload);
 
   if (Tuya_read_dp_result.is_success)
-    msgZ2SDeviceDimmer(
-      element, model_id, DIMMER_NO_LEVEL_DATA, Tuya_read_dp_result.dp_value); 
+    msgZ2SDeviceLight(
+      short_addr, endpoint, RGBCCTMessage::ON_OFF_STATE_MSG, 
+      Tuya_read_dp_result.dp_value, TUYA_DOUBLE_DIMMER_SWITCH_1_SID);
 
   Z2S_readTuyaDPvalue(
     Tuya_read_dp_result,TUYA_DOUBLE_DIMMER_SWITCH_2_STATE_DP, payload_size,
     payload);
 
   if (Tuya_read_dp_result.is_success)
-    msgZ2SDeviceDimmer(
-      element, model_id, DIMMER_NO_LEVEL_DATA, Tuya_read_dp_result.dp_value); 
+    msgZ2SDeviceLight(
+      short_addr, endpoint, RGBCCTMessage::ON_OFF_STATE_MSG, 
+      Tuya_read_dp_result.dp_value, TUYA_DOUBLE_DIMMER_SWITCH_2_SID);
        
   Z2S_readTuyaDPvalue(
     Tuya_read_dp_result, TUYA_DOUBLE_DIMMER_SWITCH_1_BRIGHTNESS_DP, 
     payload_size, payload);
 
   if (Tuya_read_dp_result.is_success)
-    msgZ2SDeviceDimmer(
-      element, model_id, Tuya_read_dp_result.dp_value, false);
+    msgZ2SDeviceLight(
+      short_addr, endpoint, RGBCCTMessage::LEVEL_1000_MSG, 
+      Tuya_read_dp_result.dp_value, TUYA_DOUBLE_DIMMER_SWITCH_1_SID);
 
   Z2S_readTuyaDPvalue(Tuya_read_dp_result,
     TUYA_DOUBLE_DIMMER_SWITCH_2_BRIGHTNESS_DP, payload_size, payload);
 
   if (Tuya_read_dp_result.is_success)
-    msgZ2SDeviceDimmer(
-      element, model_id, Tuya_read_dp_result.dp_value, false); 
+    msgZ2SDeviceLight(
+      short_addr, endpoint, RGBCCTMessage::LEVEL_1000_MSG, 
+      Tuya_read_dp_result.dp_value, TUYA_DOUBLE_DIMMER_SWITCH_2_SID);
 }
 
 /*****************************************************************************/

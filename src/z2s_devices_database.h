@@ -3,6 +3,8 @@
 
 #include <array>
 
+#include "Z2S_control/Z2S_light_defs.h"
+
 // Z2S_DEVICE_DESC_ID - used for selection of clusters to bind and matching Supla channels#define
 
 #define Z2S_DEVICE_CONFIG_FLAG_MIRROR_ALL_ENDPOINTS         (1 << 0)
@@ -2018,6 +2020,144 @@ static_assert(
   (sizeof(Z2S_EM_PROFILES) / sizeof(Z2S_EM_PROFILES[0]) ==
    Z2S_EM_PROFILE_COUNT) && validateEmProfilesTable(),
   "Z2S_EM_PROFILES index/id mismatch!");
+
+/*****************************************************************************/
+
+// Light profiles - how brightness, colour temperature and colour are sent
+// and the colour temperature range. A device entity selects one with
+//   .z2s_device_profile_id = Z2S_LIGHT_PROFILE(Z2S_LIGHT_PROFILE_...)
+// (e.g. a bulb with a narrower colour temperature range gets its own
+// profile); otherwise the default of its device desc below is used.
+
+inline constexpr z2s_light_profile_desc_t Z2S_LIGHT_PROFILES[] PROGMEM = {
+
+  { .id = Z2S_LIGHT_PROFILE_ZCL_DIMMER,
+    .level_mode = Z2S_LIGHT_LEVEL_ZCL, .cct_mode = Z2S_LIGHT_CCT_NONE,
+    .color_mode = Z2S_COLOR_NONE, .warm_mireds = 500, .cool_mireds = 158,
+    .flags = Z2S_LIGHT_FLAG_WHITE },
+  { .id = Z2S_LIGHT_PROFILE_TUYA_F0_DIMMER,
+    .level_mode = Z2S_LIGHT_LEVEL_TUYA_F0, .cct_mode = Z2S_LIGHT_CCT_NONE,
+    .color_mode = Z2S_COLOR_NONE, .warm_mireds = 500, .cool_mireds = 158,
+    .flags = Z2S_LIGHT_FLAG_WHITE },
+  { .id = Z2S_LIGHT_PROFILE_TUYA_GANG_DIMMER,
+    .level_mode = Z2S_LIGHT_LEVEL_TUYA_GANG, .cct_mode = Z2S_LIGHT_CCT_NONE,
+    .color_mode = Z2S_COLOR_NONE, .warm_mireds = 500, .cool_mireds = 158,
+    .flags = Z2S_LIGHT_FLAG_WHITE },
+  { .id = Z2S_LIGHT_PROFILE_ZCL_CT_500_158,
+    .level_mode = Z2S_LIGHT_LEVEL_ZCL, .cct_mode = Z2S_LIGHT_CCT_ZCL,
+    .color_mode = Z2S_COLOR_NONE, .warm_mireds = 500, .cool_mireds = 158,
+    .flags = Z2S_LIGHT_FLAG_WHITE },
+  { .id = Z2S_LIGHT_PROFILE_TUYA_F0_E0_CT,
+    .level_mode = Z2S_LIGHT_LEVEL_TUYA_F0, .cct_mode = Z2S_LIGHT_CCT_TUYA_E0,
+    .color_mode = Z2S_COLOR_NONE, .warm_mireds = 500, .cool_mireds = 158,
+    .flags = Z2S_LIGHT_FLAG_WHITE },
+  { .id = Z2S_LIGHT_PROFILE_ZCL_RGB_HS,
+    .level_mode = Z2S_LIGHT_LEVEL_ZCL, .cct_mode = Z2S_LIGHT_CCT_NONE,
+    .color_mode = Z2S_COLOR_HS_RGB, .warm_mireds = 500, .cool_mireds = 153,
+    .flags = 0 },
+  { .id = Z2S_LIGHT_PROFILE_ZCL_RGB_XY,
+    .level_mode = Z2S_LIGHT_LEVEL_ZCL, .cct_mode = Z2S_LIGHT_CCT_NONE,
+    .color_mode = Z2S_COLOR_XY_RGB, .warm_mireds = 500, .cool_mireds = 153,
+    .flags = 0 },
+  { .id = Z2S_LIGHT_PROFILE_TUYA_RGBW_XY,
+    .level_mode = Z2S_LIGHT_LEVEL_ZCL, .cct_mode = Z2S_LIGHT_CCT_NONE,
+    .color_mode = Z2S_TUYA_COLOR_XY_RGB, .warm_mireds = 500, .cool_mireds = 153,
+    .flags = Z2S_LIGHT_FLAG_WHITE },
+  { .id = Z2S_LIGHT_PROFILE_TUYA_RGBCCT_HS_158,
+    .level_mode = Z2S_LIGHT_LEVEL_ZCL, .cct_mode = Z2S_LIGHT_CCT_ZCL,
+    .color_mode = Z2S_TUYA_COLOR_HS_RGB, .warm_mireds = 500, .cool_mireds = 158,
+    .flags = Z2S_LIGHT_FLAG_WHITE },
+  { .id = Z2S_LIGHT_PROFILE_TUYA_RGBCCT_XY_158,
+    .level_mode = Z2S_LIGHT_LEVEL_ZCL, .cct_mode = Z2S_LIGHT_CCT_ZCL,
+    .color_mode = Z2S_TUYA_COLOR_XY_RGB, .warm_mireds = 500, .cool_mireds = 158,
+    .flags = Z2S_LIGHT_FLAG_WHITE },
+  { .id = Z2S_LIGHT_PROFILE_ZCL_RGBCCT_HS_158,
+    .level_mode = Z2S_LIGHT_LEVEL_ZCL, .cct_mode = Z2S_LIGHT_CCT_ZCL,
+    .color_mode = Z2S_COLOR_HS_RGB, .warm_mireds = 500, .cool_mireds = 158,
+    .flags = Z2S_LIGHT_FLAG_WHITE },
+  { .id = Z2S_LIGHT_PROFILE_ZCL_RGBCCT_XY_158,
+    .level_mode = Z2S_LIGHT_LEVEL_ZCL, .cct_mode = Z2S_LIGHT_CCT_ZCL,
+    .color_mode = Z2S_COLOR_XY_RGB, .warm_mireds = 500, .cool_mireds = 158,
+    .flags = Z2S_LIGHT_FLAG_WHITE },
+  { .id = Z2S_LIGHT_PROFILE_PHILIPS_RGBCCT_XY_153,
+    .level_mode = Z2S_LIGHT_LEVEL_ZCL, .cct_mode = Z2S_LIGHT_CCT_ZCL,
+    .color_mode = Z2S_PHILIPS_COLOR_XY_RGB, .warm_mireds = 500, .cool_mireds = 153,
+    .flags = Z2S_LIGHT_FLAG_WHITE },
+  { .id = Z2S_LIGHT_PROFILE_ZCL_RGBCCT_HS_153,
+    .level_mode = Z2S_LIGHT_LEVEL_ZCL, .cct_mode = Z2S_LIGHT_CCT_ZCL,
+    .color_mode = Z2S_COLOR_HS_RGB, .warm_mireds = 500, .cool_mireds = 153,
+    .flags = Z2S_LIGHT_FLAG_WHITE },
+  { .id = Z2S_LIGHT_PROFILE_ZCL_RGBCCT_XY_153,
+    .level_mode = Z2S_LIGHT_LEVEL_ZCL, .cct_mode = Z2S_LIGHT_CCT_ZCL,
+    .color_mode = Z2S_COLOR_XY_RGB, .warm_mireds = 500, .cool_mireds = 153,
+    .flags = Z2S_LIGHT_FLAG_WHITE },
+  { .id = Z2S_LIGHT_PROFILE_ZCL_RGBCCT_XY_111,
+    .level_mode = Z2S_LIGHT_LEVEL_ZCL, .cct_mode = Z2S_LIGHT_CCT_ZCL,
+    .color_mode = Z2S_COLOR_XY_RGB, .warm_mireds = 500, .cool_mireds = 111,
+    .flags = Z2S_LIGHT_FLAG_WHITE },
+  { .id = Z2S_LIGHT_PROFILE_TUYA_RGBWCT_EF00,
+    .level_mode = Z2S_LIGHT_LEVEL_TUYA_RGBWCT, .cct_mode = Z2S_LIGHT_CCT_TUYA_RGBWCT,
+    .color_mode = Z2S_TUYA_DP_COLOR_HS_RGB, .warm_mireds = 500, .cool_mireds = 153,
+    .flags = Z2S_LIGHT_FLAG_WHITE },
+  { .id = Z2S_LIGHT_PROFILE_PHILIPS_DIMMER,
+    .level_mode = Z2S_LIGHT_LEVEL_ZCL, .cct_mode = Z2S_LIGHT_CCT_NONE,
+    .color_mode = Z2S_COLOR_NONE, .warm_mireds = 500, .cool_mireds = 153,
+    .flags = Z2S_LIGHT_FLAG_WHITE },
+};
+
+constexpr bool validateLightProfilesTable() {
+  for (size_t i = 0; i < Z2S_LIGHT_PROFILE_COUNT; ++i) {
+    if (Z2S_LIGHT_PROFILES[i].id != i) return false;
+    if (Z2S_LIGHT_PROFILES[i].warm_mireds <= 
+        Z2S_LIGHT_PROFILES[i].cool_mireds) return false;
+  }
+  return true;
+}
+
+static_assert(
+  (sizeof(Z2S_LIGHT_PROFILES) / sizeof(Z2S_LIGHT_PROFILES[0]) ==
+   Z2S_LIGHT_PROFILE_COUNT) && validateLightProfilesTable(),
+  "Z2S_LIGHT_PROFILES index/id mismatch or bad mireds range!");
+
+static_assert(
+  Z2S_EM_PROFILE_COUNT <= Z2S_LIGHT_PROFILE_ID_BASE,
+  "EM profile ids reach into the light profile id range!");
+
+// default light profile per device desc
+inline constexpr z2s_light_desc_default_t Z2S_LIGHT_DESC_DEFAULTS[] PROGMEM = {
+
+  { Z2S_DEVICE_DESC_TUYA_LED_DIMMER             , Z2S_LIGHT_PROFILE_ZCL_DIMMER },
+  { Z2S_DEVICE_DESC_LED_DIMMER                  , Z2S_LIGHT_PROFILE_ZCL_DIMMER },
+  { Z2S_DEVICE_DESC_SONOFF_SMART_DIMMER         , Z2S_LIGHT_PROFILE_ZCL_DIMMER },
+  { Z2S_DEVICE_DESC_IKEA_WW_BULB                , Z2S_LIGHT_PROFILE_ZCL_DIMMER },
+  { Z2S_DEVICE_DESC_PHILIPS_WW_BULB             , Z2S_LIGHT_PROFILE_PHILIPS_DIMMER },
+  { Z2S_DEVICE_DESC_TUYA_LED_DIMMER_F0          , Z2S_LIGHT_PROFILE_TUYA_F0_DIMMER },
+  { Z2S_DEVICE_DESC_TUYA_DIMMER_DOUBLE_SWITCH   , Z2S_LIGHT_PROFILE_TUYA_GANG_DIMMER },
+  { Z2S_DEVICE_DESC_IKEA_WS_BULB                , Z2S_LIGHT_PROFILE_ZCL_CT_500_158 },
+  { Z2S_DEVICE_DESC_TUYA_DIMMER_CT_BULB         , Z2S_LIGHT_PROFILE_ZCL_CT_500_158 },
+  { Z2S_DEVICE_DESC_DIMMER_CT_BULB              , Z2S_LIGHT_PROFILE_ZCL_CT_500_158 },
+  { Z2S_DEVICE_DESC_DIMMER_CT_LIGHT_SOURCE      , Z2S_LIGHT_PROFILE_ZCL_CT_500_158 },
+  { Z2S_DEVICE_DESC_TUYA_LED_DIMMER_F0_E0       , Z2S_LIGHT_PROFILE_TUYA_F0_E0_CT },
+  { Z2S_DEVICE_DESC_TUYA_DIMMER_CT_LIGHT_SOURCE , Z2S_LIGHT_PROFILE_TUYA_F0_E0_CT },
+  { Z2S_DEVICE_DESC_TUYA_RGB_BULB               , Z2S_LIGHT_PROFILE_ZCL_RGB_HS },
+  { Z2S_DEVICE_DESC_TUYA_RGB_LED_CONTROLLER_XY  , Z2S_LIGHT_PROFILE_ZCL_RGB_XY },
+  { Z2S_DEVICE_DESC_TUYA_RGBW_BULB_NO_CT        , Z2S_LIGHT_PROFILE_TUYA_RGBW_XY },
+  { Z2S_DEVICE_DESC_TUYA_RGBW_BULB_MODEL_A      , Z2S_LIGHT_PROFILE_TUYA_RGBCCT_HS_158 },
+  { Z2S_DEVICE_DESC_TUYA_RGBW_BULB_MODEL_B      , Z2S_LIGHT_PROFILE_TUYA_RGBCCT_XY_158 },
+  { Z2S_DEVICE_DESC_IKEA_RGBW_BULB              , Z2S_LIGHT_PROFILE_ZCL_RGBCCT_HS_158 },
+  { Z2S_DEVICE_DESC_ADEO_RGBW_BULB              , Z2S_LIGHT_PROFILE_ZCL_RGBCCT_HS_158 },
+  { Z2S_DEVICE_DESC_RGBW_BULB_HS                , Z2S_LIGHT_PROFILE_ZCL_RGBCCT_HS_158 },
+  { Z2S_DEVICE_DESC_RGBW_BULB_XY                , Z2S_LIGHT_PROFILE_ZCL_RGBCCT_XY_158 },
+  { Z2S_DEVICE_DESC_PHILIPS_RGBW_BULB           , Z2S_LIGHT_PROFILE_PHILIPS_RGBCCT_XY_153 },
+  { Z2S_DEVICE_DESC_IKEA_RGBCCT_BULB            , Z2S_LIGHT_PROFILE_ZCL_RGBCCT_HS_153 },
+  { Z2S_DEVICE_DESC_RGBCCT_LIGHT_SOURCE         , Z2S_LIGHT_PROFILE_ZCL_RGBCCT_HS_153 },
+  { Z2S_DEVICE_DESC_RGBCCT_LIGHT_SOURCE_XY      , Z2S_LIGHT_PROFILE_ZCL_RGBCCT_XY_153 },
+  { Z2S_DEVICE_DESC_LUMI_RGBCCT_LIGHT_SOURCE    , Z2S_LIGHT_PROFILE_ZCL_RGBCCT_XY_111 },
+  { Z2S_DEVICE_DESC_TUYA_RGBWCT_LED_EF00        , Z2S_LIGHT_PROFILE_TUYA_RGBWCT_EF00 },
+};
+
+constexpr size_t Z2S_LIGHT_DESC_DEFAULTS_COUNT =
+  sizeof(Z2S_LIGHT_DESC_DEFAULTS) / sizeof(Z2S_LIGHT_DESC_DEFAULTS[0]);
 
 
 inline constexpr z2s_device_desc_t Z2S_DEVICES_DESC[] PROGMEM [[maybe_unused]] = {
