@@ -11,7 +11,7 @@ on:
           - 'full_release'
           - 'devel_logs_only'
           - 'fast_no_logs'
-          - 'devel_s3_ncp'
+          - 'devel_s3'
           - 'ncp_only'
       force_prerelease:
         description: 'Force Pre-Release (even for full_release / fast_no_logs / ncp_only)?'
@@ -26,19 +26,115 @@ on:
 permissions:
   contents: write
 
+# Three stages:
+#   plan    - picks the firmware variants for the selected build mode
+#   build   - compiles every variant in its own job, all in parallel
+#   release - collects the binaries, tags and publishes (only if ALL builds
+#             succeeded - a failed variant never produces a partial release)
+
 jobs:
-  build:
-    name: Build (${{ inputs.build_mode }})
+
+  # ===========================================================================
+  # PLAN: variants per build mode
+  # ===========================================================================
+  plan:
+    name: Plan (${{ inputs.build_mode }})
     runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - name: Select variants
+        id: plan
+        env:
+          BUILD_MODE: ${{ inputs.build_mode }}
+        shell: python
+        run: |
+          import json, os
+
+          GW_FLAGS = "-DESPASYNCHTTPUPDATESERVER_MODE=1"
+          S3_FLAGS = GW_FLAGS + " -DUSE_GEMINI_PROTOCOL=1 -DCONFIG_ZB_ENABLED=1"
+          NCP_FLAGS = "-DUSE_GEMINI_PROTOCOL=1 -DZ2S_C6_COPROCESSOR_FIRMWARE=1"
+
+          C6_4MB = "esp32:esp32:esp32c6:PartitionScheme=custom,ZigbeeMode=zczr,FlashSize=4M,CDCOnBoot=cdc"
+          C6_8MB = "esp32:esp32:esp32c6:PartitionScheme=zigbee_zczr_8MB,ZigbeeMode=zczr,FlashSize=8M,CDCOnBoot=cdc"
+          S3_8MB = "esp32:esp32:esp32s3:PartitionScheme=default_8MB,ZigbeeMode=zczr,FlashSize=8M,PSRAM=opi"
+          NCP_4MB = "esp32:esp32:esp32c6:PartitionScheme=zigbee_zczr,ZigbeeMode=zczr,FlashSize=4M"
+
+          # id: (sketch, chip, fqbn, extra cpp flags, update_only name, full_version name)
+          VARIANTS = {
+            "C6_Standalone_4MB_logs": ("Z2S_Gateway", "esp32c6", C6_4MB + ",DebugLevel=verbose", GW_FLAGS,
+              "Z2S_Gateway.4MB.no_OTA.logs.update_only.WARNING_NEW_SIZE.bin",
+              "Z2S_Gateway.4MB.no_OTA.logs.full_version.bin"),
+            "C6_Standalone_4MB_no_logs": ("Z2S_Gateway", "esp32c6", C6_4MB, GW_FLAGS,
+              "Z2S_Gateway.4MB.no_OTA.no_logs.update_only.WARNING_NEW_SIZE.bin",
+              "Z2S_Gateway.4MB.no_OTA.no_logs.full_version.bin"),
+            "C6_Standalone_8MB_logs": ("Z2S_Gateway", "esp32c6", C6_8MB + ",DebugLevel=verbose", GW_FLAGS,
+              "Z2S_Gateway.8MB.OTA.logs.update_only.bin",
+              "Z2S_Gateway.8MB.OTA.logs.full_version.bin"),
+            "C6_Standalone_8MB_no_logs": ("Z2S_Gateway", "esp32c6", C6_8MB, GW_FLAGS,
+              "Z2S_Gateway.8MB.OTA.no_logs.update_only.bin",
+              "Z2S_Gateway.8MB.OTA.no_logs.full_version.bin"),
+            "S3_Host_8MB_logs": ("Z2S_Gateway", "esp32s3", S3_8MB + ",DebugLevel=verbose", S3_FLAGS,
+              "Z2S_Gateway.S3_Host.8MB.OTA.logs.update_only.bin",
+              "Z2S_Gateway.S3_Host.8MB.OTA.logs.full_version.bin"),
+            "S3_Host_8MB_no_logs": ("Z2S_Gateway", "esp32s3", S3_8MB, S3_FLAGS,
+              "Z2S_Gateway.S3_Host.8MB.OTA.no_logs.update_only.bin",
+              "Z2S_Gateway.S3_Host.8MB.OTA.no_logs.full_version.bin"),
+            "C6_NCP_4MB_logs": ("Z2S_C6_NCP", "esp32c6", NCP_4MB + ",DebugLevel=info", NCP_FLAGS,
+              "Z2S_C6_NCP.4MB.logs.update_only.bin",
+              "Z2S_C6_NCP.4MB.logs.full_version.bin"),
+            "C6_NCP_4MB_no_logs": ("Z2S_C6_NCP", "esp32c6", NCP_4MB, NCP_FLAGS,
+              "Z2S_C6_NCP.4MB.no_logs.update_only.bin",
+              "Z2S_C6_NCP.4MB.no_logs.full_version.bin"),
+          }
+
+          MODES = {
+            "full_release": ["C6_Standalone_4MB_logs", "C6_Standalone_4MB_no_logs",
+                             "C6_Standalone_8MB_logs", "C6_Standalone_8MB_no_logs",
+                             "S3_Host_8MB_logs", "S3_Host_8MB_no_logs"],
+            "devel_logs_only": ["C6_Standalone_4MB_logs", "C6_Standalone_8MB_logs",
+                                "S3_Host_8MB_logs"],
+            "fast_no_logs": ["C6_Standalone_4MB_no_logs", "C6_Standalone_8MB_no_logs",
+                             "S3_Host_8MB_no_logs"],
+            "devel_s3": ["S3_Host_8MB_logs", "S3_Host_8MB_no_logs"],
+            "ncp_only": ["C6_NCP_4MB_logs", "C6_NCP_4MB_no_logs"],
+          }
+
+          mode = os.environ["BUILD_MODE"]
+          if mode not in MODES:
+              raise SystemExit(f"Unknown build mode: {mode}")
+
+          include = []
+          for vid in MODES[mode]:
+              sketch, chip, fqbn, flags, bin_name, merged_name = VARIANTS[vid]
+              include.append({"id": vid, "sketch": sketch, "chip": chip,
+                              "fqbn": fqbn, "flags": flags,
+                              "bin_name": bin_name, "merged_name": merged_name})
+
+          matrix = json.dumps({"include": include})
+          print(json.dumps({"include": include}, indent=2))
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              out.write(f"matrix={matrix}\n")
+
+  # ===========================================================================
+  # BUILD: one job per variant, in parallel
+  # ===========================================================================
+  build:
+    name: ${{ matrix.id }}
+    needs: plan
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: true
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     steps:
       - name: Checkout
-        uses: actions/checkout@master
+        uses: actions/checkout@v4
 
       - uses: actions/cache@v4
         with:
           path: |
             ~/.arduino15/packages/
-          key: ${{ runner.os }}-arduino      
+          key: ${{ runner.os }}-arduino
 
       - name: Setup Arduino CLI
         uses: arduino/setup-arduino-cli@v2
@@ -54,8 +150,8 @@ jobs:
           arduino-cli core update-index
           arduino-cli core install esp32:esp32@3.3.6
 
-      - name: Install Gateway Libraries (Skipped for ncp_only!)
-        if: ${{ inputs.build_mode != 'ncp_only' }}
+      - name: Install Gateway Libraries
+        if: ${{ matrix.sketch == 'Z2S_Gateway' }}
         run: |
           arduino-cli lib install --git-url https://github.com/lsroka76/supla-device.git
           arduino-cli lib install --git-url https://github.com/LennartHennigs/ESPTelnet.git
@@ -73,85 +169,68 @@ jobs:
           arduino-cli lib install --git-url https://github.com/RobTillaart/SHT4x.git
 
       - name: Copy boards.txt & partition schemes
-        run: | 
+        run: |
           cp ./partitions/boards336.txt ~/.arduino15/packages/esp32/hardware/esp32/3.3.6/boards.txt
           cp ./partitions/custom_zigbee_zczr.csv ~/.arduino15/packages/esp32/hardware/esp32/3.3.6/tools/partitions/custom_zigbee_zczr.csv
           if [ -f ./partitions/ncp_zigbee_zczr.csv ]; then
             cp ./partitions/ncp_zigbee_zczr.csv ~/.arduino15/packages/esp32/hardware/esp32/3.3.6/tools/partitions/zigbee_zczr.csv
           fi
-          cp ./core/HTTPUpdateServer.h ~/.arduino15/packages/esp32/hardware/esp32/3.3.6/libraries/HTTPUpdateServer/src/HTTPUpdateServer.h 
+          cp ./core/HTTPUpdateServer.h ~/.arduino15/packages/esp32/hardware/esp32/3.3.6/libraries/HTTPUpdateServer/src/HTTPUpdateServer.h
 
-      # =======================================================================
-      # 1. ESP32-C6 STANDALONE 4MB (Custom Partition)
-      # =======================================================================
-      - name: Compile C6_Standalone_4MB_logs
-        if: ${{ inputs.build_mode == 'full_release' || inputs.build_mode == 'devel_logs_only' }}
-        run: |
-          arduino-cli compile ./examples/Z2S_Gateway -b esp32:esp32:esp32c6:PartitionScheme=custom,ZigbeeMode=zczr,FlashSize=4M,CDCOnBoot=cdc,DebugLevel=verbose -e --library=. --build-property compiler.cpp.extra_flags="-DESPASYNCHTTPUPDATESERVER_MODE=1"
-          mv ./examples/Z2S_Gateway/build/esp32.esp32.esp32c6/Z2S_Gateway.ino.bin ./release_bins/Z2S_Gateway.4MB.no_OTA.logs.update_only.WARNING_NEW_SIZE.bin
-          mv ./examples/Z2S_Gateway/build/esp32.esp32.esp32c6/Z2S_Gateway.ino.merged.bin ./release_bins/Z2S_Gateway.4MB.no_OTA.logs.full_version.bin
-
-      - name: Compile C6_Standalone_4MB_no_logs
-        if: ${{ inputs.build_mode == 'full_release' || inputs.build_mode == 'fast_no_logs' }}
-        run: |
-          arduino-cli compile ./examples/Z2S_Gateway -b esp32:esp32:esp32c6:PartitionScheme=custom,ZigbeeMode=zczr,FlashSize=4M,CDCOnBoot=cdc -e --library=. --build-property compiler.cpp.extra_flags="-DESPASYNCHTTPUPDATESERVER_MODE=1"
-          mv ./examples/Z2S_Gateway/build/esp32.esp32.esp32c6/Z2S_Gateway.ino.bin ./release_bins/Z2S_Gateway.4MB.no_OTA.no_logs.update_only.WARNING_NEW_SIZE.bin
-          mv ./examples/Z2S_Gateway/build/esp32.esp32.esp32c6/Z2S_Gateway.ino.merged.bin ./release_bins/Z2S_Gateway.4MB.no_OTA.no_logs.full_version.bin
-
-      # =======================================================================
-      # 2. ESP32-C6 STANDALONE 8MB (OTA Partition)
-      # =======================================================================
-      - name: Compile C6_Standalone_8MB_logs
-        if: ${{ inputs.build_mode == 'full_release' || inputs.build_mode == 'devel_logs_only' }}
-        run: |
-          arduino-cli compile ./examples/Z2S_Gateway -b esp32:esp32:esp32c6:PartitionScheme=zigbee_zczr_8MB,ZigbeeMode=zczr,FlashSize=8M,CDCOnBoot=cdc,DebugLevel=verbose -e --library=. --build-property compiler.cpp.extra_flags="-DESPASYNCHTTPUPDATESERVER_MODE=1"
-          mv ./examples/Z2S_Gateway/build/esp32.esp32.esp32c6/Z2S_Gateway.ino.bin ./release_bins/Z2S_Gateway.8MB.OTA.logs.update_only.bin
-          mv ./examples/Z2S_Gateway/build/esp32.esp32.esp32c6/Z2S_Gateway.ino.merged.bin ./release_bins/Z2S_Gateway.8MB.OTA.logs.full_version.bin
-
-      - name: Compile C6_Standalone_8MB_no_logs
-        if: ${{ inputs.build_mode == 'full_release' || inputs.build_mode == 'fast_no_logs' }}
-        run: |
-          arduino-cli compile ./examples/Z2S_Gateway -b esp32:esp32:esp32c6:PartitionScheme=zigbee_zczr_8MB,ZigbeeMode=zczr,FlashSize=8M,CDCOnBoot=cdc -e --library=. --build-property compiler.cpp.extra_flags="-DESPASYNCHTTPUPDATESERVER_MODE=1"
-          mv ./examples/Z2S_Gateway/build/esp32.esp32.esp32c6/Z2S_Gateway.ino.bin ./release_bins/Z2S_Gateway.8MB.OTA.no_logs.update_only.bin
-          mv ./examples/Z2S_Gateway/build/esp32.esp32.esp32c6/Z2S_Gateway.ino.merged.bin ./release_bins/Z2S_Gateway.8MB.OTA.no_logs.full_version.bin
-
-      # =======================================================================
-      # 3. ESP32-C6 NCP CO-PROCESSOR 4MB (ncp_only)
-      # =======================================================================
       - name: Prepare C6_NCP Sources
-        if: ${{ inputs.build_mode == 'ncp_only' }}
+        if: ${{ matrix.sketch == 'Z2S_C6_NCP' }}
         run: cp ./src/Zigbee* ./src/GeminiProtocol* ./examples/Z2S_C6_NCP/
 
-      - name: Compile C6_NCP_4MB_logs
-        if: ${{ inputs.build_mode == 'ncp_only' }}
+      - name: Compile ${{ matrix.id }}
+        env:
+          SKETCH: ${{ matrix.sketch }}
+          CHIP: ${{ matrix.chip }}
+          FQBN: ${{ matrix.fqbn }}
+          FLAGS: ${{ matrix.flags }}
+          BIN_NAME: ${{ matrix.bin_name }}
+          MERGED_NAME: ${{ matrix.merged_name }}
         run: |
-          arduino-cli compile ./examples/Z2S_C6_NCP -b esp32:esp32:esp32c6:PartitionScheme=zigbee_zczr,ZigbeeMode=zczr,FlashSize=4M,DebugLevel=info -e --build-property compiler.cpp.extra_flags="-DUSE_GEMINI_PROTOCOL=1 -DZ2S_C6_COPROCESSOR_FIRMWARE=1"
-          mv ./examples/Z2S_C6_NCP/build/esp32.esp32.esp32c6/Z2S_C6_NCP.ino.bin ./release_bins/Z2S_C6_NCP.4MB.logs.update_only.bin
-          mv ./examples/Z2S_C6_NCP/build/esp32.esp32.esp32c6/Z2S_C6_NCP.ino.merged.bin ./release_bins/Z2S_C6_NCP.4MB.logs.full_version.bin
+          LIB_ARGS=()
+          if [ "$SKETCH" = "Z2S_Gateway" ]; then
+            LIB_ARGS=(--library=.)
+          fi
 
-      - name: Compile C6_NCP_4MB_no_logs
-        if: ${{ inputs.build_mode == 'ncp_only' }}
-        run: |
-          arduino-cli compile ./examples/Z2S_C6_NCP -b esp32:esp32:esp32c6:PartitionScheme=zigbee_zczr,ZigbeeMode=zczr,FlashSize=4M -e --build-property compiler.cpp.extra_flags="-DUSE_GEMINI_PROTOCOL=1 -DZ2S_C6_COPROCESSOR_FIRMWARE=1"
-          mv ./examples/Z2S_C6_NCP/build/esp32.esp32.esp32c6/Z2S_C6_NCP.ino.bin ./release_bins/Z2S_C6_NCP.4MB.no_logs.update_only.bin
-          mv ./examples/Z2S_C6_NCP/build/esp32.esp32.esp32c6/Z2S_C6_NCP.ino.merged.bin ./release_bins/Z2S_C6_NCP.4MB.no_logs.full_version.bin
+          arduino-cli compile "./examples/$SKETCH" -b "$FQBN" -e "${LIB_ARGS[@]}" \
+            --build-property "compiler.cpp.extra_flags=$FLAGS"
 
-      # =======================================================================
-      # 4. ESP32-S3 HOST 8MB (default_8MB + PSRAM=opi)
-      # =======================================================================
-      - name: Compile S3_Host_8MB_logs
-        if: ${{ inputs.build_mode == 'full_release' || inputs.build_mode == 'devel_logs_only' || inputs.build_mode == 'devel_s3_ncp' }}
-        run: |
-          arduino-cli compile ./examples/Z2S_Gateway -b esp32:esp32:esp32s3:PartitionScheme=default_8MB,ZigbeeMode=zczr,FlashSize=8M,PSRAM=opi,DebugLevel=verbose -e --library=. --build-property compiler.cpp.extra_flags="-DESPASYNCHTTPUPDATESERVER_MODE=1 -DUSE_GEMINI_PROTOCOL=1 -DCONFIG_ZB_ENABLED=1"
-          mv ./examples/Z2S_Gateway/build/esp32.esp32.esp32s3/Z2S_Gateway.ino.bin ./release_bins/Z2S_Gateway.S3_Host.8MB.OTA.logs.update_only.bin
-          mv ./examples/Z2S_Gateway/build/esp32.esp32.esp32s3/Z2S_Gateway.ino.merged.bin ./release_bins/Z2S_Gateway.S3_Host.8MB.OTA.logs.full_version.bin
+          OUT="./examples/$SKETCH/build/esp32.esp32.$CHIP"
+          mv "$OUT/$SKETCH.ino.bin" "./release_bins/$BIN_NAME"
+          mv "$OUT/$SKETCH.ino.merged.bin" "./release_bins/$MERGED_NAME"
+          ls -l ./release_bins
 
-      - name: Compile S3_Host_8MB_no_logs
-        if: ${{ inputs.build_mode == 'full_release' || inputs.build_mode == 'fast_no_logs' || inputs.build_mode == 'devel_s3_ncp' }}
-        run: |
-          arduino-cli compile ./examples/Z2S_Gateway -b esp32:esp32:esp32s3:PartitionScheme=default_8MB,ZigbeeMode=zczr,FlashSize=8M,PSRAM=opi -e --library=. --build-property compiler.cpp.extra_flags="-DESPASYNCHTTPUPDATESERVER_MODE=1 -DUSE_GEMINI_PROTOCOL=1 -DCONFIG_ZB_ENABLED=1"
-          mv ./examples/Z2S_Gateway/build/esp32.esp32.esp32s3/Z2S_Gateway.ino.bin ./release_bins/Z2S_Gateway.S3_Host.8MB.OTA.no_logs.update_only.bin
-          mv ./examples/Z2S_Gateway/build/esp32.esp32.esp32s3/Z2S_Gateway.ino.merged.bin ./release_bins/Z2S_Gateway.S3_Host.8MB.OTA.no_logs.full_version.bin
+      - name: Upload binaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: bins-${{ matrix.id }}
+          path: ./release_bins/*.bin
+          if-no-files-found: error
+          retention-days: 3
+
+  # ===========================================================================
+  # RELEASE: tag & publish (runs only when every build job succeeded)
+  # ===========================================================================
+  release:
+    name: Release (${{ inputs.build_mode }})
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Collect binaries
+        uses: actions/download-artifact@v4
+        with:
+          pattern: bins-*
+          path: ./release_bins
+          merge-multiple: true
+
+      - name: List binaries
+        run: ls -l ./release_bins
 
       # =======================================================================
       # TAG & CREATE GITHUB RELEASE
@@ -184,7 +263,7 @@ jobs:
           body: |
             **Build Mode:** `${{ inputs.build_mode }}`
             ${{ inputs.test_notes != '' && format('**Notes:** {0}', inputs.test_notes) || '' }}
-            
+
             ---
             **Changelog:**
             ${{ steps.tag_version.outputs.changelog }}
@@ -212,7 +291,7 @@ jobs:
           body: |
             Rolling release automatically mirroring **`${{ steps.tag_version.outputs.new_tag }}`** for S3-to-C6 GitHub OTA downloads.
             ${{ inputs.test_notes != '' && format('**Notes:** {0}', inputs.test_notes) || '' }}
-            
+
             ---
             **Changelog:**
             ${{ steps.tag_version.outputs.changelog }}
