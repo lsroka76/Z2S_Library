@@ -185,6 +185,13 @@ const NamedValue SUPLA_CONDITIONS[] = {
   {"ON_GREATER", Supla::ON_GREATER}, {"ON_GREATER_EQ", Supla::ON_GREATER_EQ},
   {"ON_BETWEEN", Supla::ON_BETWEEN}, {"ON_BETWEEN_EQ", Supla::ON_BETWEEN_EQ},
   {"ON_EQUAL", Supla::ON_EQUAL},
+  {"ON_LESS_ALT", Supla::ON_LESS_ALT}, 
+  {"ON_LESS_EQ_ALT", Supla::ON_LESS_EQ_ALT},
+  {"ON_GREATER_ALT", Supla::ON_GREATER_ALT}, 
+  {"ON_GREATER_EQ_ALT", Supla::ON_GREATER_EQ_ALT},
+  {"ON_BETWEEN_ALT", Supla::ON_BETWEEN_ALT}, 
+  {"ON_BETWEEN_EQ_ALT", Supla::ON_BETWEEN_EQ_ALT},
+  {"ON_EQUAL_ALT", Supla::ON_EQUAL_ALT},
 };
 
 const NamedValue BASIC_ATTRIBUTES[] = {

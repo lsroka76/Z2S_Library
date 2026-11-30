@@ -9627,7 +9627,11 @@ Supla::Condition *getSuplaCondition(
   uint16_t supla_condition, uint32_t supla_channel_type, double threshold_1, 
   double threshold_2, uint16_t action_index) {
 
-  switch (supla_condition) {
+  // ON_xxx_ALT = ON_xxx on the channel's second value
+  bool alt_requested = Supla::isAltCondition(supla_condition);
+  uint16_t base_condition = Supla::baseCondition(supla_condition);
+
+  switch (base_condition) {
     case Supla::ON_LESS:
     case Supla::ON_LESS_EQ:
     case Supla::ON_GREATER:
@@ -9651,14 +9655,31 @@ Supla::Condition *getSuplaCondition(
   }
 
   if (condition_getter) {
+
+    if (alt_requested)
+      log_w("condition %u: channel type %lu has no second value - "
+            "using the main value", supla_condition, 
+            (unsigned long)supla_channel_type);
+
     return new Z2S_Condition(
-      action_index, supla_condition, threshold_1, threshold_2, 
+      action_index, base_condition, threshold_1, threshold_2, 
       condition_getter);
   }
 
-  bool use_alt = (supla_channel_type == SUPLA_CHANNELTYPE_HUMIDITYSENSOR);
+  // humidity-only channels keep humidity as the second value
+  bool use_alt = 
+    (supla_channel_type == SUPLA_CHANNELTYPE_HUMIDITYSENSOR) ||
+    (alt_requested && 
+     ((supla_channel_type == SUPLA_CHANNELTYPE_HUMIDITYANDTEMPSENSOR) ||
+      (supla_channel_type == SUPLA_CHANNELTYPE_DIMMERANDRGBLED)));
+
+  if (alt_requested && !use_alt)
+    log_w("condition %u: channel type %lu has no second value - "
+          "using the main value", supla_condition, 
+          (unsigned long)supla_channel_type);
+
   return new Z2S_Condition(
-    action_index, supla_condition, threshold_1, threshold_2, use_alt);
+    action_index, base_condition, threshold_1, threshold_2, use_alt);
 }
 /*****************************************************************************/
 

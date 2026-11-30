@@ -260,7 +260,30 @@ enum Conditions {
   ON_BETWEEN,
   ON_BETWEEN_EQ,
   ON_EQUAL,
+  // same conditions on the channel's second value (useAlternativeValue):
+  // humidity of T&H channels, RGB brightness of RGBW lights
+  ON_LESS_ALT,
+  ON_LESS_EQ_ALT,
+  ON_GREATER_ALT,
+  ON_GREATER_EQ_ALT,
+  ON_BETWEEN_ALT,
+  ON_BETWEEN_EQ_ALT,
+  ON_EQUAL_ALT,
 };
+
+// ON_LESS_ALT -> ON_LESS etc.
+inline constexpr bool isAltCondition(int condition) {
+  return (condition >= ON_LESS_ALT) && (condition <= ON_EQUAL_ALT);
+}
+
+inline constexpr int baseCondition(int condition) {
+  return isAltCondition(condition) ? (condition - ON_LESS_ALT) : condition;
+}
+
+static_assert((ON_LESS == 0) && (ON_LESS_ALT == ON_EQUAL + 1) &&
+  (baseCondition(ON_BETWEEN_EQ_ALT) == ON_BETWEEN_EQ) &&
+  (baseCondition(ON_EQUAL_ALT) == ON_EQUAL),
+  "ON_xxx_ALT must follow ON_xxx in the same order");
 };
 
 enum ActionCompareResult {
