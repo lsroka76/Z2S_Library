@@ -154,6 +154,8 @@ Supla::Sensor::GeneralPurposeMeasurement *memory_gpm = nullptr;
 Supla::Sensor::GeneralPurposeMeasurement *cpu_gpm = nullptr;
 
 bool _restart_scheduled = false;
+
+Z2S_StateRestoreStatus Z2S_stateRestoreStatus = Z2S_StateRestoreStatus::UNKNOWN;
 static bool _forced_config = false;
 static bool _start_Zigbee = true;
 static bool _zigbee_post_init_done = false;
@@ -1165,6 +1167,40 @@ void setup() {
   if (isHardwareCapableOfOta() && _enable_cloud_ota) {
     
     SuplaDevice.setAutomaticFirmwareUpdateSupported(true);
+  }
+
+  // Saved channel states: optional reset, then find out whether begin()
+  // will restore them. begin() itself skips the restore without any log
+  // when IsStateStorageValid() fails - this makes it visible.
+  {
+    uint8_t reset_state_storage = 0;
+    Supla::Storage::ConfigInstance()->getUInt8(
+      Z2S_RESET_STATE_STORAGE, &reset_state_storage);
+
+    if (reset_state_storage) {
+
+      Supla::Storage::ConfigInstance()->eraseKey(Z2S_RESET_STATE_STORAGE);
+      Supla::Storage::ConfigInstance()->commit();
+
+      log_w("State storage reset requested - clearing saved channel states");
+      // same sequence supla-device uses for its own state migration
+      Supla::Storage::Instance()->deleteAll();
+      Supla::Storage::Init();
+      Supla::Storage::WriteStateStorage();
+
+      Z2S_stateRestoreStatus = Z2S_StateRestoreStatus::RESET;
+    }
+    else if (_forced_config) {
+
+      Z2S_stateRestoreStatus = Z2S_StateRestoreStatus::CONFIG_MODE;
+    }
+    else {
+      // dry run of a state write, compared with what is stored
+      Z2S_stateRestoreStatus = Supla::Storage::IsStateStorageValid() ?
+        Z2S_StateRestoreStatus::RESTORED :
+        Z2S_StateRestoreStatus::NOT_RESTORED;
+    }
+    log_i("Saved channel states: %s", Z2S_stateRestoreStatusText());
   }
 
   SuplaDevice.begin(28);

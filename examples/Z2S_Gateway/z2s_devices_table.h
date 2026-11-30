@@ -196,6 +196,38 @@ inline constexpr const char Z2S_AUTO_CONNECTION_RESET_TIMEOUT[] PROGMEM =
 inline constexpr const char Z2S_ENABLE_CLOUD_OTA[] PROGMEM =
   "z2s_cloud_ota";
 
+// Set by RESET-STATE-STORAGE: clear the saved channel states at next boot
+inline constexpr const char Z2S_RESET_STATE_STORAGE[] PROGMEM =
+  "Z2S_rst_state";
+
+// What happened to the saved channel states (Supla state storage) at boot.
+// supla-device skips the restore silently when validation fails, so the
+// gateway checks it itself and shows the result in the GUI and telnet.
+enum class Z2S_StateRestoreStatus : uint8_t {
+  UNKNOWN = 0,
+  RESTORED,       // stored states match the channels - restored
+  NOT_RESTORED,   // validation failed - all channels started from defaults
+  RESET,          // cleared on request (RESET-STATE-STORAGE)
+  CONFIG_MODE     // config mode: channels not created, nothing checked
+};
+
+extern Z2S_StateRestoreStatus Z2S_stateRestoreStatus;
+
+inline const char *Z2S_stateRestoreStatusText() {
+  switch (Z2S_stateRestoreStatus) {
+    case Z2S_StateRestoreStatus::RESTORED:
+      return "restored";
+    case Z2S_StateRestoreStatus::NOT_RESTORED:
+      return "NOT restored (stored data did not match channels - defaults used)";
+    case Z2S_StateRestoreStatus::RESET:
+      return "reset on request - defaults used";
+    case Z2S_StateRestoreStatus::CONFIG_MODE:
+      return "not checked (config mode)";
+    default:
+      return "unknown";
+  }
+}
+
 /*****************************************************************************/
 
 namespace Supla {

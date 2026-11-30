@@ -47,6 +47,8 @@ Telnet itself is not encrypted – use it only in your own network.
 | `MEMORY` | | Heap / flash statistics |
 | `TASKS` | | Task CPU usage |
 | `DIR` | | List LittleFS files |
+| `STATE-STORAGE` | | Were the saved channel states restored at the last boot? |
+| `RESET-STATE-STORAGE` | `CONFIRM` | Clear the saved channel states at the next boot and restart – all channels start from defaults once |
 | `RESTART` | `[delay_ms]` | Restart the gateway (default 1000 ms) |
 | `START-GUI` | `[mode] [flags]` | Start the web GUI |
 | `STOP-GUI` | | Stop the web GUI |
@@ -123,10 +125,10 @@ CUSTOM-CMD 5 0xEF00 0x00 0x42 4 00010101
 
 - Password protection (see above).
 - Arguments are no longer upper-cased; quoted arguments are supported.
-- `REMOVE-CHANNEL`, `SET-ZIGBEE-PRIMARY-CHANNEL`, `RESET-ZIGBEE-STACK` and `CLEAR-TELNET-PASSWORD` need `CONFIRM`.
+- `REMOVE-CHANNEL`, `SET-ZIGBEE-PRIMARY-CHANNEL`, `RESET-ZIGBEE-STACK`, `CLEAR-TELNET-PASSWORD` and `RESET-STATE-STORAGE` need `CONFIRM`.
 - `OPEN-NETWORK` above 254 s is rejected (before, 300 silently became 44 s).
 - Numeric flag values are bit indexes for both flag commands (as documented before; `UPDATE-DEVICE-FLAGS` used them as masks).
 - `SET-TEMP` now updates the right channel.
 - `UPDATE-DEVICE-TIMINGS ... AUTOSET` was removed – it silently changed REFRESH.
 - `READ-RSSI` was removed (it did nothing). `UPDATE-DEVICE-DESC/SID`, `UPDATE-CHANNEL-TYPE/FUNC`, `CLEAR-BATTERY-LEVEL` were already disabled.
-- New: `HELP`, `CLOSE-NETWORK`, `SET-TELNET-PASSWORD`, `CLEAR-TELNET-PASSWORD`.
+- New: `HELP`, `CLOSE-NETWORK`, `SET-TELNET-PASSWORD`, `CLEAR-TELNET-PASSWORD`, `STATE-STORAGE`, `RESET-STATE-STORAGE`.

@@ -1360,7 +1360,8 @@ void fillMemoryUptimeInformation(char *buf, uint16_t buf_max_len) {
 		  "<br><b><i>Gemini UART:</i></b> %s <b>|</b> "
 		  "drops: %lu <b>|</b> crc_err: %lu <b>|</b> rx_to: %lu <b>|</b> lost: %lu"
 #endif
-		  "%s",
+		  "%s"
+		  "<br><b><i>Saved channel states:</i></b> %s",
 		  ESP.getFreeHeap(), ESP.getMinFreeHeap(),
 		  ESP.getMaxAllocHeap(), GatewayTaskInfo.getCpuUsage(),
 		  ESP.getPsramSize(), ESP.getFreePsram(),
@@ -1376,6 +1377,7 @@ void fillMemoryUptimeInformation(char *buf, uint16_t buf_max_len) {
 		  , (unsigned long)GeminiBridge::getLinkLostCount()
 #endif
 		  , solar_info_buffer
+		  , Z2S_stateRestoreStatusText()
 		);
 	}
 }

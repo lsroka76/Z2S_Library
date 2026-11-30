@@ -414,6 +414,21 @@ void cmdMemory(const Args &) {
        ESP.getFlashChipSize(), ESP.getFreeSketchSpace(), ESP.getHeapSize(),
        ESP.getFreeHeap(), ESP.getMaxAllocHeap(), ESP.getMinFreeHeap(),
        (unsigned long)SuplaDevice.uptime.getUptime());
+  TOUT("\n\rSaved channel states: %s", Z2S_stateRestoreStatusText());
+}
+
+void cmdStateStorage(const Args &) {
+  TOUT("\n\rSaved channel states at boot: %s", Z2S_stateRestoreStatusText());
+}
+
+void cmdResetStateStorage(const Args &) {
+  if (!Supla::Storage::ConfigInstance()->setUInt8(Z2S_RESET_STATE_STORAGE, 1)) {
+    TOUT("\n\rSaving the reset request FAILED");
+    return;
+  }
+  Supla::Storage::ConfigInstance()->commit();
+  TOUT("\n\rSaved channel states will be cleared at boot. Restarting...");
+  SuplaDevice.scheduleSoftRestart(1000);
 }
 
 void cmdTasks(const Args &a) {
@@ -1014,6 +1029,11 @@ const TelnetCommand TELNET_COMMANDS[] = {
   {"MEMORY", nullptr, 0, 0, 0, cmdMemory, "", "Heap / flash statistics"},
   {"TASKS", nullptr, 0, 1, 0, cmdTasks, "", "FreeRTOS task CPU usage"},
   {"DIR", nullptr, 0, 0, 0, cmdDir, "", "List LittleFS files"},
+  {"STATE-STORAGE", nullptr, 0, 0, 0, cmdStateStorage, "",
+   "Were saved channel states restored at boot?"},
+  {"RESET-STATE-STORAGE", nullptr, 0, 0, CMD_FLAG_CONFIRM,
+   cmdResetStateStorage, "CONFIRM",
+   "Clear saved channel states at next boot and restart"},
   {"RESTART", nullptr, 0, 1, 0, cmdRestart, "[delay_ms]", "Restart gateway"},
   {"START-GUI", nullptr, 0, 2, 0, cmdStartGui, "[mode] [flags]",
    "Start web GUI"},
