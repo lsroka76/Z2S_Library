@@ -154,8 +154,10 @@ static void trackRxLinkSeq(uint8_t msg_type, uint8_t seq) {
   if ((msg_type == G_EVT_STACK_STARTED) || (msg_type == G_CMD_ZB_BEGIN))
     s_rx_link_expected = -1;
 
-  if (s_rx_link_expected >= 0) {
-    uint8_t lost = (uint8_t)((counter - (uint8_t)s_rx_link_expected) & 0x7F);
+  // one snapshot: resetLinkCounter() may run in another task between reads
+  const int16_t expected = s_rx_link_expected;
+  if (expected >= 0) {
+    uint8_t lost = (uint8_t)((counter - (uint8_t)expected) & 0x7F);
     if (lost != 0) {
       s_link_lost_count += lost;
       log_w("GeminiBridge: %u frame(s) lost on the link (total %lu)",

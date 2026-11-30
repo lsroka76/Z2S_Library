@@ -118,9 +118,10 @@ SemaphoreHandle_t Z2S_DevicesLock::_mutex     = nullptr;
 SemaphoreHandle_t Z2S_DevicesLock::getMutex() {
   // Function-local static: one thread-safe initialisation (C++11), and the
   // FreeRTOS create call is not made inside a critical section any more.
-  static SemaphoreHandle_t mtx =
-    xSemaphoreCreateRecursiveMutexStatic(&_mutex_buf);
-  _mutex = mtx;
+  static SemaphoreHandle_t mtx = []() {
+    _mutex = xSemaphoreCreateRecursiveMutexStatic(&_mutex_buf);
+    return _mutex;
+  }();
   return mtx;
 }
 
