@@ -333,13 +333,16 @@ volatile bool data_ready = false;
 //static char shared_json_buffer[SHARED_JSON_BUFFER_SIZE];
 
 #if Z2S_USE_PSRAM
+  // S3: one zero-filled PSRAM block per call, freed at the end of the scope.
+  // (EXT_RAM_BSS_ATTR static buffers were in internal RAM - see
+  // Z2S_PsramBlock.) "name" stays a real array, so sizeof(name) still works.
   #define Z2S_LOCAL_BUF(type, name, s3_size, c6_size) \
-    EXT_RAM_BSS_ATTR static type name[c6_size]; \
-    memset(name, 0, sizeof(name))
+    Z2S_PsramBlock<type[c6_size]> name##_block; \
+    type (&name)[c6_size] = *name##_block.get()
 
   #define Z2S_LOCAL_STRUCT(type, name) \
-    EXT_RAM_BSS_ATTR static type name; \
-    memset(&name, 0, sizeof(name))
+    Z2S_PsramBlock<type> name##_block; \
+    type &name = *name##_block.get()
 #else
   #define Z2S_LOCAL_BUF(type, name, s3_size, c6_size) \
     type name[c6_size] = {}

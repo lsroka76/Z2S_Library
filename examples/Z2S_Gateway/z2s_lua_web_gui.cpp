@@ -631,8 +631,12 @@ void Z2S_loopLuaWebGUI(bool force) {
   // 4. Console output (2 KB scratch buffers live in PSRAM on S3 -> 0 B loopTask stack)
   {
 #if Z2S_USE_PSRAM
-    EXT_RAM_BSS_ATTR static char raw_log[Z2S_LuaEngine::CONSOLE_BUF_SIZE];
-    EXT_RAM_BSS_ATTR static char esc_log[1024];
+    // allocated in PSRAM on first use (EXT_RAM_BSS_ATTR is empty in this core)
+    static char (&raw_log)[Z2S_LuaEngine::CONSOLE_BUF_SIZE] =
+      *static_cast<char (*)[Z2S_LuaEngine::CONSOLE_BUF_SIZE]>(
+        z2s_gui_calloc(1, Z2S_LuaEngine::CONSOLE_BUF_SIZE));
+    static char (&esc_log)[1024] =
+      *static_cast<char (*)[1024]>(z2s_gui_calloc(1, 1024));
 #else
     char raw_log[Z2S_LuaEngine::CONSOLE_BUF_SIZE];
     char esc_log[1024];

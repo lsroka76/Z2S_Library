@@ -86,8 +86,12 @@ struct QueuedCommand {
 };
 
 #if defined(USE_GEMINI_PROTOCOL_HOST) && defined(BOARD_HAS_PSRAM)
+  // 48 x 326 B = 15.6 KB: created in PSRAM with xQueueCreateWithCaps()
+  // (EXT_RAM_BSS_ATTR is empty in the Arduino core, so a static buffer
+  // would stay in internal RAM). Only used from task context - never from
+  // an ISR - which a PSRAM queue requires.
   #define GEMINI_CMD_QUEUE_LEN 48
-  EXT_RAM_BSS_ATTR static uint8_t s_cmd_queue_storage[GEMINI_CMD_QUEUE_LEN * sizeof(QueuedCommand)];
+  #define GEMINI_CMD_QUEUE_IN_PSRAM 1
 #elif defined(USE_GEMINI_PROTOCOL_HOST)
   #define GEMINI_CMD_QUEUE_LEN 24
   static uint8_t s_cmd_queue_storage[GEMINI_CMD_QUEUE_LEN * sizeof(QueuedCommand)];
@@ -96,7 +100,12 @@ struct QueuedCommand {
   static uint8_t s_cmd_queue_storage[GEMINI_CMD_QUEUE_LEN * sizeof(QueuedCommand)];
 #endif
 
+#if !defined(GEMINI_CMD_QUEUE_IN_PSRAM)
 static StaticQueue_t     s_cmd_queue_struct = {};
+#else
+#include <esp_heap_caps.h>
+#include <freertos/idf_additions.h>
+#endif
 static QueueHandle_t     s_cmd_queue        = nullptr;
 static volatile uint32_t s_queue_drop_count = 0;
 static volatile uint32_t s_crc_error_count  = 0;
@@ -303,9 +312,19 @@ bool GeminiBridge::initUart() {
   uart_set_rx_full_threshold(GEMINI_UART_NUM, 32);
   uart_set_rx_timeout(GEMINI_UART_NUM, 2);
 
+#if defined(GEMINI_CMD_QUEUE_IN_PSRAM)
+  s_cmd_queue = xQueueCreateWithCaps(
+    GEMINI_CMD_QUEUE_LEN, sizeof(QueuedCommand),
+    MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  if (!s_cmd_queue) {
+    log_w("GeminiBridge: PSRAM command queue failed - using internal RAM");
+    s_cmd_queue = xQueueCreate(GEMINI_CMD_QUEUE_LEN, sizeof(QueuedCommand));
+  }
+#else
   s_cmd_queue = xQueueCreateStatic(
     GEMINI_CMD_QUEUE_LEN, sizeof(QueuedCommand),
     s_cmd_queue_storage, &s_cmd_queue_struct);
+#endif
 
 #if defined(USE_GEMINI_PROTOCOL_NCP)
   s_fast_cmd_queue = xQueueCreateStatic(

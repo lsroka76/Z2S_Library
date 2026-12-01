@@ -7,6 +7,7 @@
 #include <HTTPClient.h>
 #include <HTTPUpdate.h>
 #include <esp_ota_ops.h>
+#include <esp_heap_caps.h>
 
 #include <SuplaDevice.h>
 #include <supla/device/sw_update.h>
@@ -568,7 +569,20 @@ static void doNcpInstall() {
   char msg[96] = "C6 NCP update failed";
   bool success = false;
 
+  // download buffer: PSRAM while the update runs (the worker's 8 KB stack
+  // also has to carry the TLS handshake)
+  constexpr size_t BUF_SIZE = 1024;
+  uint8_t *buf = static_cast<uint8_t *>(
+    heap_caps_malloc(BUF_SIZE, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+  if (!buf) buf = static_cast<uint8_t *>(malloc(BUF_SIZE));
+
+  if (!buf) {
+    finishJob(OtaJobState::FAILED, "C6 NCP: out of memory");
+    return;
+  }
+
   if (!http.begin(client, url)) {
+    free(buf);
     finishJob(OtaJobState::FAILED, "C6 NCP: connection failed");
     return;
   }
@@ -586,7 +600,6 @@ static void doNcpInstall() {
       snprintf(msg, sizeof(msg), "C6 NCP: OTA begin refused");
     } else {
 
-      static uint8_t buf[1024];
       size_t written = 0;
       bool write_ok = true;
       uint32_t last_data_ms = millis();
@@ -610,7 +623,7 @@ static void doNcpInstall() {
         }
 
         int n = stream->readBytes(
-          buf, (avail > sizeof(buf)) ? sizeof(buf) : avail);
+          buf, (avail > BUF_SIZE) ? BUF_SIZE : avail);
 
         if (n <= 0) continue;
 
@@ -644,6 +657,7 @@ static void doNcpInstall() {
   }
 
   http.end();
+  free(buf);
 
   if (success) {
     log_i("C6 NCP OTA successful");

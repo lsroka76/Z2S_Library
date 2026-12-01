@@ -443,10 +443,18 @@ void cmdTasks(const Args &a) {
     TOUT("\n\rResetting task stats is not implemented");
     return;
   }
-  static char task_info[1024];   // static: keep it off the loop() stack
-  GatewayTaskInfo.get(task_info, sizeof(task_info));
+  // heap, only while the command runs: keeps it off the loop() stack and
+  // out of permanent RAM
+  constexpr size_t TASK_INFO_SIZE = 1024;
+  char *task_info = static_cast<char *>(malloc(TASK_INFO_SIZE));
+  if (!task_info) {
+    TOUT("\n\rNot enough memory");
+    return;
+  }
+  GatewayTaskInfo.get(task_info, TASK_INFO_SIZE);
   telnet.println("");
   telnet.println(task_info);   // may exceed the printf buffer
+  free(task_info);
 }
 
 void cmdDir(const Args &) {

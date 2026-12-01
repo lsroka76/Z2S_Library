@@ -20,6 +20,35 @@ static inline void *z2s_gui_malloc(size_t size) {
   return malloc(size);
 }
 
+static inline void *z2s_gui_calloc(size_t count, size_t size) {
+#if Z2S_USE_PSRAM
+  void *p = heap_caps_calloc(count, size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  if (p) return p;
+#endif
+  return calloc(count, size);
+}
+
+// Zero-filled block that lives until the end of the scope: PSRAM on S3
+// (internal heap if PSRAM is exhausted), internal heap on C6.
+//
+// Use this instead of "EXT_RAM_BSS_ATTR static ...": EXT_RAM_BSS_ATTR is
+// empty in the Arduino core (CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY is
+// not set), so such buffers end up in internal RAM for good.
+template <typename T>
+class Z2S_PsramBlock {
+ public:
+  Z2S_PsramBlock() : _p(static_cast<T *>(z2s_gui_calloc(1, sizeof(T)))) {
+    if (!_p) log_e("Z2S_PsramBlock: out of memory (%u B)", (unsigned)sizeof(T));
+  }
+  ~Z2S_PsramBlock() { free(_p); }
+  Z2S_PsramBlock(const Z2S_PsramBlock &) = delete;
+  Z2S_PsramBlock &operator=(const Z2S_PsramBlock &) = delete;
+  T *get() const { return _p; }
+
+ private:
+  T *_p;
+};
+
 static inline void *z2s_gui_realloc(void *ptr, size_t size) {
 #if Z2S_USE_PSRAM
   void *p = heap_caps_realloc(ptr, size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);

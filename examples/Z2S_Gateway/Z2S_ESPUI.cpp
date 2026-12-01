@@ -19,7 +19,14 @@ static volatile uint8_t s_ev_tail = 0;
 static portMUX_TYPE s_ev_mux = portMUX_INITIALIZER_UNLOCKED;
 
 #if Z2S_USE_PSRAM
-EXT_RAM_BSS_ATTR static char s_batch_buf[1360];
+// PSRAM, allocated on first use (EXT_RAM_BSS_ATTR is empty in this core).
+// A function returning the array keeps sizeof(s_batch_buf) == 1360.
+static char (&z2s_batchBuf())[1360] {
+  static char (&buf)[1360] =
+    *static_cast<char (*)[1360]>(z2s_gui_calloc(1, 1360));
+  return buf;
+}
+#define s_batch_buf (z2s_batchBuf())
 #else
 static char s_batch_buf[1360];
 #endif
