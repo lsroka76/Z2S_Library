@@ -525,7 +525,13 @@ constexpr LocalChannelDescriptor LOCAL_CHANNEL_REGISTRY[] = {
           idx, ch, el, true);
       cgpm->configureFunctionDefaults();
     },
-    &defaultAddFn<Supla::Sensor::CalculatedGPM>
+    [](uint8_t slot, const LocalChannelDescriptor& d, uint32_t func, uint8_t) {
+      // No destination until the user enters one: the zeroed channel record
+      // would otherwise point a controller function at channel 0
+      registerNewLocalChannel(
+        new Supla::Sensor::CalculatedGPM(), slot, d, func, nullptr,
+        [](auto* cgpm) { cgpm->setDestinationChannel(0xFF); });
+    }
   },
   {
     LOCAL_CHANNEL_TYPE_HTTP_BINARY,

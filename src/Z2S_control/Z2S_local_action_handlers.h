@@ -452,12 +452,16 @@ class LocalPWM : public ChannelElement, public ActionHandler, public Z2S_Core {
     void turnOn();
     void turnOff();
     void toggle();
-    void setBrightness(uint8_t brightness);
+    // persist = false: the new level is not scheduled for saving in state
+    // storage (it is still stored whenever state storage is written anyway)
+    void setBrightness(uint8_t brightness, bool persist = true);
     void increaseBrightness(int8_t step);
 
+    // Controller output (Calculated GPM): can change every few seconds, so
+    // it must not trigger a state-storage write (NVS flash wear)
     void setPWM(uint8_t duty) {
-      
-      setBrightness(duty);
+
+      setBrightness(duty, false);
     }
 
     uint8_t getPWM() const {
@@ -640,6 +644,7 @@ class CalculatedGPM : public VirtualGeneralPurposeMeasurement,
     float getEffectiveSetpoint();
     const char *getFunctionName();
 
+    void onInit() override;
     void iterateAlways() override;
     void handleAction(int event, int action) override;
 

@@ -1,0 +1,168 @@
+# Local channels
+
+Local channels live on the gateway itself instead of on a Zigbee device. They appear in Supla like any other channel of the gateway, and you can use them in local actions. Some read or drive the board's own pins (a relay, a sensor, a PWM output), others compute values or hold state: logic gates, virtual relays, calculated sensors and controllers.
+
+## Adding and setting up a local channel
+
+1. On the `Supla channels` tab, open the `Local logic & channels` panel and click the `Add ...` button for the type you want.
+2. Select the new channel in the `Channels` list.
+3. If the type has several functions, choose one in `Select local channel function`.
+4. Enter its settings in `Channel custom parameters` (fields `PARAM(1)` to `PARAM(4)`, each with its own `Save` button) and, where used, in `Channel timings panel` (keepalive, timeout, refresh).
+
+The label of each field tells you what it means for the selected channel. To delete a local channel, select it and click `Remove local channel`.
+
+## Types
+
+| Button | What it is |
+| --- | --- |
+| `Add logic gate` | Combines input pins with a logic operator: AND, OR, NOT, XOR, NAND, NOR, 3-input AND/OR, ONE-HOT, AT MOST ONE, INHIBIT, MAJORITY, or an S-R, J-K, D or T latch. Actions set the pins; the gate's output drives its events. |
+| `Add virtual relay` | A switch with no hardware: a normal switch (restore, on or off after restart), a momentary pulse, or an astable cycle (on time, off time, number of cycles). |
+| `Add virtual binary` | A binary sensor set and cleared by actions, optionally cleared automatically after a time. |
+| `Add HTTP binary` | A binary sensor that calls a web address when it turns on, and repeats the call while it stays on. |
+| `Add virtual hvac` | A thermostat without its own output; its heating and cooling drive other channels through actions. |
+| `Add remote relay` / `Add remote thermometer` | A relay or thermometer of another Z2S gateway on your network. |
+| `Add virtual thermhygrometer` | A temperature and humidity channel that copies another channel. |
+| `Add calculated thermometer` | A thermometer computed from another channel: dew point, heat index (feels like), a thermostat's heating setpoint, or a Calculated GPM's settings. |
+| `Add calculated GPM` | A measurement computed from other channels, or a controller that drives a fan, heater or valve. See [Calculated GPM](#calculated-gpm). |
+| `Add virtual GPM` | A general-purpose measurement set by actions. |
+| `Add local relay (GPIO)` / `Add local binary (GPIO)` | A relay output or a binary input on one of the board's pins. |
+| `Add local hvac (GPIO)` | A thermostat that switches one of the board's pins. |
+| `Add local DS18B20 (GPIO)`, `Add local SHT3x (I2C)`, `Add local SHT4x (I2C)`, `Add local BH1750 (I2C)`, `Add local HC-SR04 (GPIO)`, `Add local ADC (GPIO)` | Sensors wired to the board: temperature, temperature and humidity, light, ultrasonic distance, analog voltage. |
+| `Add local PWM (GPIO)` | A PWM output on one of the board's pins, shown in Supla as a dimmer. See [Local PWM](#local-pwm). |
+
+!!! warning "Pins"
+    Use only free GPIO pins. Pins used for flash, PSRAM, USB or booting are not safe, and on an S3 host GPIO 19 and 20 carry the link to the C6 coprocessor.
+
+## Calculated GPM
+
+A Calculated GPM is a general-purpose measurement channel whose value the gateway computes. It has two kinds of functions:
+
+- **Calculated values** from another channel: air-quality figures from a temperature and humidity sensor, or a device's battery level.
+- **Controllers** that turn a temperature into an output of 0–100 % and send it to a PWM output or a relay.
+
+| Function (as in `Select local channel function`) | Source channel | Result |
+| --- | --- | --- |
+| `VPD (VAPOR PRESSURE DEFICIT) [kPa]` | Temperature and humidity | How dry the air is for plants: the saturation vapour pressure minus the actual one |
+| `ABSOLUTE HUMIDITY [g/m3]` | Temperature and humidity | Grams of water per cubic metre of air |
+| `SPECIFIC ENTHALPY [kJ/kg]` | Temperature and humidity | Heat content of the air (at standard pressure) |
+| `DEW POINT SPREAD (CONDENSATION MARGIN) [K]` | Temperature and humidity | Temperature minus dew point. Near 0 means condensation. |
+| `EQUILIBRIUM MOISTURE CONTENT (EMC) [%]` | Temperature and humidity | Moisture that wood settles at in this air (USDA Wood Handbook formula) |
+| `READ CHANNEL BATTERY LEVEL [%]` | Any channel | Battery level of the channel's device, so you can chart it or use it in actions |
+| `PWM LINEAR MAP (TEMP -> 0-100%) [%]` | Thermometer, temperature and humidity sensor, or thermostat | Output that follows the temperature between two points |
+| `PWM PI CONTROLLER (TEMP -> 0-100%) [%]` | Same | Output that holds the temperature at a setpoint |
+| `PWM PID CONTROLLER (TEMP -> 0-100%) [%]` | Same | As PI, with a damping term for fast-changing temperatures |
+
+Enter the source channel number in `PARAM(3)`.
+
+### Calculated values
+
+For the five air functions, the source must be a temperature and humidity channel. For the battery level, it can be any channel: the gateway reads the battery of the device the channel belongs to.
+
+!!! warning "Set the refresh time"
+    The air functions are computed every **refresh** seconds (`Channel timings panel`). The refresh time of a new channel is 0, which means "never", so the channel shows no value until you set it, for example to 60. The battery level is read every 60 seconds when the refresh time is 0.
+
+### Controllers: linear map, PI and PID
+
+A controller reads a temperature, computes an output between 0 and 100 %, and shows it as the channel's value. If you enter a destination channel, it also drives that channel:
+
+- **Local PWM** destination: the output becomes the PWM level directly.
+- **Relay** destination (any relay channel, Zigbee or local): the output is turned into time-proportional switching (TPI). With 30 % and a 10-minute period, the relay is on for 3 minutes and off for 7, in every period.
+
+Other channel types do nothing as a destination.
+
+| Setting | Field | Meaning |
+| --- | --- | --- |
+| Algorithm parameters | `PARAM(1)` | Comma-separated values; see each algorithm below |
+| Failsafe | `PARAM(2)` | What to do when the temperature can't be read: `-1` keeps the last output, `0`–`100` forces that output |
+| Source | `PARAM(3)` | Thermometer, temperature and humidity sensor, or thermostat channel |
+| Destination | `PARAM(4)` | Local PWM or relay channel, or `-1` for none |
+| Refresh | timings | How often the output is computed, in seconds. 0 means every 5 seconds. |
+| Keepalive | timings | TPI period for a relay destination, in seconds. 0 means 600; the minimum is 10. |
+| Timeout | timings | Shortest on or off time for a relay destination, in seconds. 0 means a tenth of the period, at most 60. It is never more than half the period. |
+
+!!! warning "Channels created with older firmware"
+    A new Calculated GPM starts with no destination (`-1`). Channels created with older firmware started with destination `0` instead. If such a channel's `PARAM(4)` shows `0` and you didn't choose channel 0, set it to `-1` or the channel you want before choosing a controller function.
+
+#### Linear map
+
+`PARAM(1)`: `T_min,T_max,Duty_min,Duty_max`, for example `20.0,30.0,20,100`.
+
+At `T_min` or below, the output is `Duty_min`. At `T_max` or above, it is `Duty_max`. In between it changes in a straight line. With the example, a fan runs at 20 % up to 20 °C, at 60 % at 25 °C and at full speed from 30 °C.
+
+- The output never drops below `Duty_min`. To switch the output off below `T_min`, set `Duty_min` to 0.
+- To get more output when it's colder (heating), swap the temperatures: `30.0,20.0,20,100` gives 100 % at 20 °C and below.
+- With a thermostat as the source, the controller reads the thermostat's thermometer and goes to 0 % while the thermostat is off.
+
+#### PI and PID
+
+`PARAM(1)`: `Setpoint,Kp,Ki` for PI, or `Setpoint,Kp,Ki,Kd` for PID, for example `21.5,10.0,0.05` or `21.5,10.0,0.05,1.0`.
+
+| Parameter | Unit | What it does |
+| --- | --- | --- |
+| Setpoint | °C | Temperature to hold |
+| Kp | % per °C | Output for each degree of error. A positive Kp means heating (more output when too cold), a negative Kp means cooling (more output when too warm). |
+| Ki | % per °C per second | Slowly adds output while the error lasts, so the temperature reaches the setpoint exactly. `0.05` adds 3 % per minute for each degree of error. |
+| Kd | % per °C/s | PID only: holds back the output while the temperature is rising fast (or falling fast, when cooling) |
+
+How the controller behaves:
+
+- The added-up part never pushes the output beyond 0–100 %, so it recovers quickly after a long period at full output.
+- The damping term (Kd) reacts only to the measured temperature, not to setpoint changes, and is smoothed against sensor noise.
+- When the controller is switched back on, it continues from the current level of its Local PWM destination instead of starting from zero.
+- Changing Kp, Ki or Kd while it runs keeps the accumulated part of the output.
+
+**With a thermostat as the source**, the thermostat decides:
+
+- the setpoint, which is the thermostat's heating or cooling setpoint, so the `Setpoint` value in `PARAM(1)` is ignored;
+- the direction, from its mode. In heat-and-cool mode the sign of Kp chooses.
+- the temperature, read from the thermostat's main thermometer, or its auxiliary one if the thermostat is set to control by that. A differential thermostat gives the difference of the two.
+
+While the thermostat is off, off because of its sensor, or in a mode other than heat, cool or heat-and-cool, the output is 0 %. This way you set the temperature in the Supla app as usual, and the controller does the fine control.
+
+**Tuning:** start with PI, a Kp of 10 to 20 and a Ki of about 0.02. If the temperature swings around the setpoint, lower Kp. If it settles too slowly or stays below the setpoint, raise Ki in small steps. Add Kd (PID) only when the temperature reacts quickly and overshoots, for example with a small electric heater.
+
+#### Switching the controller off and adjusting it with actions
+
+As the destination of a local action, a controller channel accepts:
+
+- `TURN ON`, `TURN OFF` and `TOGGLE`. Off sets the output and the destination to 0 %. On resumes control.
+- The `CGPM: ...` actions, which raise or lower one setting and save it:
+    - `T_MIN` and `T_MAX` (by 0.1 or 0.5 °C), and `DUTY_MIN` and `DUTY_MAX` (by 1 or 5 %), for the linear map;
+    - `SETPOINT` (by 0.1 or 0.5 °C), for PI and PID without a thermostat as the source.
+
+    For example, `CGPM: INCREASE SETPOINT (+0.5)`. Two buttons can then work as "warmer" and "cooler".
+
+The on/off state is saved. After a restart, a switched-off controller stays off and leaves its destination as it is, so you can keep controlling a fan or heater by hand meanwhile.
+
+To show the setpoint or `T_min`/`T_max` in the Supla app, add a **calculated thermometer** with the function `READ CGPM SETPOINT (PI/PID)`, `READ CGPM T_MIN (LINEAR MAP)` or `READ CGPM T_MAX (LINEAR MAP)`, and the Calculated GPM's channel number as its source. It updates whenever the value changes.
+
+## Local PWM
+
+A Local PWM drives one of the board's pins with a PWM signal, for a fan, an LED strip through a driver, or a heating actuator. In Supla it's a dimmer: 0 % is off, 1–100 % is the level.
+
+| Field | Format | Meaning |
+| --- | --- | --- |
+| `PARAM(1)` | `Pin,FreqHz,MinDuty,MaxDuty`, for example `18,5000,20,100` | GPIO pin; frequency in Hz (0 means 5000); duty at the lowest level (1 %) and at full level (100 %), both in percent |
+| `PARAM(2)` | `0` or `1` | `1` inverts the signal, for drivers that switch on with a low level |
+| `PARAM(3)` | `8`–`12` | Resolution in bits (other values mean 10) |
+
+### How the level becomes a duty cycle
+
+- **0 %** is always 0 duty: the output is off, or constantly high when inverted.
+- **100 %** is `MaxDuty`.
+- **1–99 %**, when `MinDuty` is above 0: `1 %` is `MinDuty`, and the levels in between are spread evenly up to `MaxDuty`. Use this for fans or LEDs that don't start below a certain duty: with `MinDuty` 20, every level above 0 really turns them on.
+- **1–99 %**, when `MinDuty` is 0: the duty is the level times `MaxDuty` / 100.
+
+Leave `MaxDuty` at 100 unless the load must never get full power.
+
+### Frequency and resolution
+
+Higher frequencies need fewer bits. If the gateway can't produce the combination you entered, the pin stays off and the log shows `ledcAttach failed`; lower the frequency or the resolution. 4-pin PC fans expect about 25 kHz. LEDs and most heater drivers work at a few kHz.
+
+### Switching and actions
+
+- Turning on (from the Supla app, an action or `TOGGLE`) brings back the last level that was used, not 100 %.
+- The level is saved and restored after a restart.
+- In local actions it accepts `TURN ON`, `TURN OFF`, `TOGGLE`, `BRIGHTEN WHITE` and `DIM WHITE` (10 % steps), and `BRIGHTEN WHITE WITH STEP` and `DIM WHITE WITH STEP` with a step of 0–100 in the subaction. Its own events (turn on, turn off, change) can drive other actions.
+- In Lua scripts on an S3 host, use `z2s.set_brightness(ch, percent)`.
+- As the destination of a [Calculated GPM](#calculated-gpm) controller, it follows the controller's output.

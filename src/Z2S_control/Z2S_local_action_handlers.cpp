@@ -1473,7 +1473,7 @@ void Supla::Control::LocalPWM::applyHardwarePWM() {
 
 /*****************************************************************************/
 
-void Supla::Control::LocalPWM::setBrightness(uint8_t brightness) {
+void Supla::Control::LocalPWM::setBrightness(uint8_t brightness, bool persist) {
 
   if (brightness > 100)
     brightness = 100;
@@ -1494,7 +1494,9 @@ void Supla::Control::LocalPWM::setBrightness(uint8_t brightness) {
 
   applyHardwarePWM();
   _last_msg_received_ms = millis();
-  Supla::Storage::ScheduleSave(5000, 2000);
+  if (persist) {
+    Supla::Storage::ScheduleSave(5000, 2000);
+  }
 
   bool is_now_on = (_brightness > 0);
   if (!was_on && is_now_on) {
@@ -2198,8 +2200,25 @@ void Supla::Sensor::CalculatedThermometer::handleAction(
 
 /*****************************************************************************/
 
-Supla::Sensor::CalculatedGPM::CalculatedGPM() 
+Supla::Sensor::CalculatedGPM::CalculatedGPM()
   : VirtualGeneralPurposeMeasurement(), Z2S_Core(this) {
+}
+
+/*****************************************************************************/
+
+void Supla::Sensor::CalculatedGPM::onInit() {
+
+  VirtualGeneralPurposeMeasurement::onInit();
+
+  // Controller on/off survives a restart. A controller that was switched
+  // off stays off and leaves its destination as it is (it may be under
+  // manual control); its own value shows 0 % as before the restart.
+  _controller_enabled =
+    !checkChannelUserDataFlags(USER_DATA_FLAG_CGPM_CONTROLLER_DISABLED);
+
+  if (!_controller_enabled && isControlAlgorithmFunc()) {
+    setValue(0.0);
+  }
 }
 
 /*****************************************************************************/
@@ -2509,6 +2528,13 @@ void Supla::Sensor::CalculatedGPM::setControllerEnabled(bool enabled) {
 
   _controller_enabled = enabled;
   resetControllerState();
+
+  // Persist the on/off state (user action, so the flash write is rare)
+  if (enabled) {
+    clearChannelUserDataFlags(USER_DATA_FLAG_CGPM_CONTROLLER_DISABLED);
+  } else {
+    setChannelUserDataFlags(USER_DATA_FLAG_CGPM_CONTROLLER_DISABLED);
+  }
 
   if (!_controller_enabled) {
     commitPwmOutput(0.0);

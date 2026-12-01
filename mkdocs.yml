@@ -55,6 +55,7 @@ nav:
       - Web GUI: user-guide/web-gui.md
       - Channel settings: user-guide/channels.md
       - Local actions: user-guide/local-actions.md
+      - Local channels: user-guide/local-channels.md
       - Lua scripts: user-guide/lua.md
       - Updates: user-guide/updates.md
       - Moving a 4 MB gateway: user-guide/4mb-migration.md

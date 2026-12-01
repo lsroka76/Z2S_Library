@@ -452,6 +452,10 @@ void Z2S_LuaBridge::drainCommands() {
       case Z2S_LuaCmdType::SET_POSITION:
         execSetPosition(cmd.channel, cmd.arg_u8);
         break;
+      case Z2S_LuaCmdType::SET_TEMPERATURE:
+        execSetTemperature(cmd.channel, Z2S_luaSetpointHeat(cmd.arg_u32),
+                           Z2S_luaSetpointCool(cmd.arg_u32), cmd.sub_op == 1);
+        break;
       case Z2S_LuaCmdType::WATCH:
         execWatch(cmd.channel, cmd.arg_u32);
         break;
@@ -521,6 +525,44 @@ void Z2S_LuaBridge::execSetPosition(uint8_t ch, uint8_t pct) {
   if (el->getChannel()->getChannelType() == SUPLA_CHANNELTYPE_RELAY &&
       el->getChannel()->isRollerShutterRelayType()) {
     static_cast<Supla::Control::RollerShutterInterface*>(el)->setTargetPosition(pct);
+  }
+}
+
+// Same path as a new setpoint from the Supla app/server
+// (HvacBase::handleNewValueFromServer -> applyNewRuntimeSettings), and as
+// Z2S_TRVInterface::sendHvacTemperatureSetpoint(). A bare
+// setTemperatureSetpointHeat() would be overwritten by the weekly schedule
+// within seconds and would not update the stored manual setpoints.
+//  - weekly schedule: override of the current program (or switch to manual,
+//    if the channel is configured that way) - like the app
+//  - manual: new setpoint(s), mode kept
+//  - OFF without schedule: switches to the last manual mode - like the app
+//  - keep_off: a thermostat that is OFF right now (by hand, or by an OFF
+//    program of the schedule) is left untouched. HvacBase has no public way
+//    to store a manual setpoint without switching on, so nothing is stored.
+void Z2S_LuaBridge::execSetTemperature(uint8_t ch, int16_t heat, int16_t cool,
+                                       bool keep_off) {
+  Supla::Element* el = Z2S_Core::getSuplaElementByChannelNumber(ch);
+  if (!el || !el->getChannel() ||
+      el->getChannel()->getChannelType() != SUPLA_CHANNELTYPE_HVAC) {
+    log_w("[LUA] set_temperature ignored: ch %u is not a thermostat", ch);
+    return;
+  }
+
+  auto* hvac = static_cast<Supla::Control::HvacBase*>(el);
+  if (hvac->isMasterThermostatSet()) {
+    log_w("[LUA] set_temperature ignored: ch %u follows a master thermostat", ch);
+    return;
+  }
+
+  if (keep_off && hvac->getMode() == SUPLA_HVAC_MODE_OFF) {
+    log_i("[LUA] set_temperature skipped: ch %u is off (keep_off)", ch);
+    return;
+  }
+
+  if (!hvac->applyNewRuntimeSettings(SUPLA_HVAC_MODE_NOT_SET, heat, cool, 0)) {
+    log_w("[LUA] set_temperature rejected by ch %u (heat=%d cool=%d)",
+          ch, heat, cool);
   }
 }
 
@@ -744,6 +786,46 @@ int Z2S_LuaBridge::l_set_position(lua_State* L) {
   cmd.type    = Z2S_LuaCmdType::SET_POSITION;
   cmd.channel = static_cast<uint8_t>(ch);
   cmd.arg_u8  = static_cast<uint8_t>(pct);
+
+  lua_pushboolean(L, instance().enqueueCmd(cmd) ? 1 : 0);
+  return 1;
+}
+
+// Optional setpoint argument in °C -> 0.01 °C, INT16_MIN when nil/absent
+static int16_t luaOptSetpoint(lua_State* L, int arg) {
+  if (lua_isnoneornil(L, arg)) return INT16_MIN;
+  lua_Number c = luaL_checknumber(L, arg);
+  luaL_argcheck(L, std::isfinite(c) && c >= -100.0 && c <= 100.0, arg,
+                "temperature must be -100..100 (degrees C)");
+  return static_cast<int16_t>(std::lround(c * 100.0));
+}
+
+// z2s.set_temperature(ch, heat_c [, cool_c [, keep_off]])
+// heat_c may be nil to change only the cooling setpoint.
+// keep_off = true: do nothing if the thermostat is off when the command runs
+// (checked in the main loop, so the return value still only means "queued").
+int Z2S_LuaBridge::l_set_temperature(lua_State* L) {
+  lua_Integer ch = luaL_checkinteger(L, 1);
+  luaL_argcheck(L, ch >= 0 && ch <= 254, 1, "channel out of range");
+
+  int16_t heat = luaOptSetpoint(L, 2);
+  int16_t cool = luaOptSetpoint(L, 3);
+  if (heat == INT16_MIN && cool == INT16_MIN) {
+    return luaL_argerror(L, 2, "expected heat and/or cool temperature");
+  }
+
+  bool keep_off = false;
+  if (lua_isboolean(L, 4)) {
+    keep_off = lua_toboolean(L, 4);
+  } else if (!lua_isnoneornil(L, 4)) {
+    return luaL_argerror(L, 4, "keep_off must be true or false");
+  }
+
+  Z2S_LuaCmd cmd{};
+  cmd.type    = Z2S_LuaCmdType::SET_TEMPERATURE;
+  cmd.channel = static_cast<uint8_t>(ch);
+  cmd.sub_op  = keep_off ? 1 : 0;
+  cmd.arg_u32 = Z2S_luaPackSetpoints(heat, cool);
 
   lua_pushboolean(L, instance().enqueueCmd(cmd) ? 1 : 0);
   return 1;
@@ -974,7 +1056,8 @@ void Z2S_LuaBridge::registerBindings(lua_State* L) {
     {"action",         l_action},
     {"set_brightness", l_set_brightness},
     {"set_position",   l_set_position},
-    {"watch",          l_watch},
+    {"set_temperature", l_set_temperature},
+    {"watch",         l_watch},
     {"uptime_s",       l_uptime_s},
     {"time",           l_time},
     {"sun",            l_sun},

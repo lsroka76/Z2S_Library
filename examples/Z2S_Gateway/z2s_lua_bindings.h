@@ -26,6 +26,7 @@ enum class Z2S_LuaCmdType : uint8_t {
   SET_PIN,
   SET_BRIGHTNESS,
   SET_POSITION,
+  SET_TEMPERATURE,
   WATCH,
   UNWATCH_ALL
 };
@@ -34,9 +35,24 @@ struct Z2S_LuaCmd {
   Z2S_LuaCmdType type;
   uint8_t        channel;
   uint8_t        arg_u8;   // pin (0..31) or pct (0..100)
-  uint8_t        sub_op;   // 0=clear, 1=set, 2=toggle
-  uint32_t       arg_u32;  // action_id or event_id
+  uint8_t        sub_op;   // SET_PIN: 0=clear, 1=set, 2=toggle
+                           // SET_TEMPERATURE: 1=keep_off
+  uint32_t       arg_u32;  // action_id, event_id, or for SET_TEMPERATURE
+                           // two int16 setpoints in 0.01 °C (heat low half,
+                           // cool high half, INT16_MIN = leave unchanged)
 };
+
+// SET_TEMPERATURE setpoint packing (keeps Z2S_LuaCmd at 8 bytes)
+inline uint32_t Z2S_luaPackSetpoints(int16_t heat, int16_t cool) {
+  return static_cast<uint32_t>(static_cast<uint16_t>(heat)) |
+         (static_cast<uint32_t>(static_cast<uint16_t>(cool)) << 16);
+}
+inline int16_t Z2S_luaSetpointHeat(uint32_t packed) {
+  return static_cast<int16_t>(static_cast<uint16_t>(packed & 0xFFFF));
+}
+inline int16_t Z2S_luaSetpointCool(uint32_t packed) {
+  return static_cast<int16_t>(static_cast<uint16_t>(packed >> 16));
+}
 
 /*****************************************************************************/
 
@@ -80,6 +96,7 @@ class Z2S_LuaBridge {
   void execSetPin(uint8_t gate_ch, uint8_t pin, uint8_t sub_op);
   void execSetBrightness(uint8_t ch, uint8_t pct);
   void execSetPosition(uint8_t ch, uint8_t pct);
+  void execSetTemperature(uint8_t ch, int16_t heat, int16_t cool, bool keep_off);
   void execWatch(uint8_t ch, uint32_t raw_event_id);
   void execUnwatchAll();
 
@@ -105,6 +122,7 @@ class Z2S_LuaBridge {
   static int l_action(lua_State* L);
   static int l_set_brightness(lua_State* L);
   static int l_set_position(lua_State* L);
+  static int l_set_temperature(lua_State* L);
   static int l_watch(lua_State* L);
   static int l_uptime_s(lua_State* L);
   static int l_time(lua_State* L);

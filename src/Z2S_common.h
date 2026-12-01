@@ -59,6 +59,7 @@
 #define USER_DATA_FLAG_EXTENDED_DATA_COUNTER              (1 << 15) // 0x08000
 #define USER_DATA_FLAG_IGNORE_CHANNEL_BATTERY_LEVEL       (1 << 16) // 0x10000
 #define USER_DATA_FLAG_EM_SW_REVERSE_ENERGY               (1 << 17) // 0x20000
+#define USER_DATA_FLAG_CGPM_CONTROLLER_DISABLED           (1 << 18) // 0x40000
 
 /*****************************************************************************/
 
