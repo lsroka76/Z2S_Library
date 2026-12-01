@@ -1,0 +1,150 @@
+# Lua API reference
+
+Everything the gateway adds to Lua lives in the `z2s` table. Channel numbers (`ch`) are Supla channel numbers from the `Supla channels` tab, 0–254.
+
+| Function | Returns |
+| --- | --- |
+| [`z2s.on(ch, [evt,] fn [, name])`](lua-scheduling.md#z2son-react-to-events) | — |
+| [`z2s.window(target, start, stop [, opts])`](lua-scheduling.md#z2swindow-keep-a-state-during-a-period) | — |
+| [`z2s.at(time, [opts,] fn)`](lua-scheduling.md#z2sat-once-a-day) | — |
+| [`z2s.get(ch [, field [, phase]])`](#reading-channels) | `boolean`, `integer`, `number` or `nil` |
+| [`z2s.action(ch, action)`](#actions) | `true` if queued |
+| [`z2s.set_brightness(ch, pct)`](#setting-values) | `true` if queued |
+| [`z2s.set_position(ch, pct)`](#setting-values) | `true` if queued |
+| [`z2s.set_temperature(ch, heat_c [, cool_c [, keep_off]])`](#setting-values) | `true` if queued |
+| [`z2s.get_pin(ch, pin)`, `z2s.set_pin(ch, pin [, state])`](#logic-gate-pins) | `boolean`/`nil`; `true` if queued |
+| [`z2s.watch(ch [, evt])`](#low-level-events) | `true` if subscribed |
+| [`z2s.time([field])`](#time-and-sun) | table, integer or `nil` |
+| [`z2s.sun([field])`](#time-and-sun) | table, value or `nil` |
+| [`z2s.set_location(lat, lon [, tz_h [, eu_dst]])`](#time-and-sun) | `true` if valid |
+| [`z2s.uptime_s()`, `z2s.tick_ms()`, `z2s.elapsed_ms(ref)`](#timers) | integer |
+| `print(...)` | Writes to the `Lua Console Output` and the gateway log |
+| `z2s.GATEWAY` | The gateway's own events channel (254) |
+
+## Events
+
+Events for `z2s.on()` and `z2s.watch()`, by name:
+
+| Group | Events |
+| --- | --- |
+| State | `"change"`, `"on"`, `"off"`, `"open"`, `"close"` |
+| Buttons | `"press"`, `"release"`, `"hold"`, `"hold_release"`, `"click1"` … `"click5"` |
+| Device | `"online"`, `"offline"` |
+| Thermostat | `"hvac_heating"`, `"hvac_cooling"`, `"hvac_standby"` |
+| Gateway, cyclic (`z2s.GATEWAY`) | `"tick5"`, `"tick30"`, `"tick60"` (every 5, 30, 60 s) and `"tick24h"` |
+| Gateway, clock and sun (`z2s.GATEWAY`) | `"minute"` (every full minute), `"hour"` (HH:00), `"midnight"`, `"sunrise"`, `"sunset"` |
+
+Notes:
+
+- Binary sensors (motion, door, flood) send `"on"` and `"off"` along with `"change"`.
+- Subscribing to a `tick*` event starts the gateway's cyclic timer if it isn't running. That timer is shared with local actions.
+- Clock and sun events need a synchronised clock (and, for sun events, a location). A sun event that already passed when the gateway started is not sent that day.
+- Z2S's own numeric event IDs can be used too: `0x4000`–`0xFFFF`, except `0x6000`–`0x6063`. A callback receives an event by its name when it has one, otherwise as a number.
+
+## Reading channels
+
+```lua
+z2s.get(ch [, field [, phase]])
+```
+
+Reads a channel's current state. It returns `nil` when the channel doesn't exist or has no valid reading yet.
+
+| Channel | Default value | Other fields |
+| --- | --- | --- |
+| Any channel | (below) | `"online"` (boolean), `"battery"` (0–100 %), `"rssi"` (dBm, Zigbee devices) |
+| Relay, virtual relay, binary sensor | `true` / `false` | |
+| Roller shutter | Position 0–100 (0 = open, 100 = closed) | |
+| Valve | `true` = open | `"closed"`: `true` = closed |
+| Thermometer | Temperature, °C | |
+| Temperature and humidity | Temperature, °C | `"humidity"` (or `"humi"`), % |
+| Pressure | Pressure | |
+| General-purpose measurement or meter (incl. Calculated GPM) | Value | |
+| Dimmer, Local PWM | Brightness 0–100 | `"cct"`: colour temperature (dimmers) |
+| RGB | Colour brightness | `"r"`, `"g"`, `"b"` |
+| Dimmer + RGB (RGBCCT) | Brightness | `"color"`, `"cct"`, `"r"`, `"g"`, `"b"` |
+| Thermostat | Heating setpoint, °C | `"cool"`: cooling setpoint; `"mode"`: mode number |
+| Electricity meter | Power, W | `"voltage"` (V), `"current"` (A), `"freq"` (Hz), `"energy"` or `"fwd_energy"` (kWh), `"rvr_energy"` (kWh, returned) |
+| Logic gate | Output, boolean | `"mask"` or `"value"`: input bits; `"pins"`: number of inputs |
+
+For electricity meters, `phase` selects 1–3. Without it, power and energy are the sum of all phases, and voltage, current and frequency come from phase 1.
+
+## Actions
+
+```lua
+z2s.action(ch, action)
+```
+
+Sends an action to a channel, the same way a local action would.
+
+| Group | Actions |
+| --- | --- |
+| Switching | `"on"`, `"off"`, `"toggle"`, `"set"`, `"clear"`, `"enable"`, `"disable"`, `"reset"` |
+| Roller shutters, gates | `"open"`, `"close"`, `"stop"`, `"open_or_stop"`, `"close_or_stop"` |
+| Dimmers | `"brighten"`, `"dim"` |
+| Thermostats | `"temp_up"`, `"temp_down"`, `"manual"`, `"heat"`, `"cool"`, `"heat_cool"`, `"schedule"` |
+
+Z2S's own actions can be given by number: `0x4000`–`0xFFFF`, except `0x6000`–`0x6065`.
+
+To send a **Pushover** notification, use `z2s.action(z2s.GATEWAY, 0x8000 + n)`, where `n` is the message number set up on the `Pushover` tab (0–255). Send at most one notification per event: two sent at the same moment can overwrite each other.
+
+## Setting values
+
+| Function | What it does |
+| --- | --- |
+| `z2s.set_brightness(ch, pct)` | Sets the brightness or PWM level, 0–100 %, of a dimmer, an RGBCCT light or a [Local PWM](local-channels.md#local-pwm) |
+| `z2s.set_position(ch, pct)` | Moves a roller shutter to a position, 0–100 % (100 = closed) |
+| `z2s.set_temperature(ch, heat_c [, cool_c [, keep_off]])` | Sets a thermostat's temperature in °C |
+
+`z2s.set_temperature()` works like changing the temperature in the Supla app:
+
+- **Weekly schedule:** the new temperature overrides the current program until the next one starts. If the thermostat is set to switch to manual on a temperature change, it switches to manual instead.
+- **Manual mode:** the setpoint changes and the mode stays.
+- **Off (no schedule):** the thermostat switches on in its last manual mode. With `keep_off = true`, a thermostat that is off (by hand, or by an OFF program of its schedule) is left alone and nothing is stored.
+- `heat_c` may be `nil` to change only the cooling setpoint: `z2s.set_temperature(ch, nil, 24)`. Temperatures must be between -100 and 100, and the thermostat clamps them to its own range.
+- It does nothing when the channel follows a master thermostat. It was added in 1.7.115.
+
+## Logic gate pins
+
+- `z2s.get_pin(ch, pin)` returns the state of input `pin` (0–31) of logic gate `ch`, or `nil` when the pin isn't used.
+- `z2s.set_pin(ch, pin [, state])` sets it. `state` can be:
+    - `true`, `1`, `"set"` or `"on"`;
+    - `false`, `0`, `"clear"` or `"off"`;
+    - `"toggle"`, which is also the default.
+
+## Time and sun
+
+`z2s.time()` returns the gateway's local time as a table, or `nil` before the clock is synchronised:
+
+```lua
+{ hour, minute, second, weekday, day, month, year, unix }   -- weekday: 1 = Monday … 7 = Sunday
+```
+
+`z2s.time("hour")` (or any other field name) returns just that number. It's cheaper than building the table, which matters for code that runs every few seconds.
+
+`z2s.sun()` returns today's sun times, or `nil` without a location or synchronised clock:
+
+| Field | Value |
+| --- | --- |
+| `sunrise` (or `rise`), `sunset` (or `set`) | Minutes after midnight, 0–1439 |
+| `rise_str`, `set_str` | `"HH:MM"` |
+| `is_day` | `true` between sunrise and sunset |
+
+`z2s.sun("is_day")` (or any other field) returns a single value. On days without sunrise or sunset, only `is_day` is set.
+
+`z2s.set_location(lat, lon [, tz_h [, eu_dst]])` uses another location for this script only; the gateway's setting doesn't change. `z2s.set_location()` without arguments goes back to the gateway's location.
+
+- With only `lat` and `lon`, the time zone is 1 with EU summer time.
+- If you give `tz_h`, also give `eu_dst` as **`true` or `false`**. Without it, summer time is off.
+- Don't write `1` or `0` for `eu_dst`: in Lua, `0` counts as true.
+
+## Timers
+
+| Function | Returns |
+| --- | --- |
+| `z2s.uptime_s()` | Seconds since the gateway started |
+| `z2s.tick_ms()` | A millisecond counter. It wraps around, so only use it with `z2s.elapsed_ms()`. |
+| `z2s.elapsed_ms(ref)` | Milliseconds since `ref` (a value of `z2s.tick_ms()`), correct across wrap-around |
+
+## Low-level events
+
+`z2s.watch(ch [, evt])` subscribes to an event without a callback of its own. Events then go to a global function `on_event(ch, evt)`, if the script defines one, as well as to `z2s.on()` rules. You rarely need this; `z2s.on()` is simpler.

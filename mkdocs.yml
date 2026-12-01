@@ -56,7 +56,12 @@ nav:
       - Channel settings: user-guide/channels.md
       - Local actions: user-guide/local-actions.md
       - Local channels: user-guide/local-channels.md
-      - Lua scripts: user-guide/lua.md
+      - Lua scripts:
+          - Overview: user-guide/lua.md
+          - Schedules and events: user-guide/lua-scheduling.md
+          - API reference: user-guide/lua-api.md
+          - Examples: user-guide/lua-examples.md
+          - AI assistant: user-guide/lua-ai-assistant.md
       - Updates: user-guide/updates.md
       - Moving a 4 MB gateway: user-guide/4mb-migration.md
       - Troubleshooting: user-guide/troubleshooting.md
