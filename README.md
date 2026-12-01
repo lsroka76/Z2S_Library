@@ -1,6 +1,8 @@
 # Zigbee <=> SUPLA Gateway
 This project is my personal attempt to build a gateway between various Zigbee end devices and SUPLA IoT ecosystem.
 
+📖 **Documentation: https://lsroka76.github.io/Z2S_Library/** (installation, first setup, pairing, web GUI, supported devices)
+
 ## Table of Contents:
 
 1. [SUPLA - overview](#supla)
@@ -9,7 +11,8 @@ This project is my personal attempt to build a gateway between various Zigbee en
 4. [Prerequisites](#prerequisites)
 5. [Installation](#installation)
 6. [Telnet commands](telnet.md)
-7. [Supported devices](supported-devices.md)
+7. [Supported devices](supported-devices.md) (always current version: [in the documentation](https://lsroka76.github.io/Z2S_Library/reference/supported-devices/))
+8. [Documentation](https://lsroka76.github.io/Z2S_Library/)
 
 ## SUPLA
 [SUPLA](https://github.com/SUPLA)  is an open-source Internet of Things (IoT) platform that empowers users to create their own smart home or automation systems. It offers a flexible and cost-effective way to control various devices remotely. The system is based on open software and hardware principles, encouraging community development and customization. Users can build their own devices using popular platforms like Raspberry Pi, Arduino, ESP8266 and ESP32. These devices can then be connected to the Supla cloud or a self-hosted server via Wi-Fi or LAN.
@@ -31,7 +34,8 @@ That gateway, as discussed on the [Supla forum](https://forum.supla.org/viewforu
 [(ToC)](#table-of-contents)
 
 ## Prerequisites
-- ESP32 C6 module 4MB - without OTA, >= 8 MB - with OTA,
+- ESP32 C6 module 4MB - without OTA, >= 8 MB - with OTA, or
+- ESP32 S3 module with >= 8 MB flash and 8 MB octal PSRAM (N8R8, N16R8) + ESP32 C6 module as Zigbee coprocessor,
 - SUPLA Cloud account,
 - some Zigbee sensors,
 - WiFi network with 2.4 GHz coverage, 
@@ -44,8 +48,10 @@ That gateway, as discussed on the [Supla forum](https://forum.supla.org/viewforu
    
 2. you can download binary files from latest release and upload to your device with your favorite ESP flashing software:
    
-   - Files labeled "merged" should be uploaded at address 0x0000 since they are complete ESP image - they will overwrite any data, nevertheless it's recommended to erase flash before upload,
+   - files labeled "full_version" should be uploaded at address 0x0000 since they are complete ESP image - they will overwrite any data, nevertheless it's recommended to erase flash before upload,
      
-   - files without label "merged" should be uploaded at address 0x10000 or through OTA (**gateway_IP/update**) - OTA works only for modules with 8 MB of flash or more.  
+   - files labeled "update_only" should be uploaded through the Update Center (**gateway_IP/update**) on modules with 8 MB of flash or more, or at address 0x10000 on 4 MB modules.
+
+   Step-by-step instructions: [Install the firmware](https://lsroka76.github.io/Z2S_Library/getting-started/install/).  
 [(ToC)](#table-of-contents)
 

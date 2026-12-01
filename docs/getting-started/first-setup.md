@@ -1,0 +1,57 @@
+# First setup
+
+A new gateway starts in **configuration mode**: it creates its own Wi-Fi network, where you enter your Wi-Fi and Supla details. Zigbee stays off until that's done.
+
+## 1. Allow new devices in Supla Cloud
+
+Supla Cloud only accepts a new device while registration of new devices is enabled. Sign in to [Supla Cloud](https://cloud.supla.org) and turn it on before you continue.
+
+While you're there, note your **Supla server address** (for example `svr12.supla.org`); you'll need it in step 3.
+
+## 2. Connect to the gateway's network
+
+Power the gateway. After a few seconds, a Wi-Fi network named `SUPLA-ZIGBEE-GATE-` followed by part of the board's MAC address appears. It has no password.
+
+Connect your phone or computer to it and open `http://192.168.4.1` in a browser.
+
+## 3. Fill in the configuration page
+
+| Field | What to enter |
+| --- | --- |
+| Wi-Fi name and password | Your home network (2.4 GHz) |
+| Supla server and e-mail | Your Supla server address and the e-mail of your Supla account |
+| `SELECT GUI START MODE` | Which tabs the web GUI shows. Pick **Standard GUI** to begin with; you can change this later. |
+| `GUI START DELAY (S)` | How many seconds after start-up the web GUI starts |
+| `NEW TELNET PASSWORD (or clear)` | Optional password for the [telnet console](../reference/telnet.md) |
+
+Then click `SAVE & RESTART`.
+
+## 4. Check Supla
+
+After the restart, the gateway connects to your Wi-Fi and to Supla. It appears in Supla Cloud as **Zigbee <=> Supla Gateway**, with a few channels of its own:
+
+- **Gateway sensors notifications**: a switch that turns the notifications of the gateway's alarm sensors on and off.
+- **CPU usage** and **Maximum Allocatable Heap Block**: health readings of the gateway itself.
+
+<!-- TODO(vajera): say whether device registration must stay enabled in Supla Cloud
+     while pairing Zigbee devices (new channels), or can be turned off now. -->
+
+## 5. Open the web GUI
+
+When the start delay has passed, open the gateway's address in a browser: `http://` followed by the IP address your router gave it (see your router's list of connected devices). If your computer supports mDNS, `http://Z2S_gateway.local` also works; you can change this name on the `Gateway` tab.
+
+Which tabs you see depends on the GUI start mode; see [Web GUI](../user-guide/web-gui.md).
+
+## The BOOT button
+
+| Press | What happens |
+| --- | --- |
+| 1 click | Opens the Zigbee network for 180 seconds, so new devices can join. Click again to close it. |
+| 5 quick clicks | Starts the web GUI now, for example when it's set not to start on its own. |
+| Hold for 5 seconds | Enters configuration mode (the gateway restarts into it). |
+| 1 click in configuration mode | Leaves configuration mode and restarts, once Wi-Fi and Supla are set. |
+| Hold for 5 seconds in configuration mode | **Resets the gateway to factory settings.** |
+
+You can also enter configuration mode without the button: switch the power off and on 4 times in a row, each time within 10 seconds of switching it on.
+
+Next: [Pair a device](pairing.md).

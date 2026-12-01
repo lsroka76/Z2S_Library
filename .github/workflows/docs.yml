@@ -1,0 +1,71 @@
+name: Docs
+
+# Builds the documentation site from docs/ and publishes it on GitHub Pages.
+# The supported-devices page is generated from src/z2s_devices_database.h on
+# every build, so it always matches the code on main.
+#
+# One-time setup: Settings -> Pages -> Build and deployment -> Source: GitHub Actions.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'docs/**'
+      - 'mkdocs.yml'
+      - 'tools/gen_supported_devices.py'
+      - 'src/z2s_devices_database.h'
+      - 'examples/Z2S_Gateway/z2s_version_info.h'
+      - 'telnet.md'
+      - '.github/workflows/docs.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      # 9.7.5+ keeps MkDocs below 2.0, which can't read mkdocs.yml.
+      - name: Install MkDocs Material
+        run: pip install "mkdocs-material>=9.7.5,<10"
+
+      - name: Generate pages from the code
+        run: |
+          python3 tools/gen_supported_devices.py docs/reference/supported-devices.md
+          cp telnet.md putty.png docs/reference/
+
+      - name: Build site
+        run: mkdocs build --strict
+        env:
+          NO_MKDOCS_2_WARNING: 'true'
+
+      - name: Upload site
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

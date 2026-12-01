@@ -1,0 +1,69 @@
+site_name: Z2S Gateway
+site_description: Zigbee ⇄ SUPLA gateway for ESP32-C6 and ESP32-S3
+site_url: https://lsroka76.github.io/Z2S_Library/
+repo_url: https://github.com/lsroka76/Z2S_Library
+repo_name: lsroka76/Z2S_Library
+edit_uri: edit/main/docs/
+
+theme:
+  name: material
+  features:
+    - navigation.sections
+    - navigation.top
+    - navigation.footer
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+    - content.action.edit
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: teal
+      toggle:
+        icon: material/weather-night
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: teal
+      toggle:
+        icon: material/weather-sunny
+        name: Switch to light mode
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.details
+  - pymdownx.superfences
+  - pymdownx.keys
+
+# Keeps code, GUI labels and key names untranslated by browser translators.
+extra_javascript:
+  - js/no-translate.js
+
+nav:
+  - Home: index.md
+  - Getting started:
+      - Choose your hardware: getting-started/hardware.md
+      - Install the firmware: getting-started/install.md
+      - First setup: getting-started/first-setup.md
+      - Pair a device: getting-started/pairing.md
+  - User guide:
+      - Web GUI: user-guide/web-gui.md
+      - Channel settings: user-guide/channels.md
+      - Local actions: user-guide/local-actions.md
+      - Lua scripts: user-guide/lua.md
+      - Updates: user-guide/updates.md
+      - Moving a 4 MB gateway: user-guide/4mb-migration.md
+      - Troubleshooting: user-guide/troubleshooting.md
+  - Reference:
+      - Supported devices: reference/supported-devices.md
+      - Telnet console: reference/telnet.md
+  - Developers:
+      - Architecture: developer/architecture.md
+      - Adding a device: developer/adding-devices.md
+      - Building: developer/building.md
+      - Writing these docs: developer/writing-docs.md
