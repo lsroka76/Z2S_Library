@@ -765,7 +765,56 @@ static Z2S_StateRestoreStatus Z2S_checkStateStorageData() {
 
 /*****************************************************************************/
 
+/*****************************************************************************/
+// TLS buffers in PSRAM (S3)
+//
+// The Arduino core builds mbedTLS with CONFIG_MBEDTLS_INTERNAL_MEM_ALLOC, so
+// every TLS connection (Supla Cloud, GitHub OTA) takes ~38 KB of internal
+// RAM, mostly the two 16 KB record buffers. mbedTLS lets the application
+// replace its allocator: large blocks (record buffers, certificates) go to
+// PSRAM, small ones (bignum maths) stay internal for speed. The hardware AES
+// driver handles buffers in PSRAM. heap_caps_free() frees from either heap,
+// so blocks allocated before the switch are still freed correctly.
+/*****************************************************************************/
+
+#if defined(CONFIG_IDF_TARGET_ESP32S3) && \
+    (defined(BOARD_HAS_PSRAM) || defined(CONFIG_SPIRAM))
+#include <mbedtls/platform.h>
+
+static constexpr size_t Z2S_TLS_PSRAM_MIN_BLOCK = 4096;
+
+static void *Z2S_tlsCalloc(size_t count, size_t size) {
+
+  if (size && (count > SIZE_MAX / size))
+    return nullptr;
+
+  if ((count * size) >= Z2S_TLS_PSRAM_MIN_BLOCK) {
+    void *block =
+      heap_caps_calloc(count, size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (block)
+      return block;
+  }
+  return heap_caps_calloc(count, size, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+}
+
+static void Z2S_tlsUsePsram() {
+
+  if (mbedtls_platform_set_calloc_free(Z2S_tlsCalloc, heap_caps_free) == 0)
+    log_i("TLS: blocks >= %u B allocated in PSRAM",
+          (unsigned)Z2S_TLS_PSRAM_MIN_BLOCK);
+  else
+    log_e("TLS: could not set the PSRAM allocator");
+}
+#else
+static void Z2S_tlsUsePsram() {}
+#endif
+
+/*****************************************************************************/
+
 void setup() {
+
+  // before Wi-Fi and the first TLS connection
+  Z2S_tlsUsePsram();
 
   esp_log_level_set("*", ESP_LOG_INFO);
 
