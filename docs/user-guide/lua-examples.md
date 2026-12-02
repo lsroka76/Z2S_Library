@@ -211,35 +211,57 @@ These send Pushover notifications: `z2s.notify()` with your own text, or a messa
 
 ### Daily battery check
 
+Once a day, one notification lists every device with a low battery, plus any that haven't reported a level.
+
 ```lua
-local BATTERY_DEVICES = { 4, 6, 9, 15 }
-local LOW = 20
+local BATTERY_DEVICES = {     -- channel = name shown in the notification
+  [4]  = "Front door",
+  [6]  = "Bathroom",
+  [9]  = "Kitchen",
+  [15] = "Garage",
+}
+local LOW = 20                -- %
 
 z2s.at("18:00", { name = "battery_check" }, function()
-  local low = {}
-  for _, ch in ipairs(BATTERY_DEVICES) do
+  local lines = {}
+  for ch, name in pairs(BATTERY_DEVICES) do
     local b = z2s.get(ch, "battery")
-    if b and b < LOW then low[#low + 1] = ch .. " (" .. b .. "%)" end
+    if b == nil then
+      lines[#lines + 1] = name .. ": no data"
+    elseif b < LOW then
+      lines[#lines + 1] = string.format("%s: %d%%", name, math.floor(b))
+    end
   end
-  if #low > 0 then
-    local text = "Low battery: " .. table.concat(low, ", ")
+  if #lines > 0 then
+    table.sort(lines)                      -- pairs() has no fixed order
+    local text = table.concat(lines, "\n")
     print(text)
-    z2s.notify(text, "Batteries")   -- one notification for all
+    z2s.notify(text, "Low battery")        -- one notification for all
   end
 end)
+```
+
+The notification reads, for example:
+
+```text
+Low battery
+Bathroom: 12%
+Garage: 19%
+Kitchen: no data
 ```
 
 ### A sensor goes offline
 
 ```lua
 local FLOOD_SENSOR = 8
-local MSG_SENSOR_OFFLINE = 1
 
 z2s.on(FLOOD_SENSOR, "offline", function()
   print("Flood sensor offline")
-  z2s.action(z2s.GATEWAY, 0x8000 + MSG_SENSOR_OFFLINE)
+  z2s.notify("Flood sensor offline since {time}&sound=siren", "Flood sensor", 1)
 end, "flood_offline")
 ```
+
+`{time}` is filled in when the notification is queued, and `&sound=siren` picks the sound (see [Pushover notifications](local-actions.md#pushover-notifications)). To send a message set up on the `Pushover` tab instead, use `z2s.action(z2s.GATEWAY, 0x8000 + n)`.
 
 ### Monthly counter reset and a daily sun report
 
