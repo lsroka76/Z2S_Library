@@ -1,0 +1,209 @@
+#include "z2s_channel_value.h"
+
+#include <cstring>
+
+#include <ZigbeeGateway.h>
+#include <SuplaDevice.h>
+#include <supla/auto_lock.h>
+#include <supla/control/hvac_base.h>
+#include <supla/control/roller_shutter_interface.h>
+#include <supla/sensor/electricity_meter.h>
+#include <supla/sensor/general_purpose_channel_base.h>
+
+#include <Z2S_common.h>
+#include <Z2S_control/Z2S_local_action_handlers.h>
+
+#include "z2s_devices_table.h"
+
+static bool fieldEq(const char* field, const char* literal) {
+  return field && (strcmp(field, literal) == 0);
+}
+
+Z2S_ValSnapshot Z2S_readChannelValue(
+    uint8_t ch_num, const char* field, int32_t phase_arg) {
+
+  Supla::AutoLock lock(SuplaDevice.getTimerAccessMutex());
+
+  if (ch_num == GATEWAY_EVENTS_CHANNEL_NUMBER) {
+    return fieldEq(field, "online") ? Z2S_ValSnapshot::makeBool(true)
+                                    : Z2S_ValSnapshot::makeNil();
+  }
+
+  Supla::Element* el   = Z2S_Core::getSuplaElementByChannelNumber(ch_num);
+  Z2S_Core*       core = Z2S_Core::getZ2SCoreByChannelNumber(ch_num);
+  if (!el) {
+    return Z2S_ValSnapshot::makeNil();
+  }
+
+  Supla::Channel* ch = el->getChannel();
+
+  // Universal diagnostic fields
+  if (fieldEq(field, "online")) {
+    return Z2S_ValSnapshot::makeBool(ch ? ch->isStateOnline() : true);
+  }
+  if (fieldEq(field, "battery")) {
+    uint8_t bat = core ? core->getZbDeviceLastBatteryLevelPercentage() : 0xFF;
+    if (bat > 100 && ch) bat = ch->getBatteryLevel();
+    return (bat <= 100) ? Z2S_ValSnapshot::makeInt(bat) : Z2S_ValSnapshot::makeNil();
+  }
+  if (fieldEq(field, "rssi")) {
+    return core ? Z2S_ValSnapshot::makeInt(core->getZbDeviceLastRSSI())
+                : Z2S_ValSnapshot::makeNil();
+  }
+
+  // Non-Supla-channel local element (Logic Gate)
+  if (!ch) {
+    if (core && core->getZ2SLocalChannelType() == LOCAL_CHANNEL_TYPE_ACTION_HANDLER) {
+      if (fieldEq(field, "mask") || fieldEq(field, "value")) {
+        return Z2S_ValSnapshot::makeInt(
+            static_cast<int32_t>(core->getLogicValue() & core->getLogicMask()));
+      }
+      if (fieldEq(field, "pins")) {
+        return Z2S_ValSnapshot::makeInt(core->getLogicPinsNumber());
+      }
+      uint8_t res = core->getLastLogicResult();
+      return (res == 0xFF) ? Z2S_ValSnapshot::makeNil()
+                           : Z2S_ValSnapshot::makeBool(res == 1);
+    }
+    return Z2S_ValSnapshot::makeNil();
+  }
+
+  switch (ch->getChannelType()) {
+    case SUPLA_CHANNELTYPE_BINARYSENSOR:
+      return Z2S_ValSnapshot::makeBool(ch->getValueBool());
+
+    case SUPLA_CHANNELTYPE_RELAY:
+      if (ch->isRollerShutterRelayType()) {
+        auto* rs = static_cast<Supla::Control::RollerShutterInterface*>(el);
+        int pos = rs->getCurrentPosition();
+        return (pos >= 0 && pos <= 100) ? Z2S_ValSnapshot::makeInt(pos)
+                                        : Z2S_ValSnapshot::makeNil();
+      }
+      return Z2S_ValSnapshot::makeBool(ch->getValueBool());
+
+    case SUPLA_CHANNELTYPE_VALVE_OPENCLOSE: {
+      // TValve_Value byte 0: 0 = open, non-zero = closed (same byte read by getValueBool)
+      bool closed = ch->getValueBool();
+      return Z2S_ValSnapshot::makeBool(fieldEq(field, "closed") ? closed : !closed);
+    }
+
+    case SUPLA_CHANNELTYPE_THERMOMETER: {
+      double t = ch->getValueDouble();
+      return (t <= -272.0) ? Z2S_ValSnapshot::makeNil() : Z2S_ValSnapshot::makeNum(t);
+    }
+
+    case SUPLA_CHANNELTYPE_HUMIDITYANDTEMPSENSOR: {
+      if (fieldEq(field, "humi") || fieldEq(field, "humidity")) {
+        double h = ch->getValueDoubleSecond();
+        return (h < 0.0) ? Z2S_ValSnapshot::makeNil() : Z2S_ValSnapshot::makeNum(h);
+      }
+      double t = ch->getValueDoubleFirst();
+      return (t <= -272.0) ? Z2S_ValSnapshot::makeNil() : Z2S_ValSnapshot::makeNum(t);
+    }
+
+    case SUPLA_CHANNELTYPE_PRESSURESENSOR: {
+      double p = ch->getValueDouble();
+      return (p < 0.0) ? Z2S_ValSnapshot::makeNil() : Z2S_ValSnapshot::makeNum(p);
+    }
+
+    case SUPLA_CHANNELTYPE_GENERAL_PURPOSE_MEASUREMENT:
+    case SUPLA_CHANNELTYPE_GENERAL_PURPOSE_METER: {
+      auto* gpm = static_cast<Supla::Sensor::GeneralPurposeChannelBase*>(el);
+      return Z2S_ValSnapshot::makeNum(gpm->getCalculatedValue());
+    }
+
+    case SUPLA_CHANNELTYPE_DIMMER: {
+      if (core && core->getZ2SLocalChannelType() == LOCAL_CHANNEL_TYPE_GPIO_PWM) {
+        auto* pwm = static_cast<Supla::Control::LocalPWM*>(el);
+        return Z2S_ValSnapshot::makeInt(pwm->getPWM());
+      }
+      if (fieldEq(field, "cct")) {
+        return Z2S_ValSnapshot::makeInt(ch->getValueWhiteTemperature());
+      }
+      return Z2S_ValSnapshot::makeInt(ch->getValueBrightness());
+    }
+
+    case SUPLA_CHANNELTYPE_RGBLEDCONTROLLER: {
+      if (fieldEq(field, "r")) return Z2S_ValSnapshot::makeInt(ch->getValueRed());
+      if (fieldEq(field, "g")) return Z2S_ValSnapshot::makeInt(ch->getValueGreen());
+      if (fieldEq(field, "b")) return Z2S_ValSnapshot::makeInt(ch->getValueBlue());
+      return Z2S_ValSnapshot::makeInt(ch->getValueColorBrightness());
+    }
+
+    case SUPLA_CHANNELTYPE_DIMMERANDRGBLED: {
+      if (fieldEq(field, "color")) return Z2S_ValSnapshot::makeInt(ch->getValueColorBrightness());
+      if (fieldEq(field, "cct"))   return Z2S_ValSnapshot::makeInt(ch->getValueWhiteTemperature());
+      if (fieldEq(field, "r"))     return Z2S_ValSnapshot::makeInt(ch->getValueRed());
+      if (fieldEq(field, "g"))     return Z2S_ValSnapshot::makeInt(ch->getValueGreen());
+      if (fieldEq(field, "b"))     return Z2S_ValSnapshot::makeInt(ch->getValueBlue());
+      return Z2S_ValSnapshot::makeInt(ch->getValueBrightness());
+    }
+
+    case SUPLA_CHANNELTYPE_HVAC: {
+      auto* hvac = static_cast<Supla::Control::HvacBase*>(el);
+      if (fieldEq(field, "mode")) {
+        return Z2S_ValSnapshot::makeInt(hvac->getMode());
+      }
+      if (fieldEq(field, "cool")) {
+        int sp = hvac->getTemperatureSetpointCool();
+        return (sp == INT16_MIN) ? Z2S_ValSnapshot::makeNil()
+                                 : Z2S_ValSnapshot::makeNum(sp * 0.01);
+      }
+      int sp = hvac->getTemperatureSetpointHeat();
+      return (sp == INT16_MIN) ? Z2S_ValSnapshot::makeNil()
+                               : Z2S_ValSnapshot::makeNum(sp * 0.01);
+    }
+
+    case SUPLA_CHANNELTYPE_ELECTRICITY_METER: {
+      auto* em = static_cast<Supla::Sensor::ElectricityMeter*>(el);
+      int p = (phase_arg >= 1 && phase_arg <= MAX_PHASES) ? (phase_arg - 1) : 0;
+
+      if (fieldEq(field, "voltage")) {
+        return Z2S_ValSnapshot::makeNum(em->getVoltage(p) * 0.01);
+      }
+      if (fieldEq(field, "current")) {
+        return Z2S_ValSnapshot::makeNum(em->getCurrent(p) * 0.001);
+      }
+      if (fieldEq(field, "freq")) {
+        return Z2S_ValSnapshot::makeNum(em->getFreq() * 0.01);
+      }
+      if (fieldEq(field, "energy") || fieldEq(field, "fwd_energy")) {
+        if (phase_arg == 0) {
+          uint64_t sum = em->getFwdActEnergy(0) + em->getFwdActEnergy(1) + em->getFwdActEnergy(2);
+          return Z2S_ValSnapshot::makeNum(static_cast<double>(sum) * 0.00001);
+        }
+        return Z2S_ValSnapshot::makeNum(static_cast<double>(em->getFwdActEnergy(p)) * 0.00001);
+      }
+      if (fieldEq(field, "rvr_energy")) {
+        if (phase_arg == 0) {
+          uint64_t sum = em->getRvrActEnergy(0) + em->getRvrActEnergy(1) + em->getRvrActEnergy(2);
+          return Z2S_ValSnapshot::makeNum(static_cast<double>(sum) * 0.00001);
+        }
+        return Z2S_ValSnapshot::makeNum(static_cast<double>(em->getRvrActEnergy(p)) * 0.00001);
+      }
+      // Default / "power": active power in Watts (3-phase sum if phase == 0)
+      if (phase_arg == 0) {
+        int64_t sum = em->getPowerActive(0) + em->getPowerActive(1) + em->getPowerActive(2);
+        return Z2S_ValSnapshot::makeNum(static_cast<double>(sum) * 0.00001);
+      }
+      return Z2S_ValSnapshot::makeNum(static_cast<double>(em->getPowerActive(p)) * 0.00001);
+    }
+
+    default:
+      return Z2S_ValSnapshot::makeNil();
+  }
+}
+
+Z2S_ValSnapshot Z2S_readGatePinValue(uint8_t gate_ch, uint8_t pin) {
+  Supla::AutoLock lock(SuplaDevice.getTimerAccessMutex());
+
+  Z2S_Core* core = Z2S_Core::getZ2SCoreByChannelNumber(gate_ch);
+  if (!core || core->getZ2SLocalChannelType() != LOCAL_CHANNEL_TYPE_ACTION_HANDLER) {
+    return Z2S_ValSnapshot::makeNil();
+  }
+  uint32_t bit = (1UL << pin);
+  if ((core->getLogicMask() & bit) == 0) {
+    return Z2S_ValSnapshot::makeNil();
+  }
+  return Z2S_ValSnapshot::makeBool((core->getLogicValue() & bit) != 0);
+}

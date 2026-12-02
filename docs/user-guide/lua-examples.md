@@ -207,14 +207,13 @@ end, "bath_fan")
 
 ## Notifications and maintenance
 
-These use a Pushover message set up on the `Pushover` tab; replace `0` with your message's number.
+These send Pushover notifications: `z2s.notify()` with your own text, or a message set up on the `Pushover` tab (replace `1` with your message's number).
 
 ### Daily battery check
 
 ```lua
 local BATTERY_DEVICES = { 4, 6, 9, 15 }
 local LOW = 20
-local MSG_LOW_BATTERY = 0
 
 z2s.at("18:00", { name = "battery_check" }, function()
   local low = {}
@@ -223,8 +222,9 @@ z2s.at("18:00", { name = "battery_check" }, function()
     if b and b < LOW then low[#low + 1] = ch .. " (" .. b .. "%)" end
   end
   if #low > 0 then
-    print("Low battery: " .. table.concat(low, ", "))
-    z2s.action(z2s.GATEWAY, 0x8000 + MSG_LOW_BATTERY)   -- one notification for all
+    local text = "Low battery: " .. table.concat(low, ", ")
+    print(text)
+    z2s.notify(text, "Batteries")   -- one notification for all
   end
 end)
 ```

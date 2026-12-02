@@ -130,6 +130,7 @@ class Z2S_LuaBridge {
   static int l_set_location(lua_State* L);
   static int l_tick_ms(lua_State* L);
   static int l_elapsed_ms(lua_State* L);
+  static int l_notify(lua_State* L);
 
   QueueHandle_t _cmd_queue = nullptr;
   StaticQueue_t _cmd_queue_struct = {};

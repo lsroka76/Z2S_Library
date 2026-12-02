@@ -85,7 +85,24 @@ Sends an action to a channel, the same way a local action would.
 
 Z2S's own actions can be given by number: `0x4000`–`0xFFFF`, except `0x6000`–`0x6065`.
 
-To send a **Pushover** notification, use `z2s.action(z2s.GATEWAY, 0x8000 + n)`, where `n` is the message number set up on the `Pushover` tab (0–255). Send at most one notification per event: two sent at the same moment can overwrite each other.
+To send a **Pushover** message set up on the `Pushover` tab, use `z2s.action(z2s.GATEWAY, 0x8000 + n)`, where `n` is the message number (0–255).
+
+## Notifications
+
+```lua
+z2s.notify(text [, title [, priority]]) -> bool
+```
+
+Sends a Pushover notification with your own text. It needs the API and user tokens from the `Pushover` tab, and it returns `true` if the notification was queued (up to 8 can wait).
+
+- `title`: optional; a `&` in it is replaced by a space.
+- `priority`: optional, `-2`…`2`. `2` (emergency) also needs `&retry=` and `&expire=` in the text.
+- The text can carry other Pushover fields and channel values, the same way as messages on the `Pushover` tab (see [Pushover notifications](local-actions.md#pushover-notifications)).
+
+```lua
+z2s.notify(string.format("Bathroom humidity %.0f %%", z2s.get(21, "humi")), "Bathroom")
+z2s.notify("Kitchen {12|1} °C at {time}&sound=siren", "Kitchen", 1)
+```
 
 ## Setting values
 

@@ -278,8 +278,6 @@ class GatewayEvents: public LocalActionHandler {
     void iterateAlways();
     void setActionHandlerCallback(_actionhandler_callback actionhandler_callback);
 
-    void sendPushoverMessage(uint32_t action);
-
     void disableActions() {
 
       _disable_actions = true;

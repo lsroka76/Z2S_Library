@@ -10,3 +10,51 @@ Local actions are rules that run on the gateway itself, so they keep working whe
     - Chained actions
     - A cookbook of ready examples, such as a light on motion after sunset or closing a valve on a water leak
     - Limits: how many actions, what runs where
+
+## Pushover notifications
+
+A local action can send a notification to your phone through [Pushover](https://pushover.net). Enter your API token and user key on the `Pushover` tab, write the messages there, then pick **SEND PUSHOVER MESSAGE** and a message as the action of the gateway channel.
+
+### Title, sound, priority
+
+Extra Pushover fields follow the text, each as `&key=value`:
+
+```text
+Front door opened&title=Alarm&sound=siren&priority=1
+```
+
+| Key | Meaning |
+| --- | --- |
+| `title` | Title shown above the text |
+| `sound` | Sound name, such as `siren` or `none` (see Pushover's list) |
+| `priority` | `-2` (silent) … `2` (emergency) |
+| `retry`, `expire` | Required with `priority=2`: repeat every `retry` s for `expire` s |
+| `url`, `url_title` | A link and its label |
+| `device` | Send to one of your devices only |
+| `html`, `monospace` | `1` turns on HTML or monospace text |
+| `ttl` | Delete the notification after this many seconds |
+
+A `&` that isn't followed by one of these keys stays part of the text.
+
+### Channel values in the text
+
+| Placeholder | Is replaced by |
+| --- | --- |
+| `{12}` | Value of channel 12: temperature, power, position, 1/0 for on/off |
+| `{12.humi}` | A named field, the same names as [`z2s.get()`](lua-api.md#reading-channels) in Lua: `humi`, `battery`, `rssi`, `voltage`, `energy`, `cool`, `mode` … |
+| `{12.voltage.2}` | Field of phase 2 of an electricity meter |
+| <code>{12&#124;1}</code> | With 1 decimal place (0–3); without it, up to 2 |
+| `{time}`, `{date}` | Local time `HH:MM` and date `YYYY-MM-DD` |
+
+Values are read when the action fires. A channel without a value shows `--`.
+
+```text
+Kitchen {12|1} °C, humidity {12.humi|0} %&title=Kitchen at {time}
+```
+
+### Limits
+
+- The same message is sent at most once every 10 s; repeats in between are skipped.
+- Up to 8 notifications wait while the network is down; if more come, the oldest is dropped.
+- The whole text, fields included, can be up to 1023 characters.
+- Sending runs in the background, so it doesn't hold up Zigbee or Supla.

@@ -84,8 +84,10 @@ z2s.action(ch, action) -> bool (queued)
   "on","off","toggle","set","clear","enable","disable","reset","open","close","stop",
   "open_or_stop","close_or_stop","brighten","dim","temp_up","temp_down","manual","heat",
   "cool","heat_cool","schedule"; or Z2S numeric IDs 0x4000..0xFFFF except 0x6000..0x6065.
-  Pushover: z2s.action(z2s.GATEWAY, 0x8000 + n), n = message number 0..255 from the
-  Pushover tab. At most one notification per event (they can overwrite each other).
+  Pushover tab message: z2s.action(z2s.GATEWAY, 0x8000 + n), n = message number 0..255.
+z2s.notify(text [, title [, priority]]) -> bool (queued; max 8 waiting)
+  Pushover notification with free text; priority -2..2. Text may hold "&key=value"
+  fields (sound, url, ...) and {ch}, {ch.field}, {ch|decimals}, {time}, {date}.
 z2s.set_brightness(ch, pct)   dimmer, RGBCCT or Local PWM, 0..100
 z2s.set_position(ch, pct)     roller shutter, 0..100 (100 = closed)
 z2s.set_temperature(ch, heat_c [, cool_c [, keep_off]])

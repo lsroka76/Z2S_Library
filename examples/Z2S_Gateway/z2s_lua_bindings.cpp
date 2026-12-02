@@ -22,6 +22,8 @@
 #include <Z2S_solar.h>
 
 #include "z2s_devices_table.h"
+#include "z2s_channel_value.h"
+#include "z2s_pushover.h"
 
 /*****************************************************************************/
 // Pure C++ snapshot types & native enum tables (ZERO Lua calls under mutex)
@@ -32,24 +34,8 @@ namespace {
 // 2024-01-01 00:00:00 UTC — anything older means RTC/clock has not synced yet
 static constexpr time_t Z2S_LUA_MIN_VALID_TIME = 1704067200;
 
-enum class LuaValKind : uint8_t { NIL, BOOL, INT, NUMBER };
-
-struct LuaValSnapshot {
-  LuaValKind kind = LuaValKind::NIL;
-  union {
-    bool    b;
-    int32_t i;
-    float   f;
-  } u{};
-
-  static LuaValSnapshot makeNil()          { return {}; }
-  static LuaValSnapshot makeBool(bool v)   { LuaValSnapshot s; s.kind = LuaValKind::BOOL;   s.u.b = v; return s; }
-  static LuaValSnapshot makeInt(int32_t v) { LuaValSnapshot s; s.kind = LuaValKind::INT;    s.u.i = v; return s; }
-  static LuaValSnapshot makeNum(double v)  {
-    if (std::isnan(v) || std::isinf(v)) return makeNil();
-    LuaValSnapshot s; s.kind = LuaValKind::NUMBER; s.u.f = static_cast<float>(v); return s;
-  }
-};
+using LuaValKind = Z2S_ValKind;
+using LuaValSnapshot = Z2S_ValSnapshot;
 
 struct NameIdEntry {
   const char* name;
@@ -150,193 +136,13 @@ static inline void luaSetIntField(lua_State* L, const char* key, lua_Integer val
 }
 
 // Pure C++ channel reader: holds TimerAccessMutex strictly inside this scope
-static LuaValSnapshot readChannelSnapshot(
+static inline LuaValSnapshot readChannelSnapshot(
     uint8_t ch_num, const char* field, int32_t phase_arg) {
-
-  Supla::AutoLock lock(SuplaDevice.getTimerAccessMutex());
-
-  if (ch_num == GATEWAY_EVENTS_CHANNEL_NUMBER) {
-    return fieldEq(field, "online") ? LuaValSnapshot::makeBool(true)
-                                    : LuaValSnapshot::makeNil();
-  }
-
-  Supla::Element* el   = Z2S_Core::getSuplaElementByChannelNumber(ch_num);
-  Z2S_Core*       core = Z2S_Core::getZ2SCoreByChannelNumber(ch_num);
-  if (!el) {
-    return LuaValSnapshot::makeNil();
-  }
-
-  Supla::Channel* ch = el->getChannel();
-
-  // Universal diagnostic fields
-  if (fieldEq(field, "online")) {
-    return LuaValSnapshot::makeBool(ch ? ch->isStateOnline() : true);
-  }
-  if (fieldEq(field, "battery")) {
-    uint8_t bat = core ? core->getZbDeviceLastBatteryLevelPercentage() : 0xFF;
-    if (bat > 100 && ch) bat = ch->getBatteryLevel();
-    return (bat <= 100) ? LuaValSnapshot::makeInt(bat) : LuaValSnapshot::makeNil();
-  }
-  if (fieldEq(field, "rssi")) {
-    return core ? LuaValSnapshot::makeInt(core->getZbDeviceLastRSSI())
-                : LuaValSnapshot::makeNil();
-  }
-
-  // Non-Supla-channel local element (Logic Gate)
-  if (!ch) {
-    if (core && core->getZ2SLocalChannelType() == LOCAL_CHANNEL_TYPE_ACTION_HANDLER) {
-      if (fieldEq(field, "mask") || fieldEq(field, "value")) {
-        return LuaValSnapshot::makeInt(
-            static_cast<int32_t>(core->getLogicValue() & core->getLogicMask()));
-      }
-      if (fieldEq(field, "pins")) {
-        return LuaValSnapshot::makeInt(core->getLogicPinsNumber());
-      }
-      uint8_t res = core->getLastLogicResult();
-      return (res == 0xFF) ? LuaValSnapshot::makeNil()
-                           : LuaValSnapshot::makeBool(res == 1);
-    }
-    return LuaValSnapshot::makeNil();
-  }
-
-  switch (ch->getChannelType()) {
-    case SUPLA_CHANNELTYPE_BINARYSENSOR:
-      return LuaValSnapshot::makeBool(ch->getValueBool());
-
-    case SUPLA_CHANNELTYPE_RELAY:
-      if (ch->isRollerShutterRelayType()) {
-        auto* rs = static_cast<Supla::Control::RollerShutterInterface*>(el);
-        int pos = rs->getCurrentPosition();
-        return (pos >= 0 && pos <= 100) ? LuaValSnapshot::makeInt(pos)
-                                        : LuaValSnapshot::makeNil();
-      }
-      return LuaValSnapshot::makeBool(ch->getValueBool());
-
-    case SUPLA_CHANNELTYPE_VALVE_OPENCLOSE: {
-      // TValve_Value byte 0: 0 = open, non-zero = closed (same byte read by getValueBool)
-      bool closed = ch->getValueBool();
-      return LuaValSnapshot::makeBool(fieldEq(field, "closed") ? closed : !closed);
-    }
-
-    case SUPLA_CHANNELTYPE_THERMOMETER: {
-      double t = ch->getValueDouble();
-      return (t <= -272.0) ? LuaValSnapshot::makeNil() : LuaValSnapshot::makeNum(t);
-    }
-
-    case SUPLA_CHANNELTYPE_HUMIDITYANDTEMPSENSOR: {
-      if (fieldEq(field, "humi") || fieldEq(field, "humidity")) {
-        double h = ch->getValueDoubleSecond();
-        return (h < 0.0) ? LuaValSnapshot::makeNil() : LuaValSnapshot::makeNum(h);
-      }
-      double t = ch->getValueDoubleFirst();
-      return (t <= -272.0) ? LuaValSnapshot::makeNil() : LuaValSnapshot::makeNum(t);
-    }
-
-    case SUPLA_CHANNELTYPE_PRESSURESENSOR: {
-      double p = ch->getValueDouble();
-      return (p < 0.0) ? LuaValSnapshot::makeNil() : LuaValSnapshot::makeNum(p);
-    }
-
-    case SUPLA_CHANNELTYPE_GENERAL_PURPOSE_MEASUREMENT:
-    case SUPLA_CHANNELTYPE_GENERAL_PURPOSE_METER: {
-      auto* gpm = static_cast<Supla::Sensor::GeneralPurposeChannelBase*>(el);
-      return LuaValSnapshot::makeNum(gpm->getCalculatedValue());
-    }
-
-    case SUPLA_CHANNELTYPE_DIMMER: {
-      if (core && core->getZ2SLocalChannelType() == LOCAL_CHANNEL_TYPE_GPIO_PWM) {
-        auto* pwm = static_cast<Supla::Control::LocalPWM*>(el);
-        return LuaValSnapshot::makeInt(pwm->getPWM());
-      }
-      if (fieldEq(field, "cct")) {
-        return LuaValSnapshot::makeInt(ch->getValueWhiteTemperature());
-      }
-      return LuaValSnapshot::makeInt(ch->getValueBrightness());
-    }
-
-    case SUPLA_CHANNELTYPE_RGBLEDCONTROLLER: {
-      if (fieldEq(field, "r")) return LuaValSnapshot::makeInt(ch->getValueRed());
-      if (fieldEq(field, "g")) return LuaValSnapshot::makeInt(ch->getValueGreen());
-      if (fieldEq(field, "b")) return LuaValSnapshot::makeInt(ch->getValueBlue());
-      return LuaValSnapshot::makeInt(ch->getValueColorBrightness());
-    }
-
-    case SUPLA_CHANNELTYPE_DIMMERANDRGBLED: {
-      if (fieldEq(field, "color")) return LuaValSnapshot::makeInt(ch->getValueColorBrightness());
-      if (fieldEq(field, "cct"))   return LuaValSnapshot::makeInt(ch->getValueWhiteTemperature());
-      if (fieldEq(field, "r"))     return LuaValSnapshot::makeInt(ch->getValueRed());
-      if (fieldEq(field, "g"))     return LuaValSnapshot::makeInt(ch->getValueGreen());
-      if (fieldEq(field, "b"))     return LuaValSnapshot::makeInt(ch->getValueBlue());
-      return LuaValSnapshot::makeInt(ch->getValueBrightness());
-    }
-
-    case SUPLA_CHANNELTYPE_HVAC: {
-      auto* hvac = static_cast<Supla::Control::HvacBase*>(el);
-      if (fieldEq(field, "mode")) {
-        return LuaValSnapshot::makeInt(hvac->getMode());
-      }
-      if (fieldEq(field, "cool")) {
-        int sp = hvac->getTemperatureSetpointCool();
-        return (sp == INT16_MIN) ? LuaValSnapshot::makeNil()
-                                 : LuaValSnapshot::makeNum(sp * 0.01);
-      }
-      int sp = hvac->getTemperatureSetpointHeat();
-      return (sp == INT16_MIN) ? LuaValSnapshot::makeNil()
-                               : LuaValSnapshot::makeNum(sp * 0.01);
-    }
-
-    case SUPLA_CHANNELTYPE_ELECTRICITY_METER: {
-      auto* em = static_cast<Supla::Sensor::ElectricityMeter*>(el);
-      int p = (phase_arg >= 1 && phase_arg <= MAX_PHASES) ? (phase_arg - 1) : 0;
-
-      if (fieldEq(field, "voltage")) {
-        return LuaValSnapshot::makeNum(em->getVoltage(p) * 0.01);
-      }
-      if (fieldEq(field, "current")) {
-        return LuaValSnapshot::makeNum(em->getCurrent(p) * 0.001);
-      }
-      if (fieldEq(field, "freq")) {
-        return LuaValSnapshot::makeNum(em->getFreq() * 0.01);
-      }
-      if (fieldEq(field, "energy") || fieldEq(field, "fwd_energy")) {
-        if (phase_arg == 0) {
-          uint64_t sum = em->getFwdActEnergy(0) + em->getFwdActEnergy(1) + em->getFwdActEnergy(2);
-          return LuaValSnapshot::makeNum(static_cast<double>(sum) * 0.00001);
-        }
-        return LuaValSnapshot::makeNum(static_cast<double>(em->getFwdActEnergy(p)) * 0.00001);
-      }
-      if (fieldEq(field, "rvr_energy")) {
-        if (phase_arg == 0) {
-          uint64_t sum = em->getRvrActEnergy(0) + em->getRvrActEnergy(1) + em->getRvrActEnergy(2);
-          return LuaValSnapshot::makeNum(static_cast<double>(sum) * 0.00001);
-        }
-        return LuaValSnapshot::makeNum(static_cast<double>(em->getRvrActEnergy(p)) * 0.00001);
-      }
-      // Default / "power": active power in Watts (3-phase sum if phase == 0)
-      if (phase_arg == 0) {
-        int64_t sum = em->getPowerActive(0) + em->getPowerActive(1) + em->getPowerActive(2);
-        return LuaValSnapshot::makeNum(static_cast<double>(sum) * 0.00001);
-      }
-      return LuaValSnapshot::makeNum(static_cast<double>(em->getPowerActive(p)) * 0.00001);
-    }
-
-    default:
-      return LuaValSnapshot::makeNil();
-  }
+  return Z2S_readChannelValue(ch_num, field, phase_arg);
 }
 
-static LuaValSnapshot readGatePinSnapshot(uint8_t gate_ch, uint8_t pin) {
-  Supla::AutoLock lock(SuplaDevice.getTimerAccessMutex());
-
-  Z2S_Core* core = Z2S_Core::getZ2SCoreByChannelNumber(gate_ch);
-  if (!core || core->getZ2SLocalChannelType() != LOCAL_CHANNEL_TYPE_ACTION_HANDLER) {
-    return LuaValSnapshot::makeNil();
-  }
-  uint32_t bit = (1UL << pin);
-  if ((core->getLogicMask() & bit) == 0) {
-    return LuaValSnapshot::makeNil();
-  }
-  return LuaValSnapshot::makeBool((core->getLogicValue() & bit) != 0);
+static inline LuaValSnapshot readGatePinSnapshot(uint8_t gate_ch, uint8_t pin) {
+  return Z2S_readGatePinValue(gate_ch, pin);
 }
 
 static void pushSnapshot(lua_State* L, const LuaValSnapshot& s) {
@@ -1048,6 +854,20 @@ int Z2S_LuaBridge::l_elapsed_ms(lua_State* L) {
   return 1;
 }
 
+int Z2S_LuaBridge::l_notify(lua_State* L) {
+  // z2s.notify(text [, title [, priority]]) -> true if queued
+  const char* text  = luaL_checkstring(L, 1);
+  const char* title = luaL_optstring(L, 2, nullptr);
+  int priority = 0x7F;  // not sent
+  if (!lua_isnoneornil(L, 3)) {
+    lua_Integer p = luaL_checkinteger(L, 3);
+    luaL_argcheck(L, p >= -2 && p <= 2, 3, "priority must be -2..2");
+    priority = static_cast<int>(p);
+  }
+  lua_pushboolean(L, Z2S_pushoverNotify(text, title, priority) ? 1 : 0);
+  return 1;
+}
+
 void Z2S_LuaBridge::registerBindings(lua_State* L) {
   static constexpr luaL_Reg funcs[] = {
     {"get",            l_get},
@@ -1064,6 +884,7 @@ void Z2S_LuaBridge::registerBindings(lua_State* L) {
     {"set_location",   l_set_location},
     {"tick_ms",        l_tick_ms},
     {"elapsed_ms",     l_elapsed_ms},
+    {"notify",         l_notify},
     {nullptr,          nullptr}
   };
   luaL_newlib(L, funcs);

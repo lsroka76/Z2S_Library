@@ -282,6 +282,7 @@ uint16_t pushover_messages_table_label = 0xFFFF;
 uint16_t pushover_message_details_label;
 uint16_t pushover_message_name_text;
 uint16_t pushover_message_text_text;
+uint16_t pushover_message_help_label;
 
 uint16_t pushover_message_save_button;
 uint16_t pushover_message_cancel_button;
@@ -13369,6 +13370,19 @@ void buildPushoverTabGUI() {
     pushover_message_text_text,
     "resize: none; width: calc(70% - 10px); min-width: 260px; "
     "margin: 0 5px 10px 5px;");
+
+  pushover_message_help_label = ESPUI.addControl(
+    Control::Type::Label, empty_str,
+    "Extra Pushover fields follow the text as &amp;key=value, e.g. "
+    "<i>Door opened&amp;title=Alarm&amp;sound=siren&amp;priority=1</i><br>"
+    "Keys: title, sound, priority (-2..2), url, url_title, device, html, "
+    "monospace, ttl. priority=2 also needs &amp;retry=60&amp;expire=3600.<br>"
+    "Values: {12} channel 12, {12.humi} field, {12.voltage.2} phase 2, "
+    "{12|1} 1 decimal, {time}, {date}.<br>"
+    "The same message is sent at most once per 10 s; the total is limited "
+    "to 1023 characters.",
+    Control::Color::Dark, pushover_message_details_label);
+  ESPUI.setElementStyle(pushover_message_help_label, clearLabelStyle);
 
   ESPUI.setPanelWide(pushover_message_details_label, true);
 

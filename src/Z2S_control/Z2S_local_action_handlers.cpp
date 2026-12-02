@@ -31,9 +31,8 @@ WiFiClient basic_client;
 
 extern bool force_leave_global_flag;
 
-extern bool Z2S_sendPushoverMessage(uint16_t message_index);
-extern bool Z2S_fillPushoverMessage(
-  uint16_t message_index, char *message_buffer);
+extern void Z2S_pushoverRequest(uint16_t message_index);
+extern void Z2S_pushoverLoop();
 
 extern void GUI_onChannelDataChanged(int16_t channel_slot);
 
@@ -601,34 +600,6 @@ void GatewayEvents::setActionHandlerCallback(
 
 /*****************************************************************************/
 
-void GatewayEvents::sendPushoverMessage(uint32_t action) {
-
-  static const char *pushover_host = "api.pushover.net";
-	char pushover_message[1200] = {};
-		
-  if (Z2S_fillPushoverMessage(
-        action - Z2S_SUPLA_ACTION_PUSHOVER_FIRST_ACTION, pushover_message)) {
-
-	  int16_t connection_code = ssl_client.connect(pushover_host, 443);
-			
-    log_i("connection_code = %d", connection_code);
-			
-    if (!connection_code) {
-        
-	    log_e("Connection failed!");
-    } 
-    else {
-        
-    ssl_client.print(pushover_message);
-  
-    log_i("Pushover notification sent!");
-	  }
-	  ssl_client.stop();
-  }
-}
-
-/*****************************************************************************/
-
 void GatewayEvents::handleAction(int event, int action) {
 
   log_i(
@@ -641,7 +612,7 @@ void GatewayEvents::handleAction(int event, int action) {
 
     if ((action >= Z2S_SUPLA_ACTION_PUSHOVER_FIRST_ACTION) &&
         (action <= Z2S_SUPLA_ACTION_PUSHOVER_LAST_ACTION))
-      _action = action; 
+      Z2S_pushoverRequest(action - Z2S_SUPLA_ACTION_PUSHOVER_FIRST_ACTION);
 
     switch (action) {
 
@@ -756,11 +727,7 @@ void GatewayEvents::iterateAlways() {
   
   uint32_t millis_ms = millis();
 
-  if ((_action >= 0) && Supla::Network::IsReady()) {
-    
-    sendPushoverMessage(_action);
-    _action = -1;
-  }
+  Z2S_pushoverLoop();
 
   // Wall-clock & solar events (auto-active once clock is synced, 1 Hz check)
   if (!_disable_actions && ((millis_ms - _wall_clock_ms) >= 1000)) {
