@@ -435,10 +435,10 @@ void ESPAsyncHTTPUpdateServer::setup(AsyncWebServer *server, const String &path,
         request->send_P(200, "text/html", UPDATE_CENTER_HTML);
     });
 
+    // No CORS headers: only pages served by the gateway itself may upload
+    // (other sites are also stopped by the Z2S_ESPUI request guard).
     _server->on(path.c_str(), HTTP_OPTIONS, [&](AsyncWebServerRequest *request) {
         AsyncWebServerResponse *response = request->beginResponse(200, "text/plain", "y");
-        response->addHeader("Access-Control-Allow-Headers", "*");
-        response->addHeader("Access-Control-Allow-Origin", "*");
         request->send(response);
 
         _authenticated = (_username.length() == 0 || _password.length() == 0 ||
@@ -457,8 +457,6 @@ void ESPAsyncHTTPUpdateServer::setup(AsyncWebServer *server, const String &path,
                     ? (String(F("Update error: ")) + _updaterError)
                     : String(F("Update aborted by server."));
                 AsyncWebServerResponse *response = request->beginResponse(200, "text/html", errMsg);
-                response->addHeader("Access-Control-Allow-Headers", "*");
-                response->addHeader("Access-Control-Allow-Origin", "*");
                 response->addHeader("Connection", "close");
                 request->send(response);
             } else {

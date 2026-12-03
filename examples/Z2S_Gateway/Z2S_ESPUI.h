@@ -102,6 +102,20 @@ struct Z2S_PsramScope {
 #define Z2S_GUI_RESTART_GRACEFUL_MS 2000
 #endif
 
+// Request guard. Every HTTP request and WebSocket handshake is checked when
+// its headers arrive, before any handler or upload callback runs:
+//  - Host must be an IP address, localhost, a *.local name or one of the
+//    names given to setHostNames(). Stops DNS rebinding: a malicious site
+//    pointing its own name at the gateway's IP to read the GUI and its
+//    settings through the visitor's browser.
+//  - Origin, when present on a non-GET request or a WebSocket handshake,
+//    must match Host (or the extra name). Stops other sites from sending
+//    commands, uploads, firmware or a restart through the visitor's browser.
+// Rejected requests get 403. Set to 0 to turn both checks off.
+#ifndef Z2S_GUI_REQUEST_GUARD
+#define Z2S_GUI_REQUEST_GUARD 1
+#endif
+
 // Ignore browser events for controls that are disabled on the server.
 #ifndef Z2S_ESPUI_ENFORCE_ENABLED
 #define Z2S_ESPUI_ENFORCE_ENABLED 1
@@ -341,6 +355,30 @@ enum : uint8_t {
 // Per-request state of a GET /api/ui stream (defined in Z2S_ESPUI.cpp).
 struct Z2S_UiStreamState;
 
+// Host names the GUI answers to, besides IP addresses, localhost and any
+// *.local name (see Z2S_GUI_REQUEST_GUARD). Empty fields are unused.
+#define Z2S_HOST_NAME_MAX 64
+#define Z2S_HOST_NET_NAMES 2
+
+struct Z2S_HostNames {
+  char mdns[33] = {};                         // accepted exactly
+  char net[Z2S_HOST_NET_NAMES][33] = {};      // network (DHCP) host names:
+                                              // "<name>" or "<name>.<suffix>"
+  char extra[Z2S_HOST_NAME_MAX + 1] = {};     // accepted exactly, also as
+                                              // Origin; "*" = any Host
+};
+
+// The checks behind the guard (no I/O; exposed for tests).
+//   host:   Host header value, "" if missing (then allowed: not a browser)
+//   origin: Origin header value, "" if missing (then allowed)
+bool Z2S_hostAllowed(const char *host, const Z2S_HostNames &names);
+bool Z2S_originAllowed(const char *origin, const char *host,
+                       const Z2S_HostNames &names);
+
+// Copies a host name typed by a user into out: drops spaces, "scheme://",
+// path, ":port" and a trailing dot. "" if nothing is left.
+void Z2S_normalizeHostName(const char *in, char *out, size_t out_size);
+
 struct Z2S_WsQueuedEvent {
   uint16_t id = 0;
   int8_t cb_type = 0;
@@ -382,6 +420,13 @@ public:
 
   // Task that runs loop() (nullptr until the first loop()).
   TaskHandle_t loopTask() const { return _loop_task; }
+
+  // Names accepted by the request guard. Each field is normalized with
+  // Z2S_normalizeHostName(). Any task, any time; takes effect for the next
+  // request.
+  void setHostNames(const Z2S_HostNames &names);
+  bool requestHostAllowed(AsyncWebServerRequest *request) const;
+  bool requestOriginAllowed(AsyncWebServerRequest *request) const;
 
   uint16_t addControl(Control::Type type, const char *label, const char *value = "",
                       Control::Color color = Control::Color::Dark,

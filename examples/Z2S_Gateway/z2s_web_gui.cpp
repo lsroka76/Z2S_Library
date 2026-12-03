@@ -25,6 +25,7 @@
 #include <SuplaDevice.h>
 #include <supla/storage/littlefs_config.h>
 #include <supla/storage/storage.h>
+#include <supla/network/network.h>
 
 #include <supla/device/register_device.h>
 #include <supla/version.h>
@@ -75,6 +76,7 @@ uint16_t force_config_switcher;
 uint16_t gui_start_delay_number;
 uint16_t auto_connection_reset_timeout_number;
 uint16_t gateway_mdns_name_text;
+uint16_t gateway_extra_host_text;
 uint16_t gateway_solar_location_text;
 uint16_t use_new_at_model_switcher;
 
@@ -495,6 +497,51 @@ volatile PushoverMessageGUIState previous_pushover_message_gui_state =
 #define GUI_CB_USE_NEW_AT_FLAG 0x0106
 #define GUI_CB_GUI_RESTART_FLAG 0x0107
 #define GUI_CB_SAVE_SOLAR_LOCATION_FLAG 0x010B
+#define GUI_CB_SAVE_EXTRA_HOST_FLAG 0x010C
+
+/*****************************************************************************/
+// Host names the GUI accepts (request guard in Z2S_ESPUI.h). IP addresses,
+// localhost and *.local always work; the network host name and the mDNS
+// name are added here, plus one name the user may set for their own DNS
+// name or reverse proxy ("*" = any name).
+
+static constexpr char Z2S_GATEWAY_EXTRA_HOST[] PROGMEM = "Z2S_extra_host";
+
+static char s_gui_extra_host[Z2S_HOST_NAME_MAX + 1] = {};
+static bool s_gui_extra_host_loaded = false;
+
+static void Z2S_loadGuiExtraHost() {
+
+	if (s_gui_extra_host_loaded)
+		return;
+	s_gui_extra_host_loaded = true;
+
+	auto cfg = Supla::Storage::ConfigInstance();
+	if (!cfg || !cfg->getString(
+			Z2S_GATEWAY_EXTRA_HOST, s_gui_extra_host, sizeof(s_gui_extra_host)))
+		s_gui_extra_host[0] = '\0';
+}
+
+static void Z2S_applyGuiHostNames() {
+
+	Z2S_loadGuiExtraHost();
+
+	Z2S_HostNames names;
+	snprintf(names.mdns, sizeof(names.mdns), "%s", GatewayMDNSLocalName);
+
+	size_t net_count = 0;
+	for (auto *net = Supla::Network::FirstInstance();
+	     net != nullptr && net_count < Z2S_HOST_NET_NAMES;
+	     net = Supla::Network::NextInstance(net)) {
+
+		const char *hostname = net->getHostname();
+		if (hostname && hostname[0])
+			snprintf(names.net[net_count++], sizeof(names.net[0]), "%s", hostname);
+	}
+	snprintf(names.extra, sizeof(names.extra), "%s", s_gui_extra_host);
+
+	ESPUI.setHostNames(names);
+}
 
 #define GUI_CB_SAVE_FLAG 0x1000
 #define GUI_CB_RESTART_FLAG 0x1001
@@ -1510,6 +1557,25 @@ void buildGatewayTabGUI() {
 	  gateway_mdns_name_save_button,
 	  "width: calc(13% - 20px); min-width: 75px; margin: 0 15px 10px 5px;");
 
+	gateway_extra_host_text = ESPUI.addControl(
+	  Control::Type::Text,
+	  "Extra allowed host name - only for your own DNS name or a reverse proxy"
+	  " (IP address and .local names always work), * = any name", empty_str,
+	  Control::Color::Dark, gateway_settings_label, generalCallback);
+
+	ESPUI.setElementStyle(
+	  gateway_extra_host_text,
+	  "width: calc(37% - 10px); min-width: 180px; margin: 0 5px 10px 5px;");
+
+	auto gateway_extra_host_save_button = ESPUI.addControl(
+	  Control::Type::Button, empty_str, "Save", Control::Color::Dark,
+	  gateway_settings_label, gatewayCallback,
+	  (void *)GUI_CB_SAVE_EXTRA_HOST_FLAG);
+
+	ESPUI.setElementStyle(
+	  gateway_extra_host_save_button,
+	  "width: calc(13% - 20px); min-width: 75px; margin: 0 15px 10px 5px;");
+
 	auto_connection_reset_timeout_number = ESPUI.addControl(
 	  Control::Type::Number, "Automatic connection reset timeout (s) -"
 	  " enter 0 to disable this function.",
@@ -1621,6 +1687,8 @@ void buildGatewayTabGUI() {
 	ESPUI.updateNumber(
 	  auto_connection_reset_timeout_number, _auto_connection_reset_timeout);
 	ESPUI.updateText(gateway_mdns_name_text, GatewayMDNSLocalName);
+	Z2S_loadGuiExtraHost();
+	ESPUI.updateText(gateway_extra_host_text, s_gui_extra_host);
 	
 	char solar_csv_buf[40] = {};
 	Z2S_Solar::formatCsv(solar_csv_buf, sizeof(solar_csv_buf));
@@ -5697,6 +5765,7 @@ void Z2S_startWebGUI() {
 	  "getFreeHeap %u, getMinFreeHeap %u, getMaxAllocHeap %u",
 	  ESP.getFreeHeap(), ESP.getMinFreeHeap(), ESP.getMaxAllocHeap());
 
+	Z2S_applyGuiHostNames();
 	ESPUI.begin("ZIGBEE <=> SUPLA CONTROL PANEL");
 
 #if Z2S_ENABLE_LUA
@@ -11130,6 +11199,25 @@ void gatewayCallback(BasicControl *sender, int type, void *param) {
 							Z2S_GATEWAY_MDNS_LOCAL_NAME,
 				    	ESPUI.getControl(gateway_mdns_name_text)->getValueCstr()))
 					Supla::Storage::ConfigInstance()->commit();
+		} break;
+
+
+		case GUI_CB_SAVE_EXTRA_HOST_FLAG: {
+
+			char extra_host[Z2S_HOST_NAME_MAX + 1];
+			Z2S_normalizeHostName(
+				ESPUI.getControl(gateway_extra_host_text)->getValueCstr(),
+				extra_host, sizeof(extra_host));
+
+			if (Supla::Storage::ConfigInstance()->setString(
+						Z2S_GATEWAY_EXTRA_HOST, extra_host))
+				Supla::Storage::ConfigInstance()->commit();
+
+			// Takes effect at once, no restart needed.
+			snprintf(s_gui_extra_host, sizeof(s_gui_extra_host), "%s", extra_host);
+			s_gui_extra_host_loaded = true;
+			Z2S_applyGuiHostNames();
+			ESPUI.updateText(gateway_extra_host_text, extra_host);
 		} break;
 
 

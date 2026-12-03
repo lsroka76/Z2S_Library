@@ -191,21 +191,376 @@ static void scheduleHardRestart(uint32_t delay_ms) {
   esp_timer_start_once(restart_timer, (uint64_t)delay_ms * 1000ULL);
 }
 
-// Rejects requests a browser sends on behalf of another site. A request
-// without an Origin header (curl, older browsers) is allowed.
-static bool isSameOriginRequest(AsyncWebServerRequest *request) {
-  if (!request->hasHeader("Origin")) return true;
-  const String &origin = request->header("Origin");
-  const String &host = request->host();
-  if (host.length() == 0) return false;
-  int sep = origin.indexOf("://");
-  if (sep < 0) return false;  // includes "null"
-  String origin_host = origin.substring(sep + 3);
-  if (origin_host.endsWith("/")) origin_host.remove(origin_host.length() - 1);
-  return origin_host.equalsIgnoreCase(host);
+/*****************************************************************************/
+// Request guard helpers (see Z2S_GUI_REQUEST_GUARD in Z2S_ESPUI.h).
+
+static Z2S_HostNames s_host_names;
+static portMUX_TYPE s_host_names_mux = portMUX_INITIALIZER_UNLOCKED;
+
+static Z2S_HostNames hostNamesCopy() {
+  Z2S_HostNames n;
+  portENTER_CRITICAL(&s_host_names_mux);
+  n = s_host_names;
+  portEXIT_CRITICAL(&s_host_names_mux);
+  return n;
 }
 
+static inline char lowerAscii(char c) {
+  return (c >= 'A' && c <= 'Z') ? (char)(c + ('a' - 'A')) : c;
+}
+
+static inline bool isAsciiDigit(char c) { return c >= '0' && c <= '9'; }
+
+// Case-insensitive: s[0..n) == z (NUL-terminated).
+static bool equalsNoCase(const char *s, size_t n, const char *z) {
+  size_t i = 0;
+  for (; i < n; i++) {
+    if (z[i] == '\0' || lowerAscii(s[i]) != lowerAscii(z[i])) return false;
+  }
+  return z[i] == '\0';
+}
+
+// Case-insensitive: s[0..n) starts with z (NUL-terminated).
+static size_t prefixNoCase(const char *s, size_t n, const char *z) {
+  size_t i = 0;
+  for (; z[i] != '\0'; i++) {
+    if (i >= n || lowerAscii(s[i]) != lowerAscii(z[i])) return 0;
+  }
+  return i;
+}
+
+// Four decimal octets, no leading zeros - the only IPv4 form browsers send.
+static bool isDottedQuad(const char *s, size_t n) {
+  size_t i = 0;
+  for (int part = 0; part < 4; part++) {
+    size_t start = i;
+    unsigned value = 0;
+    while (i < n && isAsciiDigit(s[i]) && i - start < 3) {
+      value = value * 10 + (unsigned)(s[i] - '0');
+      i++;
+    }
+    size_t len = i - start;
+    if (len == 0 || value > 255 || (len > 1 && s[start] == '0')) return false;
+    if (part < 3) {
+      if (i >= n || s[i] != '.') return false;
+      i++;
+    }
+  }
+  return i == n;
+}
+
+struct HostView {
+  const char *name;   // host without port and without one trailing dot
+  size_t len;
+  bool ip;            // IPv4 or [IPv6] literal
+};
+
+// Parses an HTTP authority ("host", "host:port", "[v6]:port"). Returns false
+// for anything a browser would not send.
+static bool parseAuthority(const char *s, size_t n, HostView &out) {
+  while (n && (*s == ' ' || *s == '\t')) { s++; n--; }
+  while (n && (s[n - 1] == ' ' || s[n - 1] == '\t')) n--;
+  if (n == 0 || n > 262) return false;
+
+  const char *end = s + n;
+  const char *host_end;
+  out.name = s;
+  out.ip = false;
+
+  if (*s == '[') {
+    const char *close = static_cast<const char *>(memchr(s, ']', n));
+    if (!close || close == s + 1) return false;
+    for (const char *p = s + 1; p < close; p++) {
+      char c = lowerAscii(*p);
+      if (!(isAsciiDigit(c) || (c >= 'a' && c <= 'f') || c == ':' || c == '.'))
+        return false;
+    }
+    host_end = close + 1;
+    out.ip = true;
+  } else {
+    const char *colon = static_cast<const char *>(memchr(s, ':', n));
+    host_end = colon ? colon : end;
+  }
+  out.len = (size_t)(host_end - s);
+
+  if (host_end < end) {                 // ":port"
+    if (*host_end != ':') return false;
+    const char *p = host_end + 1;
+    if (p == end || end - p > 5) return false;
+    unsigned port = 0;
+    for (; p < end; p++) {
+      if (!isAsciiDigit(*p)) return false;
+      port = port * 10 + (unsigned)(*p - '0');
+    }
+    if (port == 0 || port > 65535) return false;
+  }
+  if (out.ip) return true;
+
+  if (out.len && out.name[out.len - 1] == '.') out.len--;   // root dot
+  if (out.len == 0 || out.len > 253) return false;
+
+  bool numeric = true;
+  for (size_t i = 0; i < out.len; i++) {
+    char c = out.name[i];
+    bool alnum = isAsciiDigit(c) || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+    if (!(alnum || c == '-' || c == '_' || c == '.')) return false;
+    if (c == '.' && (i == 0 || out.name[i - 1] == '.')) return false;
+    if (c != '.' && !isAsciiDigit(c)) numeric = false;
+  }
+  if (out.name[out.len - 1] == '.') return false;
+  if (numeric) {
+    out.ip = isDottedQuad(out.name, out.len);
+    return out.ip;
+  }
+  return true;
+}
+
+static bool isAnyHost(const Z2S_HostNames &names) {
+  return names.extra[0] == '*' && names.extra[1] == '\0';
+}
+
+#if Z2S_GUI_REQUEST_GUARD
+
+static const char Z2S_GUARD_URL[] = "/__z2s/blocked";
+
+// Non-GET requests and WebSocket handshakes act on the gateway; a cross-site
+// GET can only fetch, and the browser keeps the answer from the other site.
+static bool guardChecksOrigin(AsyncWebServerRequest *request) {
+  WebRequestMethod m = request->method();
+  return (m != AsyncWebRequestMethod::HTTP_GET &&
+          m != AsyncWebRequestMethod::HTTP_HEAD) ||
+         request->hasHeader("Upgrade");
+}
+
+static void guardLog(const char *what, const char *value, const char *url) {
+  static uint32_t last_ms = 0;
+  uint32_t now = millis();
+  if (last_ms != 0 && (now - last_ms) < 10000) return;
+  last_ms = now ? now : 1;
+  log_w("GUI: blocked request to %.48s - %s '%.64s' not allowed", url, what,
+        value);
+}
+
+// Runs for every request when its headers are complete, before a handler is
+// chosen, so a blocked upload never reaches its upload callback. A blocked
+// request is sent to Z2S_GUARD_URL. Keep this the last rewrite: the last
+// matching rewrite decides the URL.
+class Z2S_GuardRewrite : public AsyncWebRewrite {
+ public:
+  Z2S_GuardRewrite() : AsyncWebRewrite("", Z2S_GUARD_URL) {}
+
+  bool match(AsyncWebServerRequest *request) override {
+    if (!ESPUI.requestHostAllowed(request)) {
+      guardLog("host", request->host().c_str(), request->url().c_str());
+      return true;
+    }
+    if (guardChecksOrigin(request) && !ESPUI.requestOriginAllowed(request)) {
+      guardLog("origin", request->header("Origin").c_str(),
+               request->url().c_str());
+      return true;
+    }
+    return false;
+  }
+};
+
+// Copies the Host header for display, keeping only characters that can be
+// in a host name (the page is HTML).
+static void copyHostForPage(char *out, size_t out_size, const char *host) {
+  size_t o = 0;
+  for (; host && *host && o + 1 < out_size; host++) {
+    char c = *host;
+    bool ok = isAsciiDigit(c) || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+              c == '-' || c == '_' || c == '.' || c == ':' || c == '[' ||
+              c == ']';
+    out[o++] = ok ? c : '?';
+  }
+  out[o] = '\0';
+}
+
+static void sendHostBlockedPage(AsyncWebServerRequest *request) {
+  char host[Z2S_HOST_NAME_MAX + 1];
+  copyHostForPage(host, sizeof(host), request->host().c_str());
+
+  // Addresses that do work: the IP this connection came in on (IPv4 only,
+  // network byte order) and the mDNS name.
+  char ip[24] = "";
+  AsyncClient *client = request->client();
+  uint32_t addr = client ? client->getLocalAddress() : 0;
+  if (addr) {
+    uint16_t port = client->getLocalPort();
+    int n = snprintf(ip, sizeof(ip), "%u.%u.%u.%u", (unsigned)(addr & 0xFF),
+                     (unsigned)((addr >> 8) & 0xFF),
+                     (unsigned)((addr >> 16) & 0xFF),
+                     (unsigned)((addr >> 24) & 0xFF));
+    if (port != 80 && port != 0 && n > 0 && (size_t)n < sizeof(ip))
+      snprintf(ip + n, sizeof(ip) - n, ":%u", (unsigned)port);
+  }
+  char mdns[sizeof(Z2S_HostNames::mdns) + 8] = "";
+  {
+    Z2S_HostNames names = hostNamesCopy();
+    if (names.mdns[0]) {
+      char name[sizeof(names.mdns)];
+      copyHostForPage(name, sizeof(name), names.mdns);
+      snprintf(mdns, sizeof(mdns), "%s.local", name);
+    }
+  }
+
+  static const char head[] =
+    "<!DOCTYPE html><html><head><meta charset=\"utf-8\">"
+    "<meta name=\"viewport\" content=\"width=device-width\">"
+    "<title>Z2S Gateway - address not allowed</title></head>"
+    "<body style=\"font-family:sans-serif;max-width:42em;margin:2em auto;"
+    "padding:0 1em\"><h2>Z2S Gateway: this address is not allowed</h2>"
+    "<p>The gateway was opened as <b>%s</b>, which is not one of its own "
+    "names. Unknown names are blocked so that websites cannot reach the "
+    "gateway through your browser (DNS rebinding).</p><p>Open it as ";
+  static const char link[] = "<a href=\"http://%s/\">http://%s/</a>";
+  static const char tail[] =
+    ".</p><p>If you use your own DNS name or a reverse proxy, open the "
+    "gateway as above and enter that name in <i>Gateway settings &rarr; "
+    "Extra allowed host name</i>.</p></body></html>";
+
+  const size_t cap = sizeof(head) + sizeof(host) + 2 * sizeof(link) +
+                     2 * sizeof(ip) + 2 * sizeof(mdns) + sizeof(tail) + 16;
+  char *page = static_cast<char *>(malloc(cap));
+  if (!page) {
+    request->send(403, "text/plain", "Host not allowed");
+    return;
+  }
+  size_t len = 0;
+  auto put = [&](int n) {
+    if (n > 0) len += (size_t)n;
+    if (len >= cap) len = cap - 1;
+  };
+  put(snprintf(page, cap, head, host[0] ? host : "(no name)"));
+  if (ip[0]) put(snprintf(page + len, cap - len, link, ip, ip));
+  if (ip[0] && mdns[0]) put(snprintf(page + len, cap - len, " or "));
+  if (mdns[0]) put(snprintf(page + len, cap - len, link, mdns, mdns));
+  if (!ip[0] && !mdns[0]) put(snprintf(page + len, cap - len, "its IP address"));
+  put(snprintf(page + len, cap - len, "%s", tail));
+
+  AsyncWebServerResponse *response = request->beginResponse(403, "text/html", page);
+  free(page);
+  if (!response) return;
+  response->addHeader("Cache-Control", "no-store");
+  response->addHeader("Connection", "close");
+  request->send(response);
+}
+
+// Answers requests the guard sent to Z2S_GUARD_URL. Registered before every
+// other handler so nothing else can claim that URL.
+class Z2S_GuardRejectHandler : public AsyncWebHandler {
+ public:
+  bool canHandle(AsyncWebServerRequest *request) const override {
+    return request->url() == Z2S_GUARD_URL;
+  }
+
+  // The body of a blocked request (an upload, say) is read and dropped.
+  bool isRequestHandlerTrivial() const override { return true; }
+
+  void handleRequest(AsyncWebServerRequest *request) override {
+    if (!ESPUI.requestHostAllowed(request)) {
+      sendHostBlockedPage(request);
+      return;
+    }
+    AsyncWebServerResponse *response = request->beginResponse(
+      403, "text/plain", "Cross-site request blocked by the Z2S gateway");
+    if (!response) return;
+    response->addHeader("Connection", "close");
+    request->send(response);
+  }
+};
+
+#endif // Z2S_GUI_REQUEST_GUARD
+
 } // namespace
+
+/*****************************************************************************/
+
+void Z2S_normalizeHostName(const char *in, char *out, size_t out_size) {
+  if (!out || out_size == 0) return;
+  out[0] = '\0';
+  if (!in) return;
+  while (*in == ' ' || *in == '\t') in++;
+  const char *scheme = strstr(in, "://");
+  if (scheme) in = scheme + 3;
+  size_t n = strcspn(in, "/?# \t");
+  if (n && in[0] != '[') {
+    const char *colon = static_cast<const char *>(memchr(in, ':', n));
+    if (colon) n = (size_t)(colon - in);
+  }
+  if (n && in[n - 1] == '.') n--;
+  if (n >= out_size) n = out_size - 1;
+  memcpy(out, in, n);
+  out[n] = '\0';
+}
+
+bool Z2S_hostAllowed(const char *host, const Z2S_HostNames &names) {
+  if (!host || host[0] == '\0') return true;      // no Host: not a browser
+  HostView h;
+  if (!parseAuthority(host, strlen(host), h)) return false;
+  if (h.ip) return true;           // DNS rebinding always arrives as a name
+  if (isAnyHost(names)) return true;
+  if (equalsNoCase(h.name, h.len, "localhost")) return true;
+  // mDNS names are answered on the local network only.
+  if (h.len > 6 && equalsNoCase(h.name + h.len - 6, 6, ".local")) return true;
+  if (names.mdns[0] && equalsNoCase(h.name, h.len, names.mdns)) return true;
+  // Network host names carry the MAC, so they are not guessable; a router
+  // may add its own domain ("name.lan", "name.fritz.box").
+  for (size_t i = 0; i < Z2S_HOST_NET_NAMES; i++) {
+    size_t p = names.net[i][0] ? prefixNoCase(h.name, h.len, names.net[i]) : 0;
+    if (p && (p == h.len || h.name[p] == '.')) return true;
+  }
+  if (names.extra[0] && equalsNoCase(h.name, h.len, names.extra)) return true;
+  return false;
+}
+
+bool Z2S_originAllowed(const char *origin, const char *host,
+                       const Z2S_HostNames &names) {
+  if (!origin || origin[0] == '\0') return true;  // not a cross-site browser request
+  const char *sep = strstr(origin, "://");
+  if (!sep) return false;                         // includes "null"
+  const char *auth = sep + 3;
+  size_t auth_len = strlen(auth);
+  if (auth_len && auth[auth_len - 1] == '/') auth_len--;
+  if (auth_len == 0) return false;
+  // Same site: the page's own address is the one this request was sent to.
+  if (host && strlen(host) == auth_len && equalsNoCase(auth, auth_len, host))
+    return true;
+  // A reverse proxy that rewrites Host: the page came from the extra name.
+  if (names.extra[0] && !isAnyHost(names)) {
+    HostView o;
+    if (parseAuthority(auth, auth_len, o) && !o.ip &&
+        equalsNoCase(o.name, o.len, names.extra))
+      return true;
+  }
+  return false;
+}
+
+void Z2S_ESPUIClass::setHostNames(const Z2S_HostNames &names) {
+  Z2S_HostNames n;
+  Z2S_normalizeHostName(names.mdns, n.mdns, sizeof(n.mdns));
+  for (size_t i = 0; i < Z2S_HOST_NET_NAMES; i++)
+    Z2S_normalizeHostName(names.net[i], n.net[i], sizeof(n.net[i]));
+  Z2S_normalizeHostName(names.extra, n.extra, sizeof(n.extra));
+  portENTER_CRITICAL(&s_host_names_mux);
+  s_host_names = n;
+  portEXIT_CRITICAL(&s_host_names_mux);
+  log_i("GUI host names: mdns '%s', net '%s' '%s', extra '%s'", n.mdns,
+        n.net[0], n.net[1], n.extra);
+}
+
+bool Z2S_ESPUIClass::requestHostAllowed(AsyncWebServerRequest *request) const {
+  Z2S_HostNames n = hostNamesCopy();
+  return Z2S_hostAllowed(request->host().c_str(), n);
+}
+
+bool Z2S_ESPUIClass::requestOriginAllowed(AsyncWebServerRequest *request) const {
+  if (!request->hasHeader("Origin")) return true;
+  Z2S_HostNames n = hostNamesCopy();
+  return Z2S_originAllowed(request->header("Origin").c_str(),
+                           request->host().c_str(), n);
+}
 
 // State of one GET /api/ui response. Each request gets its own (heap, about
 // 1.4 KB, freed with the response), so concurrent page loads - several tabs
@@ -1338,6 +1693,13 @@ void Z2S_ESPUIClass::begin(
 
   if (!_server) {
     _server = new AsyncWebServer(port);
+
+#if Z2S_GUI_REQUEST_GUARD
+    // First handler, so no other route can claim the guard's URL.
+    _server->addHandler(new Z2S_GuardRejectHandler());
+    _server->addRewrite(new Z2S_GuardRewrite());
+#endif
+
     _ws = new AsyncWebSocket("/ws");
 
     _ws->onEvent([this](AsyncWebSocket *server, AsyncWebSocketClient *client,
@@ -1360,7 +1722,8 @@ void Z2S_ESPUIClass::begin(
     //                          if the loop is responsive, else 409 + stalled_ms
     //   POST /restart?force=1  immediate esp_restart(), no state save
     _server->on("/restart", HTTP_POST, [this](AsyncWebServerRequest *request) {
-      if (!isSameOriginRequest(request)) {
+      // Also checked by the request guard; kept for builds without it.
+      if (!requestOriginAllowed(request)) {
         request->send(403, "text/plain", "Cross-origin request rejected");
         return;
       }
