@@ -191,6 +191,21 @@ static void scheduleHardRestart(uint32_t delay_ms) {
   esp_timer_start_once(restart_timer, (uint64_t)delay_ms * 1000ULL);
 }
 
+// Every software restart (ESP.restart(), Supla soft restart, OTA, /restart)
+// runs the ESP-IDF shutdown handlers first, while Wi-Fi is still up (Wi-Fi's
+// own handler was registered earlier, so it runs later). Tell open pages, so
+// they wait for the gateway and reload instead of keeping a dead connection.
+static void z2sGuiShutdownHandler() {
+  AsyncWebSocket *ws = ESPUI.WebSocket();
+  if (!ws || ws->count() == 0) return;
+  static const char msg[] = "{\"type\":\"restart\"}";
+  ws->textAll(msg, sizeof(msg) - 1);
+  if (!xPortInIsrContext() &&
+      xTaskGetSchedulerState() == taskSCHEDULER_RUNNING) {
+    vTaskDelay(pdMS_TO_TICKS(Z2S_GUI_RESTART_NOTIFY_MS));   // let it go out
+  }
+}
+
 /*****************************************************************************/
 // Request guard helpers (see Z2S_GUI_REQUEST_GUARD in Z2S_ESPUI.h).
 
@@ -1559,6 +1574,7 @@ function reloadForNewBoot(){
   }catch(e){}
   const badge=document.getElementById("ws-status");
   if(n>=3){
+    setBusy(false);
     badge.textContent="Gateway restarted - reload this page";
     badge.className="";
     return;
@@ -1595,21 +1611,127 @@ function handleHello(boot){
   setTimeout(()=>sendWs("uicc:1"),200);
 }
 
-function connectWebSocket(){
-  const proto=location.protocol==="https:"?"wss://":"ws://";
-  window.websock=new WebSocket(proto+location.host+"/ws");
+// WebSocket link. A gateway that restarts or loses power closes nothing, so
+// a browser can keep a dead socket "open" for minutes (phones: until the
+// page is reloaded). So:
+//  - on a planned restart the gateway sends {"type":"restart"} first;
+//  - when nothing has arrived for a while the visible page sends "ping",
+//    which the gateway answers from its network task (a busy main loop
+//    still answers), and reconnects if no answer comes;
+//  - when the page comes back on screen it checks the link at once.
+const Z2S_PING_IDLE_MS=10000;  // quiet this long -> ping
+const Z2S_PONG_MS=8000;        // no answer this long -> reconnect
+const Z2S_PROBE_MS=4000;       // same, when the page comes back on screen
+const Z2S_CONNECT_MS=5000;     // a connect attempt may take this long
+window.z2sWs={gen:0,lastRx:0,pingAt:0,pingWait:Z2S_PONG_MS,connectAt:0,retry:null,fails:0};
+
+function wsScheduleConnect(ms){
+  const s=window.z2sWs;
+  if(s.retry)clearTimeout(s.retry);
+  s.retry=setTimeout(()=>{s.retry=null;connectWebSocket();},ms);
+}
+// Abandon the current socket (its late events are ignored) and connect again.
+function wsDrop(reason,retryMs){
+  const s=window.z2sWs,ws=window.websock;
+  s.gen++;
+  s.pingAt=0;
+  window.z2sHelloOk=false;
+  if(ws){
+    ws.onopen=ws.onmessage=ws.onclose=ws.onerror=null;
+    try{ws.close();}catch(e){}
+  }
+  window.websock=null;
   const badge=document.getElementById("ws-status");
-  window.websock.onopen=()=>{
-    badge.textContent="Connected";
-    badge.className="online";
+  if(badge&&!window.z2sBusy.restarting){badge.textContent="Reconnecting...";badge.className="";}
+  console.info("Z2S link: "+reason);
+  s.fails++;
+  wsScheduleConnect(retryMs!==undefined?retryMs:(s.fails>10?5000:2000));
+}
+function wsPing(waitMs){
+  const s=window.z2sWs,ws=window.websock;
+  if(!ws||ws.readyState!==WebSocket.OPEN)return;
+  try{ws.send("ping");}catch(e){wsDrop("send failed",0);return;}
+  if(!s.pingAt){s.pingAt=Date.now();s.pingWait=waitMs;}
+}
+function wsCheck(){
+  const s=window.z2sWs,ws=window.websock,now=Date.now();
+  if(!ws)return;
+  if(ws.readyState===WebSocket.CONNECTING){
+    if(now-s.connectAt>Z2S_CONNECT_MS)wsDrop("connect timeout",0);
+    return;
+  }
+  if(ws.readyState!==WebSocket.OPEN)return;  // closing: onclose follows
+  if(s.pingAt&&now-s.pingAt>s.pingWait){wsDrop("no answer from gateway");return;}
+  // Hidden pages don't ping (battery, gateway load); wsProbe checks the
+  // link when the page is shown again.
+  if(!s.pingAt&&document.visibilityState!=="hidden"&&now-s.lastRx>=Z2S_PING_IDLE_MS)
+    wsPing(Z2S_PONG_MS);
+}
+// Page shown again (screen on, tab switched back, network back).
+function wsProbe(){
+  if(document.visibilityState==="hidden"||!window.__z2sUiReady)return;
+  const s=window.z2sWs,ws=window.websock;
+  if(!ws){if(!s.retry)wsScheduleConnect(0);return;}
+  if(ws.readyState===WebSocket.OPEN){
+    if(Date.now()-s.lastRx<2000)return;     // just heard from the gateway
+    if(s.pingAt&&Date.now()-s.pingAt>Z2S_PROBE_MS){wsDrop("no answer from gateway",0);return;}
+    if(!s.pingAt)wsPing(Z2S_PROBE_MS);
+    setTimeout(wsCheck,Z2S_PROBE_MS+100);
+  }
+  wsCheck();
+}
+setInterval(wsCheck,2000);
+document.addEventListener("visibilitychange",wsProbe);
+window.addEventListener("pageshow",wsProbe);
+window.addEventListener("online",wsProbe);
+window.addEventListener("focus",wsProbe);
+
+// The gateway is about to restart: wait for it, then hello reloads the page.
+function wsGatewayRestarting(){
+  setBusy(true,0,false);
+  window.z2sBusy.restarting=true;
+  renderBusy();
+  const badge=document.getElementById("ws-status");
+  if(badge){badge.textContent="Gateway restarting...";badge.className="";}
+  window.z2sWs.fails=0;
+  wsDrop("gateway restart",3000);
+}
+
+function connectWebSocket(){
+  const s=window.z2sWs;
+  if(s.retry){clearTimeout(s.retry);s.retry=null;}
+  const old=window.websock;
+  if(old){
+    old.onopen=old.onmessage=old.onclose=old.onerror=null;
+    try{old.close();}catch(e){}
+  }
+  const proto=location.protocol==="https:"?"wss://":"ws://";
+  const gen=++s.gen;
+  const ws=new WebSocket(proto+location.host+"/ws");
+  window.websock=ws;
+  s.connectAt=Date.now();
+  s.pingAt=0;
+  const badge=document.getElementById("ws-status");
+  ws.onopen=()=>{
+    if(gen!==s.gen)return;
+    s.lastRx=Date.now();
+    if(!window.z2sBusy.restarting){badge.textContent="Connected";badge.className="online";}
     window.z2sHelloOk=false;  // wait for the gateway's hello (handleHello)
-    setBusy(false);
   };
-  window.websock.onmessage=(evt)=>{
+  ws.onmessage=(evt)=>{
+    if(gen!==s.gen)return;
+    s.lastRx=Date.now();
+    s.pingAt=0;               // any message proves the link
     try{
       const msg=JSON.parse(evt.data);
       if(!msg||typeof msg!=="object")return;
-      if(msg.type==="hello"){handleHello(msg.boot);return;}
+      if(msg.type==="pong")return;
+      if(msg.type==="hello"){
+        s.fails=0;
+        badge.textContent="Connected";badge.className="online";
+        handleHello(msg.boot);return;
+      }
+      if(msg.type==="restart"){wsGatewayRestarting();return;}
       if(!window.z2sHelloOk)return;
       if(msg.type==="busy"){setBusy(Boolean(msg.on),msg.ms,Boolean(msg.dropped));return;}
       if(window.z2sBusy.on)setBusy(false);
@@ -1623,11 +1745,9 @@ function connectWebSocket(){
       if(window.z2sActionEditActive){updateActionThresholdsVisibility();syncSubactionDropdown();}
     }catch(e){console.error("WS parse error:",e);}
   };
-  window.websock.onclose=()=>{
-    badge.textContent="Reconnecting...";
-    badge.className="";
-    window.z2sHelloOk=false;
-    setTimeout(connectWebSocket,2000);
+  ws.onclose=()=>{
+    if(gen!==s.gen)return;
+    wsDrop("connection closed");
   };
 }
 
@@ -1690,6 +1810,14 @@ void Z2S_ESPUIClass::begin(
   // Create the control lock now, while memory is plentiful, rather than on
   // the first setter call; a failure is logged by uiMutex().
   uiMutex();
+
+  static bool shutdown_handler_registered = false;
+  if (!shutdown_handler_registered) {
+    shutdown_handler_registered = true;
+    esp_err_t err = esp_register_shutdown_handler(&z2sGuiShutdownHandler);
+    if (err != ESP_OK)
+      log_w("GUI: no restart notice for open pages (shutdown handler: %d)", (int)err);
+  }
 
   if (!_server) {
     _server = new AsyncWebServer(port);
@@ -2290,6 +2418,14 @@ void Z2S_ESPUIClass::_handleWsEvent(
   }
 
   const char *raw = reinterpret_cast<const char *>(data);
+
+  // Link check from the page (see wsCheck in the page). Answered here in the
+  // network task, so it works while loopTask is busy.
+  if (len == 4 && memcmp(raw, "ping", 4) == 0) {
+    if (client) client->text("{\"type\":\"pong\"}", 15);
+    return;
+  }
+
   const char *colon1 = static_cast<const char *>(memchr(raw, ':', len));
   if (!colon1) return;
 

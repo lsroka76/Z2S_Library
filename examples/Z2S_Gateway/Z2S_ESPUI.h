@@ -116,6 +116,12 @@ struct Z2S_PsramScope {
 #define Z2S_GUI_REQUEST_GUARD 1
 #endif
 
+// On a software restart, open pages are told {"type":"restart"} and the
+// restart waits this long so the message leaves before Wi-Fi stops.
+#ifndef Z2S_GUI_RESTART_NOTIFY_MS
+#define Z2S_GUI_RESTART_NOTIFY_MS 150
+#endif
+
 // Ignore browser events for controls that are disabled on the server.
 #ifndef Z2S_ESPUI_ENFORCE_ENABLED
 #define Z2S_ESPUI_ENFORCE_ENABLED 1
