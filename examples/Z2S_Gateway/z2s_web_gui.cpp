@@ -455,6 +455,12 @@ volatile uint16_t custom_cmd_tsn = 0;
 volatile uint8_t Tuya_custom_cmd_dp = 0xFF;
 volatile uint16_t current_Tuya_payload_label = 0;
 
+// Tuya payload text: written by GUI_onTuyaCustomClusterReceive() on the
+// Zigbee/Gemini task, shown by loopTask (gui_cmd_tuya_payload_received).
+static constexpr uint16_t TUYA_PAYLOAD_HEX_MAX = 48;  // bytes shown as hex
+static char s_tuya_payload_text[256] = {};
+static portMUX_TYPE s_tuya_payload_mux = portMUX_INITIALIZER_UNLOCKED;
+
 volatile int16_t current_action_counter = -1;
 volatile int16_t new_action_id = -1;
 volatile int16_t current_action_id = -1;
@@ -7071,6 +7077,27 @@ void Z2S_loopWebGUI() {
 
 				startDeviceOTAMain();
 			} break;
+
+			case gui_cmd_zigbee_network_open: {
+
+				if (pairing_mode_switcher < 0xFFFF)
+					ESPUI.updateNumber(
+					  pairing_mode_switcher,
+					  pending_gui_command.gui_command_value ? 1 : 0);
+			} break;
+
+			case gui_cmd_tuya_payload_received: {
+
+				char payload_text[sizeof(s_tuya_payload_text)];
+
+				portENTER_CRITICAL(&s_tuya_payload_mux);
+				memcpy(payload_text, s_tuya_payload_text, sizeof(payload_text));
+				portEXIT_CRITICAL(&s_tuya_payload_mux);
+				payload_text[sizeof(payload_text) - 1] = '\0';
+
+				if (current_Tuya_payload_label)
+					updateLabel_P(current_Tuya_payload_label, payload_text);
+			} break;
 		}
 	}
 	ESPUI.loop();
@@ -12733,40 +12760,52 @@ void saveSwitchbotCallback(BasicControl *sender, int type, void *param) {
 void GUI_onTuyaCustomClusterReceive(
   uint8_t command_id, uint16_t payload_size, uint8_t *payload_data) {
 
-	if (current_Tuya_payload_label == 0)
+	// Runs on the Zigbee task (C6) or a Gemini task (S3): only formats the
+	// text and queues it - the label is updated on loopTask.
+	if (!GUIstarted || (current_Tuya_payload_label == 0) || !payload_data)
 		return;
 
-	char payload_buffer[255] = {};
-
-	payload_buffer[0] = '{';
-
-	char hex_chunk[3];
-
-	hex_chunk[2] = 0x00;
+	// tsn (2) + dp id + dp type + dp size (2)
+	if (payload_size < 6)
+		return;
 
 	Tuya_dp_zcl_payload_t *Tuya_dp_zcl_payload =
 	  (Tuya_dp_zcl_payload_t *)payload_data;
 
-
-	int32_t dp_value = getTuyaDPValue(Tuya_dp_zcl_payload);
-
 	if (Tuya_dp_zcl_payload->dp_id != Tuya_custom_cmd_dp)
 		return;
 
-	for (uint16_t payload_idx = 0; payload_idx < payload_size; payload_idx++) {
+	int32_t dp_value = getTuyaDPValue(Tuya_dp_zcl_payload);
 
-		sprintf(hex_chunk, "%02X", *(payload_data + payload_idx));
-		memcpy(payload_buffer + 1 + (payload_idx * 3), hex_chunk, 2);
-		payload_buffer[3 + payload_idx * 3] = ',';
+	// Long raw datapoints (schedules, IR...) used to overflow a 255 B stack
+	// buffer here: show at most TUYA_PAYLOAD_HEX_MAX bytes.
+	char payload_text[sizeof(s_tuya_payload_text)];
+	size_t text_len = 0;
+	const uint16_t shown_bytes = (payload_size > TUYA_PAYLOAD_HEX_MAX)
+	  ? TUYA_PAYLOAD_HEX_MAX : payload_size;
+
+	payload_text[text_len++] = '{';
+	for (uint16_t payload_idx = 0; payload_idx < shown_bytes; payload_idx++) {
+
+		int n = snprintf(
+		  payload_text + text_len, sizeof(payload_text) - text_len, "%02X%s",
+		  payload_data[payload_idx], (payload_idx + 1 < shown_bytes) ? "," : "");
+		if (n < 0 || (size_t)n >= sizeof(payload_text) - text_len)
+			break;
+		text_len += n;
 	}
-	payload_buffer[payload_size * 3] = '}';
-	payload_buffer[(payload_size * 3) + 1] = ' ';
-	sprintf(
-	  payload_buffer + ((payload_size * 3) + 2),
-	  "<br>datapoint id 	 = %u(0x%02X)<br>datapoint value = %u(0x%08X)",
-	  Tuya_dp_zcl_payload->dp_id, Tuya_dp_zcl_payload->dp_id, dp_value,
-	  dp_value);
-	updateLabel_P(current_Tuya_payload_label, payload_buffer);
+	snprintf(
+	  payload_text + text_len, sizeof(payload_text) - text_len,
+	  "%s} <br>datapoint id 	 = %u(0x%02X)<br>datapoint value = %u(0x%08X)",
+	  (shown_bytes < payload_size) ? ",..." : "",
+	  (unsigned)Tuya_dp_zcl_payload->dp_id, (unsigned)Tuya_dp_zcl_payload->dp_id,
+	  (unsigned)dp_value, (unsigned)dp_value);
+
+	portENTER_CRITICAL(&s_tuya_payload_mux);
+	memcpy(s_tuya_payload_text, payload_text, sizeof(s_tuya_payload_text));
+	portEXIT_CRITICAL(&s_tuya_payload_mux);
+
+	addGUICommand(gui_cmd_tuya_payload_received);
 }
 
 /*****************************************************************************/
@@ -12788,10 +12827,10 @@ void GUI_onLastBindingFailure(bool binding_failed) {
 
 void GUI_onZigbeeOpenNetwork(bool is_network_open) {
 
-	if (pairing_mode_switcher < 0xFFFF) {
-
-		ESPUI.updateNumber(pairing_mode_switcher, is_network_open ? 1 : 0);
-	}
+	// Runs on the Zigbee task (C6) or a Gemini task (S3): queue it, the
+	// switch is updated on loopTask.
+	if (GUIstarted && (pairing_mode_switcher < 0xFFFF))
+		addGUICommand(gui_cmd_zigbee_network_open, is_network_open ? 1 : 0);
 }
 
 /*****************************************************************************/

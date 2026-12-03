@@ -160,6 +160,24 @@ namespace Control {
   };
 }
 
+
+// Lock for control buffers (str_buf, heap labels). loopTask holds it inside
+// the BasicControl setters that move or rewrite a buffer; async_tcp holds it
+// while copying one control into a GET /api/ui response. It is recursive and
+// uses priority inheritance. Never hold it across slow work.
+// Controls may only be changed from loopTask: from other tasks (Zigbee
+// callbacks, Gemini tasks...) post an addGUICommand() instead.
+void Z2S_uiLock();
+void Z2S_uiUnlock();
+bool Z2S_uiTryLock(uint32_t timeout_ms);
+
+struct Z2S_UiLockGuard {
+  Z2S_UiLockGuard() { Z2S_uiLock(); }
+  ~Z2S_UiLockGuard() { Z2S_uiUnlock(); }
+  Z2S_UiLockGuard(const Z2S_UiLockGuard &) = delete;
+  Z2S_UiLockGuard &operator=(const Z2S_UiLockGuard &) = delete;
+};
+
 class BasicControl {
 public:
   using Callback_t = void (*)(BasicControl *sender, int type, void *param);
@@ -198,6 +216,7 @@ public:
 
    void reserve(uint16_t cap) {
     if (cap == 0) return;
+    Z2S_UiLockGuard ui_lock;
     if (cap <= str_cap && str_buf != nullptr) return;
 
     char *new_buf = static_cast<char *>(z2s_gui_realloc(str_buf, cap + 1));
@@ -217,6 +236,7 @@ public:
 
   void setStringValue(const char *val) {
     if (!val) val = "";
+    Z2S_UiLockGuard ui_lock;
     size_t len = strlen(val);
 
     if (len == 0 && str_buf == nullptr) {
@@ -241,6 +261,7 @@ public:
 
 
     void setIntValue(int32_t val) {
+    Z2S_UiLockGuard ui_lock;
     int_val = val;
     if (type == Control::Type::Text && str_buf == nullptr) {
       reserve(32);
@@ -255,6 +276,7 @@ public:
 
    void setLabel(const char *new_label, bool copy_to_heap = false) {
     if (!new_label) new_label = "";
+    Z2S_UiLockGuard ui_lock;
     if (copy_to_heap) {
       size_t len = strlen(new_label);
       char *copy = static_cast<char *>(z2s_gui_malloc(len + 1));
@@ -357,6 +379,9 @@ public:
   // before a restart (control ids may differ) reloads instead of clicking
   // into a different layout.
   uint32_t bootId() const { return _boot_id; }
+
+  // Task that runs loop() (nullptr until the first loop()).
+  TaskHandle_t loopTask() const { return _loop_task; }
 
   uint16_t addControl(Control::Type type, const char *label, const char *value = "",
                       Control::Color color = Control::Color::Dark,

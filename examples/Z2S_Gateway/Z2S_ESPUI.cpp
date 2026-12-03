@@ -8,6 +8,53 @@
 
 Z2S_ESPUIClass ESPUI;
 
+/*****************************************************************************/
+// Control buffer lock (see Z2S_ESPUI.h). Created on first use; a portMUX
+// makes the creation safe if two tasks get here at the same time.
+
+static SemaphoreHandle_t s_ui_mutex = nullptr;
+static portMUX_TYPE s_ui_mutex_init_mux = portMUX_INITIALIZER_UNLOCKED;
+static uint32_t s_ui_offtask_warn_ms = 0;
+
+static SemaphoreHandle_t uiMutex() {
+  if (s_ui_mutex) return s_ui_mutex;
+  SemaphoreHandle_t m = xSemaphoreCreateRecursiveMutex();  // not inside the portMUX
+  portENTER_CRITICAL(&s_ui_mutex_init_mux);
+  if (!s_ui_mutex) {
+    s_ui_mutex = m;
+    m = nullptr;
+  }
+  portEXIT_CRITICAL(&s_ui_mutex_init_mux);
+  if (m) vSemaphoreDelete(m);
+  return s_ui_mutex;
+}
+
+void Z2S_uiLock() {
+  // Writers must be loopTask. Anything else is a bug to fix with
+  // addGUICommand(); say so in the log (at most every 10 s).
+  TaskHandle_t loop_task = ESPUI.loopTask();
+  if (loop_task && xTaskGetCurrentTaskHandle() != loop_task) {
+    uint32_t now = millis();
+    if (s_ui_offtask_warn_ms == 0 || (now - s_ui_offtask_warn_ms) > 10000) {
+      s_ui_offtask_warn_ms = now ? now : 1;
+      log_w("GUI control changed from task '%s' - only loopTask may change "
+            "controls, use addGUICommand()", pcTaskGetName(nullptr));
+    }
+  }
+  SemaphoreHandle_t m = uiMutex();
+  if (m) xSemaphoreTakeRecursive(m, portMAX_DELAY);
+}
+
+void Z2S_uiUnlock() {
+  if (s_ui_mutex) xSemaphoreGiveRecursive(s_ui_mutex);
+}
+
+bool Z2S_uiTryLock(uint32_t timeout_ms) {
+  SemaphoreHandle_t m = uiMutex();
+  if (!m) return false;
+  return xSemaphoreTakeRecursive(m, pdMS_TO_TICKS(timeout_ms)) == pdTRUE;
+}
+
 namespace {
 
 // WebSocket events are parsed in the async_tcp task and executed in loopTask.
@@ -95,6 +142,7 @@ static bool dequeueWsEvent(Z2S_WsQueuedEvent &out) {
 
 static void setControlStringLen(BasicControl *ctrl, const char *data, size_t len) {
   if (!ctrl) return;
+  Z2S_UiLockGuard ui_lock;
   uint16_t needed = (len < 32) ? 32 : (len > 2048 ? 2048 : (uint16_t)len);
   if (ctrl->str_buf == nullptr || needed > ctrl->str_cap) {
     ctrl->reserve(needed);
@@ -1403,7 +1451,13 @@ size_t Z2S_ESPUIClass::_fillUiLayoutChunk(
       const BasicControl &c = _controls[st.ctrl_idx];
       size_t saved_len = st.stage_len;
 
-      bool ok = appendFmt(
+      // This runs in async_tcp while loopTask may be changing the control's
+      // buffers: copy it under the control lock. If the lock isn't free within
+      // 50 ms, send the control without label/value instead of blocking
+      // async_tcp; the page gets the value with the next update.
+      bool locked = Z2S_uiTryLock(50);
+
+      bool ok = locked && appendFmt(
         st.stage, sizeof(st.stage), st.stage_len,
         "%s{\"id\":%u,\"t\":%u,\"p\":%u,\"c\":%u,\"e\":%u,\"w\":%u,\"f\":%u,\"r\":%u,\"k\":%u,\"l\":\"",
         (st.ctrl_idx == 0) ? "" : ",",
@@ -1426,16 +1480,35 @@ size_t Z2S_ESPUIClass::_fillUiLayoutChunk(
       ok = ok && appendEscapedJson(st.stage, sizeof(st.stage), st.stage_len, c.element_style);
       ok = ok && appendFmt(st.stage, sizeof(st.stage), st.stage_len, "\"}");
 
+      if (locked) Z2S_uiUnlock();
+
       if (!ok) {
-        // Fallback if a control's initial value is > 1300B: send empty value so JSON stays valid
+        // Value too big for one piece (> ~1300 B) or the lock wasn't free:
+        // send the control without label and value so the JSON stays valid.
+        // Styles are static strings (no lock needed) - keep them, so a hidden
+        // panel doesn't show up.
         st.stage_len = saved_len;
-        appendFmt(
+        bool fb_ok = appendFmt(
           st.stage, sizeof(st.stage), st.stage_len,
-          "%s{\"id\":%u,\"t\":%u,\"p\":%u,\"c\":%u,\"e\":%u,\"w\":%u,\"f\":%u,\"r\":%u,\"k\":%u,\"l\":\"\",\"v\":\"\",\"ps\":\"\",\"es\":\"\"}",
+          "%s{\"id\":%u,\"t\":%u,\"p\":%u,\"c\":%u,\"e\":%u,\"w\":%u,\"f\":%u,\"r\":%u,\"k\":%u,\"l\":\"\",\"v\":\"\",\"ps\":\"",
           (st.ctrl_idx == 0) ? "" : ",",
           c.id, (uint8_t)c.type, c.parent_id, (uint8_t)c.color,
           c.enabled ? 1 : 0, c.wide_panel ? 1 : 0,
           c.control_flags, c.rows, c.cols);
+        fb_ok = fb_ok && appendEscapedJson(st.stage, sizeof(st.stage), st.stage_len, c.panel_style);
+        fb_ok = fb_ok && appendFmt(st.stage, sizeof(st.stage), st.stage_len, "\",\"es\":\"");
+        fb_ok = fb_ok && appendEscapedJson(st.stage, sizeof(st.stage), st.stage_len, c.element_style);
+        fb_ok = fb_ok && appendFmt(st.stage, sizeof(st.stage), st.stage_len, "\"}");
+        if (!fb_ok) {
+          st.stage_len = saved_len;
+          appendFmt(
+            st.stage, sizeof(st.stage), st.stage_len,
+            "%s{\"id\":%u,\"t\":%u,\"p\":%u,\"c\":%u,\"e\":%u,\"w\":%u,\"f\":%u,\"r\":%u,\"k\":%u,\"l\":\"\",\"v\":\"\",\"ps\":\"\",\"es\":\"\"}",
+            (st.ctrl_idx == 0) ? "" : ",",
+            c.id, (uint8_t)c.type, c.parent_id, (uint8_t)c.color,
+            c.enabled ? 1 : 0, c.wide_panel ? 1 : 0,
+            c.control_flags, c.rows, c.cols);
+        }
       }
       st.ctrl_idx++;
     } else if (st.ctrl_idx == _control_count) {

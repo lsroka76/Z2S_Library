@@ -117,7 +117,9 @@ enum gui_commands : uint8_t {
   gui_cmd_build_pushover_messages_table,
   gui_cmd_edit_pushover_messages_table,
   gui_cmd_get_zbdevice_query_callback,
-  gui_cmd_start_device_ota_callback
+  gui_cmd_start_device_ota_callback,
+  gui_cmd_zigbee_network_open,     // from the Zigbee/Gemini task: update pairing switch
+  gui_cmd_tuya_payload_received    // from the Zigbee/Gemini task: show Tuya payload
 };
 
 class Z2S_Core;
