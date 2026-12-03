@@ -1,21 +1,21 @@
 #include "Z2S_ESPUI.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/portmacro.h"
+#include "esp_timer.h"
+#include "esp_system.h"
 
 Z2S_ESPUIClass ESPUI;
 
 namespace {
 
-struct WsQueuedEvent {
-  uint16_t id;
-  int8_t cb_type;
-  uint8_t is_custom;
-};
-
+// WebSocket events are parsed in the async_tcp task and executed in loopTask.
+// The entry carries the value sent by the browser, so async_tcp never writes
+// to a BasicControl and never runs a GUI callback.
 static constexpr uint8_t WS_EV_QUEUE_SIZE = 32;
-static WsQueuedEvent s_ev_queue[WS_EV_QUEUE_SIZE];
+static Z2S_WsQueuedEvent s_ev_queue[WS_EV_QUEUE_SIZE];
 static volatile uint8_t s_ev_head = 0;
 static volatile uint8_t s_ev_tail = 0;
+static size_t s_ev_text_bytes = 0;   // text bytes held by queued events
 static portMUX_TYPE s_ev_mux = portMUX_INITIALIZER_UNLOCKED;
 
 #if Z2S_USE_PSRAM
@@ -37,25 +37,59 @@ static size_t s_ui_ctrl_idx = 0;
 static volatile bool s_ui_streaming = false;
 static volatile uint32_t s_ui_stream_ms = 0;
 
-static bool enqueueWsEvent(uint16_t id, int8_t cb_type, uint8_t is_custom) {
+static inline bool isCoalescableEvent(const Z2S_WsQueuedEvent &ev) {
+  return (ev.kind == Z2S_WS_EV_CONTROL) &&
+         (ev.cb_type == N_VALUE || ev.cb_type == S_VALUE ||
+          ev.cb_type == T_VALUE);
+}
+
+// Called from async_tcp. Returns false if the queue is full or the queued text
+// would exceed Z2S_WS_TEXT_BUDGET; the caller then still owns ev.text.
+// If the newest queued entry is a value event for the same control, it is
+// replaced (latest value wins) instead of adding a new entry; only the tail
+// is merged, so the order relative to other events is kept.
+// *stale_text receives a text buffer the caller must free() after the call
+// (free() must not run inside the critical section).
+static bool enqueueWsEvent(const Z2S_WsQueuedEvent &ev, char **stale_text) {
   bool queued = false;
+  *stale_text = nullptr;
   portENTER_CRITICAL(&s_ev_mux);
-  uint8_t next_head = (s_ev_head + 1) % WS_EV_QUEUE_SIZE;
-  if (next_head != s_ev_tail) {
-    s_ev_queue[s_ev_head] = {id, cb_type, is_custom};
-    s_ev_head = next_head;
-    queued = true;
+  Z2S_WsQueuedEvent *merge_into = nullptr;
+  if (isCoalescableEvent(ev) && s_ev_head != s_ev_tail) {
+    uint8_t last = (s_ev_head + WS_EV_QUEUE_SIZE - 1) % WS_EV_QUEUE_SIZE;
+    Z2S_WsQueuedEvent &prev = s_ev_queue[last];
+    if (prev.kind == ev.kind && prev.id == ev.id && prev.cb_type == ev.cb_type) {
+      merge_into = &prev;
+    }
+  }
+  size_t freed = merge_into ? merge_into->text_len : 0;
+  if (s_ev_text_bytes - freed + ev.text_len <= Z2S_WS_TEXT_BUDGET) {
+    if (merge_into) {
+      *stale_text = merge_into->text;
+      *merge_into = ev;
+      queued = true;
+    } else {
+      uint8_t next_head = (s_ev_head + 1) % WS_EV_QUEUE_SIZE;
+      if (next_head != s_ev_tail) {
+        s_ev_queue[s_ev_head] = ev;
+        s_ev_head = next_head;
+        queued = true;
+      }
+    }
+    if (queued) s_ev_text_bytes = s_ev_text_bytes - freed + ev.text_len;
   }
   portEXIT_CRITICAL(&s_ev_mux);
   return queued;
 }
 
-static bool dequeueWsEvent(WsQueuedEvent &out) {
+static bool dequeueWsEvent(Z2S_WsQueuedEvent &out) {
   bool has_ev = false;
   portENTER_CRITICAL(&s_ev_mux);
   if (s_ev_tail != s_ev_head) {
     out = s_ev_queue[s_ev_tail];
+    s_ev_queue[s_ev_tail].text = nullptr;
     s_ev_tail = (s_ev_tail + 1) % WS_EV_QUEUE_SIZE;
+    s_ev_text_bytes -= out.text_len;
     has_ev = true;
   }
   portEXIT_CRITICAL(&s_ev_mux);
@@ -76,6 +110,40 @@ static void setControlStringLen(BasicControl *ctrl, const char *data, size_t len
     ctrl->str_buf[copy_len] = '\0';
     ctrl->int_val = strtol(ctrl->str_buf, nullptr, 10);
   }
+}
+
+// Emergency restart for POST /restart?force=1. The response is sent first;
+// the reset happens from the esp_timer task, without touching loopTask state.
+static void z2sHardRestartCb(void *) {
+  esp_restart();
+}
+
+static void scheduleHardRestart(uint32_t delay_ms) {
+  static esp_timer_handle_t restart_timer = nullptr;
+  if (!restart_timer) {
+    esp_timer_create_args_t args = {};
+    args.callback = &z2sHardRestartCb;
+    args.name = "z2s_restart";
+    if (esp_timer_create(&args, &restart_timer) != ESP_OK) {
+      esp_restart();
+    }
+  }
+  esp_timer_stop(restart_timer);
+  esp_timer_start_once(restart_timer, (uint64_t)delay_ms * 1000ULL);
+}
+
+// Rejects requests a browser sends on behalf of another site. A request
+// without an Origin header (curl, older browsers) is allowed.
+static bool isSameOriginRequest(AsyncWebServerRequest *request) {
+  if (!request->hasHeader("Origin")) return true;
+  const String &origin = request->header("Origin");
+  const String &host = request->host();
+  if (host.length() == 0) return false;
+  int sep = origin.indexOf("://");
+  if (sep < 0) return false;  // includes "null"
+  String origin_host = origin.substring(sep + 3);
+  if (origin_host.endsWith("/")) origin_host.remove(origin_host.length() - 1);
+  return origin_host.equalsIgnoreCase(host);
 }
 
 } // namespace
@@ -177,6 +245,12 @@ input:checked+.slider.alizarin{background:var(--alizarin);border-color:#f87171}
 input:checked+.slider:before{transform:translateX(22px)}
 .z2s-force-hidden{display:none!important}
 .subaction-helper-select:disabled{opacity:.5!important;pointer-events:none!important}
+#busy-bar{display:none;background:#b45309;color:#fff;font-size:12px;font-weight:600;padding:6px 16px;text-align:center}
+#busy-bar.on{display:block}
+#busy-bar.dropped{background:#b91c1c}
+#busy-restart{display:none;margin-left:10px;background:#7f1d1d;color:#fff;border:1px solid #fca5a5;border-radius:4px;padding:2px 10px;font-size:11px;font-weight:700;cursor:pointer}
+#busy-bar.stuck #busy-restart{display:inline-block}
+body.z2s-busy main{opacity:.55;pointer-events:none}
 </style>
 </head>
 <body>
@@ -186,6 +260,7 @@ input:checked+.slider:before{transform:translateX(22px)}
     <span id="ws-status">Connecting...</span>
   </div>
 </header>
+<div id="busy-bar"><span id="busy-text"></span><button id="busy-restart" type="button" onclick="restartGateway()">Restart gateway</button></div>
 <div class="tabs-bar"><nav class="tabs-nav" id="tabs-nav"></nav></div>
 <main id="tabs-content"></main>
 <script src="/z2s_backup.js"></script>
@@ -997,6 +1072,50 @@ async function loadUiLayout(){
   connectWebSocket();
 }
 
+// "Busy" state: the gateway queued our action but its main loop is busy
+// (pairing, a Zigbee query, Supla reconnect...). Any message other than
+// "busy" comes from the main loop, so it also ends the busy state.
+window.z2sBusy={on:false,since:0,dropped:false,restarting:false,timer:null};
+function setBusy(on,ms,dropped){
+  const b=window.z2sBusy;
+  if(on){
+    const since=Date.now()-(Number(ms)||0);
+    if(!b.on||since<b.since)b.since=since;
+    b.on=true;
+    if(dropped)b.dropped=true;
+    if(!b.timer)b.timer=setInterval(renderBusy,1000);
+  }else{
+    b.on=false;
+    b.dropped=false;
+    b.restarting=false;
+    if(b.timer){clearInterval(b.timer);b.timer=null;}
+  }
+  renderBusy();
+}
+function renderBusy(){
+  const b=window.z2sBusy,bar=document.getElementById("busy-bar");
+  if(!bar)return;
+  bar.classList.toggle("on",b.on);
+  bar.classList.toggle("dropped",b.on&&b.dropped);
+  document.body.classList.toggle("z2s-busy",b.on);
+  if(!b.on)return;
+  const s=Math.max(0,Math.round((Date.now()-b.since)/1000));
+  if(b.restarting){document.getElementById("busy-text").textContent="Restarting gateway... "+s+" s";bar.classList.remove("stuck");return;}
+  document.getElementById("busy-text").textContent=(b.dropped
+    ?"Gateway busy - an action could NOT be queued, repeat it when this bar disappears. "
+    :"Gateway busy - your action is queued and will run shortly. ")+s+" s";
+  bar.classList.toggle("stuck",s>=30);
+}
+function restartGateway(){
+  const s=Math.round((Date.now()-window.z2sBusy.since)/1000);
+  if(!confirm("The gateway has not processed GUI actions for "+s+" s.\n\n"+
+    "Restart it now? This is a hard reset: changes not saved yet may be lost."))return;
+  window.z2sBusy.restarting=true;
+  window.z2sReloadOnReconnect=true;  // control ids may differ after a restart
+  renderBusy();
+  fetch("/restart?force=1",{method:"POST"}).catch(()=>{});
+}
+
 function connectWebSocket(){
   const proto=location.protocol==="https:"?"wss://":"ws://";
   window.websock=new WebSocket(proto+location.host+"/ws");
@@ -1004,12 +1123,16 @@ function connectWebSocket(){
   window.websock.onopen=()=>{
     badge.textContent="Connected";
     badge.className="online";
+    if(window.z2sReloadOnReconnect){location.reload();return;}
+    setBusy(false);
     if(window.__z2sUiReady)setTimeout(()=>sendWs("uicc:1"),200);
   };
   window.websock.onmessage=(evt)=>{
     try{
       const msg=JSON.parse(evt.data);
       if(!msg||typeof msg!=="object")return;
+      if(msg.type==="busy"){setBusy(Boolean(msg.on),msg.ms,Boolean(msg.dropped));return;}
+      if(window.z2sBusy.on)setBusy(false);
       if(msg.type==="z2s_batch"&&Array.isArray(msg.u))msg.u.forEach(applySingleControlUpdate);
       else if(msg.type==="z2s_upd")applySingleControlUpdate(msg);
       else if(msg.type==="update_select")updateSelectOptions(msg.targets||msg.target,msg.options,msg.selected,msg.clear??true);
@@ -1067,6 +1190,9 @@ void Z2S_ESPUIClass::begin(
 
   if (title) _ui_title = title;
 
+  // Events that arrive before the first loop() are queued, not reported busy.
+  _last_loop_ms = millis();
+
   if (!_server) {
     _server = new AsyncWebServer(port);
     _ws = new AsyncWebSocket("/ws");
@@ -1084,6 +1210,43 @@ void Z2S_ESPUIClass::begin(
       response->addHeader("Cache-Control", "no-store, no-cache, must-revalidate");
       response->addHeader("Connection", "close");
       request->send(response);
+    });
+
+    // Restart that keeps working when loopTask is stuck.
+    //   POST /restart          graceful (SuplaDevice soft restart via loopTask)
+    //                          if the loop is responsive, else 409 + stalled_ms
+    //   POST /restart?force=1  immediate esp_restart(), no state save
+    _server->on("/restart", HTTP_POST, [this](AsyncWebServerRequest *request) {
+      if (!isSameOriginRequest(request)) {
+        request->send(403, "text/plain", "Cross-origin request rejected");
+        return;
+      }
+      const AsyncWebParameter *force_param = request->getParam("force");
+      bool force = force_param && force_param->value() == "1";
+      uint32_t stalled_ms = loopStalledMs();
+      char body[80];
+
+      if (!force) {
+        if (stalled_ms < Z2S_GUI_RESTART_GRACEFUL_MS && _on_restart_request) {
+          _restart_requested = true;
+          log_i("/restart: graceful restart requested");
+          request->send(202, "application/json", "{\"restart\":\"scheduled\"}");
+        } else {
+          snprintf(body, sizeof(body),
+                   "{\"restart\":\"refused\",\"stalled_ms\":%lu}",
+                   (unsigned long)stalled_ms);
+          request->send(409, "application/json", body);
+        }
+        return;
+      }
+
+      log_w("/restart?force=1: hard restart (loop quiet for %lu ms)",
+            (unsigned long)stalled_ms);
+      AsyncWebServerResponse *response =
+        request->beginResponse(200, "application/json", "{\"restart\":\"now\"}");
+      response->addHeader("Connection", "close");
+      request->send(response);
+      scheduleHardRestart(500);
     });
 
     _server->on("/favicon.ico", HTTP_GET, [](AsyncWebServerRequest *request) {
@@ -1298,7 +1461,8 @@ void Z2S_ESPUIClass::_markDirty(BasicControl *ctrl, uint8_t flag) {
 bool Z2S_ESPUIClass::wsTextAll(const char *payload, size_t len, bool allow_wait) {
   if (!_ws || _ws->count() == 0 || !payload || len == 0) return false;
 
-  if (allow_wait && !_in_ws_event) {
+  // Only loopTask may wait: async_tcp is the task that drains the queues.
+  if (allow_wait && _loop_task && xTaskGetCurrentTaskHandle() == _loop_task) {
     uint32_t t0 = millis();
     while (!_ws->availableForWriteAll() && (millis() - t0 < 200)) {
       delay(4);
@@ -1414,24 +1578,81 @@ void Z2S_ESPUIClass::flush(bool allow_wait) {
   _has_dirty_controls = any_remaining;
 }
 
+// Runs on loopTask only. Applies the value carried by the event, then calls
+// the control's callback - the same order the browser sent them in.
+void Z2S_ESPUIClass::_dispatchControlEvent(const Z2S_WsQueuedEvent &ev) {
+  BasicControl *ctrl = getControl(ev.id);
+  if (!ctrl || ctrl->id == 0xFFFF) return;
+
+#if Z2S_ESPUI_ENFORCE_ENABLED
+  if (!ctrl->enabled && ctrl->type != Control::Type::Tab) {
+    log_w("WS event %d for disabled control %u ignored", ev.cb_type, ev.id);
+    return;
+  }
+#endif
+
+  switch (ev.value_op) {
+    case Z2S_WS_VAL_INT:
+      ctrl->setIntValue(ev.num);
+      break;
+    case Z2S_WS_VAL_SWITCH:
+      ctrl->int_val = ev.num;
+      break;
+    case Z2S_WS_VAL_TEXT:
+      setControlStringLen(ctrl, ev.text ? ev.text : "", ev.text ? ev.text_len : 0);
+      break;
+    default:
+      break;
+  }
+
+  if (ctrl->callback) {
+    ctrl->callback(ctrl, ev.cb_type, ctrl->user_data);
+  }
+}
+
 void Z2S_ESPUIClass::loop() {
+  // A callback that ends up calling loop() again (e.g. via Z2S_updateWebGUI)
+  // must not dispatch further events or flush from inside the callback.
+  if (_in_loop) return;
+  _in_loop = true;
+
+  if (!_loop_task) _loop_task = xTaskGetCurrentTaskHandle();
   _last_loop_ms = millis();
 
-  WsQueuedEvent ev;
+  Z2S_WsQueuedEvent ev;
   while (dequeueWsEvent(ev)) {
-    if (ev.is_custom) {
+    if (ev.kind == Z2S_WS_EV_CUSTOM) {
       if (_on_ws_custom_cmd) {
         _on_ws_custom_cmd(ev.id);
       }
     } else {
-      BasicControl *ctrl = getControl(ev.id);
-      if (ctrl && ctrl->id != 0xFFFF && ctrl->callback) {
-        ctrl->callback(ctrl, ev.cb_type, ctrl->user_data);
-      }
+      _dispatchControlEvent(ev);
+    }
+    if (ev.text) free(ev.text);
+    _last_loop_ms = millis();
+  }
+
+  if (_restart_requested) {
+    _restart_requested = false;
+    if (_on_restart_request) _on_restart_request();
+  }
+
+  // Tell the pages that showed "busy" that the queue is being processed.
+  // _busy_seq is bumped by async_tcp for every "busy on" it sends; comparing
+  // sequence numbers avoids losing one sent while this block runs.
+  uint32_t busy_seq = _busy_seq;
+  if (busy_seq != _busy_acked) {
+    static const char busy_off[] = "{\"type\":\"busy\",\"on\":0}";
+    if (!_ws || _ws->count() == 0 ||
+        wsTextAll(busy_off, sizeof(busy_off) - 1, false)) {
+      _busy_acked = busy_seq;
     }
   }
 
   flush(true);
+
+  _last_loop_ms = millis();
+  _in_loop = false;
 }
 
 /*****************************************************************************/
@@ -1552,8 +1773,10 @@ void Z2S_ESPUIClass::_handleWsEvent(
     size_t copy_n = (rest_len < 15) ? rest_len : 15;
     memcpy(id_buf, rest, copy_n);
     id_buf[copy_n] = '\0';
-    uint16_t custom_cmd = (uint16_t)strtoul(id_buf, nullptr, 10);
-    enqueueWsEvent(custom_cmd, 0, 1);
+    Z2S_WsQueuedEvent ev;
+    ev.id = (uint16_t)strtoul(id_buf, nullptr, 10);
+    ev.kind = Z2S_WS_EV_CUSTOM;
+    _queueFromWs(client, ev);
     return;
   }
 
@@ -1566,48 +1789,95 @@ void Z2S_ESPUIClass::_handleWsEvent(
   id_buf[id_len] = '\0';
 
   uint16_t id = (uint16_t)strtoul(id_buf, nullptr, 10);
+  // Read-only check: controls are created at build time, before clients connect.
   BasicControl *ctrl = getControl(id);
   if (!ctrl || ctrl->id == 0xFFFF) return;
 
   const char *val_ptr = colon2 ? (colon2 + 1) : "";
   size_t val_len = colon2 ? (rest_len - id_len - 1) : 0;
 
-  int8_t cb_type = 0;
+  // Parse only. The value travels in the queue entry and is applied to the
+  // control in loopTask, right before its callback (see loop()).
+  Z2S_WsQueuedEvent ev;
+  ev.id = id;
+  ev.kind = Z2S_WS_EV_CONTROL;
+
   if (strcmp(cmd, "bdown") == 0) {
-    cb_type = B_DOWN;
+    ev.cb_type = B_DOWN;
   } else if (strcmp(cmd, "bup") == 0) {
-    cb_type = B_UP;
+    ev.cb_type = B_UP;
   } else if (strcmp(cmd, "sactive") == 0) {
-    ctrl->int_val = 1;
-    cb_type = S_ACTIVE;
+    ev.cb_type = S_ACTIVE;
+    ev.value_op = Z2S_WS_VAL_SWITCH;
+    ev.num = 1;
   } else if (strcmp(cmd, "sinactive") == 0) {
-    ctrl->int_val = 0;
-    cb_type = S_INACTIVE;
+    ev.cb_type = S_INACTIVE;
+    ev.value_op = Z2S_WS_VAL_SWITCH;
+    ev.num = 0;
   } else if (strcmp(cmd, "nvalue") == 0 || strcmp(cmd, "slvalue") == 0) {
     char num_buf[24];
     size_t n = (val_len < 23) ? val_len : 23;
     memcpy(num_buf, val_ptr, n);
     num_buf[n] = '\0';
-    ctrl->setIntValue(strtol(num_buf, nullptr, 10));
-    cb_type = (cmd[0] == 'n') ? N_VALUE : S_VALUE;
+    ev.cb_type = (cmd[0] == 'n') ? N_VALUE : S_VALUE;
+    ev.value_op = Z2S_WS_VAL_INT;
+    ev.num = strtol(num_buf, nullptr, 10);
   } else if (strcmp(cmd, "tvalue") == 0) {
-    setControlStringLen(ctrl, val_ptr, val_len);
-    cb_type = T_VALUE;
+    ev.cb_type = T_VALUE;
+    ev.value_op = Z2S_WS_VAL_TEXT;
+    size_t n = (val_len > Z2S_WS_TEXT_MAX) ? Z2S_WS_TEXT_MAX : val_len;
+    if (n > 0) {
+      ev.text = static_cast<char *>(z2s_gui_malloc(n + 1));
+      if (!ev.text) {
+        log_e("WS tvalue for control %u: out of memory (%u B)", id, (unsigned)n);
+        _sendBusy(client, loopStalledMs(), true);
+        return;
+      }
+      memcpy(ev.text, val_ptr, n);
+      ev.text[n] = '\0';
+      ev.text_len = (uint16_t)n;
+    }
   } else if (strcmp(cmd, "tabvalue") == 0) {
-    cb_type = 0;
+    ev.cb_type = 0;
   } else {
     return;
   }
 
-  // If Z2S_loopWebGUI() is actively polling ESPUI.loop(), dispatch on loopTask
-  if ((millis() - _last_loop_ms) <= 500) {
-    enqueueWsEvent(id, cb_type, 0);
-  } else {
-    _in_ws_event = true;
-    if (ctrl->callback) {
-      ctrl->callback(ctrl, cb_type, ctrl->user_data);
+  _queueFromWs(client, ev);
+}
+
+// async_tcp: puts the event in the queue for loopTask. Never runs callbacks.
+// If the queue is full the event is dropped and the page is told so; if the
+// loop has been quiet for a while the page is told its action is queued.
+void Z2S_ESPUIClass::_queueFromWs(AsyncWebSocketClient *client, Z2S_WsQueuedEvent &ev) {
+  char *stale_text = nullptr;
+  bool queued = enqueueWsEvent(ev, &stale_text);
+  if (stale_text) free(stale_text);
+
+  uint32_t stalled_ms = loopStalledMs();
+
+  if (!queued) {
+    if (ev.text) {
+      free(ev.text);
+      ev.text = nullptr;
     }
-    _in_ws_event = false;
-    flush(false);
+    log_w("WS event queue full - event %d for id %u dropped (loop quiet for %lu ms)",
+          ev.cb_type, ev.id, (unsigned long)stalled_ms);
+    _sendBusy(client, stalled_ms, true);
+    return;
   }
+
+  if (stalled_ms > Z2S_GUI_BUSY_NOTIFY_MS) {
+    _sendBusy(client, stalled_ms, false);
+  }
+}
+
+void Z2S_ESPUIClass::_sendBusy(AsyncWebSocketClient *client, uint32_t stalled_ms, bool dropped) {
+  _busy_seq = _busy_seq + 1;
+  if (!client || !client->canSend()) return;
+  char msg[80];
+  int n = snprintf(msg, sizeof(msg),
+                   "{\"type\":\"busy\",\"on\":1,\"ms\":%lu,\"dropped\":%u}",
+                   (unsigned long)stalled_ms, dropped ? 1u : 0u);
+  if (n > 0 && (size_t)n < sizeof(msg)) client->text(msg, (size_t)n);
 }

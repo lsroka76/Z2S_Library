@@ -89,6 +89,37 @@ struct Z2S_PsramScope {
 #define T_VALUE     5
 #define S_VALUE     6
 
+// A browser event that arrives while loopTask hasn't run ESPUI.loop() for
+// this long gets a {"type":"busy"} reply, so the page can show that the
+// action is queued. Events are never executed outside loopTask.
+#ifndef Z2S_GUI_BUSY_NOTIFY_MS
+#define Z2S_GUI_BUSY_NOTIFY_MS 1000
+#endif
+
+// POST /restart without force=1 restarts gracefully (via the loopTask
+// callback) only if ESPUI.loop() ran within this window.
+#ifndef Z2S_GUI_RESTART_GRACEFUL_MS
+#define Z2S_GUI_RESTART_GRACEFUL_MS 2000
+#endif
+
+// Ignore browser events for controls that are disabled on the server.
+#ifndef Z2S_ESPUI_ENFORCE_ENABLED
+#define Z2S_ESPUI_ENFORCE_ENABLED 1
+#endif
+
+// Max text value accepted from the browser (matches setControlStringLen cap)
+#define Z2S_WS_TEXT_MAX 2048
+
+// Max total text held by queued browser events (heap). Beyond it events are
+// dropped and the page is told so. C6 has no PSRAM, so keep it small there.
+#ifndef Z2S_WS_TEXT_BUDGET
+#if Z2S_USE_PSRAM
+#define Z2S_WS_TEXT_BUDGET 32768
+#else
+#define Z2S_WS_TEXT_BUDGET 8192
+#endif
+#endif
+
 // Control flags matching custom ESPUI extensions
 #define CONTROL_FLAG_TEXTAREA 0x01
 #define CONTROL_FLAG_PASSWORD 0x02
@@ -273,6 +304,28 @@ public:
   }
 };
 
+enum : uint8_t {
+  Z2S_WS_EV_CONTROL = 0,  // event for a control, dispatched to its callback
+  Z2S_WS_EV_CUSTOM  = 1,  // "uicc:<n>" custom command
+};
+
+enum : uint8_t {
+  Z2S_WS_VAL_NONE   = 0,  // buttons, tabs: no value
+  Z2S_WS_VAL_INT    = 1,  // nvalue / slvalue: setIntValue(num)
+  Z2S_WS_VAL_SWITCH = 2,  // sactive / sinactive: int_val = num
+  Z2S_WS_VAL_TEXT   = 3,  // tvalue: text (heap copy, may be nullptr if empty)
+};
+
+struct Z2S_WsQueuedEvent {
+  uint16_t id = 0;
+  int8_t cb_type = 0;
+  uint8_t kind = Z2S_WS_EV_CONTROL;
+  uint8_t value_op = Z2S_WS_VAL_NONE;
+  uint16_t text_len = 0;
+  int32_t num = 0;
+  char *text = nullptr;   // owned by the queue entry, freed after dispatch
+};
+
 class Z2S_ESPUIClass {
 public:
   bool sliderContinuous = false;
@@ -280,6 +333,7 @@ public:
 
   using WsConnectCallback_t = void (*)();
   using WsCustomCmdCallback_t = void (*)(uint16_t);
+  using RestartRequestCallback_t = void (*)();
 
   void begin(const char *title, const char *username = nullptr,
              const char *password = nullptr, uint16_t port = 80);
@@ -289,6 +343,12 @@ public:
 
   void setOnWsConnectCallback(WsConnectCallback_t cb) { _on_ws_connect = cb; }
   void setOnWsCustomCmdCallback(WsCustomCmdCallback_t cb) { _on_ws_custom_cmd = cb; }
+  // Called on loopTask (from loop()) when POST /restart asks for a graceful
+  // restart while the loop is responsive.
+  void setOnRestartRequestCallback(RestartRequestCallback_t cb) { _on_restart_request = cb; }
+
+  // How long ago loopTask last ran ESPUI.loop().
+  uint32_t loopStalledMs() const { return millis() - _last_loop_ms; }
 
   uint16_t addControl(Control::Type type, const char *label, const char *value = "",
                       Control::Color color = Control::Color::Dark,
@@ -355,13 +415,21 @@ private:
 
   uint16_t _control_count = 0;
   volatile bool _has_dirty_controls = false;
-  volatile bool _in_ws_event = false;
-  uint32_t _last_loop_ms = 0;
+  volatile uint32_t _last_loop_ms = 0;
+  bool _in_loop = false;                       // re-entrancy guard for loop()
+  TaskHandle_t _loop_task = nullptr;           // task that runs loop() (loopTask)
+  volatile uint32_t _busy_seq = 0;             // bumped for each "busy on" sent
+  uint32_t _busy_acked = 0;                    // last _busy_seq answered by "busy off"
+  volatile bool _restart_requested = false;    // graceful restart via loop()
 
   WsConnectCallback_t _on_ws_connect = nullptr;
   WsCustomCmdCallback_t _on_ws_custom_cmd = nullptr;
+  RestartRequestCallback_t _on_restart_request = nullptr;
 
   void _markDirty(BasicControl *ctrl, uint8_t flag);
+  void _queueFromWs(AsyncWebSocketClient *client, Z2S_WsQueuedEvent &ev);
+  void _sendBusy(AsyncWebSocketClient *client, uint32_t stalled_ms, bool dropped);
+  void _dispatchControlEvent(const Z2S_WsQueuedEvent &ev);
 };
 
 extern Z2S_ESPUIClass ESPUI;

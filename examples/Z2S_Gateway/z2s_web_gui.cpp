@@ -863,6 +863,16 @@ void onWsCustomCmdCallback(uint16_t ws_custom_cmd) {
 
 /*****************************************************************************/
 
+// POST /restart while the loop is responsive: same soft restart as the
+// "Restart" button. Called by ESPUI.loop() on loopTask.
+void onRestartRequestCallback() {
+
+	log_i("onRestartRequestCallback - soft restart");
+	SuplaDevice.scheduleSoftRestart(1000);
+}
+
+/*****************************************************************************/
+
 static void sendWsTextAllThrottled(const char *payload, size_t len) {
 	
 	ESPUI.wsTextAll(payload, len, true);
@@ -5476,6 +5486,7 @@ void Z2S_buildWebGUI(gui_modes_t mode, uint32_t gui_custom_flags) {
 	GUIbuilt = true;
 	ESPUI.setOnWsConnectCallback(onWsConnectCallback);
 	ESPUI.setOnWsCustomCmdCallback(onWsCustomCmdCallback);
+	ESPUI.setOnRestartRequestCallback(onRestartRequestCallback);
 }
 
 /*****************************************************************************/
