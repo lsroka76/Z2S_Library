@@ -15,10 +15,21 @@ Z2S_ESPUIClass ESPUI;
 static SemaphoreHandle_t s_ui_mutex = nullptr;
 static portMUX_TYPE s_ui_mutex_init_mux = portMUX_INITIALIZER_UNLOCKED;
 static uint32_t s_ui_offtask_warn_ms = 0;
+static volatile bool s_ui_mutex_failed = false;
 
+// Returns nullptr only if the mutex could not be allocated (about 100 B).
+// Callers then work without it - exactly as before the lock existed - so the
+// GUI keeps working. There is no retry: a mutex appearing between a lock and
+// its unlock would leave them unbalanced.
 static SemaphoreHandle_t uiMutex() {
   if (s_ui_mutex) return s_ui_mutex;
+  if (s_ui_mutex_failed) return nullptr;
   SemaphoreHandle_t m = xSemaphoreCreateRecursiveMutex();  // not inside the portMUX
+  if (!m) {
+    s_ui_mutex_failed = true;
+    log_e("GUI control lock: out of memory - running without it until restart");
+    return nullptr;
+  }
   portENTER_CRITICAL(&s_ui_mutex_init_mux);
   if (!s_ui_mutex) {
     s_ui_mutex = m;
@@ -51,7 +62,10 @@ void Z2S_uiUnlock() {
 
 bool Z2S_uiTryLock(uint32_t timeout_ms) {
   SemaphoreHandle_t m = uiMutex();
-  if (!m) return false;
+  // No mutex: report success so /api/ui still sends labels and values
+  // (unprotected, as before the lock existed) instead of an empty page.
+  // Z2S_uiUnlock() is then a no-op.
+  if (!m) return true;
   return xSemaphoreTakeRecursive(m, pdMS_TO_TICKS(timeout_ms)) == pdTRUE;
 }
 
@@ -1317,6 +1331,10 @@ void Z2S_ESPUIClass::begin(
     _boot_id = esp_random();
     if (_boot_id == 0) _boot_id = 1;
   }
+
+  // Create the control lock now, while memory is plentiful, rather than on
+  // the first setter call; a failure is logged by uiMutex().
+  uiMutex();
 
   if (!_server) {
     _server = new AsyncWebServer(port);
