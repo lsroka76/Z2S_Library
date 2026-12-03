@@ -316,6 +316,9 @@ enum : uint8_t {
   Z2S_WS_VAL_TEXT   = 3,  // tvalue: text (heap copy, may be nullptr if empty)
 };
 
+// Per-request state of a GET /api/ui stream (defined in Z2S_ESPUI.cpp).
+struct Z2S_UiStreamState;
+
 struct Z2S_WsQueuedEvent {
   uint16_t id = 0;
   int8_t cb_type = 0;
@@ -349,6 +352,11 @@ public:
 
   // How long ago loopTask last ran ESPUI.loop().
   uint32_t loopStalledMs() const { return millis() - _last_loop_ms; }
+
+  // Random per boot. Sent in /api/ui and in the WS "hello" so a page built
+  // before a restart (control ids may differ) reloads instead of clicking
+  // into a different layout.
+  uint32_t bootId() const { return _boot_id; }
 
   uint16_t addControl(Control::Type type, const char *label, const char *value = "",
                       Control::Color color = Control::Color::Dark,
@@ -398,7 +406,7 @@ public:
 
   void _handleWsEvent(AsyncWebSocket *server, AsyncWebSocketClient *client,
                       AwsEventType type, void *arg, uint8_t *data, size_t len);
-  size_t _fillUiLayoutChunk(uint8_t *buffer, size_t maxLen, size_t &ctrl_idx);
+  size_t _fillUiLayoutChunk(uint8_t *buffer, size_t maxLen, Z2S_UiStreamState &st);
 
 private:
   const char *_ui_title = "Z2S Control Panel";
@@ -425,6 +433,7 @@ private:
   WsConnectCallback_t _on_ws_connect = nullptr;
   WsCustomCmdCallback_t _on_ws_custom_cmd = nullptr;
   RestartRequestCallback_t _on_restart_request = nullptr;
+  uint32_t _boot_id = 0;
 
   void _markDirty(BasicControl *ctrl, uint8_t flag);
   void _queueFromWs(AsyncWebSocketClient *client, Z2S_WsQueuedEvent &ev);

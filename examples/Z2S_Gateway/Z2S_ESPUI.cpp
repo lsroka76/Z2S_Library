@@ -3,6 +3,8 @@
 #include "freertos/portmacro.h"
 #include "esp_timer.h"
 #include "esp_system.h"
+#include "esp_random.h"
+#include <memory>
 
 Z2S_ESPUIClass ESPUI;
 
@@ -31,11 +33,6 @@ static char (&z2s_batchBuf())[1360] {
 static char s_batch_buf[1360];
 #endif
 
-static size_t s_ui_stage_len = 0;
-static size_t s_ui_stage_off = 0;
-static size_t s_ui_ctrl_idx = 0;
-static volatile bool s_ui_streaming = false;
-static volatile uint32_t s_ui_stream_ms = 0;
 
 static inline bool isCoalescableEvent(const Z2S_WsQueuedEvent &ev) {
   return (ev.kind == Z2S_WS_EV_CONTROL) &&
@@ -147,6 +144,16 @@ static bool isSameOriginRequest(AsyncWebServerRequest *request) {
 }
 
 } // namespace
+
+// State of one GET /api/ui response. Each request gets its own (heap, about
+// 1.4 KB, freed with the response), so concurrent page loads - several tabs
+// reloading after a restart - and flush() never share a buffer.
+struct Z2S_UiStreamState {
+  size_t ctrl_idx;
+  size_t stage_len;
+  size_t stage_off;
+  char stage[1360];
+};
 
 static bool appendEscapedJson(char *buf, size_t max_len, size_t &off, const char *str) {
   if (!str) return true;
@@ -272,7 +279,13 @@ window.z2sPoOptions=[];
 window.z2sTableQueues={};
 window.z2sActionEditActive=false;
 
+// Nothing is sent until the gateway's "hello" confirmed that this page's
+// layout belongs to the running boot (see handleHello).
+window.z2sBootId=null;
+window.z2sHelloOk=false;
+window.z2sHadHello=false;
 function sendWs(msg){
+  if(!window.z2sHelloOk)return;
   if(window.websock&&window.websock.readyState===WebSocket.OPEN)window.websock.send(msg);
 }
 function redirect2ZigbeeOTA(){window.location.assign("/zigbee_ota");}
@@ -987,6 +1000,7 @@ function applySingleControlUpdate(u){
 async function loadUiLayout(){
   const res=await fetch("/api/ui");
   const data=await res.json();
+  window.z2sBootId=data.boot||null;
   if(data.title)document.getElementById("ui-title").textContent=data.title;
   const nav=document.getElementById("tabs-nav");
   const main=document.getElementById("tabs-content");
@@ -1111,9 +1125,57 @@ function restartGateway(){
   if(!confirm("The gateway has not processed GUI actions for "+s+" s.\n\n"+
     "Restart it now? This is a hard reset: changes not saved yet may be lost."))return;
   window.z2sBusy.restarting=true;
-  window.z2sReloadOnReconnect=true;  // control ids may differ after a restart
   renderBusy();
   fetch("/restart?force=1",{method:"POST"}).catch(()=>{});
+}
+
+// The gateway restarted since this page was built: control ids may now belong
+// to different controls, so rebuild the page. sessionStorage limits this to
+// 3 reloads a minute in case the ids never match.
+function reloadForNewBoot(){
+  window.z2sHelloOk=false;
+  let n=0;
+  try{
+    const r=JSON.parse(sessionStorage.getItem("z2sReload")||"{}");
+    n=(Date.now()-(r.t||0)<60000)?(r.n||0):0;
+    sessionStorage.setItem("z2sReload",JSON.stringify({n:n+1,t:Date.now()}));
+  }catch(e){}
+  const badge=document.getElementById("ws-status");
+  if(n>=3){
+    badge.textContent="Gateway restarted - reload this page";
+    badge.className="";
+    return;
+  }
+  badge.textContent="Gateway restarted - reloading...";
+  setTimeout(()=>location.reload(),Math.floor(Math.random()*1000));
+}
+// Same boot, connection was only interrupted: values may have changed while
+// we were away, so take them again from /api/ui (to this page only).
+async function refreshValues(){
+  try{
+    const res=await fetch("/api/ui",{cache:"no-store"});
+    const data=await res.json();
+    if(data.boot&&window.z2sBootId&&data.boot!==window.z2sBootId){reloadForNewBoot();return;}
+    const focused=document.activeElement;
+    (data.controls||[]).forEach(c=>{
+      if(c.t===0)return;
+      const u={id:c.id,l:c.l,e:c.e,ps:c.ps,es:c.es};
+      const el=document.getElementById("text"+c.id)||document.getElementById("num"+c.id);
+      if(!(el&&el===focused))u.v=c.v;  // don't overwrite a field being edited
+      applySingleControlUpdate(u);
+    });
+  }catch(e){console.warn("Z2S value refresh failed",e);}
+}
+function handleHello(boot){
+  if(window.z2sBootId&&boot&&boot!==window.z2sBootId){reloadForNewBoot();return;}
+  try{sessionStorage.removeItem("z2sReload");}catch(e){}
+  const reconnect=window.z2sHadHello;
+  window.z2sHadHello=true;
+  window.z2sHelloOk=true;
+  setBusy(false);
+  if(!window.__z2sUiReady)return;
+  if(reconnect)refreshValues();
+  setTimeout(()=>sendWs("uicc:1"),200);
 }
 
 function connectWebSocket(){
@@ -1123,14 +1185,15 @@ function connectWebSocket(){
   window.websock.onopen=()=>{
     badge.textContent="Connected";
     badge.className="online";
-    if(window.z2sReloadOnReconnect){location.reload();return;}
+    window.z2sHelloOk=false;  // wait for the gateway's hello (handleHello)
     setBusy(false);
-    if(window.__z2sUiReady)setTimeout(()=>sendWs("uicc:1"),200);
   };
   window.websock.onmessage=(evt)=>{
     try{
       const msg=JSON.parse(evt.data);
       if(!msg||typeof msg!=="object")return;
+      if(msg.type==="hello"){handleHello(msg.boot);return;}
+      if(!window.z2sHelloOk)return;
       if(msg.type==="busy"){setBusy(Boolean(msg.on),msg.ms,Boolean(msg.dropped));return;}
       if(window.z2sBusy.on)setBusy(false);
       if(msg.type==="z2s_batch"&&Array.isArray(msg.u))msg.u.forEach(applySingleControlUpdate);
@@ -1146,6 +1209,7 @@ function connectWebSocket(){
   window.websock.onclose=()=>{
     badge.textContent="Reconnecting...";
     badge.className="";
+    window.z2sHelloOk=false;
     setTimeout(connectWebSocket,2000);
   };
 }
@@ -1153,7 +1217,15 @@ function connectWebSocket(){
 window.addEventListener("beforeunload",()=>{
   if(window.websock&&window.websock.readyState===WebSocket.OPEN)window.websock.close();
 });
-window.addEventListener("DOMContentLoaded",loadUiLayout);
+function startUi(){
+  loadUiLayout().catch(e=>{
+    console.warn("Z2S layout load failed",e);
+    const badge=document.getElementById("ws-status");
+    if(badge)badge.textContent="Loading layout failed - retrying...";
+    setTimeout(startUi,3000);
+  });
+}
+window.addEventListener("DOMContentLoaded",startUi);
 </script>
 </body>
 </html>)rawliteral";
@@ -1192,6 +1264,11 @@ void Z2S_ESPUIClass::begin(
 
   // Events that arrive before the first loop() are queued, not reported busy.
   _last_loop_ms = millis();
+
+  if (_boot_id == 0) {
+    _boot_id = esp_random();
+    if (_boot_id == 0) _boot_id = 1;
+  }
 
   if (!_server) {
     _server = new AsyncWebServer(port);
@@ -1256,21 +1333,19 @@ void Z2S_ESPUIClass::begin(
     });
 
     _server->on("/api/ui", HTTP_GET, [this](AsyncWebServerRequest *request) {
+      auto *raw = static_cast<Z2S_UiStreamState *>(
+        z2s_gui_calloc(1, sizeof(Z2S_UiStreamState)));
+      if (!raw) {
+        log_e("/api/ui: out of memory");
+        request->send(503, "text/plain", "Out of memory, retry");
+        return;
+      }
+      // Freed when the response (and with it this lambda) is destroyed.
+      std::shared_ptr<Z2S_UiStreamState> st(raw, [](Z2S_UiStreamState *p) { free(p); });
       AsyncWebServerResponse *response = request->beginChunkedResponse(
         "application/json",
-        [this](uint8_t *buffer, size_t maxLen, size_t index) -> size_t {
-          if (index == 0) {
-            s_ui_ctrl_idx = 0;
-            s_ui_stage_len = 0;
-            s_ui_stage_off = 0;
-            s_ui_streaming = true;
-          }
-          s_ui_stream_ms = millis();
-          size_t n = this->_fillUiLayoutChunk(buffer, maxLen, s_ui_ctrl_idx);
-          if (n == 0) {
-            s_ui_streaming = false;
-          }
-          return n;
+        [this, st](uint8_t *buffer, size_t maxLen, size_t /*index*/) -> size_t {
+          return this->_fillUiLayoutChunk(buffer, maxLen, *st);
         });
       response->addHeader("Cache-Control", "no-store");
       response->addHeader("Connection", "close");
@@ -1290,7 +1365,7 @@ void Z2S_ESPUIClass::begin(
 /*****************************************************************************/
 
 size_t Z2S_ESPUIClass::_fillUiLayoutChunk(
-  uint8_t *buffer, size_t maxLen, size_t &ctrl_idx) {
+  uint8_t *buffer, size_t maxLen, Z2S_UiStreamState &st) {
 
   if (maxLen == 0) return 0;
   char *out = reinterpret_cast<char *>(buffer);
@@ -1298,73 +1373,74 @@ size_t Z2S_ESPUIClass::_fillUiLayoutChunk(
 
   while (out_off < maxLen) {
     // 1. Drain any staged bytes that didn't fit in the previous TCP window
-    if (s_ui_stage_off < s_ui_stage_len) {
-      size_t avail = s_ui_stage_len - s_ui_stage_off;
+    if (st.stage_off < st.stage_len) {
+      size_t avail = st.stage_len - st.stage_off;
       size_t room = maxLen - out_off;
       size_t copy_n = (avail < room) ? avail : room;
-      memcpy(out + out_off, s_batch_buf + s_ui_stage_off, copy_n);
+      memcpy(out + out_off, st.stage + st.stage_off, copy_n);
       out_off += copy_n;
-      s_ui_stage_off += copy_n;
+      st.stage_off += copy_n;
       continue;
     }
 
     // 2. Check if all controls and closing "]}" have been emitted
-    if (ctrl_idx > _control_count) {
+    if (st.ctrl_idx > _control_count) {
       break;
     }
 
-    // 3. Format next piece into s_batch_buf (always 1360 B capacity)
-    s_ui_stage_len = 0;
-    s_ui_stage_off = 0;
+    // 3. Format next piece into st.stage (1360 B)
+    st.stage_len = 0;
+    st.stage_off = 0;
 
-    if (ctrl_idx == 0) {
-      appendFmt(s_batch_buf, sizeof(s_batch_buf), s_ui_stage_len, "{\"title\":\"");
-      appendEscapedJson(s_batch_buf, sizeof(s_batch_buf), s_ui_stage_len, _ui_title);
-      appendFmt(s_batch_buf, sizeof(s_batch_buf), s_ui_stage_len, "\",\"controls\":[");
+    if (st.ctrl_idx == 0) {
+      appendFmt(st.stage, sizeof(st.stage), st.stage_len, "{\"title\":\"");
+      appendEscapedJson(st.stage, sizeof(st.stage), st.stage_len, _ui_title);
+      appendFmt(st.stage, sizeof(st.stage), st.stage_len, "\",\"boot\":\"%08lx\",\"controls\":[",
+                (unsigned long)_boot_id);
     }
 
-    if (ctrl_idx < _control_count) {
-      const BasicControl &c = _controls[ctrl_idx];
-      size_t saved_len = s_ui_stage_len;
+    if (st.ctrl_idx < _control_count) {
+      const BasicControl &c = _controls[st.ctrl_idx];
+      size_t saved_len = st.stage_len;
 
       bool ok = appendFmt(
-        s_batch_buf, sizeof(s_batch_buf), s_ui_stage_len,
+        st.stage, sizeof(st.stage), st.stage_len,
         "%s{\"id\":%u,\"t\":%u,\"p\":%u,\"c\":%u,\"e\":%u,\"w\":%u,\"f\":%u,\"r\":%u,\"k\":%u,\"l\":\"",
-        (ctrl_idx == 0) ? "" : ",",
+        (st.ctrl_idx == 0) ? "" : ",",
         c.id, (uint8_t)c.type, c.parent_id, (uint8_t)c.color,
         c.enabled ? 1 : 0, c.wide_panel ? 1 : 0,
         c.control_flags, c.rows, c.cols);
 
-      ok = ok && appendEscapedJson(s_batch_buf, sizeof(s_batch_buf), s_ui_stage_len, c.label);
-      ok = ok && appendFmt(s_batch_buf, sizeof(s_batch_buf), s_ui_stage_len, "\",\"v\":\"");
+      ok = ok && appendEscapedJson(st.stage, sizeof(st.stage), st.stage_len, c.label);
+      ok = ok && appendFmt(st.stage, sizeof(st.stage), st.stage_len, "\",\"v\":\"");
 
       if (c.str_buf || c.static_str_val) {
-        ok = ok && appendEscapedJson(s_batch_buf, sizeof(s_batch_buf), s_ui_stage_len, c.getValueCstr());
+        ok = ok && appendEscapedJson(st.stage, sizeof(st.stage), st.stage_len, c.getValueCstr());
       } else {
-        ok = ok && appendFmt(s_batch_buf, sizeof(s_batch_buf), s_ui_stage_len, "%ld", (long)c.int_val);
+        ok = ok && appendFmt(st.stage, sizeof(st.stage), st.stage_len, "%ld", (long)c.int_val);
       }
 
-      ok = ok && appendFmt(s_batch_buf, sizeof(s_batch_buf), s_ui_stage_len, "\",\"ps\":\"");
-      ok = ok && appendEscapedJson(s_batch_buf, sizeof(s_batch_buf), s_ui_stage_len, c.panel_style);
-      ok = ok && appendFmt(s_batch_buf, sizeof(s_batch_buf), s_ui_stage_len, "\",\"es\":\"");
-      ok = ok && appendEscapedJson(s_batch_buf, sizeof(s_batch_buf), s_ui_stage_len, c.element_style);
-      ok = ok && appendFmt(s_batch_buf, sizeof(s_batch_buf), s_ui_stage_len, "\"}");
+      ok = ok && appendFmt(st.stage, sizeof(st.stage), st.stage_len, "\",\"ps\":\"");
+      ok = ok && appendEscapedJson(st.stage, sizeof(st.stage), st.stage_len, c.panel_style);
+      ok = ok && appendFmt(st.stage, sizeof(st.stage), st.stage_len, "\",\"es\":\"");
+      ok = ok && appendEscapedJson(st.stage, sizeof(st.stage), st.stage_len, c.element_style);
+      ok = ok && appendFmt(st.stage, sizeof(st.stage), st.stage_len, "\"}");
 
       if (!ok) {
         // Fallback if a control's initial value is > 1300B: send empty value so JSON stays valid
-        s_ui_stage_len = saved_len;
+        st.stage_len = saved_len;
         appendFmt(
-          s_batch_buf, sizeof(s_batch_buf), s_ui_stage_len,
+          st.stage, sizeof(st.stage), st.stage_len,
           "%s{\"id\":%u,\"t\":%u,\"p\":%u,\"c\":%u,\"e\":%u,\"w\":%u,\"f\":%u,\"r\":%u,\"k\":%u,\"l\":\"\",\"v\":\"\",\"ps\":\"\",\"es\":\"\"}",
-          (ctrl_idx == 0) ? "" : ",",
+          (st.ctrl_idx == 0) ? "" : ",",
           c.id, (uint8_t)c.type, c.parent_id, (uint8_t)c.color,
           c.enabled ? 1 : 0, c.wide_panel ? 1 : 0,
           c.control_flags, c.rows, c.cols);
       }
-      ctrl_idx++;
-    } else if (ctrl_idx == _control_count) {
-      appendFmt(s_batch_buf, sizeof(s_batch_buf), s_ui_stage_len, "]}");
-      ctrl_idx++;
+      st.ctrl_idx++;
+    } else if (st.ctrl_idx == _control_count) {
+      appendFmt(st.stage, sizeof(st.stage), st.stage_len, "]}");
+      st.ctrl_idx++;
     }
   }
 
@@ -1481,10 +1557,6 @@ bool Z2S_ESPUIClass::wsTextAll(const char *payload, size_t len, bool allow_wait)
 void Z2S_ESPUIClass::flush(bool allow_wait) {
 
   if (!_has_dirty_controls) return;
-  if (s_ui_streaming) {
-    if ((millis() - s_ui_stream_ms) < 1000) return;
-    s_ui_streaming = false;
-  }
 
   if (!_ws || _ws->count() == 0) {
     for (uint16_t i = 0; i < _control_count; i++) {
@@ -1743,6 +1815,15 @@ void Z2S_ESPUIClass::_handleWsEvent(
 
   if (type == WS_EVT_CONNECT) {
     server->cleanupClients(5);
+    // First message on every connection. The page compares the boot id with
+    // the one its layout came from and reloads if the gateway has restarted;
+    // it sends nothing before this arrives.
+    if (client) {
+      char hello[48];
+      int n = snprintf(hello, sizeof(hello), "{\"type\":\"hello\",\"boot\":\"%08lx\"}",
+                       (unsigned long)_boot_id);
+      if (n > 0 && (size_t)n < sizeof(hello)) client->text(hello, (size_t)n);
+    }
     if (_on_ws_connect) _on_ws_connect();
     return;
   }
