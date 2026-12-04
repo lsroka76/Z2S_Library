@@ -169,6 +169,10 @@ ZigbeeGateway::ZigbeeGateway(uint8_t endpoint) : ZigbeeEP(endpoint) {
   esp_zb_attribute_list_t *basic_cluster   = esp_zb_basic_cluster_create(&(gateway_cfg.basic_cfg));
   esp_zb_attribute_list_t *basic_cluster_2 = esp_zb_basic_cluster_create(&(gateway_cfg.basic_cfg));
 
+  uint8_t app_version = 99; // Prevents IKEA TRADFRI remote (E1524/E1810) fallback on toggle_hold
+  esp_zb_basic_cluster_add_attr(
+    basic_cluster, ESP_ZB_ZCL_ATTR_BASIC_APPLICATION_VERSION_ID, &app_version);
+
   esp_zb_cluster_list_add_basic_cluster(_cluster_list, basic_cluster, ESP_ZB_ZCL_CLUSTER_SERVER_ROLE);
   esp_zb_cluster_list_add_basic_cluster(_cluster_list_2, basic_cluster_2, ESP_ZB_ZCL_CLUSTER_SERVER_ROLE);
   esp_zb_cluster_list_add_basic_cluster(_cluster_list, esp_zb_basic_cluster_create(NULL), ESP_ZB_ZCL_CLUSTER_CLIENT_ROLE);
