@@ -359,6 +359,8 @@
 #define Z2S_DEVICE_DESC_IKEA_BILRESA_BUTTON_E2489           0x5220
 #define Z2S_DEVICE_DESC_IKEA_BILRESA_BUTTON_E2490           0x5221
 
+#define Z2S_DEVICE_DESC_TRADFRI_REMOTE                      0x5222
+
 #define Z2S_DEVICE_DESC_SONOFF_SMART_BUTTON_3F              0x5300
 #define Z2S_DEVICE_DESC_SONOFF_SMART_BUTTON_4X4F            0x5305
 
@@ -658,6 +660,17 @@
 #define IKEA_CUSTOM_CMD_BILRESA_WHEEL_TRIPLE_PRESSED_SID    0x02
 #define IKEA_CUSTOM_CMD_BILRESA_WHEEL_ROTATE_RIGHT_SID      0x03
 #define IKEA_CUSTOM_CMD_BILRESA_WHEEL_ROTATE_LEFT_SID       0x04
+
+#define IKEA_CUSTOM_CMD_TRADFRI_REMOTE_TOGGLE_PRESSED_SID   0x00
+#define IKEA_CUSTOM_CMD_TRADFRI_REMOTE_TOGGLE_HELD_SID      0x01
+#define IKEA_CUSTOM_CMD_TRADFRI_REMOTE_UP_PRESSED_SID       0x02
+#define IKEA_CUSTOM_CMD_TRADFRI_REMOTE_UP_HELD_SID          0x03
+#define IKEA_CUSTOM_CMD_TRADFRI_REMOTE_DOWN_PRESSED_SID     0x04
+#define IKEA_CUSTOM_CMD_TRADFRI_REMOTE_DOWN_HELD_SID        0x05
+#define IKEA_CUSTOM_CMD_TRADFRI_REMOTE_LEFT_PRESSED_SID     0x06
+#define IKEA_CUSTOM_CMD_TRADFRI_REMOTE_LEFT_HELD_SID        0x07
+#define IKEA_CUSTOM_CMD_TRADFRI_REMOTE_RIGHT_PRESSED_SID    0x08
+#define IKEA_CUSTOM_CMD_TRADFRI_REMOTE_RIGHT_HELD_SID       0x09
 
 
 // ==========================================
@@ -995,6 +1008,18 @@ inline constexpr const char *IKEA_BILRESA_WHEEL[] PROGMEM = {
     "WHEEL ROTATE RIGHT",
     "WHEEL ROTATE LEFT"};
 
+[[maybe_unused]]
+inline constexpr const char *IKEA_TRADFRI_REMOTE_BUTTONS[] PROGMEM = {
+    "TOGGLE PRESSED",
+    "TOGGLE HELD",
+    "UP PRESSED",
+    "UP HELD",
+    "DOWN PRESSED",
+    "DOWN HELD",
+    "LEFT PRESSED",
+    "LEFT HELD",
+    "RIGHT PRESSED",
+    "RIGHT HELD" };
 
 [[maybe_unused]]
 inline constexpr const char *IKEA_SYMFONISK_BUTTONS[] PROGMEM = { 
@@ -2704,6 +2729,14 @@ inline constexpr z2s_device_desc_t Z2S_DEVICES_DESC[] PROGMEM [[maybe_unused]] =
     .z2s_device_clusters = { 
       ESP_ZB_ZCL_CLUSTER_ID_POWER_CONFIG,
       ESP_ZB_ZCL_CLUSTER_ID_SCENES,
+      ESP_ZB_ZCL_CLUSTER_ID_ON_OFF,
+      ESP_ZB_ZCL_CLUSTER_ID_LEVEL_CONTROL }},
+
+  { .z2s_device_desc_id = Z2S_DEVICE_DESC_TRADFRI_REMOTE,
+    .z2s_device_clusters_count = 3,
+    .z2s_device_config_flags = 0x0,
+    .z2s_device_clusters = {
+      ESP_ZB_ZCL_CLUSTER_ID_POWER_CONFIG,
       ESP_ZB_ZCL_CLUSTER_ID_ON_OFF,
       ESP_ZB_ZCL_CLUSTER_ID_LEVEL_CONTROL }},
 
@@ -8831,6 +8864,11 @@ inline constexpr z2s_device_entity_t Z2S_DEVICES_LIST[] PROGMEM = {
   { .manufacturer_name = "_TZE204_umh2xkoc", .model_name = "TS0601",
     .z2s_device_uid = 40000,
     .z2s_device_desc_id = Z2S_DEVICE_DESC_TS0601_XGFENG,
+    .z2s_device_endpoints_count = 1},
+
+  { .manufacturer_name = "IKEA of Sweden", .model_name = "TRADFRI remote control",
+    .z2s_device_uid = 40100,
+    .z2s_device_desc_id = Z2S_DEVICE_DESC_TRADFRI_REMOTE,
     .z2s_device_endpoints_count = 1},
 
 //DEVICES_END

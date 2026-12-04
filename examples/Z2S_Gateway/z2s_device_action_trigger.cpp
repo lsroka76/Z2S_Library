@@ -995,6 +995,44 @@ bool getVirtualButtonNumber(
     break;
 
 
+    case Z2S_DEVICE_DESC_TRADFRI_REMOTE: {
+
+      int8_t eff_sid = (sub_id == NO_CUSTOM_CMD_SID)
+        ? IKEA_CUSTOM_CMD_TRADFRI_REMOTE_TOGGLE_PRESSED_SID
+        : sub_id;
+
+      if (eff_sid < 0 || 
+          eff_sid > IKEA_CUSTOM_CMD_TRADFRI_REMOTE_RIGHT_HELD_SID) {
+        
+        log_e(
+          "unknown combination: model id = 0x%04X, sub id = 0x%02X",
+          model_id, sub_id);
+        return false;
+      }
+
+      static constexpr const char *tradfri_btns[5] = {
+        "TOGGLE", "UP", "DOWN", "LEFT", "RIGHT"
+      };
+
+      virtual_button_data.button_id = (eff_sid / 2) + 1;
+      virtual_button_data.button_action_trigger_name =
+        tradfri_btns[eff_sid / 2];
+
+      if ((eff_sid & 1) == 0) {
+        virtual_button_data.button_action_trigger_flag =
+          SUPLA_ACTION_CAP_SHORT_PRESS_x1;
+        virtual_button_data.button_action_id =
+          Supla::SEND_AT_SHORT_PRESS_x1;
+      } else {
+        virtual_button_data.button_action_trigger_flag =
+          SUPLA_ACTION_CAP_HOLD;
+        virtual_button_data.button_action_id =
+          Supla::SEND_AT_HOLD;
+      }
+      return true;
+    } break;
+
+
     case Z2S_DEVICE_DESC_IKEA_SYMFONISK_GEN_1:        
     case Z2S_DEVICE_DESC_IKEA_SYMFONISK_GEN_2_1: 
 

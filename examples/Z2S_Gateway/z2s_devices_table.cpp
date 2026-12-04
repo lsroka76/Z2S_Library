@@ -5678,6 +5678,146 @@ bool processIkeaBilresaWheelCommands(
 
 /*****************************************************************************/
 
+bool processIkeaTradfriRemoteCommands(
+  uint16_t short_addr, uint16_t endpoint, uint16_t cluster_id,
+  uint8_t command_id, uint8_t buffer_size, uint8_t *buffer) {
+
+  log_i(
+    "IKEA TRADFRI REMOTE command: cluster(0x%x), command id(0x%x), size(%u)",
+    cluster_id, command_id, buffer_size);
+
+  uint8_t sub_id = 0x7F;
+  uint8_t hold_mode = 0;
+
+  Z2S_Core *z2s_core = Z2S_findZ2SCore(
+    short_addr, endpoint, cluster_id, SUPLA_CHANNELTYPE_ACTIONTRIGGER,
+    NO_CUSTOM_CMD_SID);
+
+  if (!z2s_core) {
+    no_channel_found_error_func(short_addr);
+    return false;
+  }
+
+  // 1. On/Off Cluster (0x0006)
+  if (cluster_id == ESP_ZB_ZCL_CLUSTER_ID_ON_OFF) {
+
+    if (command_id == 0x02) { // Toggle
+      sub_id = IKEA_CUSTOM_CMD_TRADFRI_REMOTE_TOGGLE_PRESSED_SID;
+    }
+  }
+
+  // 2. Level Control Cluster (0x0008)
+  else if (cluster_id == ESP_ZB_ZCL_CLUSTER_ID_LEVEL_CONTROL) {
+
+    switch (command_id) {
+
+      case 0x04: // MoveToLevelWithOnOff -> toggle_hold (one-shot, no release)
+        sub_id = IKEA_CUSTOM_CMD_TRADFRI_REMOTE_TOGGLE_HELD_SID;
+        hold_mode = 0;
+        break;
+
+      case 0x06: // StepWithOnOff -> brightness_up_click
+        sub_id = IKEA_CUSTOM_CMD_TRADFRI_REMOTE_UP_PRESSED_SID;
+        break;
+
+      case 0x05: // MoveWithOnOff -> brightness_up_hold
+        sub_id = IKEA_CUSTOM_CMD_TRADFRI_REMOTE_UP_HELD_SID;
+        hold_mode = 1;
+        break;
+
+      case 0x07: // StopWithOnOff -> brightness_up_release
+        sub_id = IKEA_CUSTOM_CMD_TRADFRI_REMOTE_UP_HELD_SID;
+        hold_mode = 2;
+        break;
+
+      case 0x02: // Step -> brightness_down_click
+        sub_id = IKEA_CUSTOM_CMD_TRADFRI_REMOTE_DOWN_PRESSED_SID;
+        break;
+
+      case 0x01: // Move -> brightness_down_hold
+        sub_id = IKEA_CUSTOM_CMD_TRADFRI_REMOTE_DOWN_HELD_SID;
+        hold_mode = 1;
+        break;
+
+      case 0x03: // Stop -> brightness_down_release
+        sub_id = IKEA_CUSTOM_CMD_TRADFRI_REMOTE_DOWN_HELD_SID;
+        hold_mode = 2;
+        break;
+    }
+  }
+
+  // 3. Scenes Cluster (0x0005)
+  else if (cluster_id == ESP_ZB_ZCL_CLUSTER_ID_SCENES) {
+
+    switch (command_id) {
+
+      case 0x07: { // tradfriArrowSingle (LE uint16 value in bytes 0..1)
+        if (!buffer || buffer_size < 2)
+          return false;
+
+        uint16_t value = (uint16_t)buffer[0] | ((uint16_t)buffer[1] << 8);
+        if (value == 2)
+          return true; // Sent alongside toggle_hold, ignore
+
+        sub_id = (value == 257)
+          ? IKEA_CUSTOM_CMD_TRADFRI_REMOTE_LEFT_PRESSED_SID
+          : IKEA_CUSTOM_CMD_TRADFRI_REMOTE_RIGHT_PRESSED_SID;
+      } break;
+
+      case 0x08: { // tradfriArrowHold (LE uint16 value in bytes 0..1)
+        if (!buffer || buffer_size < 2)
+          return false;
+
+        uint16_t value = (uint16_t)buffer[0] | ((uint16_t)buffer[1] << 8);
+        sub_id = (value == 3329)
+          ? IKEA_CUSTOM_CMD_TRADFRI_REMOTE_LEFT_HELD_SID
+          : IKEA_CUSTOM_CMD_TRADFRI_REMOTE_RIGHT_HELD_SID;
+        hold_mode = 1;
+      } break;
+
+      case 0x09: { // tradfriArrowRelease -> stop hold on both arrow channels
+        static constexpr uint8_t arrow_hold_sids[2] = {
+          IKEA_CUSTOM_CMD_TRADFRI_REMOTE_LEFT_HELD_SID,
+          IKEA_CUSTOM_CMD_TRADFRI_REMOTE_RIGHT_HELD_SID
+        };
+
+        for (uint8_t i = 0; i < 2; i++) {
+          z2s_core = Z2S_findZ2SCore(
+            short_addr, endpoint, cluster_id, SUPLA_CHANNELTYPE_ACTIONTRIGGER,
+            arrow_hold_sids[i]);
+
+          if (z2s_core && z2s_core->isActionTriggerV2())
+            msgZ2SDeviceActionTriggerV2(
+              z2s_core->getZ2SElementPtr(), true, arrow_hold_sids[i], 2);
+        }
+        return true;
+      } break;
+    }
+  }
+
+  log_i("IKEA TRADFRI REMOTE sub id %u, hold_mode %u", sub_id, hold_mode);
+
+  if (sub_id == 0x7F)
+    return false;
+
+  z2s_core = Z2S_findZ2SCore(
+    short_addr, endpoint, cluster_id, SUPLA_CHANNELTYPE_ACTIONTRIGGER, sub_id);
+
+  if (!z2s_core) {
+    log_i(
+      "No IKEA TRADFRI REMOTE channel found for address 0x%04X, sub_id %u",
+      short_addr, sub_id);
+  } else if ((hold_mode < 2) || z2s_core->isActionTriggerV2()) {
+    msgZ2SDeviceActionTriggerV2(
+      z2s_core->getZ2SElementPtr(), z2s_core->isActionTriggerV2(), sub_id,
+      hold_mode);
+  }
+
+  return true;
+}
+
+/*****************************************************************************/
+
 bool processIkeaSymfoniskCommands(
   uint16_t short_addr, uint16_t endpoint, uint16_t cluster_id, 
   uint8_t command_id, uint8_t buffer_size, uint8_t *buffer) {
@@ -6451,7 +6591,14 @@ bool Z2S_onCustomCmdReceive(
 
       return processIkeaBilresaWheelCommands(
         short_addr, endpoint, cluster_id, command_id, buffer_size, buffer); 
-      break;
+    break;
+
+
+    case Z2S_DEVICE_DESC_TRADFRI_REMOTE:
+
+      return processIkeaTradfriRemoteCommands(
+        short_addr, endpoint, cluster_id, command_id, buffer_size, buffer);
+    break;
 
 
     case Z2S_DEVICE_DESC_EGLO_99099:
@@ -6459,7 +6606,7 @@ bool Z2S_onCustomCmdReceive(
       return processEglo99099Commands(
         short_addr, endpoint, cluster_id, command_id, group_id, buffer_size, 
         buffer); 
-      break;
+    break;
       
 
     case Z2S_DEVICE_DESC_IKEA_SYMFONISK_GEN_1:
@@ -6467,13 +6614,15 @@ bool Z2S_onCustomCmdReceive(
       
       return processIkeaSymfoniskCommands(
         short_addr, endpoint, cluster_id, command_id, buffer_size, buffer); 
-      break;
+    break;
+
 
     case Z2S_DEVICE_DESC_IKEA_SOMRIG_BUTTON:  //this will never happen
       
       return processIkeaSymfoniskCommands(
         short_addr, endpoint, cluster_id, command_id, buffer_size, buffer); 
     break;
+
 
     case Z2S_DEVICE_DESC_IKEA_IAS_ZONE_SENSOR_1: {
       
@@ -7492,6 +7641,25 @@ uint8_t Z2S_addZ2SDevice(
         sprintf(button_name_function, IKEA_BILRESA_WHEEL[sub_id]);
         addZ2SDeviceActionTrigger(
           device, first_free_slot, sub_id, button_name_function, 
+          SUPLA_CHANNELFNC_POWERSWITCH);
+      } break;
+
+/*****************************************************************************/
+
+      case Z2S_DEVICE_DESC_TRADFRI_REMOTE: {
+
+        if (sub_id < 0 || 
+            sub_id > IKEA_CUSTOM_CMD_TRADFRI_REMOTE_RIGHT_HELD_SID)
+          return ADD_Z2S_DEVICE_STATUS_DUN;
+
+        char button_name_function[30];
+        strncpy_P(
+          button_name_function, IKEA_TRADFRI_REMOTE_BUTTONS[sub_id],
+          sizeof(button_name_function) - 1);
+        button_name_function[sizeof(button_name_function) - 1] = '\0';
+
+        addZ2SDeviceActionTrigger(
+          device, first_free_slot, sub_id, button_name_function,
           SUPLA_CHANNELFNC_POWERSWITCH);
       } break;
 
@@ -10014,6 +10182,16 @@ void Z2S_buildSuplaChannels(
 
       Z2S_addZ2SDevice(
         joined_device, IKEA_CUSTOM_CMD_BILRESA_WHEEL_ROTATE_LEFT_SID);
+    } break;
+
+/*****************************************************************************/
+
+    case Z2S_DEVICE_DESC_TRADFRI_REMOTE: {
+
+      for (int8_t sid = IKEA_CUSTOM_CMD_TRADFRI_REMOTE_TOGGLE_PRESSED_SID;
+           sid <= IKEA_CUSTOM_CMD_TRADFRI_REMOTE_RIGHT_HELD_SID; sid++) {
+        Z2S_addZ2SDevice(joined_device, sid);
+      }
     } break;
 
 /*****************************************************************************/
