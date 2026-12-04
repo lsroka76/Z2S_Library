@@ -2635,6 +2635,40 @@ uint16_t getRollerShutterPostCmdPingDelayS() {
 
 /*****************************************************************************/
 
+  // RGB/CCT light user options (Z2S_RGBCCT_FLAG_*)
+
+  uint8_t getRGBCCTFlags() {
+
+    return _z2s_channel.rgbcct_flags;
+  }
+
+  bool checkRGBCCTFlags(uint8_t flags_to_check) {
+
+    return ((_z2s_channel.rgbcct_flags & flags_to_check) == flags_to_check);
+  }
+
+  bool setRGBCCTFlags(uint8_t flags_to_set, bool save = true) {
+
+    _z2s_channel.rgbcct_flags |= flags_to_set;
+
+    if (save)
+      return saveChannelData();
+    else
+      return true;
+  }
+
+  bool clearRGBCCTFlags(uint8_t flags_to_clear, bool save = true) {
+
+    _z2s_channel.rgbcct_flags &= ~flags_to_clear;
+
+    if (save)
+      return saveChannelData();
+    else
+      return true;
+  }
+
+/*****************************************************************************/
+
   // light capabilities read from the device (colour temperature range,
   // ColorCapabilities); setters with save = false only change the record
   // in memory - call saveChannelData() once after the last one

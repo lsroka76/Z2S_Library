@@ -151,6 +151,11 @@ static_assert(sizeof(z2s_zb_device_params_t) == 120,
 #define Z2S_LIGHT_DETECT_MARKER               0x4C  // 'L'
 #define Z2S_LIGHT_DETECT_FLAG_CAPS_KNOWN      0x01  // ColorCapabilities read
 
+// rgbcct_flags (z2s_device_params_t) - user options of RGB/CCT lights
+#define Z2S_RGBCCT_FLAG_INVERT_CT             0x01  // swap warm <-> cold
+#define Z2S_RGBCCT_FLAG_USER_CT_RANGE         0x02  // light_ct_*_mireds set
+                                                    // by user, not detected
+
 typedef struct z2s_device_params_s {
 
   bool                valid_record;
@@ -193,7 +198,7 @@ union {
     struct {
       uint32_t        rgb_color_mode;
       uint8_t         current_scene_id;
-      uint8_t         rgb_reserved_8;
+      uint8_t         rgbcct_flags;              // Z2S_RGBCCT_FLAG_*
       uint16_t        rgb_reserved_16;
       // light capabilities reported by the device (0x0300 attributes
       // 0x400B/0x400C/0x400A) - valid only if light_detect_marker ==

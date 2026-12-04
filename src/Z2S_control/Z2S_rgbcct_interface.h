@@ -150,6 +150,36 @@ public:
     _profile.warm_mireds = max_warm_cct;
   }
 
+  /***** colour temperature user options (rgbcct_flags) *****/
+
+  // channel has a colour temperature (CCT part or old CCT-only channel)
+  bool hasColorTemperature() {
+    return isCCTSupported() || (_layout == Z2S_LightLayout::LEGACY_CCT);
+  }
+
+  // colour temperature sent/read in mireds (ZCL) - Tuya lights use 0..1000
+  bool usesMireds() const {
+    return _profile.cct_mode == Z2S_LIGHT_CCT_ZCL;
+  }
+
+  // warm <-> cold swapped at the device side (e.g. strip with WW/CW reversed)
+  bool isColorTemperatureInverted() {
+    return checkRGBCCTFlags(Z2S_RGBCCT_FLAG_INVERT_CT);
+  }
+  void setColorTemperatureInverted(bool inverted);
+
+  // range used now (profile, detected or set by user)
+  uint16_t getCoolMireds() const { return _profile.cool_mireds; }
+  uint16_t getWarmMireds() const { return _profile.warm_mireds; }
+
+  bool isUserCTRange() {
+    return checkRGBCCTFlags(Z2S_RGBCCT_FLAG_USER_CT_RANGE);
+  }
+  // user range in mireds, stored in light_ct_*_mireds; 0 in either value
+  // removes it (profile range now, detection from the device after restart)
+  // returns false when the range is not valid (50..1000, cool + 20 <= warm)
+  bool setUserCTRange(uint16_t cool_mireds, uint16_t warm_mireds);
+
   /***** control *****/
 
   bool isOn() {
@@ -258,6 +288,8 @@ protected:
     uint8_t red, uint8_t green, uint8_t blue, uint8_t colorBrightness);
   void sendWhiteToDevice(uint8_t brightness, uint8_t whiteTemperature);
   void sendColorTemperatureToDevice(uint8_t whiteTemperature);
+  // Supla 0..100 (0 = warm) <-> device side, applies Z2S_RGBCCT_FLAG_INVERT_CT
+  uint8_t toDeviceCT(uint8_t whiteTemperature);
   void sendTuyaGangBrightness(uint8_t brightness);
 
   bool sendSceneById(uint8_t scene_id);
@@ -265,6 +297,10 @@ protected:
 
   Z2S_LightLayout _layout = Z2S_LightLayout::RGBCCT;
   z2s_light_profile_t _profile;
+
+  // colour temperature range of the profile (before detection/user range)
+  uint16_t _profile_cool_mireds = 153;
+  uint16_t _profile_warm_mireds = 500;
 
   bool _fresh_start = true;
   uint8_t _sync_attempts = 0;
@@ -275,6 +311,7 @@ protected:
   uint16_t _device_color_capabilities = 0;
   bool     _device_color_capabilities_known = false;
   uint32_t _detect_store_ms = 0; // store to the record once the burst ends
+  volatile bool _resend_ct = false; // colour temperature option changed
 
   uint8_t _device_state = RGBCCT_STATE_UNKNOWN;
   uint8_t _device_color_mode = RGBCCT_COLOR_MODE_UNKNOWN;

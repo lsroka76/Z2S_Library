@@ -176,6 +176,9 @@ void Supla::Control::Z2S_RGBCCTInterface::setLightProfile(
     _profile.cool_mireds = 153;
   }
 
+  _profile_cool_mireds = _profile.cool_mireds;
+  _profile_warm_mireds = _profile.warm_mireds;
+
   // HS+XY capable devices are driven in XY
   switch (_profile.color_mode) {
 
@@ -225,6 +228,25 @@ static bool Z2S_isValidMiredsRange(uint16_t cool_mireds, uint16_t warm_mireds) {
 
 void Supla::Control::Z2S_RGBCCTInterface::loadDetectedCapabilities() {
 
+  // colour temperature range set by the user wins over profile/detection
+  // (also for "fixed" profiles - it is an explicit user choice)
+  if (isUserCTRange()) {
+
+    uint16_t cool_mireds = getLightCTCoolMireds();
+    uint16_t warm_mireds = getLightCTWarmMireds();
+
+    if (Z2S_isValidMiredsRange(cool_mireds, warm_mireds)) {
+
+      log_i("light %d: user colour temperature range %u..%u mireds",
+            getChannelNumber(), warm_mireds, cool_mireds);
+
+      _profile.cool_mireds = cool_mireds;
+      _profile.warm_mireds = warm_mireds;
+    }
+    else
+      clearRGBCCTFlags(Z2S_RGBCCT_FLAG_USER_CT_RANGE);
+  }
+
   if (!isLightDetectDataValid())
     return;
 
@@ -246,6 +268,7 @@ bool Supla::Control::Z2S_RGBCCTInterface::needsCapabilityDetection() {
     return false;
 
   bool need_mireds = (_profile.cct_mode == Z2S_LIGHT_CCT_ZCL) &&
+    !isUserCTRange() &&
     ((_device_ct_min_mireds == 0) || (_device_ct_max_mireds == 0));
 
   bool need_caps = Z2S_isGenericZclColorMode(_profile.color_mode) &&
@@ -261,7 +284,7 @@ void Supla::Control::Z2S_RGBCCTInterface::applyDetectedCapabilities() {
   if (_profile.fixed)
     return;
 
-  if ((_profile.cct_mode == Z2S_LIGHT_CCT_ZCL) &&
+  if ((_profile.cct_mode == Z2S_LIGHT_CCT_ZCL) && !isUserCTRange() &&
       Z2S_isValidMiredsRange(_device_ct_min_mireds, _device_ct_max_mireds) &&
       ((_profile.cool_mireds != _device_ct_min_mireds) ||
        (_profile.warm_mireds != _device_ct_max_mireds))) {
@@ -324,6 +347,89 @@ void Supla::Control::Z2S_RGBCCTInterface::storeDetectedCapabilities() {
   setLightDetectDataValid(false);
   setRGBColorMode(_profile.color_mode, false);
   saveChannelData();
+}
+
+/*****************************************************************************/
+
+uint8_t Supla::Control::Z2S_RGBCCTInterface::toDeviceCT(
+  uint8_t whiteTemperature) {
+
+  if (whiteTemperature > 100)
+    whiteTemperature = 100;
+
+  return isColorTemperatureInverted() ? 100 - whiteTemperature : 
+                                        whiteTemperature;
+}
+
+/*****************************************************************************/
+
+void Supla::Control::Z2S_RGBCCTInterface::setColorTemperatureInverted(
+  bool inverted) {
+
+  if (inverted == isColorTemperatureInverted())
+    return;
+
+  if (inverted)
+    setRGBCCTFlags(Z2S_RGBCCT_FLAG_INVERT_CT);
+  else
+    clearRGBCCTFlags(Z2S_RGBCCT_FLAG_INVERT_CT);
+
+  log_i("light %d: colour temperature inverted %u", getChannelNumber(), 
+        inverted);
+
+  // show the change at once (from iterateAlways - may be called from GUI)
+  _resend_ct = true;
+}
+
+/*****************************************************************************/
+
+bool Supla::Control::Z2S_RGBCCTInterface::setUserCTRange(
+  uint16_t cool_mireds, uint16_t warm_mireds) {
+
+  if ((cool_mireds == 0) || (warm_mireds == 0)) {
+
+    if (!isUserCTRange())
+      return true;
+
+    // back to the profile now, the device is asked again after restart
+    _profile.cool_mireds = _profile_cool_mireds;
+    _profile.warm_mireds = _profile_warm_mireds;
+    _device_ct_min_mireds = 0;
+    _device_ct_max_mireds = 0;
+
+    setLightCTCoolMireds(0, false);
+    setLightCTWarmMireds(0, false);
+    clearRGBCCTFlags(Z2S_RGBCCT_FLAG_USER_CT_RANGE, false);
+    saveChannelData();
+
+    log_i("light %d: user colour temperature range removed (%u..%u mireds)",
+          getChannelNumber(), _profile.warm_mireds, _profile.cool_mireds);
+    return true;
+  }
+
+  if (!Z2S_isValidMiredsRange(cool_mireds, warm_mireds))
+    return false;
+
+  _profile.cool_mireds = cool_mireds;
+  _profile.warm_mireds = warm_mireds;
+  _device_ct_min_mireds = cool_mireds;
+  _device_ct_max_mireds = warm_mireds;
+
+  // the marker keeps loadDetectedCapabilities() working for the rest of
+  // the record (colour capabilities stay as they are)
+  if (!isLightDetectDataValid()) {
+    setLightColorCapabilities(0, false);
+    setLightDetectFlags(0, false);
+    setLightDetectDataValid(false);
+  }
+  setLightCTCoolMireds(cool_mireds, false);
+  setLightCTWarmMireds(warm_mireds, false);
+  setRGBCCTFlags(Z2S_RGBCCT_FLAG_USER_CT_RANGE, false);
+  saveChannelData();
+
+  log_i("light %d: user colour temperature range %u..%u mireds",
+        getChannelNumber(), warm_mireds, cool_mireds);
+  return true;
 }
 
 /*****************************************************************************/
@@ -957,7 +1063,7 @@ void Supla::Control::Z2S_RGBCCTInterface::handleDeviceMessage(
       else
         cct_pct = mapFloat(value, 0, 1000, 0, 100);
 
-      cct_pct = constrain(cct_pct, 0, 100);
+      cct_pct = toDeviceCT(constrain(cct_pct, 0, 100)); // same both ways
 
       if (_layout == Z2S_LightLayout::LEGACY_CCT) {
         // the slider of this old channel is the colour temperature
@@ -1056,6 +1162,8 @@ void Supla::Control::Z2S_RGBCCTInterface::handleDeviceMessage(
         _device_color_capabilities = value & 0xFFFF;
         _device_color_capabilities_known = true;
       }
+      else if (isUserCTRange())
+        return; // light_ct_*_mireds hold the user range - keep it
       else if (msg == RGBCCTMessage::CT_PHYSICAL_MIN_MSG)
         _device_ct_min_mireds = value & 0xFFFF;
       else
@@ -1366,7 +1474,8 @@ void Supla::Control::Z2S_RGBCCTInterface::sendWhiteToDevice(
       if (isCCTSupported() &&
           (_profile.cct_mode == Z2S_LIGHT_CCT_TUYA_RGBWCT)) {
 
-        uint16_t color_temperature = mapFloat(whiteTemperature, 0, 100, 0, 1000);
+        uint16_t color_temperature = 
+          mapFloat(toDeviceCT(whiteTemperature), 0, 100, 0, 1000);
 
         test_buffer[20] = TUYA_RGBWCT_LED_EF00_COLOR_TEMPERATURE_DP;
         test_buffer[21] = TUYA_DP_TYPE_VALUE;
@@ -1421,8 +1530,10 @@ void Supla::Control::Z2S_RGBCCTInterface::sendWhiteToDevice(
 void Supla::Control::Z2S_RGBCCTInterface::sendColorTemperatureToDevice(
   uint8_t whiteTemperature) {
 
-  log_i("white temperature %u, cct mode %u", whiteTemperature,
-        _profile.cct_mode);
+  log_i("white temperature %u, cct mode %u, inverted %u", whiteTemperature,
+        _profile.cct_mode, isColorTemperatureInverted());
+
+  whiteTemperature = toDeviceCT(whiteTemperature);
 
   switch (_profile.cct_mode) {
 
@@ -1750,6 +1861,21 @@ void Supla::Control::Z2S_RGBCCTInterface::iterateAlways() {
 
     _detect_store_ms = 0;
     storeDetectedCapabilities();
+  }
+
+  if (_resend_ct) {
+
+    _resend_ct = false;
+
+    // only when the white part is on - otherwise it is used at next turn on
+    if (Zigbee.started() && hasColorTemperature() &&
+        ((_brightness > 0) || (_layout == Z2S_LightLayout::LEGACY_CCT))) {
+
+      _last_send_ms = millis() | 1;
+      sendColorTemperatureToDevice(
+        (_layout == Z2S_LightLayout::LEGACY_CCT) ? _brightness :
+                                                   _whiteTemperature);
+    }
   }
 
   if ((_lastServerMsgReceivedMs != 0) &&

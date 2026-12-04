@@ -16,6 +16,7 @@
 #include "z2s_device_virtual_relay.h"
 #include "z2s_device_local_action_handler.h"
 #include "z2s_device_electricity_meter.h"
+#include <Z2S_control/Z2S_rgbcct_interface.h>
 #include "TuyaDatapoints.h"
 
 #include "z2s_version_info.h"
@@ -174,6 +175,7 @@ uint16_t set_sorwns_on_start_switcher;
 uint16_t enable_resend_temperature_switcher;
 uint16_t skip_subdevice_registation_switcher;
 uint16_t em_sw_reverse_energy_switcher;
+uint16_t rgbcct_invert_ct_switcher;
 uint16_t param_1_text;
 uint16_t param_1_desc_label;
 uint16_t param_1_save_button;
@@ -593,6 +595,7 @@ static void Z2S_applyGuiHostNames() {
 #define GUI_CB_ENABLE_RESEND_TEMPERATURE_FLAG 0x400B
 #define GUI_CB_SKIP_SUBDEVICE_REGISTRATION_FLAG 0x400C
 #define GUI_CB_EM_SW_REVERSE_ENERGY_FLAG 0x400D
+#define GUI_CB_RGBCCT_INVERT_CT_FLAG 0x400E
 
 #define GUI_CB_UPDATE_KEEPALIVE_FLAG 0x4020
 #define GUI_CB_UPDATE_TIMEOUT_FLAG 0x4021
@@ -2253,6 +2256,11 @@ void buildChannelsTabGUI() {
   Control::Type::Switcher, "Enable SW reverse energy (from negative power)",
   (long int)0, Control::Color::Dark, zb_channel_flags_label,
   editChannelFlagsCallback, (void *)GUI_CB_EM_SW_REVERSE_ENERGY_FLAG);
+
+	rgbcct_invert_ct_switcher = ESPUI.addControl(
+	  Control::Type::Switcher, "Invert colour temperature (warm &#8644; cold)",
+	  (long int)0, Control::Color::Dark, zb_channel_flags_label,
+	  editChannelFlagsCallback, (void *)GUI_CB_RGBCCT_INVERT_CT_FLAG);
 
 	ESPUI.setPanelWide(zb_channel_flags_label, true);
 
@@ -7613,6 +7621,7 @@ void enableChannelControls(bool enable) {
 	ESPUI.updateNumber(enable_resend_temperature_switcher, 0);
 	ESPUI.updateNumber(skip_subdevice_registation_switcher, 0);
 	ESPUI.updateNumber(em_sw_reverse_energy_switcher, 0);
+	ESPUI.updateNumber(rgbcct_invert_ct_switcher, 0);
 	ESPUI.updateSelect(local_channel_function_selector, -1);
 
 	enableControlStyle(channel_name_text, enable);
@@ -7626,6 +7635,7 @@ void enableChannelControls(bool enable) {
 	enableControlStyle(enable_resend_temperature_switcher, enable);
 	enableControlStyle(skip_subdevice_registation_switcher, enable);
 	enableControlStyle(em_sw_reverse_energy_switcher, enable);
+	enableControlStyle(rgbcct_invert_ct_switcher, enable);
 	enableControlStyle(param_1_text, enable);
 	enableControlStyle(param_2_text, enable);
 	enableControlStyle(param_3_number, enable);
@@ -7743,6 +7753,13 @@ void enableChannelFlags(uint8_t flags_mask) {
 	else {
   	ESPUI.updateNumber(em_sw_reverse_energy_switcher, 0);
   	enableControlStyle(em_sw_reverse_energy_switcher, false);
+	}
+
+	if (flags_mask & 64)
+		enableControlStyle(rgbcct_invert_ct_switcher, true);
+	else {
+		ESPUI.updateNumber(rgbcct_invert_ct_switcher, 0);
+		enableControlStyle(rgbcct_invert_ct_switcher, false);
 	}
 
 	if (flags_mask == 0)
@@ -7892,6 +7909,124 @@ void updateResendTemperatureControls(Z2S_Core *z2s_core, bool source_channel) {
 		ESPUI.updateControlLabel(param_3_number, src_thermometer_channel_desc);
 		ESPUI.updateNumber(param_3_number, z2s_core->getSourceChannel());
 	}
+}
+
+/*****************************************************************************/
+
+// Zigbee light channels (old dimmer channels and RGB/RGBCCT channels) are all
+// Z2S_RGBCCTInterface; local GPIO PWM dimmers are not
+Supla::Control::Z2S_RGBCCTInterface *getZ2SLightElement(Z2S_Core *z2s_core) {
+
+	if (!z2s_core || (z2s_core->getZ2SLocalChannelType() != 0))
+		return nullptr;
+
+	switch (z2s_core->getZ2SChannelType()) {
+
+		case SUPLA_CHANNELTYPE_DIMMER:
+		case SUPLA_CHANNELTYPE_RGBLEDCONTROLLER:
+		case SUPLA_CHANNELTYPE_DIMMERANDRGBLED:
+
+			return static_cast<Supla::Control::Z2S_RGBCCTInterface *>(
+				z2s_core->getZ2SElementPtr());
+
+		default:
+			return nullptr;
+	}
+}
+
+/*****************************************************************************/
+
+// colour temperature options of a light: "invert" switch (flags bit 64) and
+// colour temperature range in mireds as PARAM(3)/PARAM(4) - ZCL lights only
+// (Tuya lights use 0..1000 scale). Calls enableChannelFlags/Params itself.
+void updateLightCTControls(
+	Z2S_Core *z2s_core, uint8_t flags_mask, uint8_t params_mask) {
+
+	auto *light = getZ2SLightElement(z2s_core);
+
+	bool has_ct = light && light->hasColorTemperature();
+	bool mireds = has_ct && light->usesMireds();
+
+	if (has_ct)
+		flags_mask |= 64;
+	if (mireds)
+		params_mask |= 4 + 8;
+
+	enableChannelFlags(flags_mask);
+	enableChannelParams(params_mask);
+
+	if (!has_ct)
+		return;
+
+	ESPUI.updateNumber(
+		rgbcct_invert_ct_switcher, light->isColorTemperatureInverted() ? 1 : 0);
+
+	if (!mireds)
+		return;
+
+	// ESPUI keeps the label pointer - constant strings only
+	static const char *const cool_labels[3] = {
+		"Coolest colour temperature [mireds] - from profile "
+		"(K = 1000000 / mireds; enter 0 to go back to profile/device range)",
+		"Coolest colour temperature [mireds] - from device "
+		"(K = 1000000 / mireds; enter 0 to go back to profile/device range)",
+		"Coolest colour temperature [mireds] - set by user "
+		"(K = 1000000 / mireds; enter 0 to go back to profile/device range)" };
+
+	static const char *const warm_labels[3] = {
+		"Warmest colour temperature [mireds] - from profile "
+		"(e.g. 153 = 6500 K, 370 = 2700 K, 500 = 2000 K)",
+		"Warmest colour temperature [mireds] - from device "
+		"(e.g. 153 = 6500 K, 370 = 2700 K, 500 = 2000 K)",
+		"Warmest colour temperature [mireds] - set by user "
+		"(e.g. 153 = 6500 K, 370 = 2700 K, 500 = 2000 K)" };
+
+	uint8_t range_source = 0; // profile
+
+	if (light->isUserCTRange())
+		range_source = 2;
+	else if (z2s_core->isLightDetectDataValid() &&
+					 (z2s_core->getLightCTCoolMireds() == light->getCoolMireds()) &&
+					 (z2s_core->getLightCTWarmMireds() == light->getWarmMireds()))
+		range_source = 1;
+
+	ESPUI.updateControlLabel(param_3_number, cool_labels[range_source]);
+	ESPUI.updateNumber(param_3_number, light->getCoolMireds());
+
+	ESPUI.updateControlLabel(param_4_number, warm_labels[range_source]);
+	ESPUI.updateNumber(param_4_number, light->getWarmMireds());
+}
+
+/*****************************************************************************/
+
+// PARAM(3) = cool, PARAM(4) = warm; the other end of the range stays as it is
+void saveLightCTRange(Z2S_Core *z2s_core, uint8_t channel_slot, bool cool) {
+
+	auto *light = getZ2SLightElement(z2s_core);
+
+	if (!light || !light->usesMireds())
+		return;
+
+	int32_t value = ESPUI.getControl(
+		cool ? param_3_number : param_4_number)->getValueInt();
+
+	if (value <= 0)
+		light->setUserCTRange(0, 0);
+	else {
+
+		if (value > 1000)
+			value = 1000;
+
+		uint16_t cool_mireds = cool ? value : light->getCoolMireds();
+		uint16_t warm_mireds = cool ? light->getWarmMireds() : value;
+
+		if (!light->setUserCTRange(cool_mireds, warm_mireds))
+			log_w(
+				"invalid colour temperature range %u..%u mireds (50..1000, "
+				"cool + 20 <= warm)", cool_mireds, warm_mireds);
+	}
+
+	updateChannelInfoLabel(channel_slot, false);
 }
 
 /*****************************************************************************/
@@ -8638,7 +8773,8 @@ void updateChannelInfoLabel(
 
 				ESPUI.updateNumber(timeout_number, z2s_core->getTimeoutValue());
 
-				enableChannelParams(1);
+				// flags 16 + params 1, colour temperature controls when supported
+				updateLightCTControls(z2s_core, 16, 1);
 
 				ESPUI.updateNumber(param_1_text, z2s_channel.rgb_color_mode);
 
@@ -8646,8 +8782,6 @@ void updateChannelInfoLabel(
 					" to select RGB MODE";
 
 				ESPUI.updateControlLabel(param_1_text, working_str_ptr);
-
-				enableChannelFlags(16);
 			}
 			break;
 
@@ -8666,6 +8800,9 @@ void updateChannelInfoLabel(
 					ESPUI.updateNumber(refresh_number, z2s_core->getRefreshValue());
 
 					enableChannelFlags(16);
+
+					if (z2s_channel.Supla_channel_type == SUPLA_CHANNELTYPE_DIMMER)
+						updateLightCTControls(z2s_core, 16, 0);
 
 					auto *el = z2s_core->getZ2SElementPtr();
 					if (z2s_channel.Supla_channel_type == SUPLA_CHANNELTYPE_RELAY &&
@@ -10698,6 +10835,14 @@ void editChannelMain(uint32_t update_channel_flag) {
 							updateChannelInfoLabel(channel_slot, false);
 						}
 					} break;
+
+
+					case SUPLA_CHANNELTYPE_DIMMER:
+					case SUPLA_CHANNELTYPE_RGBLEDCONTROLLER:
+					case SUPLA_CHANNELTYPE_DIMMERANDRGBLED:
+
+						saveLightCTRange(z2s_core, channel_slot, true);
+					break;
 				}
 			} break;
 
@@ -10719,6 +10864,14 @@ void editChannelMain(uint32_t update_channel_flag) {
 								break;
 						}
 					} break;
+
+
+					case SUPLA_CHANNELTYPE_DIMMER:
+					case SUPLA_CHANNELTYPE_RGBLEDCONTROLLER:
+					case SUPLA_CHANNELTYPE_DIMMERANDRGBLED:
+
+						saveLightCTRange(z2s_core, channel_slot, false);
+					break;
 				}
 			} break;
 
@@ -10874,6 +11027,15 @@ void editChannelFlagsCallback(BasicControl *sender, int type, void *param) {
 				break;
 
 			
+			case GUI_CB_RGBCCT_INVERT_CT_FLAG: {
+
+				auto *light = getZ2SLightElement(z2s_core);
+
+				if (light)
+					light->setColorTemperatureInverted(type == S_ACTIVE);
+			} break;
+
+
 			case GUI_CB_EM_SW_REVERSE_ENERGY_FLAG: {
 
     		bool enabled = (type == S_ACTIVE);
