@@ -11,6 +11,7 @@
     extern "C" bool z2s_ncp_ota_begin() __attribute__((weak));
     extern "C" bool z2s_ncp_ota_write(const uint8_t *data, size_t len) __attribute__((weak));
     extern "C" bool z2s_ncp_ota_end() __attribute__((weak));
+    extern "C" bool z2s_ncp_ota_abort() __attribute__((weak));
     extern "C" bool z2s_zb_storage_begin() __attribute__((weak));
     extern "C" bool z2s_zb_storage_write(const uint8_t *data, size_t len) __attribute__((weak));
     extern "C" bool z2s_zb_storage_end() __attribute__((weak));
@@ -98,6 +99,7 @@ table.vt td:last-child{text-align:right;width:1%}
     <div class="row" style="margin-top:12px">
       <button class="btn" id="gh-check-btn" onclick="ghCheck()">Check for updates</button>
       <button class="btn emerald" id="gh-all-btn" onclick="ghInstall('all')" style="display:none" disabled>Update all</button>
+      <button class="btn" id="gh-ncp-reset-btn" onclick="ghNcpReset()" style="display:none" title="Clears a stuck C6 OTA session and restarts the C6 NCP. The gateway restarts after it. Zigbee network and paired devices are kept.">Restart C6 NCP</button>
       <label class="sw" title="Updates started from Supla Cloud install without a partition backup. Updates from this page are always allowed."><input type="checkbox" id="gh-cloud" onchange="ghCloud(this.checked)">Allow updates from Supla Cloud (no backup)</label>
     </div>
     <div class="prog-wrap" id="gh-prog-wrap"><div class="prog-bar" id="gh-prog-bar">0%</div></div>
@@ -296,6 +298,9 @@ function ghRender(s){
 
   document.getElementById("gh-ncp-row").style.display=s.ncp_sup?"":"none";
   document.getElementById("gh-all-btn").style.display=s.ncp_sup?"":"none";
+  const rstBtn=document.getElementById("gh-ncp-reset-btn");
+  rstBtn.style.display=s.ncp_sup?"":"none";
+  rstBtn.disabled=running;
   if(s.ncp_sup){
     ghSet("gh-ncp-cur",s.ncp.known?s.ncp.cur:"unknown");
     ghSet("gh-ncp-latest",s.ncp.latest||(s.checked?"?":"-"),s.ncp.newer?"newer":"");
@@ -325,7 +330,7 @@ function ghRender(s){
     st.textContent=msg;
   }
 
-  const restarting=s.job.s==="success"&&(s.job.t==="gateway"||s.job.t==="ncp")&&!running;
+  const restarting=s.job.s==="success"&&(s.job.t==="gateway"||s.job.t==="ncp"||s.job.t==="ncp_reset")&&!running;
   if(restarting&&!ghRebooting){
     ghRebooting=true;
     let sec=30;
@@ -368,6 +373,11 @@ function ghInstall(target){
     partitions:(target==="ncp")?["zb_storage"]:window.Z2SBackup.PARTITIONS,
     onProceed:function(){ghPost("/ota/install?target="+target);}
   });
+}
+
+function ghNcpReset(){
+  if(!confirm("Restart the C6 NCP?\n\nA stuck C6 firmware update session is cleared first. The gateway restarts after the C6. The Zigbee network and paired devices are kept."))return;
+  ghPost("/ota/ncp_reset");
 }
 
 function ghCloud(on){ghPost("/ota/cloud?on="+(on?1:0));}
@@ -533,6 +543,7 @@ void ESPAsyncHTTPUpdateServer::setup(AsyncWebServer *server, const String &path,
             if (_authenticated && len && _updateResult == UpdateResult::UPDATE_OK) {
                 if (_updateType == UpdateType::NCP_FIRMWARE) {
                     if (!z2s_ncp_ota_write || !z2s_ncp_ota_write(data, len)) {
+                        if (z2s_ncp_ota_abort) z2s_ncp_ota_abort();
                         _updaterError = F("C6 NCP OTA write failed");
                         _updateResult = UpdateResult::UPDATE_ERROR;
                         if (onUpdateEnd) onUpdateEnd(_updateType, _updateResult);

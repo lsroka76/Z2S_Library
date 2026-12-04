@@ -73,7 +73,7 @@ static constexpr uint32_t OTA_GW_START_TIMEOUT_MS = 15000;
 
 /*****************************************************************************/
 
-enum class OtaJob : uint8_t { NONE, CHECK, GATEWAY, NCP };
+enum class OtaJob : uint8_t { NONE, CHECK, GATEWAY, NCP, NCP_RESET };
 enum class OtaJobState : uint8_t { IDLE, RUNNING, SUCCESS, FAILED };
 
 struct OtaShared {
@@ -653,6 +653,10 @@ static void doNcpInstall() {
           snprintf(msg, sizeof(msg), "C6 NCP: image rejected by C6");
         }
       }
+
+      // never leave an open Update session on the C6 - it would refuse
+      // every following OTA begin until the C6 reboots
+      if (!success) GeminiBridge::hostNcpOtaAbort();
     }
   }
 
@@ -674,6 +678,31 @@ static void doNcpInstall() {
 
 /*****************************************************************************/
 
+static void doNcpReset() {
+
+#if defined(USE_GEMINI_PROTOCOL_HOST)
+
+  // 1. close a stale OTA session first - with old NCP firmware that is the
+  //    only recovery available without a power cycle
+  bool rebooted = GeminiBridge::hostNcpOtaAbort();
+
+  // 2. restart the C6 (EN pin if wired, else G_CMD_NCP_RESTART)
+  if (rebooted || GeminiBridge::hostNcpRestart()) {
+    log_i("C6 NCP restarted");
+    finishJob(OtaJobState::SUCCESS, "C6 NCP restarted - gateway restarts too");
+    return;
+  }
+
+  // old NCP firmware: no soft restart, but the OTA session was cleared
+  finishJob(OtaJobState::FAILED,
+            "C6 firmware can't soft-restart; OTA session cleared - retry NCP update");
+#else
+  finishJob(OtaJobState::FAILED, "C6 NCP reset not supported on this build");
+#endif
+}
+
+/*****************************************************************************/
+
 static void otaWorkerTask(void *param) {
 
   OtaJob job = (OtaJob)(uintptr_t)param;
@@ -682,6 +711,7 @@ static void otaWorkerTask(void *param) {
     case OtaJob::CHECK:   doCheck(); break;
     case OtaJob::GATEWAY: doGatewayInstall(); break;
     case OtaJob::NCP:     doNcpInstall(); break;
+    case OtaJob::NCP_RESET: doNcpReset(); break;
     default:              finishJob(OtaJobState::FAILED, "Unknown job"); break;
   }
 
@@ -713,8 +743,24 @@ static bool startWorker(OtaJob job, const char *msg) {
 // Public API - loop() context
 /*****************************************************************************/
 
+static void reportRefusal(const char *err);
+
 bool Z2S_otaStartCheck() {
   return startWorker(OtaJob::CHECK, "Checking GitHub...");
+}
+
+/*****************************************************************************/
+
+bool Z2S_otaStartNcpReset() {
+  if (!Z2S_otaNcpSupported()) {
+    reportRefusal("C6 NCP reset not supported on this build");
+    return false;
+  }
+  if (!startWorker(OtaJob::NCP_RESET, "Restarting C6 NCP...")) {
+    reportRefusal("Another update job is running");
+    return false;
+  }
+  return true;
 }
 
 /*****************************************************************************/
@@ -878,7 +924,10 @@ void Z2S_loopOta() {
 
     handled_seq = st.job_seq;
 
-    if (st.job == OtaJob::NCP && st.job_state == OtaJobState::SUCCESS) {
+    if (st.job == OtaJob::NCP_RESET && st.job_state == OtaJobState::SUCCESS) {
+      // same as after an NCP update: the host re-syncs with a fresh C6
+      SuplaDevice.scheduleSoftRestart(3000);
+    } else if (st.job == OtaJob::NCP && st.job_state == OtaJobState::SUCCESS) {
 
       if (s_chain_gateway) {
         s_chain_gateway = false;
@@ -924,6 +973,7 @@ static const char *jobName(OtaJob job) {
     case OtaJob::CHECK:   return "check";
     case OtaJob::GATEWAY: return "gateway";
     case OtaJob::NCP:     return "ncp";
+    case OtaJob::NCP_RESET: return "ncp_reset";
     default:              return "";
   }
 }

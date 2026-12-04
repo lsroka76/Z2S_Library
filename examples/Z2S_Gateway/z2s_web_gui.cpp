@@ -5849,6 +5849,22 @@ void Z2S_startWebGUI() {
 			request->send(202, "text/plain", "Starting");
 		});
 
+		server->on("/ota/ncp_reset", HTTP_POST, [](AsyncWebServerRequest *request) {
+			if (!Z2S_otaNcpSupported()) {
+				request->send(409, "text/plain", "C6 NCP reset not supported on this build");
+				return;
+			}
+			if (Z2S_otaIsBusy()) {
+				request->send(409, "text/plain", "Another update job is running");
+				return;
+			}
+			if (!addGUICommand(gui_cmd_reset_ncp)) {
+				request->send(503, "text/plain", "Gateway busy - try again");
+				return;
+			}
+			request->send(202, "text/plain", "Restarting C6 NCP");
+		});
+
 		server->on("/ota/cloud", HTTP_POST, [](AsyncWebServerRequest *request) {
 			const AsyncWebParameter *p = request->getParam("on");
 			if (!p) {
@@ -6373,6 +6389,12 @@ void Z2S_loopWebGUI() {
 				Z2S_otaStartInstall(
 				  (Z2SOtaTarget)pending_gui_command.gui_command_value,
 				  err, sizeof(err));
+			} break;
+
+
+			case gui_cmd_reset_ncp: {
+
+				Z2S_otaStartNcpReset();
 			} break;
 
 

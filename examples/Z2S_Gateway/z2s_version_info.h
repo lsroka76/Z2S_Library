@@ -11,7 +11,7 @@
 
 /*****************************************************************************/
 
-#define Z2S_VERSION "Z2S-1.7.120-04/12/26"
+#define Z2S_VERSION "Z2S-1.7.121-04/12/26"
 
 /*****************************************************************************/
 
@@ -49,6 +49,10 @@ bool Z2S_otaNcpSupported();
 //          err when it can't start (no check yet, nothing newer, busy...)
 bool Z2S_otaStartCheck();
 bool Z2S_otaStartInstall(Z2SOtaTarget target, char *err, size_t err_size);
+
+// S3 host: clears a stale C6 OTA session and restarts the C6 (the gateway
+// restarts after it, like after an NCP update). Runs in the OTA worker.
+bool Z2S_otaStartNcpReset();
 
 /*****************************************************************************/
 

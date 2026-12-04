@@ -548,9 +548,70 @@ bool GeminiBridge::hostNcpOtaBegin() {
   s_ota_bytes = 0;
   uint8_t rsp[2] = {};
   if (!sendCommandWaitReply(G_CMD_NCP_OTA_BEGIN, nullptr, 0, G_RSP_STATUS, rsp, sizeof(rsp), 5000)) {
+    log_e("C6 NCP OTA begin: no reply");
     return false;
   }
+  if (rsp[0] != 0) return true;
+
+  // Refused. The usual cause is a session left open by an earlier, abandoned
+  // OTA (write timeout, stalled download, host restart, closed browser):
+  // Arduino's Update.begin() then answers "already running" until the C6
+  // reboots. Clear it and try once more.
+  log_w("C6 NCP OTA begin refused (Update error %u) - clearing stale session", rsp[1]);
+  if (hostNcpOtaAbort()) {
+    // the stale session held a complete image and the C6 rebooted into it
+    log_w("C6 NCP rebooted while clearing the stale OTA session");
+    return false;
+  }
+  memset(rsp, 0, sizeof(rsp));
+  if (!sendCommandWaitReply(G_CMD_NCP_OTA_BEGIN, nullptr, 0, G_RSP_STATUS, rsp, sizeof(rsp), 5000)) {
+    log_e("C6 NCP OTA begin (retry): no reply");
+    return false;
+  }
+  if (rsp[0] == 0) log_e("C6 NCP OTA begin (retry) refused (Update error %u)", rsp[1]);
   return (rsp[0] != 0);
+}
+
+bool GeminiBridge::hostNcpOtaAbort() {
+  uint8_t rsp[2] = {};
+  // Current NCP firmware: explicit abort, never activates anything.
+  if (sendCommandWaitReply(G_CMD_NCP_OTA_ABORT, nullptr, 0, G_RSP_STATUS, rsp, sizeof(rsp), 1000)) {
+    return false;
+  }
+  // Older NCP firmware ignores G_CMD_NCP_OTA_ABORT. There Update.end(true)
+  // closes the stale session: a partial image fails esp_image_verify() in
+  // esp_ota_set_boot_partition() and Update resets itself, nothing is
+  // activated. Only a complete, valid image would be activated (C6 reboots).
+  memset(rsp, 0, sizeof(rsp));
+  if (sendCommandWaitReply(G_CMD_NCP_OTA_END, nullptr, 0, G_RSP_STATUS, rsp, sizeof(rsp), 5000) &&
+      rsp[0] != 0) {
+    resetLinkCounter();
+    return true;
+  }
+  return false;
+}
+
+bool GeminiBridge::hostNcpRestart() {
+#if defined(USE_GEMINI_PROTOCOL_HOST)
+  if (GEMINI_PIN_C6_EN >= 0) {
+    log_i("C6 NCP hardware reset (EN pin %d)", (int)GEMINI_PIN_C6_EN);
+    pinMode(GEMINI_PIN_C6_EN, OUTPUT);
+    digitalWrite(GEMINI_PIN_C6_EN, LOW);
+    vTaskDelay(pdMS_TO_TICKS(50));
+    digitalWrite(GEMINI_PIN_C6_EN, HIGH);
+    resetLinkCounter();
+    return true;
+  }
+#endif
+  uint8_t rsp[2] = {};
+  if (sendCommandWaitReply(G_CMD_NCP_RESTART, nullptr, 0, G_RSP_STATUS, rsp, sizeof(rsp), 1500) &&
+      rsp[0] != 0) {
+    log_i("C6 NCP soft restart acknowledged");
+    resetLinkCounter();
+    return true;
+  }
+  log_w("C6 NCP did not acknowledge G_CMD_NCP_RESTART (NCP firmware too old?)");
+  return false;
 }
 
 bool GeminiBridge::hostNcpOtaWrite(const uint8_t *data, size_t len) {
@@ -591,6 +652,7 @@ bool GeminiBridge::hostNcpOtaEnd() {
 extern "C" bool z2s_ncp_ota_begin() { return GeminiBridge::hostNcpOtaBegin(); }
 extern "C" bool z2s_ncp_ota_write(const uint8_t *data, size_t len) { return GeminiBridge::hostNcpOtaWrite(data, len); }
 extern "C" bool z2s_ncp_ota_end() { return GeminiBridge::hostNcpOtaEnd(); }
+extern "C" bool z2s_ncp_ota_abort() { return GeminiBridge::hostNcpOtaAbort(); }
 #endif
 
 bool GeminiBridge::hostZbStorageBegin() {
@@ -1618,6 +1680,11 @@ void GeminiBridge::cmdWorkerTask(void *arg) {
       } break;
       
       case G_CMD_NCP_OTA_BEGIN: {
+        if (Update.isRunning()) {
+          // a previous OTA was abandoned by the host - start over
+          log_w("C6 NCP OTA Begin: dropping stale Update session");
+          Update.abort();
+        }
         uint32_t maxSketchSpace = (ESP.getFreeSketchSpace() - 0x1000) & 0xFFFFF000;
         bool ok = Update.begin(maxSketchSpace, U_FLASH);
         log_i("C6 NCP OTA Begin (max=%lu): %s", maxSketchSpace, ok ? "OK" : "FAIL");
@@ -1644,6 +1711,26 @@ void GeminiBridge::cmdWorkerTask(void *arg) {
           vTaskDelay(pdMS_TO_TICKS(250));
           esp_restart();
         }
+      } break;
+
+      case G_CMD_NCP_OTA_ABORT: {
+        bool was_running = Update.isRunning();
+        if (was_running) Update.abort();
+        log_i("C6 NCP OTA Abort (%s)", was_running ? "session dropped" : "no session");
+        uint8_t rsp[2] = { 1, (uint8_t)(was_running ? 1 : 0) };
+        sendFrame(G_RSP_STATUS, rsp, sizeof(rsp), item.hdr.seq_num);
+      } break;
+
+      case G_CMD_NCP_RESTART: {
+        log_i("C6 NCP restart requested by host");
+        if (Update.isRunning()) Update.abort();
+        uint8_t rsp[2] = { 1, 0 };
+        sendFrame(G_RSP_STATUS, rsp, sizeof(rsp), item.hdr.seq_num);
+        uart_wait_tx_done(GEMINI_UART_NUM, pdMS_TO_TICKS(100));
+        // don't cut ZBOSS in the middle of an NVRAM write
+        if (Zigbee.started()) esp_zb_lock_acquire(pdMS_TO_TICKS(1000));
+        vTaskDelay(pdMS_TO_TICKS(250));
+        esp_restart();
       } break;
 
       case G_CMD_ZB_STORAGE_BEGIN: {

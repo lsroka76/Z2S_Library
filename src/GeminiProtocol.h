@@ -114,6 +114,8 @@ enum GeminiMsgType : uint8_t {
   G_CMD_ZB_STORAGE_END       = 0x55,
   G_CMD_ZB_STORAGE_INFO      = 0x56,
   G_CMD_ZB_STORAGE_READ      = 0x57,
+  G_CMD_NCP_RESTART          = 0x58,  // NCP replies G_RSP_STATUS, then esp_restart()
+  G_CMD_NCP_OTA_ABORT        = 0x59,  // NCP drops a stale Update session (no activation)
 
   // --- Synchronous Replies (0x80..0x9F) ---
   G_RSP_STATUS               = 0x80,
@@ -484,6 +486,13 @@ public:
   static bool hostNcpOtaBegin();
   static bool hostNcpOtaWrite(const uint8_t *data, size_t len);
   static bool hostNcpOtaEnd();
+  // Drops a stale/abandoned C6 OTA session. Returns true if the C6 rebooted
+  // (only possible with old NCP firmware when the stale session held a
+  // complete, valid image - then it was activated).
+  static bool hostNcpOtaAbort();
+  // Restart the C6: hardware EN pulse if wired, else G_CMD_NCP_RESTART.
+  // false = C6 firmware too old for the soft restart and no EN pin.
+  static bool hostNcpRestart();
 
   static bool hostZbStorageBegin();
   static bool hostZbStorageWrite(const uint8_t *data, size_t len);
