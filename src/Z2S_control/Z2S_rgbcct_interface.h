@@ -352,6 +352,14 @@ protected:
   uint32_t _lastServerMsgReceivedMs = 0;
   uint32_t _lastDeviceMsgReceivedMs = 0;
 
+  // set when one part (RGB / dimmer) switched the other off - see
+  // dropStaleOtherPart()
+  uint32_t _mode_switch_ms = 0;
+
+  void dropStaleOtherPart(
+    uint8_t red, uint8_t green, uint8_t blue,
+    uint8_t &colorBrightness, uint8_t &brightness);
+
   Z2S_RGBCCTInterface *_next_light = nullptr;
   static Z2S_RGBCCTInterface *_first_light;
 }; //Z2S_RGBCCTInterface

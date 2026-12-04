@@ -655,6 +655,8 @@ int32_t Supla::Control::Z2S_RGBCCTInterface::handleNewValueFromServer(
 
     case RGBW_COMMAND_NOT_SET:
 
+      dropStaleOtherPart(red, green, blue, colorBrightness, brightness);
+
       applyTarget(
         red, green, blue, colorBrightness, brightness, whiteTemperature,
         toggleOnOff > 0);
@@ -799,6 +801,48 @@ int32_t Supla::Control::Z2S_RGBCCTInterface::handleNewValueFromServer(
 
 /*****************************************************************************/
 
+// The app sends the full RGBW value with every slider step and keeps the
+// values it last showed for the part it is not driving. After a mode switch
+// (e.g. dimmer slider moved while RGB was on) the next steps of a drag still
+// carry the old RGB brightness, and applyTarget() would switch back to RGB,
+// then to the dimmer again, and so on. Within a short window after a mode
+// switch a part that is off and comes back with exactly the values it had
+// when it was switched off is such a stale echo - drop it. The window is
+// extended by each dropped echo, so long drags work too.
+
+void Supla::Control::Z2S_RGBCCTInterface::dropStaleOtherPart(
+  uint8_t red, uint8_t green, uint8_t blue,
+  uint8_t &colorBrightness, uint8_t &brightness) {
+
+  static constexpr uint32_t STALE_ECHO_WINDOW_MS = 3000;
+
+  if (!isRGBSupported() || !isDimmerSupported())
+    return;
+  if ((colorBrightness == 0) || (brightness == 0))
+    return;
+  if ((_mode_switch_ms == 0) ||
+      ((millis() - _mode_switch_ms) > STALE_ECHO_WINDOW_MS))
+    return;
+
+  if ((_colorBrightness == 0) && (_brightness > 0) &&
+      (colorBrightness == _last_colorBrightness) &&
+      (red == _last_red) && (green == _last_green) && (blue == _last_blue)) {
+
+    log_i("stale RGB part (%u) ignored - dimmer is driven", colorBrightness);
+    colorBrightness = 0;
+    _mode_switch_ms = millis() | 1;
+  }
+  else if ((_brightness == 0) && (_colorBrightness > 0) &&
+           (brightness == _last_brightness)) {
+
+    log_i("stale dimmer part (%u) ignored - RGB is driven", brightness);
+    brightness = 0;
+    _mode_switch_ms = millis() | 1;
+  }
+}
+
+/*****************************************************************************/
+
 void Supla::Control::Z2S_RGBCCTInterface::applyTarget(
   int16_t red, int16_t green, int16_t blue, int16_t colorBrightness,
   int16_t brightness, int16_t whiteTemperature, bool toggle_on, bool instant) {
@@ -860,6 +904,9 @@ void Supla::Control::Z2S_RGBCCTInterface::applyTarget(
     _last_brightness = _brightness;
     _last_whiteTemperature = _whiteTemperature;
   }
+
+  if (modeSwitched)
+    _mode_switch_ms = millis() | 1;
 
   bool isNowOn = (colorBrightness > 0) || (brightness > 0);
 
