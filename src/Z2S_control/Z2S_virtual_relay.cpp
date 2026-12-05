@@ -324,6 +324,22 @@ case Z2S_VIRTUAL_RELAY_FNC_PRESENCE_SENSOR_STATE_MODE: {
 
 /*---------------------------------------------------------------------------*/
 
+      case Z2S_VIRTUAL_RELAY_FNC_SONOFF_SIREN: {
+
+        state = true;
+
+        _z2s_function_data[0] = SONOFF_CUSTOM_CLUSTER_ALERT_CMD_ON;
+
+        zbGateway.sendCustomClusterCmd(
+          _short_addr, _endpoint, SONOFF_CUSTOM_CLUSTER, 
+          SONOFF_CUSTOM_CLUSTER_ALERT_CMD, ESP_ZB_ZCL_ATTR_TYPE_SET, 1, 
+          _z2s_function_data, false, ESP_ZB_ZCL_CMD_DIRECTION_TO_SRV, 1);
+
+        channel.setNewValue(state);
+      } break;
+
+/*---------------------------------------------------------------------------*/
+
       case Z2S_VIRTUAL_RELAY_FNC_SONOFF_DUAL_VALVE_PROGRAM: {
 
         uint8_t dual_valve_cmd_payload[15] = {};
@@ -588,6 +604,22 @@ case Z2S_VIRTUAL_RELAY_FNC_PRESENCE_SENSOR_STATE_MODE: {
 
 /*---------------------------------------------------------------------------*/
 
+      case Z2S_VIRTUAL_RELAY_FNC_SONOFF_SIREN: {
+
+        state = false;
+
+        _z2s_function_data[0] = SONOFF_CUSTOM_CLUSTER_ALERT_CMD_OFF;
+
+        zbGateway.sendCustomClusterCmd(
+          _short_addr, _endpoint, SONOFF_CUSTOM_CLUSTER, 
+          SONOFF_CUSTOM_CLUSTER_ALERT_CMD, ESP_ZB_ZCL_ATTR_TYPE_SET, 1, 
+          _z2s_function_data, false, ESP_ZB_ZCL_CMD_DIRECTION_TO_SRV, 1);
+
+        channel.setNewValue(state);
+      } break;
+
+/*---------------------------------------------------------------------------*/
+
       case Z2S_VIRTUAL_RELAY_FNC_SONOFF_DUAL_VALVE_PROGRAM: {
 
         state = false;
@@ -623,6 +655,16 @@ void Supla::Control::Z2S_VirtualRelay::ping() {
 
       case Z2S_VIRTUAL_RELAY_FNC_IR_REMOTE_CONTROL:
 
+      break;
+
+
+      case Z2S_VIRTUAL_RELAY_FNC_SONOFF_SIREN:
+
+        //alarm status exists from fw 1.1.9; older fw answers "unsupported"
+        zbGateway.sendAttributeRead(
+          _short_addr, _endpoint, SONOFF_CUSTOM_CLUSTER, 
+          SONOFF_CUSTOM_CLUSTER_ALARM_STATUS_ID, false, 
+          ESP_ZB_ZCL_CMD_DIRECTION_TO_SRV, 1, 1, SONOFF_MANUFACTURER_CODE);
       break;
 
 

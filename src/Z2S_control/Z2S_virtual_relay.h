@@ -40,6 +40,8 @@
 
 #define Z2S_VIRTUAL_RELAY_FNC_SONOFF_DUAL_VALVE_PROGRAM         0x18
 
+#define Z2S_VIRTUAL_RELAY_FNC_SONOFF_SIREN                      0x19
+
 #define Z2S_VIRTUAL_RELAY_FNC_IAS_WD_SILENT_ALARM               0x20
 #define Z2S_VIRTUAL_RELAY_FNC_IAS_WD_LOUD_ALARM                 0x21
 

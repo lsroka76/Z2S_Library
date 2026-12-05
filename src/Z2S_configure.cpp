@@ -509,6 +509,29 @@ void Z2S_configureDeviceSpecificReporting(
     } break;
 
 
+    case Z2S_DEVICE_DESC_SONOFF_SIREN: {
+
+      // initial state, same reads as z2m configure/onEvent
+      zbGateway.sendAttributeRead(
+        device, SONOFF_CUSTOM_CLUSTER, SONOFF_CUSTOM_CLUSTER_TAMPER_ID,
+        false, ESP_ZB_ZCL_CMD_DIRECTION_TO_SRV, 1, 1, 
+        SONOFF_MANUFACTURER_CODE);
+
+      zbGateway.sendAttributeRead(
+        device, SONOFF_CUSTOM_CLUSTER, 
+        SONOFF_CUSTOM_CLUSTER_POWER_SUPPLY_MODE_ID, false);
+
+      zbGateway.sendAttributeRead(
+        device, ESP_ZB_ZCL_CLUSTER_ID_POWER_CONFIG,
+        ESP_ZB_ZCL_ATTR_POWER_CONFIG_BATTERY_PERCENTAGE_REMAINING_ID, false);
+
+      // fw >= 1.1.9 only, older fw answers "unsupported attribute"
+      zbGateway.sendAttributeRead(
+        device, SONOFF_CUSTOM_CLUSTER, SONOFF_CUSTOM_CLUSTER_ALARM_STATUS_ID,
+        false, ESP_ZB_ZCL_CMD_DIRECTION_TO_SRV, 1, 1, 
+        SONOFF_MANUFACTURER_CODE);
+    } break;
+
     case Z2S_DEVICE_DESC_SALUS_SQ610NH:
     case Z2S_DEVICE_DESC_SALUS_SQ610RFNH: {
 

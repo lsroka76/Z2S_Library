@@ -1953,7 +1953,32 @@ inline constexpr zigbee_attribute_t zigbee_attributes[] PROGMEM = {
 	{ .zigbee_attribute_id  = OSRAM_CUSTOM_CLUSTER_SET_POWER_ON_STATE_CMD_ID,
 		.zigbee_attribute_cluster_id = OSRAM_CUSTOM_CLUSTER,
 		.zigbee_attribute_datatype_id = ESP_ZB_ZCL_ATTR_TYPE_U8,
-		.zigbee_attribute_name = "SET POWER ON STATE (CMD, MANUFACTURER CODE)" }
+		.zigbee_attribute_name = "SET POWER ON STATE (CMD, MANUFACTURER CODE)" },
+
+	{ .zigbee_attribute_id  = SONOFF_CUSTOM_CLUSTER_ALARM_SOUND_ENABLE_ID,
+		.zigbee_attribute_cluster_id = SONOFF_CUSTOM_CLUSTER,
+		.zigbee_attribute_datatype_id = ESP_ZB_ZCL_ATTR_TYPE_BOOL,
+		.zigbee_attribute_name = "SNZB-09P ALARM SOUND ENABLE (MANUFACTURER CODE)" },
+
+	{ .zigbee_attribute_id  = SONOFF_CUSTOM_CLUSTER_ALARM_LIGHT_ENABLE_ID,
+		.zigbee_attribute_cluster_id = SONOFF_CUSTOM_CLUSTER,
+		.zigbee_attribute_datatype_id = ESP_ZB_ZCL_ATTR_TYPE_BOOL,
+		.zigbee_attribute_name = "SNZB-09P ALARM LIGHT ENABLE (MANUFACTURER CODE)" },
+
+	{ .zigbee_attribute_id  = SONOFF_CUSTOM_CLUSTER_ALARM_SOUND_TYPE_ID,
+		.zigbee_attribute_cluster_id = SONOFF_CUSTOM_CLUSTER,
+		.zigbee_attribute_datatype_id = ESP_ZB_ZCL_ATTR_TYPE_8BIT_ENUM,
+		.zigbee_attribute_name = "SNZB-09P ALARM SOUND TYPE" },
+
+	{ .zigbee_attribute_id  = SONOFF_CUSTOM_CLUSTER_ALARM_VOLUME_LEVEL_ID,
+		.zigbee_attribute_cluster_id = SONOFF_CUSTOM_CLUSTER,
+		.zigbee_attribute_datatype_id = ESP_ZB_ZCL_ATTR_TYPE_8BIT_ENUM,
+		.zigbee_attribute_name = "SNZB-09P ALARM VOLUME (0-3)" },
+
+	{ .zigbee_attribute_id  = SONOFF_CUSTOM_CLUSTER_ALARM_DURATION_ID,
+		.zigbee_attribute_cluster_id = SONOFF_CUSTOM_CLUSTER,
+		.zigbee_attribute_datatype_id = ESP_ZB_ZCL_ATTR_TYPE_U16,
+		.zigbee_attribute_name = "SNZB-09P ALARM DURATION (1-900 [s])" }
 		
 };
 	 
@@ -2533,6 +2558,144 @@ inline constexpr zigbee_attribute_value_t zigbee_attribute_values [] PROGMEM = {
 		.zigbee_attribute_id = OSRAM_CUSTOM_CLUSTER_SET_POWER_ON_STATE_CMD_ID,
 		.zigbee_cluster_id = OSRAM_CUSTOM_CLUSTER,
 		.zigbee_attribute_value_name = "ON",
+		.zigbee_attribute_value = 0x03
+	},
+	{
+		.zigbee_attribute_id = SONOFF_CUSTOM_CLUSTER_ALARM_SOUND_ENABLE_ID,
+		.zigbee_cluster_id = SONOFF_CUSTOM_CLUSTER,
+		.zigbee_attribute_value_name = "OFF",
+		.zigbee_attribute_value = 0x00
+	},
+	{
+		.zigbee_attribute_id = SONOFF_CUSTOM_CLUSTER_ALARM_SOUND_ENABLE_ID,
+		.zigbee_cluster_id = SONOFF_CUSTOM_CLUSTER,
+		.zigbee_attribute_value_name = "ON",
+		.zigbee_attribute_value = 0x01
+	},
+	{
+		.zigbee_attribute_id = SONOFF_CUSTOM_CLUSTER_ALARM_LIGHT_ENABLE_ID,
+		.zigbee_cluster_id = SONOFF_CUSTOM_CLUSTER,
+		.zigbee_attribute_value_name = "OFF",
+		.zigbee_attribute_value = 0x00
+	},
+	{
+		.zigbee_attribute_id = SONOFF_CUSTOM_CLUSTER_ALARM_LIGHT_ENABLE_ID,
+		.zigbee_cluster_id = SONOFF_CUSTOM_CLUSTER,
+		.zigbee_attribute_value_name = "ON",
+		.zigbee_attribute_value = 0x01
+	},
+	{
+		.zigbee_attribute_id = SONOFF_CUSTOM_CLUSTER_ALARM_SOUND_TYPE_ID,
+		.zigbee_cluster_id = SONOFF_CUSTOM_CLUSTER,
+		.zigbee_attribute_value_name = "SIREN CLASSIC",
+		.zigbee_attribute_value = 0x00
+	},
+	{
+		.zigbee_attribute_id = SONOFF_CUSTOM_CLUSTER_ALARM_SOUND_TYPE_ID,
+		.zigbee_cluster_id = SONOFF_CUSTOM_CLUSTER,
+		.zigbee_attribute_value_name = "SIREN STEADY",
+		.zigbee_attribute_value = 0x01
+	},
+	{
+		.zigbee_attribute_id = SONOFF_CUSTOM_CLUSTER_ALARM_SOUND_TYPE_ID,
+		.zigbee_cluster_id = SONOFF_CUSTOM_CLUSTER,
+		.zigbee_attribute_value_name = "TONE CHIRP",
+		.zigbee_attribute_value = 0x02
+	},
+	{
+		.zigbee_attribute_id = SONOFF_CUSTOM_CLUSTER_ALARM_SOUND_TYPE_ID,
+		.zigbee_cluster_id = SONOFF_CUSTOM_CLUSTER,
+		.zigbee_attribute_value_name = "SIREN RISING",
+		.zigbee_attribute_value = 0x03
+	},
+	{
+		.zigbee_attribute_id = SONOFF_CUSTOM_CLUSTER_ALARM_SOUND_TYPE_ID,
+		.zigbee_cluster_id = SONOFF_CUSTOM_CLUSTER,
+		.zigbee_attribute_value_name = "TONE HI-LO",
+		.zigbee_attribute_value = 0x04
+	},
+	{
+		.zigbee_attribute_id = SONOFF_CUSTOM_CLUSTER_ALARM_SOUND_TYPE_ID,
+		.zigbee_cluster_id = SONOFF_CUSTOM_CLUSTER,
+		.zigbee_attribute_value_name = "SIREN WARNING",
+		.zigbee_attribute_value = 0x05
+	},
+	{
+		.zigbee_attribute_id = SONOFF_CUSTOM_CLUSTER_ALARM_SOUND_TYPE_ID,
+		.zigbee_cluster_id = SONOFF_CUSTOM_CLUSTER,
+		.zigbee_attribute_value_name = "SIREN RAPID",
+		.zigbee_attribute_value = 0x06
+	},
+	{
+		.zigbee_attribute_id = SONOFF_CUSTOM_CLUSTER_ALARM_SOUND_TYPE_ID,
+		.zigbee_cluster_id = SONOFF_CUSTOM_CLUSTER,
+		.zigbee_attribute_value_name = "TONE INTERMITTENT",
+		.zigbee_attribute_value = 0x07
+	},
+	{
+		.zigbee_attribute_id = SONOFF_CUSTOM_CLUSTER_ALARM_SOUND_TYPE_ID,
+		.zigbee_cluster_id = SONOFF_CUSTOM_CLUSTER,
+		.zigbee_attribute_value_name = "SIREN EMERGENCY",
+		.zigbee_attribute_value = 0x08
+	},
+	{
+		.zigbee_attribute_id = SONOFF_CUSTOM_CLUSTER_ALARM_SOUND_TYPE_ID,
+		.zigbee_cluster_id = SONOFF_CUSTOM_CLUSTER,
+		.zigbee_attribute_value_name = "TONE PULSE",
+		.zigbee_attribute_value = 0x09
+	},
+	{
+		.zigbee_attribute_id = SONOFF_CUSTOM_CLUSTER_ALARM_SOUND_TYPE_ID,
+		.zigbee_cluster_id = SONOFF_CUSTOM_CLUSTER,
+		.zigbee_attribute_value_name = "CHIME DOORBELL (FW 1.1.9+)",
+		.zigbee_attribute_value = 0x0A
+	},
+	{
+		.zigbee_attribute_id = SONOFF_CUSTOM_CLUSTER_ALARM_SOUND_TYPE_ID,
+		.zigbee_cluster_id = SONOFF_CUSTOM_CLUSTER,
+		.zigbee_attribute_value_name = "CHIME CLASSIC CLOCK (FW 1.1.9+)",
+		.zigbee_attribute_value = 0x0B
+	},
+	{
+		.zigbee_attribute_id = SONOFF_CUSTOM_CLUSTER_ALARM_SOUND_TYPE_ID,
+		.zigbee_cluster_id = SONOFF_CUSTOM_CLUSTER,
+		.zigbee_attribute_value_name = "CHIME ELECTRONIC CLOCK (FW 1.1.9+)",
+		.zigbee_attribute_value = 0x0C
+	},
+	{
+		.zigbee_attribute_id = SONOFF_CUSTOM_CLUSTER_ALARM_SOUND_TYPE_ID,
+		.zigbee_cluster_id = SONOFF_CUSTOM_CLUSTER,
+		.zigbee_attribute_value_name = "CHIME BRIGHT (FW 1.1.9+)",
+		.zigbee_attribute_value = 0x0D
+	},
+	{
+		.zigbee_attribute_id = SONOFF_CUSTOM_CLUSTER_ALARM_SOUND_TYPE_ID,
+		.zigbee_cluster_id = SONOFF_CUSTOM_CLUSTER,
+		.zigbee_attribute_value_name = "CHIME SOFT (FW 1.1.9+)",
+		.zigbee_attribute_value = 0x0E
+	},
+	{
+		.zigbee_attribute_id = SONOFF_CUSTOM_CLUSTER_ALARM_VOLUME_LEVEL_ID,
+		.zigbee_cluster_id = SONOFF_CUSTOM_CLUSTER,
+		.zigbee_attribute_value_name = "LOW",
+		.zigbee_attribute_value = 0x00
+	},
+	{
+		.zigbee_attribute_id = SONOFF_CUSTOM_CLUSTER_ALARM_VOLUME_LEVEL_ID,
+		.zigbee_cluster_id = SONOFF_CUSTOM_CLUSTER,
+		.zigbee_attribute_value_name = "MEDIUM",
+		.zigbee_attribute_value = 0x01
+	},
+	{
+		.zigbee_attribute_id = SONOFF_CUSTOM_CLUSTER_ALARM_VOLUME_LEVEL_ID,
+		.zigbee_cluster_id = SONOFF_CUSTOM_CLUSTER,
+		.zigbee_attribute_value_name = "HIGH",
+		.zigbee_attribute_value = 0x02
+	},
+	{
+		.zigbee_attribute_id = SONOFF_CUSTOM_CLUSTER_ALARM_VOLUME_LEVEL_ID,
+		.zigbee_cluster_id = SONOFF_CUSTOM_CLUSTER,
+		.zigbee_attribute_value_name = "MAX",
 		.zigbee_attribute_value = 0x03
 	}
 };

@@ -128,6 +128,14 @@ uint8_t getZ2SRelayFunctionId(uint32_t model_id, int8_t sub_id) {
     } break;
 
 
+    case Z2S_DEVICE_DESC_SONOFF_SIREN: {
+
+
+      if (sub_id == SONOFF_SIREN_ALARM_SID)
+        z2s_function = Z2S_VIRTUAL_RELAY_FNC_SONOFF_SIREN;
+    } break;
+
+
     case Z2S_DEVICE_DESC_MOES_ALARM: {
 
 

@@ -3872,6 +3872,51 @@ void Z2S_onBasicReceive(
 
 /*****************************************************************************/
 
+static void Z2S_updateSonoffSirenAlarmStatus(
+  uint16_t short_addr, uint16_t endpoint, uint8_t alarm_status) {
+
+  //0 - none, 1 - manual, 2 - scene
+  if (alarm_status > 2) {
+
+    log_w("unknown SNZB-09P alarm status %u", alarm_status);
+    return;
+  }
+
+  Z2S_Core *z2s_core = Z2S_findZ2SCore(
+    short_addr, endpoint, SONOFF_CUSTOM_CLUSTER, SUPLA_CHANNELTYPE_RELAY, 
+    SONOFF_SIREN_ALARM_SID);
+
+  if ((!z2s_core) || 
+      (z2s_core->getChannelModelId() != Z2S_DEVICE_DESC_SONOFF_SIREN)) {
+
+    no_channel_found_error_func(short_addr);
+    return;
+  }
+
+  msgZ2SDeviceVirtualRelay(z2s_core->getZ2SElementPtr(), alarm_status != 0);
+}
+
+/*****************************************************************************/
+
+static void Z2S_updateSonoffSirenPowerSupplyMode(
+  uint16_t short_addr, uint8_t power_supply_mode) {
+
+  //0 - battery, 1 - external (USB-C)
+  for (Z2S_Core *z2s_core : Z2S_Cores) {
+
+    if ((z2s_core->getChannelShortAddress() == short_addr) &&
+        (z2s_core->getChannelModelId() == Z2S_DEVICE_DESC_SONOFF_SIREN)) {
+
+      Supla::Element *element = z2s_core->getZ2SElementPtr();
+
+      if (element && element->getChannel())
+        element->getChannel()->setBatteryPowered(power_supply_mode == 0);
+    }
+  }
+}
+
+/*****************************************************************************/
+
 void Z2S_onSonoffCustomClusterReceive(
   uint16_t short_addr, uint16_t endpoint, uint16_t cluster, 
   const esp_zb_zcl_attribute_t *attribute) {
@@ -3952,6 +3997,18 @@ void Z2S_onSonoffCustomClusterReceive(
       }
       msgZ2SDeviceIASzone(element, readAttr<uint8_t>(attribute));     
     } break;
+
+    case SONOFF_CUSTOM_CLUSTER_ALARM_STATUS_ID:
+
+      Z2S_updateSonoffSirenAlarmStatus(
+        short_addr, endpoint, readAttr<uint8_t>(attribute));
+    break;
+
+    case SONOFF_CUSTOM_CLUSTER_POWER_SUPPLY_MODE_ID:
+
+      Z2S_updateSonoffSirenPowerSupplyMode(
+        short_addr, readAttr<uint8_t>(attribute));
+    break;
 
     case SONOFF_CUSTOM_CLUSTER_ILLUMINATION_ID: {
 
@@ -6755,6 +6812,20 @@ bool Z2S_onCustomCmdReceive(
   } break;
 
 
+  case Z2S_DEVICE_DESC_SONOFF_SIREN: {
+    
+    //device -> gateway alert command: {0x04, alarm status}
+    if ((cluster_id == SONOFF_CUSTOM_CLUSTER) && 
+        (command_id == SONOFF_CUSTOM_CLUSTER_ALERT_CMD) &&
+        (buffer_size >= 2) && buffer &&
+        (buffer[0] == SONOFF_CUSTOM_CLUSTER_ALERT_CMD_STATUS_REPORT)) {
+
+      Z2S_updateSonoffSirenAlarmStatus(short_addr, endpoint, buffer[1]);
+      return true;
+    }
+  } break;
+
+
   case Z2S_DEVICE_DESC_SONOFF_RELAY: {
     
     if ((cluster_id == ESP_ZB_ZCL_CLUSTER_ID_ON_OFF) && 
@@ -9086,6 +9157,17 @@ case Z2S_DEVICE_DESC_LUMI_W500: {
 
         addZ2SDeviceVirtualRelay(
           &zbGateway, device,first_free_slot, sub_id, name, func); 
+      break;
+
+/******************************************************************************/
+
+      case Z2S_DEVICE_DESC_SONOFF_SIREN:
+
+        if (sub_id == SONOFF_CUSTOM_CLUSTER_TAMPER_SID)
+          addZ2SDeviceIASzone(device, first_free_slot, sub_id, name, func);
+        else
+          addZ2SDeviceVirtualRelay(
+            &zbGateway, device, first_free_slot, sub_id, name, func); 
       break;
 
 /******************************************************************************/
@@ -11589,6 +11671,19 @@ case Z2S_DEVICE_DESC_TUYA_3PHASES_V1_ELECTRICITY_METER: {
                        IAS_WD_LOUD_ALARM_SID, 
                        "LOUD ALARM", 
                        SUPLA_CHANNELFNC_POWERSWITCH);
+    } break;
+
+/*****************************************************************************/
+
+    case Z2S_DEVICE_DESC_SONOFF_SIREN: {
+      
+      Z2S_addZ2SDevice(
+        joined_device, SONOFF_SIREN_ALARM_SID, "SIREN", 
+        SUPLA_CHANNELFNC_POWERSWITCH);
+
+      Z2S_addZ2SDevice(
+        joined_device, SONOFF_CUSTOM_CLUSTER_TAMPER_SID, "TAMPER", 
+        SUPLA_CHANNELFNC_ALARMARMAMENTSENSOR);
     } break;
 
 /*****************************************************************************/

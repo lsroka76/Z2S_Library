@@ -449,6 +449,8 @@
 #define Z2S_DEVICE_DESC_TUYA_SMART_POOL_SENSOR              0x7300
 #define Z2S_DEVICE_DESC_TUYA_WATER_QUALITY_MONITOR          0x7310
 
+#define Z2S_DEVICE_DESC_SONOFF_SIREN                        0x7400
+
 #define Z2S_DEVICE_DESC_ON_OFF                              0x8000
 #define Z2S_DEVICE_DESC_ON_OFF_1                            0x8001
 
@@ -884,6 +886,8 @@
 
 #define IAS_WD_SILENT_ALARM_SID                             0x00
 #define IAS_WD_LOUD_ALARM_SID                               0x01
+
+#define SONOFF_SIREN_ALARM_SID                              0x00
 
 #define IAS_ACE_ARM_CMD_SID                                 0x00
 #define IAS_ACE_PANIC_CMD_SID                               0x01
@@ -3928,6 +3932,12 @@ inline constexpr z2s_device_desc_t Z2S_DEVICES_DESC[] PROGMEM [[maybe_unused]] =
     .z2s_device_config_flags = 0x0,
     .z2s_device_clusters = { ESP_ZB_ZCL_CLUSTER_ID_ON_OFF,
                              ESP_ZB_ZCL_CLUSTER_ID_LEVEL_CONTROL,
+                             SONOFF_CUSTOM_CLUSTER }},
+
+  {	.z2s_device_desc_id = Z2S_DEVICE_DESC_SONOFF_SIREN,
+    .z2s_device_clusters_count = 2,
+    .z2s_device_config_flags = 0x0,
+    .z2s_device_clusters = { ESP_ZB_ZCL_CLUSTER_ID_POWER_CONFIG,
                              SONOFF_CUSTOM_CLUSTER }},
 
   /*{	.z2s_device_desc_id = Z2S_DEVICE_DESC_DEVELCO_PIRTL_SENSOR_IAS_ZONE,
@@ -8891,6 +8901,11 @@ inline constexpr z2s_device_entity_t Z2S_DEVICES_LIST[] PROGMEM = {
   { .manufacturer_name = "IKEA of Sweden", .model_name = "TRADFRI remote control",
     .z2s_device_uid = 40100,
     .z2s_device_desc_id = Z2S_DEVICE_DESC_TRADFRI_REMOTE,
+    .z2s_device_endpoints_count = 1},
+
+  { .manufacturer_name = "SONOFF", .model_name = "SNZB-09P",
+    .z2s_device_uid = 40200,
+    .z2s_device_desc_id = Z2S_DEVICE_DESC_SONOFF_SIREN,
     .z2s_device_endpoints_count = 1},
 
 //DEVICES_END

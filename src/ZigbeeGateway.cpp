@@ -3140,7 +3140,8 @@ if (is_common_command) {
         cluster_id == ESP_ZB_ZCL_CLUSTER_ID_COLOR_CONTROL ||
         cluster_id == ADEO_CUSTOM_CLUSTER                 ||
         cluster_id == IKEA_PRIVATE_CLUSTER                ||
-        cluster_id == IKEA_PRIVATE_CLUSTER_2) {
+        cluster_id == IKEA_PRIVATE_CLUSTER_2              ||
+        cluster_id == SONOFF_CUSTOM_CLUSTER) {
 
       uint8_t pkt_buf[sizeof(G_PktEvtRawCustomCmd) + 255];
       auto *pkt = reinterpret_cast<G_PktEvtRawCustomCmd *>(pkt_buf);
