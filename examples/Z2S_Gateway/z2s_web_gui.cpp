@@ -892,7 +892,7 @@ void editChannelMain(uint32_t update_channel_flag);
 
 void rebuildTuyaDevicesDatapointsList(uint8_t Tuya_device_slot);
 
-void fillGatewayGeneralnformation(char *buf);
+void fillGatewayGeneralnformation(char *buf, uint16_t buf_max_len = 768);
 void fillMemoryUptimeInformation(char *buf, uint16_t buf_max_len = 512);
 
 void updateActionSummary(z2s_channel_action_t &new_action);
@@ -1340,7 +1340,9 @@ const char *getZigbeeDataTypeName(uint8_t dataType) {
 
 /*****************************************************************************/
 
-void fillGatewayGeneralnformation(char *buf) {
+static uint8_t gateway_info_channel = 0;  // channel shown in "General information"
+
+void fillGatewayGeneralnformation(char *buf, uint16_t buf_max_len) {
 
 	if (buf) {
 
@@ -1354,8 +1356,10 @@ void fillGatewayGeneralnformation(char *buf) {
 		esp_zb_get_extended_pan_id(extended_pan_id);
 		ieee_addr_to_str(extended_pan_id_str, extended_pan_id);
 
+		gateway_info_channel = esp_zb_get_current_channel();
+
 		snprintf_P(
-		  buf, 1024,
+		  buf, buf_max_len,
 		  "<b><i>Flash chip real size:</b></i> %u B <b>| <i>Free Sketch Space:"
 		  "</b></i> %u B <b>| <i>HeapSize:</b></i> %u B<br>"
 		  "<br><b><i>Supla Device SDK version:</i></b> <i>%s</i><br>"
@@ -1371,7 +1375,7 @@ void fillGatewayGeneralnformation(char *buf) {
 #if defined(USE_GEMINI_PROTOCOL_HOST)
 			GeminiBridge::getNcpVersion(),
 #endif			
-			extended_pan_id_str, esp_zb_get_current_channel());
+			extended_pan_id_str, gateway_info_channel);
 
 		log_i("Device information %s", buf);
 	}
@@ -1532,7 +1536,7 @@ void buildGatewayTabGUI() {
 	  Control::Type::Separator, "General information", empty_str,
 	  Control::Color::None, gatewaytab);
 
-	fillGatewayGeneralnformation(general_purpose_gui_buffer);
+	fillGatewayGeneralnformation(general_purpose_gui_buffer, 768);
 
 	gateway_general_info = ESPUI.addControl(
   	Control::Type::Label, empty_str, empty_str, Control::Color::Dark,
@@ -6382,9 +6386,23 @@ void Z2S_startUpdateServer() {
 
 /*****************************************************************************/
 
+// "General information" is built once - rebuild it after a channel change
+static void refreshGatewayGeneralInfoOnChannelChange(
+  char *buf, uint16_t buf_max_len) {
+
+	if (!Zigbee.started() ||
+	    (esp_zb_get_current_channel() == gateway_info_channel))
+		return;
+
+	fillGatewayGeneralnformation(buf, buf_max_len);
+	updateLabel_P(gateway_general_info, buf);
+}
+
 void Z2S_updateWebGUI() {
 
 	Z2S_LOCAL_BUF(char, memory_info_gui_buffer, 1024, 768);
+
+	refreshGatewayGeneralInfoOnChannelChange(memory_info_gui_buffer, 768);
 
 	/*if (ESPUI.WebSocket()) {
 	
@@ -10128,6 +10146,11 @@ void generalZigbeeCallback(BasicControl *sender, int type, void *param) {
 					  Zigbee.getChannelChangeState(&current_channel, &target_channel);
 
 					ESPUI.updateNumber(zigbee_primary_channel_text, current_channel);
+
+					{
+						Z2S_LOCAL_BUF(char, info_buf, 1024, 768);
+						refreshGatewayGeneralInfoOnChannelChange(info_buf, 768);
+					}
 
 					switch (state) {
 
