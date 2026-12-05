@@ -10,6 +10,9 @@ Everything the gateway adds to Lua lives in the `z2s` table. Channel numbers (`c
 | [`z2s.get(ch [, field [, phase]])`](#reading-channels) | `boolean`, `integer`, `number` or `nil` |
 | [`z2s.action(ch, action)`](#actions) | `true` if queued |
 | [`z2s.set_brightness(ch, pct)`](#setting-values) | `true` if queued |
+| [`z2s.set_rgb(ch, r, g, b [, pct])`](#lights) | `true` if queued |
+| [`z2s.set_color_brightness(ch, pct)`](#lights) | `true` if queued |
+| [`z2s.set_cct(ch, pct)`](#lights) | `true` if queued |
 | [`z2s.set_position(ch, pct)`](#setting-values) | `true` if queued |
 | [`z2s.set_temperature(ch, heat_c [, cool_c [, keep_off]])`](#setting-values) | `true` if queued |
 | [`z2s.get_pin(ch, pin)`, `z2s.set_pin(ch, pin [, state])`](#logic-gate-pins) | `boolean`/`nil`; `true` if queued |
@@ -60,11 +63,13 @@ Reads a channel's current state. It returns `nil` when the channel doesn't exist
 | Pressure | Pressure | |
 | General-purpose measurement or meter (incl. Calculated GPM) | Value | |
 | Dimmer, Local PWM | Brightness 0–100 | `"cct"`: colour temperature (dimmers) |
-| RGB | Colour brightness | `"r"`, `"g"`, `"b"` |
-| Dimmer + RGB (RGBCCT) | Brightness | `"color"`, `"cct"`, `"r"`, `"g"`, `"b"` |
+| RGB | Colour brightness | `"r"`, `"g"`, `"b"`, `"hue"` (0–359), `"sat"` (0–100), `"mode"` |
+| Dimmer + RGB (RGBCCT) | Brightness | `"color"`, `"cct"`, `"r"`, `"g"`, `"b"`, `"hue"` (0–359), `"sat"` (0–100), `"mode"` |
 | Thermostat | Heating setpoint, °C | `"cool"`: cooling setpoint; `"mode"`: mode number |
 | Electricity meter | Power, W | `"voltage"` (V), `"current"` (A), `"freq"` (Hz), `"energy"` or `"fwd_energy"` (kWh), `"rvr_energy"` (kWh, returned) |
 | Logic gate | Output, boolean | `"mask"` or `"value"`: input bits; `"pins"`: number of inputs |
+
+`"mode"` of a light: `0` = off, `1` = white on, `2` = colour on (white and colour are never on together).
 
 For electricity meters, `phase` selects 1–3. Without it, power and energy are the sum of all phases, and voltage, current and frequency come from phase 1.
 
@@ -80,10 +85,33 @@ Sends an action to a channel, the same way a local action would.
 | --- | --- |
 | Switching | `"on"`, `"off"`, `"toggle"`, `"set"`, `"clear"`, `"enable"`, `"disable"`, `"reset"` |
 | Roller shutters, gates | `"open"`, `"close"`, `"stop"`, `"open_or_stop"`, `"close_or_stop"` |
-| Dimmers | `"brighten"`, `"dim"` |
+| Dimmers, white part of lights | `"brighten"`, `"dim"`, `"on_w"`, `"off_w"`, `"toggle_w"` |
+| Colour part of lights | `"on_rgb"`, `"off_rgb"`, `"toggle_rgb"`, `"brighten_rgb"`, `"dim_rgb"` |
+| Lights, whichever part is on | `"brighten_all"`, `"dim_all"` |
+| Lights, Z2S | `"switch_white_rgb"`, `"set_red"`, `"set_green"`, `"set_blue"`, `"next_cct"` |
+| Tuya LED controllers (GL-SPI-206P) | `"next_scene"`, `"prev_scene"`, `"next_music"`, `"prev_music"` |
 | Thermostats | `"temp_up"`, `"temp_down"`, `"manual"`, `"heat"`, `"cool"`, `"heat_cool"`, `"schedule"` |
 
 Z2S's own actions can be given by number: `0x4000`–`0xFFFF`, except `0x6000`–`0x6065`.
+
+Light actions with a step are given as the first ID plus the step:
+
+| Action | First ID | Step |
+| --- | --- | --- |
+| Brighten / dim white | `0x5500` / `0x5565` | 0–100 % |
+| Brighten / dim colour | `0x56CA` / `0x572F` | 0–100 % |
+| Brighten / dim white or colour (whichever is on) | `0x59CE` / `0x5A33` | 0–100 % |
+| Hue up / down | `0x5794` / `0x5849` | 0–180° |
+| Saturation up / down | `0x58FE` / `0x5963` | 0–100 % |
+| Warmer / cooler white | `0x5A98` / `0x5AFD` | 0–100 % |
+| Set colour temperature | `0x5B62` | value 0–100 (0 = warmest) |
+| Music mode (Tuya LED controllers) | `0x59C8` | 0–5: rock, jazz, classic, rolling, energy, spectrum |
+
+```lua
+z2s.action(5, 0x5794 + 30)   -- hue up by 30°
+z2s.action(5, 0x5A98 + 10)   -- white 10 % warmer
+z2s.action(5, 0x5B62 + 50)   -- neutral white
+```
 
 To send a **Pushover** message set up on the `Pushover` tab, use `z2s.action(z2s.GATEWAY, 0x8000 + n)`, where `n` is the message number (0–255).
 
@@ -119,6 +147,23 @@ z2s.notify("Kitchen {12|1} °C at {time}&sound=siren", "Kitchen", 1)
 - **Off (no schedule):** the thermostat switches on in its last manual mode. With `keep_off = true`, a thermostat that is off (by hand, or by an OFF program of its schedule) is left alone and nothing is stored.
 - `heat_c` may be `nil` to change only the cooling setpoint: `z2s.set_temperature(ch, nil, 24)`. Temperatures must be between -100 and 100, and the thermostat clamps them to its own range.
 - It does nothing when the channel follows a master thermostat. It was added in 1.7.115.
+
+## Lights
+
+| Function | What it does |
+| --- | --- |
+| `z2s.set_rgb(ch, r, g, b [, pct])` | Sets the colour (0–255 each) and, optionally, the colour brightness (1–100 %). Without `pct`: a colour part that is on keeps its brightness, one that is off turns on at its last brightness. Turns white off if it was on. |
+| `z2s.set_color_brightness(ch, pct)` | Colour brightness 0–100 %; `0` turns the colour part off. Turning it on uses the last colour. |
+| `z2s.set_cct(ch, pct)` | Colour temperature 0–100 (0 = warmest, 100 = coolest), like *Set colour temperature*: applied at once when white is on, otherwise stored for the next time white is turned on. Follows the channel's *Invert colour temperature* option. |
+
+They work on Zigbee lights only (RGB, RGBCCT; `set_cct` also on dimmer channels with colour temperature). `z2s.set_brightness()` sets the white part.
+
+```lua
+z2s.set_rgb(5, 255, 80, 0)         -- orange, brightness unchanged
+z2s.set_rgb(5, 0, 0, 255, 20)      -- dim blue
+z2s.set_cct(7, 0)                  -- warmest white
+if z2s.get(5, "mode") == 2 then z2s.action(5, "switch_white_rgb") end
+```
 
 ## Logic gate pins
 

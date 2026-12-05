@@ -205,6 +205,18 @@ public:
   // brightness from scripts (Lua) - goes through the normal state path
   void setDimmerBrightness(uint8_t brightness);
 
+  // colour from scripts (Lua) - normal state path; colour brightness 1..100,
+  // -1 = keep (colour off: turns colour on at its last brightness)
+  void setRGBColor(uint8_t red, uint8_t green, uint8_t blue,
+                   int16_t color_brightness = -1);
+  // 0 turns the colour part off; colour off + > 0: on with the last colour
+  void setColorBrightness(uint8_t color_brightness);
+
+  // colour temperature in Supla scale 0..100 (0 = warm); white off: stored
+  // for the next white on; old CCT-only channels: their slider
+  uint8_t getColorTemperaturePct();
+  void setColorTemperaturePct(int16_t color_temperature);
+
   // raw send, kept for compatibility - does not change the channel state
   virtual void sendValueToDevice(
     uint8_t red, uint8_t green, uint8_t blue, uint8_t colorBrightness,
@@ -322,10 +334,6 @@ protected:
   // keep one colour part (0 red, 1 green, 2 blue), clear the other two;
   // colour brightness unchanged
   void setSingleColorPart(uint8_t part);
-  // colour temperature in Supla scale 0..100 (0 = warm); white off: stored
-  // for the next white on; old CCT-only channels: their slider
-  uint8_t getColorTemperaturePct();
-  void setColorTemperaturePct(int16_t color_temperature);
   void nextColorTemperaturePreset();
 
   Z2S_LightLayout _layout = Z2S_LightLayout::RGBCCT;

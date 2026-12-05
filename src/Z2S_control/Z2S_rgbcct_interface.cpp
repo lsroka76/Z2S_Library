@@ -1893,6 +1893,51 @@ void Supla::Control::Z2S_RGBCCTInterface::setDimmerBrightness(
 
 /*****************************************************************************/
 
+void Supla::Control::Z2S_RGBCCTInterface::setRGBColor(
+  uint8_t red, uint8_t green, uint8_t blue, int16_t color_brightness) {
+
+  if (!isRGBSupported())
+    return;
+
+  if (color_brightness > 100)
+    color_brightness = 100;
+
+  if (color_brightness <= 0)
+    color_brightness = (_colorBrightness > 0) ? -1 :
+      ((_last_colorBrightness > 0) ? _last_colorBrightness : 100);
+
+  applyTarget(red, green, blue, color_brightness, -1, -1, false, true);
+}
+
+/*****************************************************************************/
+
+void Supla::Control::Z2S_RGBCCTInterface::setColorBrightness(
+  uint8_t color_brightness) {
+
+  if (!isRGBSupported())
+    return;
+
+  if (color_brightness > 100)
+    color_brightness = 100;
+
+  if ((color_brightness > 0) && (_colorBrightness == 0) &&
+      (_red == 0) && (_green == 0) && (_blue == 0)) {
+
+    // colour off and no colour stored yet - the last one, or green
+    if ((_last_red > 0) || (_last_green > 0) || (_last_blue > 0)) {
+      _red = _last_red;
+      _green = _last_green;
+      _blue = _last_blue;
+    }
+    else
+      _green = 255;
+  }
+
+  applyTarget(-1, -1, -1, color_brightness, -1, -1, false, true);
+}
+
+/*****************************************************************************/
+
 void Supla::Control::Z2S_RGBCCTInterface::onRegistered(
   Supla::Protocol::SuplaSrpc *suplaSrpc) {
 

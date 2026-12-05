@@ -28,16 +28,21 @@ enum class Z2S_LuaCmdType : uint8_t {
   SET_POSITION,
   SET_TEMPERATURE,
   WATCH,
-  UNWATCH_ALL
+  UNWATCH_ALL,
+  SET_RGB,
+  SET_COLOR_BRIGHTNESS,
+  SET_CCT
 };
 
 struct Z2S_LuaCmd {
   Z2S_LuaCmdType type;
   uint8_t        channel;
-  uint8_t        arg_u8;   // pin (0..31) or pct (0..100)
+  uint8_t        arg_u8;   // pin (0..31) or pct (0..100);
+                           // SET_RGB: colour brightness 1..100, 0 = keep
   uint8_t        sub_op;   // SET_PIN: 0=clear, 1=set, 2=toggle
                            // SET_TEMPERATURE: 1=keep_off
-  uint32_t       arg_u32;  // action_id, event_id, or for SET_TEMPERATURE
+  uint32_t       arg_u32;  // action_id, event_id, SET_RGB: r << 16 |
+                           // g << 8 | b, or for SET_TEMPERATURE
                            // two int16 setpoints in 0.01 °C (heat low half,
                            // cool high half, INT16_MIN = leave unchanged)
 };
@@ -97,6 +102,9 @@ class Z2S_LuaBridge {
   void execSetBrightness(uint8_t ch, uint8_t pct);
   void execSetPosition(uint8_t ch, uint8_t pct);
   void execSetTemperature(uint8_t ch, int16_t heat, int16_t cool, bool keep_off);
+  void execSetRGB(uint8_t ch, uint32_t rgb, uint8_t color_pct);
+  void execSetColorBrightness(uint8_t ch, uint8_t pct);
+  void execSetCCT(uint8_t ch, uint8_t pct);
   void execWatch(uint8_t ch, uint32_t raw_event_id);
   void execUnwatchAll();
 
@@ -123,6 +131,9 @@ class Z2S_LuaBridge {
   static int l_set_brightness(lua_State* L);
   static int l_set_position(lua_State* L);
   static int l_set_temperature(lua_State* L);
+  static int l_set_rgb(lua_State* L);
+  static int l_set_color_brightness(lua_State* L);
+  static int l_set_cct(lua_State* L);
   static int l_watch(lua_State* L);
   static int l_uptime_s(lua_State* L);
   static int l_time(lua_State* L);

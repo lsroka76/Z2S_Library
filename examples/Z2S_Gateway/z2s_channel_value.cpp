@@ -14,9 +14,23 @@
 #include <Z2S_control/Z2S_local_action_handlers.h>
 
 #include "z2s_devices_table.h"
+#include <Z2S_control/rgbhsv.h>
+#include <cmath>
 
 static bool fieldEq(const char* field, const char* literal) {
   return field && (strcmp(field, literal) == 0);
+}
+
+// hue 0..359 / saturation 0..100 of a light channel's colour (black: 0)
+static Z2S_ValSnapshot lightHueSat(const Supla::Channel* ch, bool hue) {
+  ColorRGB rgb = { ch->getValueRed() / 255.0f, ch->getValueGreen() / 255.0f,
+                   ch->getValueBlue() / 255.0f };
+  ColorHSV hsv = rgbToHsv(rgb);
+  if (hue) {
+    return Z2S_ValSnapshot::makeInt(
+      hsv.m_s > 0.0f ? (static_cast<int32_t>(lroundf(hsv.m_h * 360)) % 360) : 0);
+  }
+  return Z2S_ValSnapshot::makeInt(static_cast<int32_t>(lroundf(hsv.m_s * 100)));
 }
 
 Z2S_ValSnapshot Z2S_readChannelValue(
@@ -124,6 +138,12 @@ Z2S_ValSnapshot Z2S_readChannelValue(
     }
 
     case SUPLA_CHANNELTYPE_RGBLEDCONTROLLER: {
+      if (fieldEq(field, "hue") || fieldEq(field, "sat")) {
+        return lightHueSat(ch, fieldEq(field, "hue"));
+      }
+      if (fieldEq(field, "mode")) {
+        return Z2S_ValSnapshot::makeInt(ch->getValueColorBrightness() > 0 ? 2 : 0);
+      }
       if (fieldEq(field, "r")) return Z2S_ValSnapshot::makeInt(ch->getValueRed());
       if (fieldEq(field, "g")) return Z2S_ValSnapshot::makeInt(ch->getValueGreen());
       if (fieldEq(field, "b")) return Z2S_ValSnapshot::makeInt(ch->getValueBlue());
@@ -131,6 +151,14 @@ Z2S_ValSnapshot Z2S_readChannelValue(
     }
 
     case SUPLA_CHANNELTYPE_DIMMERANDRGBLED: {
+      if (fieldEq(field, "hue") || fieldEq(field, "sat")) {
+        return lightHueSat(ch, fieldEq(field, "hue"));
+      }
+      if (fieldEq(field, "mode")) {
+        // white and colour are never on together
+        return Z2S_ValSnapshot::makeInt(
+          ch->getValueColorBrightness() > 0 ? 2 : (ch->getValueBrightness() > 0 ? 1 : 0));
+      }
       if (fieldEq(field, "color")) return Z2S_ValSnapshot::makeInt(ch->getValueColorBrightness());
       if (fieldEq(field, "cct"))   return Z2S_ValSnapshot::makeInt(ch->getValueWhiteTemperature());
       if (fieldEq(field, "r"))     return Z2S_ValSnapshot::makeInt(ch->getValueRed());

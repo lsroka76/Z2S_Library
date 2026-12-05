@@ -29,7 +29,8 @@ invent them.
 # Rules
 - Event-driven only. No delay(), sleep() or busy-waiting. Delays: store a deadline from
   z2s.uptime_s() (or z2s.tick_ms()) and check it in a "tick5" or "minute" handler.
-- Commands (z2s.action, set_brightness, set_position, set_temperature, set_pin) are queued and
+- Commands (z2s.action, set_brightness, set_rgb, set_color_brightness, set_cct, set_position,
+  set_temperature, set_pin) are queued and
   run on the gateway's next loop pass: z2s.get() right after still returns the old state.
 - Check for nil: z2s.get() before a first reading or when offline, z2s.time()/z2s.sun()
   before clock sync or without a location.
@@ -75,7 +76,9 @@ z2s.get(ch [, field [, phase]]) -> bool | integer | number | nil
   thermometer: degrees C; temp+humidity: temperature, field "humidity"/"humi"
   pressure, general purpose measurement/meter (incl. Calculated GPM): number
   dimmer / Local PWM: brightness 0..100 (dimmer field "cct")
-  RGB: colour brightness, fields "r","g","b"; RGBCCT: brightness, "color","cct","r","g","b"
+  RGB: colour brightness, fields "r","g","b","hue","sat","mode";
+  RGBCCT: brightness, "color","cct","r","g","b","hue" (0..359),"sat" (0..100),
+  "mode" (0 off, 1 white, 2 colour)
   thermostat: heating setpoint, fields "cool", "mode"
   electricity meter: power W; "voltage","current","freq","energy"/"fwd_energy","rvr_energy"
     (kWh); phase 1..3, default = sum (power/energy) or phase 1 (V/I/Hz)
@@ -83,12 +86,24 @@ z2s.get(ch [, field [, phase]]) -> bool | integer | number | nil
 z2s.action(ch, action) -> bool (queued)
   "on","off","toggle","set","clear","enable","disable","reset","open","close","stop",
   "open_or_stop","close_or_stop","brighten","dim","temp_up","temp_down","manual","heat",
-  "cool","heat_cool","schedule"; or Z2S numeric IDs 0x4000..0xFFFF except 0x6000..0x6065.
+  "cool","heat_cool","schedule"; lights: "on_w","off_w","toggle_w","on_rgb","off_rgb",
+  "toggle_rgb","brighten_rgb","dim_rgb","brighten_all","dim_all","switch_white_rgb",
+  "set_red","set_green","set_blue","next_cct"; Tuya LED controllers: "next_scene",
+  "prev_scene","next_music","prev_music";
+  or Z2S numeric IDs 0x4000..0xFFFF except 0x6000..0x6065. Step actions = first ID + step:
+  white brighten/dim 0x5500/0x5565, colour brighten/dim 0x56CA/0x572F,
+  white-or-colour brighten/dim 0x59CE/0x5A33, warmer/cooler 0x5A98/0x5AFD (all +0..100),
+  hue up/down 0x5794/0x5849 (+0..180 deg), saturation up/down 0x58FE/0x5963 (+0..100),
+  set colour temperature 0x5B62 + 0..100, music mode 0x59C8 + 0..5.
   Pushover tab message: z2s.action(z2s.GATEWAY, 0x8000 + n), n = message number 0..255.
 z2s.notify(text [, title [, priority]]) -> bool (queued; max 8 waiting)
   Pushover notification with free text; priority -2..2. Text may hold "&key=value"
   fields (sound, url, ...) and {ch}, {ch.field}, {ch|decimals}, {time}, {date}.
-z2s.set_brightness(ch, pct)   dimmer, RGBCCT or Local PWM, 0..100
+z2s.set_brightness(ch, pct)   dimmer, RGBCCT (white part) or Local PWM, 0..100
+z2s.set_rgb(ch, r, g, b [, pct])   Zigbee RGB/RGBCCT colour 0..255, colour brightness 1..100
+  (nil = keep / last); switches white off
+z2s.set_color_brightness(ch, pct)  0..100, 0 = colour off
+z2s.set_cct(ch, pct)          colour temperature 0 (warmest)..100; white off = stored for later
 z2s.set_position(ch, pct)     roller shutter, 0..100 (100 = closed)
 z2s.set_temperature(ch, heat_c [, cool_c [, keep_off]])
   thermostat, like a setpoint change in the Supla app (overrides the schedule program,

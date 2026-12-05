@@ -55,6 +55,27 @@ static constexpr NameIdEntry ACTION_ALIASES[] = {
   {"close_or_stop", static_cast<uint32_t>(Supla::Action::CLOSE_OR_STOP)},
   {"brighten",      static_cast<uint32_t>(Supla::Action::BRIGHTEN_W)},
   {"dim",           static_cast<uint32_t>(Supla::Action::DIM_W)},
+  // lights - native Supla actions (resolved at compile time, never stored)
+  {"on_w",          static_cast<uint32_t>(Supla::Action::TURN_ON_W)},
+  {"off_w",         static_cast<uint32_t>(Supla::Action::TURN_OFF_W)},
+  {"toggle_w",      static_cast<uint32_t>(Supla::Action::TOGGLE_W)},
+  {"on_rgb",        static_cast<uint32_t>(Supla::Action::TURN_ON_RGB)},
+  {"off_rgb",       static_cast<uint32_t>(Supla::Action::TURN_OFF_RGB)},
+  {"toggle_rgb",    static_cast<uint32_t>(Supla::Action::TOGGLE_RGB)},
+  {"brighten_rgb",  static_cast<uint32_t>(Supla::Action::BRIGHTEN_RGB)},
+  {"dim_rgb",       static_cast<uint32_t>(Supla::Action::DIM_RGB)},
+  {"brighten_all",  static_cast<uint32_t>(Supla::Action::BRIGHTEN_ALL)},
+  {"dim_all",       static_cast<uint32_t>(Supla::Action::DIM_ALL)},
+  // lights - Z2S actions (fixed IDs)
+  {"switch_white_rgb", Z2S_SUPLA_ACTION_SWITCH_WHITE_RGB},
+  {"set_red",       Z2S_SUPLA_ACTION_SET_RED},
+  {"set_green",     Z2S_SUPLA_ACTION_SET_GREEN},
+  {"set_blue",      Z2S_SUPLA_ACTION_SET_BLUE},
+  {"next_cct",      Z2S_SUPLA_ACTION_NEXT_COLOR_TEMPERATURE_PRESET},
+  {"next_scene",    Z2S_SUPLA_ACTION_ACTIVATE_NEXT_SCENE},
+  {"prev_scene",    Z2S_SUPLA_ACTION_ACTIVATE_PREV_SCENE},
+  {"next_music",    Z2S_SUPLA_ACTION_ACTIVATE_NEXT_MUSIC_MODE},
+  {"prev_music",    Z2S_SUPLA_ACTION_ACTIVATE_PREV_MUSIC_MODE},
   {"enable",        static_cast<uint32_t>(Supla::Action::ENABLE)},
   {"disable",       static_cast<uint32_t>(Supla::Action::DISABLE)},
   {"reset",         static_cast<uint32_t>(Supla::Action::RESET)},
@@ -268,6 +289,15 @@ void Z2S_LuaBridge::drainCommands() {
       case Z2S_LuaCmdType::UNWATCH_ALL:
         execUnwatchAll();
         break;
+      case Z2S_LuaCmdType::SET_RGB:
+        execSetRGB(cmd.channel, cmd.arg_u32, cmd.arg_u8);
+        break;
+      case Z2S_LuaCmdType::SET_COLOR_BRIGHTNESS:
+        execSetColorBrightness(cmd.channel, cmd.arg_u8);
+        break;
+      case Z2S_LuaCmdType::SET_CCT:
+        execSetCCT(cmd.channel, cmd.arg_u8);
+        break;
     }
   }
 }
@@ -320,6 +350,57 @@ void Z2S_LuaBridge::execSetBrightness(uint8_t ch, uint8_t pct) {
     static_cast<Supla::Control::Z2S_RGBCCTInterface*>(el)->
       setDimmerBrightness(pct);
   }
+}
+
+// Zigbee light channels only (every one is Z2S_RGBCCTInterface); local GPIO
+// PWM dimmers are not. with_dimmer: also old dimmer channels (CCT)
+static Supla::Control::Z2S_RGBCCTInterface* luaLightElement(
+    uint8_t ch, bool with_dimmer) {
+  Supla::Element* el   = Z2S_Core::getSuplaElementByChannelNumber(ch);
+  Z2S_Core*       core = Z2S_Core::getZ2SCoreByChannelNumber(ch);
+  if (!el || !el->getChannel() || !core ||
+      (core->getZ2SLocalChannelType() != 0)) {
+    return nullptr;
+  }
+  switch (el->getChannel()->getChannelType()) {
+    case SUPLA_CHANNELTYPE_RGBLEDCONTROLLER:
+    case SUPLA_CHANNELTYPE_DIMMERANDRGBLED:
+      return static_cast<Supla::Control::Z2S_RGBCCTInterface*>(el);
+    case SUPLA_CHANNELTYPE_DIMMER:
+      return with_dimmer ?
+        static_cast<Supla::Control::Z2S_RGBCCTInterface*>(el) : nullptr;
+    default:
+      return nullptr;
+  }
+}
+
+void Z2S_LuaBridge::execSetRGB(uint8_t ch, uint32_t rgb, uint8_t color_pct) {
+  auto* light = luaLightElement(ch, false);
+  if (!light) {
+    log_w("[LUA] set_rgb ignored: ch %u is not a Zigbee RGB light", ch);
+    return;
+  }
+  light->setRGBColor((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF,
+                     color_pct ? color_pct : -1);
+}
+
+void Z2S_LuaBridge::execSetColorBrightness(uint8_t ch, uint8_t pct) {
+  auto* light = luaLightElement(ch, false);
+  if (!light) {
+    log_w("[LUA] set_color_brightness ignored: ch %u is not a Zigbee RGB light",
+          ch);
+    return;
+  }
+  light->setColorBrightness(pct > 100 ? 100 : pct);
+}
+
+void Z2S_LuaBridge::execSetCCT(uint8_t ch, uint8_t pct) {
+  auto* light = luaLightElement(ch, true);
+  if (!light) {
+    log_w("[LUA] set_cct ignored: ch %u is not a Zigbee light", ch);
+    return;
+  }
+  light->setColorTemperaturePct(pct > 100 ? 100 : pct);
 }
 
 void Z2S_LuaBridge::execSetPosition(uint8_t ch, uint8_t pct) {
@@ -574,6 +655,66 @@ int Z2S_LuaBridge::l_set_brightness(lua_State* L) {
 
   Z2S_LuaCmd cmd{};
   cmd.type    = Z2S_LuaCmdType::SET_BRIGHTNESS;
+  cmd.channel = static_cast<uint8_t>(ch);
+  cmd.arg_u8  = static_cast<uint8_t>(pct);
+
+  lua_pushboolean(L, instance().enqueueCmd(cmd) ? 1 : 0);
+  return 1;
+}
+
+int Z2S_LuaBridge::l_set_rgb(lua_State* L) {
+  lua_Integer ch = luaL_checkinteger(L, 1);
+  lua_Integer r  = luaL_checkinteger(L, 2);
+  lua_Integer g  = luaL_checkinteger(L, 3);
+  lua_Integer b  = luaL_checkinteger(L, 4);
+  luaL_argcheck(L, ch >= 0 && ch <= 254, 1, "channel out of range");
+  luaL_argcheck(L, r >= 0 && r <= 255, 2, "red must be 0..255");
+  luaL_argcheck(L, g >= 0 && g <= 255, 3, "green must be 0..255");
+  luaL_argcheck(L, b >= 0 && b <= 255, 4, "blue must be 0..255");
+
+  lua_Integer pct = 0;  // keep
+  if (!lua_isnoneornil(L, 5)) {
+    pct = luaL_checkinteger(L, 5);
+    luaL_argcheck(L, pct >= 1 && pct <= 100, 5,
+                  "colour brightness must be 1..100 (nil = keep)");
+  }
+
+  Z2S_LuaCmd cmd{};
+  cmd.type    = Z2S_LuaCmdType::SET_RGB;
+  cmd.channel = static_cast<uint8_t>(ch);
+  cmd.arg_u8  = static_cast<uint8_t>(pct);
+  cmd.arg_u32 = (static_cast<uint32_t>(r) << 16) |
+                (static_cast<uint32_t>(g) << 8) | static_cast<uint32_t>(b);
+
+  lua_pushboolean(L, instance().enqueueCmd(cmd) ? 1 : 0);
+  return 1;
+}
+
+int Z2S_LuaBridge::l_set_color_brightness(lua_State* L) {
+  lua_Integer ch  = luaL_checkinteger(L, 1);
+  lua_Integer pct = luaL_checkinteger(L, 2);
+  luaL_argcheck(L, ch >= 0 && ch <= 254, 1, "channel out of range");
+  if (pct < 0) pct = 0;
+  if (pct > 100) pct = 100;
+
+  Z2S_LuaCmd cmd{};
+  cmd.type    = Z2S_LuaCmdType::SET_COLOR_BRIGHTNESS;
+  cmd.channel = static_cast<uint8_t>(ch);
+  cmd.arg_u8  = static_cast<uint8_t>(pct);
+
+  lua_pushboolean(L, instance().enqueueCmd(cmd) ? 1 : 0);
+  return 1;
+}
+
+int Z2S_LuaBridge::l_set_cct(lua_State* L) {
+  lua_Integer ch  = luaL_checkinteger(L, 1);
+  lua_Integer pct = luaL_checkinteger(L, 2);
+  luaL_argcheck(L, ch >= 0 && ch <= 254, 1, "channel out of range");
+  if (pct < 0) pct = 0;
+  if (pct > 100) pct = 100;
+
+  Z2S_LuaCmd cmd{};
+  cmd.type    = Z2S_LuaCmdType::SET_CCT;
   cmd.channel = static_cast<uint8_t>(ch);
   cmd.arg_u8  = static_cast<uint8_t>(pct);
 
@@ -877,6 +1018,9 @@ void Z2S_LuaBridge::registerBindings(lua_State* L) {
     {"set_brightness", l_set_brightness},
     {"set_position",   l_set_position},
     {"set_temperature", l_set_temperature},
+    {"set_rgb",        l_set_rgb},
+    {"set_color_brightness", l_set_color_brightness},
+    {"set_cct",        l_set_cct},
     {"watch",         l_watch},
     {"uptime_s",       l_uptime_s},
     {"time",           l_time},
