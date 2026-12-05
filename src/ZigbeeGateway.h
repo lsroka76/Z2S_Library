@@ -315,6 +315,14 @@ typedef struct esp_zb_ota_image_header_s {
 
 #define HEIMAN_MANUFACTURER_CODE                              0x120B
 
+#define OSRAM_CUSTOM_CLUSTER                                  0xFC0F
+
+#define OSRAM_CUSTOM_CLUSTER_SAVE_STARTUP_PARAMS_CMD_ID       0x0001 //no payload
+#define OSRAM_CUSTOM_CLUSTER_RESET_STARTUP_PARAMS_CMD_ID      0x0002 //no payload
+#define OSRAM_CUSTOM_CLUSTER_SET_POWER_ON_STATE_CMD_ID        0x000C //U8
+
+#define OSRAM_MANUFACTURER_CODE                               0x110C
+
 
 #define CUSTOM_CMD_SYNC                                       true
 #define CUSTOM_CMD_ASYNC                                      false

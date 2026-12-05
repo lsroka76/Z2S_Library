@@ -241,6 +241,9 @@ inline constexpr zigbee_cluster_t zigbee_clusters[] PROGMEM = {
 	
 	{ .zigbee_cluster_name = "DEVELCO (0xFC03)",				
 		.zigbee_cluster_id = DEVELCO_CUSTOM_CLUSTER },
+
+	{ .zigbee_cluster_name = "OSRAM / LEDVANCE (0xFC0F)",
+		.zigbee_cluster_id = OSRAM_CUSTOM_CLUSTER },
 	
 	{ .zigbee_cluster_name = "SONOFF (0xFC11)",					
 		.zigbee_cluster_id = SONOFF_CUSTOM_CLUSTER },
@@ -391,7 +394,10 @@ inline constexpr zigbee_manufacturer_code_t zigbee_manufacturer_codes[] PROGMEM 
 		.manufacturer_name = "HEIMAN" },
 
 	{ .manufacturer_code = SLACKY_DIY_MANUFACTURER_CODE,										
-		.manufacturer_name = "SLACKY DIY" }
+		.manufacturer_name = "SLACKY DIY" },
+	
+	{ .manufacturer_code = OSRAM_MANUFACTURER_CODE,
+		.manufacturer_name = "OSRAM / LEDVANCE" }
 	};
 
 inline constexpr Supla_action_type_t Supla_actions [] PROGMEM = {
@@ -1848,7 +1854,22 @@ inline constexpr zigbee_attribute_t zigbee_attributes[] PROGMEM = {
 	{ .zigbee_attribute_id  = SLACKY_DIY_CUSTOM_CLUSTER_TX_POWER_ID, 
 		.zigbee_attribute_cluster_id = SLACKY_DIY_CUSTOM_CLUSTER, 
 		.zigbee_attribute_datatype_id = ESP_ZB_ZCL_ATTR_TYPE_8BIT_ENUM,
-		.zigbee_attribute_name = "TX POWER (MANUFACTURER CODE)" }
+		.zigbee_attribute_name = "TX POWER (MANUFACTURER CODE)" },
+
+		{ .zigbee_attribute_id  = OSRAM_CUSTOM_CLUSTER_SAVE_STARTUP_PARAMS_CMD_ID,
+		.zigbee_attribute_cluster_id = OSRAM_CUSTOM_CLUSTER,
+		.zigbee_attribute_datatype_id = ESP_ZB_ZCL_ATTR_TYPE_NULL,
+		.zigbee_attribute_name = "SAVE CURRENT STATE AS POWER ON STATE (CMD, MANUFACTURER CODE)" },
+
+	{ .zigbee_attribute_id  = OSRAM_CUSTOM_CLUSTER_RESET_STARTUP_PARAMS_CMD_ID,
+		.zigbee_attribute_cluster_id = OSRAM_CUSTOM_CLUSTER,
+		.zigbee_attribute_datatype_id = ESP_ZB_ZCL_ATTR_TYPE_NULL,
+		.zigbee_attribute_name = "RESET POWER ON STATE (CMD, MANUFACTURER CODE)" },
+
+	{ .zigbee_attribute_id  = OSRAM_CUSTOM_CLUSTER_SET_POWER_ON_STATE_CMD_ID,
+		.zigbee_attribute_cluster_id = OSRAM_CUSTOM_CLUSTER,
+		.zigbee_attribute_datatype_id = ESP_ZB_ZCL_ATTR_TYPE_U8,
+		.zigbee_attribute_name = "SET POWER ON STATE (CMD, MANUFACTURER CODE)" }
 		
 };
 	 
@@ -2417,6 +2438,18 @@ inline constexpr zigbee_attribute_value_t zigbee_attribute_values [] PROGMEM = {
 		.zigbee_cluster_id = SLACKY_DIY_CUSTOM_CLUSTER,
 		.zigbee_attribute_value_name = "10 dBm",
 		.zigbee_attribute_value = 0x02
+	},
+		{
+		.zigbee_attribute_id = OSRAM_CUSTOM_CLUSTER_SET_POWER_ON_STATE_CMD_ID,
+		.zigbee_cluster_id = OSRAM_CUSTOM_CLUSTER,
+		.zigbee_attribute_value_name = "OFF",
+		.zigbee_attribute_value = 0x01
+	},
+	{
+		.zigbee_attribute_id = OSRAM_CUSTOM_CLUSTER_SET_POWER_ON_STATE_CMD_ID,
+		.zigbee_cluster_id = OSRAM_CUSTOM_CLUSTER,
+		.zigbee_attribute_value_name = "ON",
+		.zigbee_attribute_value = 0x03
 	}
 };
 

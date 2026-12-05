@@ -9496,31 +9496,41 @@ void getClustersAttributesQueryMain(int32_t custom_flag) {
 					if (true) {
 						if (payload_size > 0) {
 
-							if ((strlen(payload_value) / 2) != payload_size) {
-								updateLabel_C(
-								  clusters_attributes_table[device_read_attribute_label],
-								  device_query_attr_size_mismatch_str);
-								return;
-							}
-
-							char byte_str[3];
-							byte_str[2] = '\0';
-							//custom_cmd_payload = (uint8_t*)malloc(payload_size); //2 by
-
-							/*if (custom_cmd_payload == nullptr) {
-							updateLabel_C(clusters_attributes_table[device_read_attribute_label], 
-														"Error allocating custom command payload buffer!");
-							return;
-						}*/
-
 							memset(custom_cmd_payload, 0, payload_size);
 
-							for (int i = 0; i < payload_size; i++) {
+							if (strlen(payload_value) == (payload_size * 2)) {
 
-								memcpy(byte_str, payload_value + (i * 2), 2);
-								*(custom_cmd_payload + i) = strtoul(byte_str, nullptr, 16);  //here hex base must be explicit
-								log_i("custom_cmd_payload[%u] = %u(0x%02X)",
-								      i, *(custom_cmd_payload + i), *(custom_cmd_payload + i));
+								// hex bytes, as before
+								char byte_str[3];
+								byte_str[2] = '\0';
+
+								for (int i = 0; i < payload_size; i++) {
+
+									memcpy(byte_str, payload_value + (i * 2), 2);
+									*(custom_cmd_payload + i) = strtoul(byte_str, nullptr, 16);  //here hex base must be explicit
+									log_i("custom_cmd_payload[%u] = %u(0x%02X)",
+									      i, *(custom_cmd_payload + i), *(custom_cmd_payload + i));
+								}
+							} else {
+
+								// number for 1..4 byte types (e.g. picked from the values
+								// list), sent little-endian like any ZCL number
+								char *end_ptr = nullptr;
+								uint32_t numeric_value = strtoul(payload_value, &end_ptr, 0);
+
+								if ((payload_size > 4) || (end_ptr == payload_value) ||
+								    (*end_ptr != '\0')) {
+									updateLabel_C(
+									  clusters_attributes_table[device_read_attribute_label],
+									  device_query_attr_size_mismatch_str);
+									return;
+								}
+
+								for (int i = 0; i < payload_size; i++)
+									*(custom_cmd_payload + i) = (numeric_value >> (8 * i)) & 0xFF;
+
+								log_i("custom_cmd_payload numeric %lu (0x%lX), size %u",
+								      numeric_value, numeric_value, payload_size);
 							}
 						} else
 							log_i("Payload size equals 0");

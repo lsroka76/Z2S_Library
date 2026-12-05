@@ -6898,6 +6898,13 @@ inline constexpr z2s_device_entity_t Z2S_DEVICES_LIST[] PROGMEM = {
 	  .z2s_device_desc_id = Z2S_DEVICE_DESC_LED_DIMMER,
 	  .z2s_device_endpoints_count = 1},
 
+  {	.manufacturer_name = "OSRAM", .model_name = "Classic A60 W clear - LIGHTIFY",
+    .z2s_device_uid = 19860,
+	  .z2s_device_desc_id = Z2S_DEVICE_DESC_LED_DIMMER,
+	  .z2s_device_endpoints_count = 1,
+    .z2s_device_endpoints = {
+      { 3, 0, 0, Z2S_DEVICE_DESC_LED_DIMMER }}},
+
   {	.manufacturer_name = "_TZ3210_bfwvfyx1", .model_name = "TS0505B",
     .z2s_device_uid = 19900,
 	  .z2s_device_desc_id = Z2S_DEVICE_DESC_RGBCCT_LIGHT_SOURCE_XY, //Z2S_DEVICE_DESC_TUYA_RGBW_BULB_MODEL_B,
