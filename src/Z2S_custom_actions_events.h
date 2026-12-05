@@ -33,6 +33,8 @@
 
 #define Z2S_SUPLA_ACTION_ACTIVATE_NEXT_SCENE                                  0x4510
 #define Z2S_SUPLA_ACTION_ACTIVATE_PREV_SCENE                                  0x4511
+#define Z2S_SUPLA_ACTION_ACTIVATE_NEXT_MUSIC_MODE                             0x4512
+#define Z2S_SUPLA_ACTION_ACTIVATE_PREV_MUSIC_MODE                             0x4513
 
 //31 subaction
 #define Z2S_SUPLA_ACTION_SET_LOGIC_GATE_PIN_FIRST_ACTION                      0x4600
@@ -105,6 +107,43 @@
 //256 subactions
 #define Z2S_SUPLA_ACTION_SEND_IR_CODE_FIRST_ACTION                            0x55CA
 #define Z2S_SUPLA_ACTION_SEND_IR_CODE_LAST_ACTION                             0x56C9
+
+//101 subactions - colour brightness step 0..100
+#define Z2S_SUPLA_ACTION_BRIGHTEN_RGB_WITH_STEP_FIRST_ACTION                  0x56CA
+#define Z2S_SUPLA_ACTION_BRIGHTEN_RGB_WITH_STEP_LAST_ACTION                   0x572E
+
+//101 subactions
+#define Z2S_SUPLA_ACTION_DIM_RGB_WITH_STEP_FIRST_ACTION                       0x572F
+#define Z2S_SUPLA_ACTION_DIM_RGB_WITH_STEP_LAST_ACTION                        0x5793
+
+//181 subactions - hue step 0..180 degrees (wraps around 360)
+#define Z2S_SUPLA_ACTION_HUE_UP_WITH_STEP_FIRST_ACTION                        0x5794
+#define Z2S_SUPLA_ACTION_HUE_UP_WITH_STEP_LAST_ACTION                         0x5848
+
+//181 subactions
+#define Z2S_SUPLA_ACTION_HUE_DOWN_WITH_STEP_FIRST_ACTION                      0x5849
+#define Z2S_SUPLA_ACTION_HUE_DOWN_WITH_STEP_LAST_ACTION                       0x58FD
+
+//101 subactions - saturation step 0..100 %
+#define Z2S_SUPLA_ACTION_SATURATION_UP_WITH_STEP_FIRST_ACTION                 0x58FE
+#define Z2S_SUPLA_ACTION_SATURATION_UP_WITH_STEP_LAST_ACTION                  0x5962
+
+//101 subactions
+#define Z2S_SUPLA_ACTION_SATURATION_DOWN_WITH_STEP_FIRST_ACTION               0x5963
+#define Z2S_SUPLA_ACTION_SATURATION_DOWN_WITH_STEP_LAST_ACTION                0x59C7
+
+//6 subactions - GL-SPI music mode 0..5 (rock, jazz, classic, rolling, 
+//energy, spectrum)
+#define Z2S_SUPLA_ACTION_ACTIVATE_MUSIC_MODE_FIRST_ACTION                     0x59C8
+#define Z2S_SUPLA_ACTION_ACTIVATE_MUSIC_MODE_LAST_ACTION                      0x59CD
+
+//101 subactions - white or colour brightness (whichever is on) step 0..100
+#define Z2S_SUPLA_ACTION_BRIGHTEN_ACTIVE_WITH_STEP_FIRST_ACTION               0x59CE
+#define Z2S_SUPLA_ACTION_BRIGHTEN_ACTIVE_WITH_STEP_LAST_ACTION                0x5A32
+
+//101 subactions
+#define Z2S_SUPLA_ACTION_DIM_ACTIVE_WITH_STEP_FIRST_ACTION                    0x5A33
+#define Z2S_SUPLA_ACTION_DIM_ACTIVE_WITH_STEP_LAST_ACTION                     0x5A97
 
 
 /***********************************************************************************/

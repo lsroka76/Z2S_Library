@@ -7962,7 +7962,8 @@ Supla::Control::Z2S_RGBCCTInterface *getZ2SLightElement(Z2S_Core *z2s_core) {
 
 // colour temperature options of a light: "invert" switch (flags bit 64) and
 // colour temperature range in mireds as PARAM(3)/PARAM(4) - ZCL lights only
-// (Tuya lights use 0..1000 scale). Calls enableChannelFlags/Params itself.
+// (Tuya lights use 0..1000 scale); music mode sensitivity as PARAM(2) - Tuya
+// LED controllers (GL-SPI-206P) only. Calls enableChannelFlags/Params itself.
 void updateLightCTControls(
 	Z2S_Core *z2s_core, uint8_t flags_mask, uint8_t params_mask) {
 
@@ -7970,14 +7971,25 @@ void updateLightCTControls(
 
 	bool has_ct = light && light->hasColorTemperature();
 	bool mireds = has_ct && light->usesMireds();
+	bool music = light && light->isTuyaLEDController() &&
+							 (z2s_core->getZ2SChannelType() != SUPLA_CHANNELTYPE_DIMMER);
 
 	if (has_ct)
 		flags_mask |= 64;
 	if (mireds)
 		params_mask |= 4 + 8;
+	if (music)
+		params_mask |= 2;
 
 	enableChannelFlags(flags_mask);
 	enableChannelParams(params_mask);
+
+	if (music) {
+
+		ESPUI.updateControlLabel(
+			param_2_text, "Music mode sensitivity (1-100; 0 = default 50)");
+		ESPUI.updateNumber(param_2_text, z2s_core->getMusicSensitivity());
+	}
 
 	if (!has_ct)
 		return;
@@ -10786,6 +10798,27 @@ void editChannelMain(uint32_t update_channel_flag) {
 					case SUPLA_CHANNELTYPE_HUMIDITYANDTEMPSENSOR: {
 
 						saveRemoteChannelData(channel_slot);
+					} break;
+
+
+					case SUPLA_CHANNELTYPE_RGBLEDCONTROLLER:
+					case SUPLA_CHANNELTYPE_DIMMERANDRGBLED: {
+
+						// never the default branch - user_data_2 holds the scene id,
+						// rgbcct_flags and music mode bytes of light channels
+						auto *light = getZ2SLightElement(z2s_core);
+
+						if (light && light->isTuyaLEDController()) {
+
+							int32_t music_sensitivity = getParam2Int();
+
+							if (music_sensitivity < 0) music_sensitivity = 0;
+							if (music_sensitivity > 100) music_sensitivity = 100;
+
+							z2s_core->setMusicSensitivity(music_sensitivity, true);
+							ESPUI.updateNumber(
+								param_2_text, z2s_core->getMusicSensitivity());
+						}
 					} break;
 
 

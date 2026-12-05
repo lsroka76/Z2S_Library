@@ -2633,6 +2633,39 @@ uint16_t getRollerShutterPostCmdPingDelayS() {
     saveChannelData();
   }
 
+  uint8_t getCurrentMusicModeId() {
+
+    return _z2s_channel.current_music_mode_id;
+  }
+
+  void setCurrentMusicModeId(uint8_t current_music_mode_id) {
+
+    _z2s_channel.current_music_mode_id = current_music_mode_id;
+    saveChannelData();
+  }
+
+  // 1..100, 0 (not set) = 50
+  uint8_t getMusicSensitivity() {
+
+    uint8_t music_sensitivity = _z2s_channel.music_sensitivity;
+
+    if (music_sensitivity == 0)
+      return 50;
+
+    return (music_sensitivity > 100) ? 100 : music_sensitivity;
+  }
+
+  bool setMusicSensitivity(uint8_t music_sensitivity, bool save = true) {
+
+    _z2s_channel.music_sensitivity = 
+      (music_sensitivity > 100) ? 100 : music_sensitivity;
+
+    if (save)
+      return saveChannelData();
+    else
+      return true;
+  }
+
 /*****************************************************************************/
 
   // RGB/CCT light user options (Z2S_RGBCCT_FLAG_*)

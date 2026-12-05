@@ -95,7 +95,12 @@ enum class RGBCCTMessage {
   CCT_1000_MSG,           // Tuya colour temperature 0..1000 (0xE000, DP)
   COLOR_CAPABILITIES_MSG, // ZCL ColorCapabilities 0x400A (bit 0 HS, 3 XY)
   CT_PHYSICAL_MIN_MSG,    // ZCL ColorTempPhysicalMinMireds 0x400B (cool)
-  CT_PHYSICAL_MAX_MSG     // ZCL ColorTempPhysicalMaxMireds 0x400C (warm)
+  CT_PHYSICAL_MAX_MSG,    // ZCL ColorTempPhysicalMaxMireds 0x400C (warm)
+  CURRENT_X_MSG,          // ZCL CurrentX 0x0003 (x * 65536)
+  CURRENT_Y_MSG,          // ZCL CurrentY 0x0004 (y * 65536)
+  TUYA_HSV_MSG,           // Tuya EF00 DP 61: hue 0..360 << 20 |
+                          // saturation 0..1000 << 10 | value 10..1000
+  WHITE_LEVEL_1000_MSG    // Tuya EF00 DP 3: white brightness 10..1000
 };
 
 /*****************************************************************************/
@@ -171,6 +176,11 @@ public:
   // range used now (profile, detected or set by user)
   uint16_t getCoolMireds() const { return _profile.cool_mireds; }
   uint16_t getWarmMireds() const { return _profile.warm_mireds; }
+
+  // Tuya EF00 LED controller (GL-SPI-206P) - scenes and music mode
+  bool isTuyaLEDController() const {
+    return _profile.level_mode == Z2S_LIGHT_LEVEL_TUYA_RGBWCT;
+  }
 
   bool isUserCTRange() {
     return checkRGBCCTFlags(Z2S_RGBCCT_FLAG_USER_CT_RANGE);
@@ -276,6 +286,18 @@ protected:
     bool instant = false);
 
   void increaseBrightness(int8_t add_to_brightness);
+  void increaseColorBrightness(int8_t add_to_color_brightness);
+  // white or colour part, whichever is on (white when off and supported)
+  void increaseActiveBrightness(int8_t add_to_brightness);
+  // colour part must be on; hue in degrees (wraps), saturation in %
+  void changeHue(int16_t add_to_hue);
+  void changeSaturation(int16_t add_to_saturation);
+  void applyHueSaturation(float hue, float saturation);
+  void getHueSaturation(float &hue, float &saturation);
+  // colour reported by the device (full value) -> Supla state
+  void applyDeviceColor(float red, float green, float blue);
+  // colour profile sends XY (device colour reports come as CurrentX/Y)
+  bool profileSendsXY() const;
   void iterateBrightnessAdjustment();
   void markDeviceUpdate();
 
@@ -294,6 +316,7 @@ protected:
 
   bool sendSceneById(uint8_t scene_id);
   bool sendMusicMode(uint8_t mode_id, uint8_t sensitivity);
+  void activateMusicMode(uint8_t mode_id);
 
   Z2S_LightLayout _layout = Z2S_LightLayout::RGBCCT;
   z2s_light_profile_t _profile;
@@ -317,6 +340,8 @@ protected:
   uint8_t _device_color_mode = RGBCCT_COLOR_MODE_UNKNOWN;
   uint8_t _device_hue = 0xFF;
   uint8_t _device_saturation = 0xFF;
+  int32_t _device_x = -1;
+  int32_t _device_y = -1;
 
   uint32_t _last_ping_ms  = 0;
   uint32_t _last_seen_ms  = 0;
@@ -341,6 +366,14 @@ protected:
   uint8_t _last_colorBrightness = 0;
   uint8_t _last_brightness= 0;
   uint8_t _last_whiteTemperature = 0;
+  float _last_hue = 0.0f; // 0..1 - kept when saturation goes down to 0
+  // exact hue/saturation of the last hue/saturation action, used while the
+  // colour is still the one it produced (no drift from 8-bit RGB rounding)
+  float _hs_hue = 0.0f;
+  float _hs_saturation = 0.0f;
+  int16_t _hs_red = -1;
+  int16_t _hs_green = -1;
+  int16_t _hs_blue = -1;
 
   uint8_t _red = 0;
   uint8_t _green = 255;

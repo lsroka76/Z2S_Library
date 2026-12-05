@@ -2460,6 +2460,22 @@ void Z2S_onColorControlReceive(
     break;
 
 
+    //CurrentX - U16 (x * 65536)
+    case 0x0003:
+
+      light_msg = RGBCCTMessage::CURRENT_X_MSG;
+      value = readAttr<uint16_t>(attribute);
+    break;
+
+
+    //CurrentY - U16 (y * 65536)
+    case 0x0004:
+
+      light_msg = RGBCCTMessage::CURRENT_Y_MSG;
+      value = readAttr<uint16_t>(attribute);
+    break;
+
+
     //ESP_ZB_ZCL_ATTR_TYPE_U16 - mireds
     case ESP_ZB_ZCL_ATTR_COLOR_CONTROL_COLOR_TEMPERATURE_ID:  
 

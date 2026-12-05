@@ -1,4 +1,5 @@
 #include "rgbhsv.h"
+#include <algorithm>
 
 int32_t mapFloat(
     float x, float in_min, float in_max, float out_min, float out_max) {
@@ -60,4 +61,46 @@ ColorRGB hsvToRgb(ColorHSV hsv)
     // clang-format on
 
     return { r + m, g + m, b + m };
+}
+
+bool xyToRgb(float x, float y, ColorRGB &rgb)
+{
+    if ((x <= 0.0f) || (y <= 0.0f) || (x + y >= 1.0f)) {
+        return false;
+    }
+
+    // xyY with Y = 1 -> XYZ
+    const float X = x / y;
+    const float Y = 1.0f;
+    const float Z = (1.0f - x - y) / y;
+
+    // XYZ -> linear sRGB (D65)
+    float r =  3.2406f * X - 1.5372f * Y - 0.4986f * Z;
+    float g = -0.9689f * X + 1.8758f * Y + 0.0415f * Z;
+    float b =  0.0557f * X - 0.2040f * Y + 1.0570f * Z;
+
+    // out of gamut - keep the hue, drop the negative part
+    r = std::max(r, 0.0f);
+    g = std::max(g, 0.0f);
+    b = std::max(b, 0.0f);
+
+    const float max_lin = std::max(std::max(r, g), b);
+
+    if (max_lin <= 0.0f) {
+        return false;
+    }
+
+    // full value first (Supla keeps colour at full value, brightness is
+    // separate), then sRGB gamma
+    r /= max_lin;
+    g /= max_lin;
+    b /= max_lin;
+
+    auto gamma = [](float c) {
+        return (c <= 0.0031308f) ? 12.92f * c :
+                                   1.055f * std::pow(c, 1.0f / 2.4f) - 0.055f;
+    };
+
+    rgb = { gamma(r), gamma(g), gamma(b) };
+    return true;
 }

@@ -667,6 +667,77 @@ void processTuyaDoubleDimmerSwitchDataReport(
 
 /*****************************************************************************/
 
+void processTuyaRGBWCTLedDataReport(
+  uint16_t short_addr, uint8_t endpoint, uint16_t payload_size,
+  uint8_t *payload) {
+
+  Tuya_read_dp_result_t Tuya_read_dp_result = {};
+
+  // GL-SPI-206P and alike (Z2M: Gledopto GL-SPI-206P). Order matters:
+  // work mode first (the light class uses it to decide what "on" means),
+  // then colour temperature/colour/brightness, on/off last
+
+  // DP 2 - work mode: 0 white, 1 colour, 2 scene, 3 music
+  // (scene and music run on the colour LEDs - shown as colour in Supla)
+  if (Z2S_readTuyaDPvalue(
+        Tuya_read_dp_result, TUYA_RGBWCT_LED_EF00_MODE_DP, payload_size,
+        payload))
+    msgZ2SDeviceLight(
+      short_addr, endpoint, RGBCCTMessage::COLOR_MODE_MSG,
+      (Tuya_read_dp_result.dp_value == 0) ? RGBCCT_COLOR_MODE_CT :
+                                            RGBCCT_COLOR_MODE_HS);
+
+  // DP 4 - colour temperature 0..1000 (0 = warm)
+  if (Z2S_readTuyaDPvalue(
+        Tuya_read_dp_result, TUYA_RGBWCT_LED_EF00_COLOR_TEMPERATURE_DP,
+        payload_size, payload))
+    msgZ2SDeviceLight(
+      short_addr, endpoint, RGBCCTMessage::CCT_1000_MSG,
+      Tuya_read_dp_result.dp_value);
+
+  // DP 61 - colour: 0x00, mode (0x01 colour), gradient, 0x14, segment,
+  // hue 0..360, saturation 0..1000, value 10..1000 (big endian)
+  if (Z2S_readTuyaDPvalue(
+        Tuya_read_dp_result, TUYA_RGBWCT_LED_EF00_COLOR_DP, payload_size,
+        payload) &&
+      (Tuya_read_dp_result.dp_type == TUYA_DP_TYPE_RAW) &&
+      (Tuya_read_dp_result.dp_size >= 11) &&
+      (Tuya_read_dp_result.dp_raw_value_8[1] != 0x00)) {
+
+    const uint8_t *colour = Tuya_read_dp_result.dp_raw_value_8;
+
+    uint32_t hue_360 = ((uint32_t)colour[5] << 8) | colour[6];
+    uint32_t saturation_1000 = ((uint32_t)colour[7] << 8) | colour[8];
+    uint32_t value_1000 = ((uint32_t)colour[9] << 8) | colour[10];
+
+    if (hue_360 > 360) hue_360 = 360;
+    if (saturation_1000 > 1000) saturation_1000 = 1000;
+    if (value_1000 > 1000) value_1000 = 1000;
+
+    msgZ2SDeviceLight(
+      short_addr, endpoint, RGBCCTMessage::TUYA_HSV_MSG,
+      (hue_360 << 20) | (saturation_1000 << 10) | value_1000);
+  }
+
+  // DP 3 - white brightness 10..1000 (colour brightness is in DP 61)
+  if (Z2S_readTuyaDPvalue(
+        Tuya_read_dp_result, TUYA_RGBWCT_LED_EF00_BRIGHTNESS_DP, payload_size,
+        payload))
+    msgZ2SDeviceLight(
+      short_addr, endpoint, RGBCCTMessage::WHITE_LEVEL_1000_MSG,
+      Tuya_read_dp_result.dp_value);
+
+  // DP 1 - on/off
+  if (Z2S_readTuyaDPvalue(
+        Tuya_read_dp_result, TUYA_RGBWCT_LED_EF00_SWITCH_DP, payload_size,
+        payload))
+    msgZ2SDeviceLight(
+      short_addr, endpoint, RGBCCTMessage::ON_OFF_STATE_MSG,
+      Tuya_read_dp_result.dp_value);
+}
+
+/*****************************************************************************/
+
 void processTuyaSoilTempHumiditySensorReport(
   uint16_t short_addr, uint8_t endpoint, uint16_t payload_size,
   uint8_t *payload, float divider) {
@@ -4049,6 +4120,8 @@ void processTuyaDataReport(
 
     case Z2S_DEVICE_DESC_TUYA_RGBWCT_LED_EF00:
 
+      processTuyaRGBWCTLedDataReport(
+        short_addr, endpoint, payload_size, payload);
     break;
 
 

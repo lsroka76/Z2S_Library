@@ -199,7 +199,8 @@ union {
       uint32_t        rgb_color_mode;
       uint8_t         current_scene_id;
       uint8_t         rgbcct_flags;              // Z2S_RGBCCT_FLAG_*
-      uint16_t        rgb_reserved_16;
+      uint8_t         current_music_mode_id;     // GL-SPI music mode 0..5
+      uint8_t         music_sensitivity;         // 1..100, 0 = default (50)
       // light capabilities reported by the device (0x0300 attributes
       // 0x400B/0x400C/0x400A) - valid only if light_detect_marker ==
       // Z2S_LIGHT_DETECT_MARKER

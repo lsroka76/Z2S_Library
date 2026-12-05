@@ -23,6 +23,11 @@
 #include <supla/log_wrapper.h>
 #include <supla/storage/storage.h>
 
+// RGB units: a device colour report closer than this to the current colour
+// is our own colour coming back through hue/saturation/XY rounding (measured
+// worst case after rounding: ZCL HS 3, Tuya DP 61 2, XY 1)
+#define Z2S_DEVICE_COLOR_TOLERANCE  6
+
 /*****************************************************************************/
 
 static const uint8_t SCENE_ICE_LAND_BLUE[]    = {0x01, 0x15, 0x0a, 0x52, 0x52, 0xe0, 0x00, 0x00, 0x64, 0x00, 0xc1, 0x61, 0x00, 0xb4, 0x30, 0x00, 0xb5, 0x52, 0x00, 0xc4, 0x63};
@@ -1143,24 +1148,117 @@ void Supla::Control::Z2S_RGBCCTInterface::handleDeviceMessage(
           (_device_hue == 0xFF) || (_device_saturation == 0xFF))
         return;
 
+      // hue/saturation are only the colour in HS mode - in XY and CT mode
+      // many bulbs keep old values there; mode unknown (RGB-only lights
+      // don't read it): trust them only if HS is what we send
+      if ((_device_color_mode == RGBCCT_COLOR_MODE_XY) ||
+          (_device_color_mode == RGBCCT_COLOR_MODE_CT) ||
+          ((_device_color_mode == RGBCCT_COLOR_MODE_UNKNOWN) &&
+           profileSendsXY())) {
+
+        log_i("light %d: hue/saturation ignored (color mode %u)",
+              getChannelNumber(), _device_color_mode);
+        return;
+      }
+
       ColorHSV hsv;
       hsv.m_h = (float)_device_hue / 254;
       hsv.m_s = (float)_device_saturation / 254;
       hsv.m_v = 1.0f;
 
+      if (hsv.m_s > 0.0f)
+        _last_hue = hsv.m_h;
+
       ColorRGB rgb = hsvToRgb(hsv);
+      applyDeviceColor(rgb.m_r, rgb.m_g, rgb.m_b);
+    } break;
 
-      uint8_t red = constrain(lroundf(rgb.m_r * 255), 0, 255);
-      uint8_t green = constrain(lroundf(rgb.m_g * 255), 0, 255);
-      uint8_t blue = constrain(lroundf(rgb.m_b * 255), 0, 255);
 
-      if (_colorBrightness > 0) {
-        _red = red; _green = green; _blue = blue;
+    case RGBCCTMessage::CURRENT_X_MSG:
+    case RGBCCTMessage::CURRENT_Y_MSG: {
+
+      if (msg == RGBCCTMessage::CURRENT_X_MSG)
+        _device_x = value & 0xFFFF;
+      else
+        _device_y = value & 0xFFFF;
+
+      if (_fresh_start || echo || !isRGBSupported() ||
+          (_device_x < 0) || (_device_y < 0))
+        return;
+
+      // the same rule the other way round
+      if ((_device_color_mode == RGBCCT_COLOR_MODE_HS) ||
+          (_device_color_mode == RGBCCT_COLOR_MODE_CT) ||
+          ((_device_color_mode == RGBCCT_COLOR_MODE_UNKNOWN) &&
+           !profileSendsXY())) {
+
+        log_i("light %d: x/y ignored (color mode %u)", getChannelNumber(),
+              _device_color_mode);
+        return;
+      }
+
+      ColorRGB rgb;
+
+      if (!xyToRgb((float)_device_x / 65535, (float)_device_y / 65535, rgb))
+        return;
+
+      ColorHSV hsv = rgbToHsv(rgb);
+
+      if (hsv.m_s > 0.0f)
+        _last_hue = hsv.m_h;
+
+      applyDeviceColor(rgb.m_r, rgb.m_g, rgb.m_b);
+    } break;
+
+
+    case RGBCCTMessage::TUYA_HSV_MSG: {
+
+      if (_fresh_start || echo || !isRGBSupported())
+        return;
+
+      uint16_t hue_360 = (value >> 20) & 0x3FF;
+      uint16_t saturation_1000 = (value >> 10) & 0x3FF;
+      uint16_t value_1000 = value & 0x3FF;
+
+      if (hue_360 > 360) hue_360 = 360;
+      if (saturation_1000 > 1000) saturation_1000 = 1000;
+
+      ColorHSV hsv;
+      hsv.m_h = (float)(hue_360 % 360) / 360;
+      hsv.m_s = (float)saturation_1000 / 1000;
+      hsv.m_v = 1.0f;
+
+      if (hsv.m_s > 0.0f)
+        _last_hue = hsv.m_h;
+
+      int32_t color_brightness_pct = constrain(
+        mapFloat(value_1000, 10, 1000, 1, 100), 1, 100);
+
+      // colour brightness first, so applyDeviceColor() publishes both
+      if (_colorBrightness > 0)
+        _colorBrightness = color_brightness_pct;
+      else
+        _last_colorBrightness = color_brightness_pct;
+
+      ColorRGB rgb = hsvToRgb(hsv);
+      applyDeviceColor(rgb.m_r, rgb.m_g, rgb.m_b);
+    } break;
+
+
+    case RGBCCTMessage::WHITE_LEVEL_1000_MSG: {
+
+      if (_fresh_start || echo || !isDimmerSupported())
+        return;
+
+      int32_t brightness_pct = constrain(
+        mapFloat(value, 10, 1000, 1, 100), 1, 100);
+
+      if (_brightness > 0) {
+        _brightness = brightness_pct;
         markDeviceUpdate();
       }
-      else {
-        _last_red = red; _last_green = green; _last_blue = blue;
-      }
+      else
+        _last_brightness = brightness_pct;
     } break;
 
 
@@ -1337,12 +1435,12 @@ void Supla::Control::Z2S_RGBCCTInterface::sendColorToDevice(
 
   hsv = rgbToHsv(rgb);
 
-  uint16_t _hue = hsv.m_h * 360;
-  uint8_t  _saturation = hsv.m_s * 100;
+  // ZCL: hue = CurrentHue * 360 / 254, saturation = CurrentSaturation / 254
+  // - straight from the float values and rounded (truncating through
+  // whole degrees and percent lost up to 7 RGB units on the way back)
+  uint8_t  _hue = constrain(lroundf(hsv.m_h * 254), 0, 254);
+  uint8_t  _saturation = constrain(lroundf(hsv.m_s * 254), 0, 254);
   uint8_t  _value = mapFloat(colorBrightness, 1, 100, 1, 254);
-
-  _hue = mapFloat(_hue, 0, 360, 0, 254);
-  _saturation = mapFloat(_saturation, 0, 100, 0, 254);
 
   uint8_t light_mode = 0x01;
 
@@ -1411,8 +1509,8 @@ void Supla::Control::Z2S_RGBCCTInterface::sendColorToDevice(
       rgb.m_b = (float)blue / 255;
       hsv = rgbToHsv(rgb);
 
-      uint16_t _hue_360 = hsv.m_h * 360;
-      uint16_t _saturation_1000 = hsv.m_s * 1000;
+      uint16_t _hue_360 = lroundf(hsv.m_h * 360) % 360;
+      uint16_t _saturation_1000 = constrain(lroundf(hsv.m_s * 1000), 0, 1000);
       uint16_t _color_brightness_1000 = map(colorBrightness, 0, 100, 0, 1000);
 
       uint8_t test_buffer[27];
@@ -2006,6 +2104,217 @@ void Supla::Control::Z2S_RGBCCTInterface::increaseBrightness(
 
 /*****************************************************************************/
 
+void Supla::Control::Z2S_RGBCCTInterface::increaseColorBrightness(
+  int8_t add_to_color_brightness) {
+
+  if (!isRGBSupported())
+    return;
+
+  if (_colorBrightness == 0) {
+
+    // colour off: brighten = turn colour on at the step (like white does),
+    // dim = nothing to do
+    if (add_to_color_brightness <= 0)
+      return;
+
+    if ((_red == 0) && (_green == 0) && (_blue == 0)) {
+
+      if ((_last_red > 0) || (_last_green > 0) || (_last_blue > 0)) {
+        _red = _last_red;
+        _green = _last_green;
+        _blue = _last_blue;
+      }
+      else
+        _green = 255;
+    }
+  }
+
+  int16_t new_color_brightness = _colorBrightness + add_to_color_brightness;
+
+  if (new_color_brightness < 0) new_color_brightness = 0;
+  if (new_color_brightness > 100) new_color_brightness = 100;
+
+  applyTarget(-1, -1, -1, new_color_brightness, -1, -1);
+}
+
+/*****************************************************************************/
+
+void Supla::Control::Z2S_RGBCCTInterface::increaseActiveBrightness(
+  int8_t add_to_brightness) {
+
+  // white and colour are never on together (see applyTarget)
+  if (_colorBrightness > 0)
+    increaseColorBrightness(add_to_brightness);
+  else if ((_brightness > 0) || isDimmerSupported())
+    increaseBrightness(add_to_brightness);
+  else
+    increaseColorBrightness(add_to_brightness);
+}
+
+/*****************************************************************************/
+
+void Supla::Control::Z2S_RGBCCTInterface::changeHue(int16_t add_to_hue) {
+
+  if (!isRGBSupported() || (_colorBrightness == 0)) {
+
+    log_i("light %d: hue change ignored - colour is off", getChannelNumber());
+    return;
+  }
+
+  float hue, saturation;
+  getHueSaturation(hue, saturation);
+
+  hue += (float)add_to_hue / 360.0f;
+  hue -= floorf(hue); // wrap 0..1
+
+  applyHueSaturation(hue, saturation);
+}
+
+/*****************************************************************************/
+
+void Supla::Control::Z2S_RGBCCTInterface::changeSaturation(
+  int16_t add_to_saturation) {
+
+  if (!isRGBSupported() || (_colorBrightness == 0)) {
+
+    log_i("light %d: saturation change ignored - colour is off", 
+          getChannelNumber());
+    return;
+  }
+
+  float hue, saturation;
+  getHueSaturation(hue, saturation);
+
+  saturation += (float)add_to_saturation / 100.0f;
+
+  if (saturation < 0.0f) saturation = 0.0f;
+  if (saturation > 1.0f) saturation = 1.0f;
+
+  applyHueSaturation(hue, saturation);
+}
+
+/*****************************************************************************/
+
+bool Supla::Control::Z2S_RGBCCTInterface::profileSendsXY() const {
+
+  switch (_profile.color_mode) {
+
+    case Z2S_COLOR_XY_RGB:
+    case Z2S_COLOR_HS_XY_RGB:
+    case Z2S_TUYA_COLOR_XY_RGB:
+    case Z2S_TUYA_COLOR_HS_XY_RGB:
+    case Z2S_PHILIPS_COLOR_XY_RGB:
+    case Z2S_PHILIPS_COLOR_HS_XY_RGB:
+      return true;
+
+    default:
+      return false;
+  }
+}
+
+/*****************************************************************************/
+
+void Supla::Control::Z2S_RGBCCTInterface::applyDeviceColor(
+  float red, float green, float blue) {
+
+  uint8_t r = constrain(lroundf(red * 255), 0, 255);
+  uint8_t g = constrain(lroundf(green * 255), 0, 255);
+  uint8_t b = constrain(lroundf(blue * 255), 0, 255);
+
+  // a report of the colour we already have comes back slightly different
+  // (ZCL hue/saturation 0..254, Tuya 0..360/0..1000, XY) - keep Supla's
+  // exact value then, so it never drifts and small steps aren't undone
+  auto same_colour = [](uint8_t r1, uint8_t g1, uint8_t b1,
+                        uint8_t r2, uint8_t g2, uint8_t b2) {
+    return (abs((int)r1 - r2) <= Z2S_DEVICE_COLOR_TOLERANCE) &&
+           (abs((int)g1 - g2) <= Z2S_DEVICE_COLOR_TOLERANCE) &&
+           (abs((int)b1 - b2) <= Z2S_DEVICE_COLOR_TOLERANCE);
+  };
+
+  if ((_colorBrightness > 0) ? same_colour(r, g, b, _red, _green, _blue) :
+      same_colour(r, g, b, _last_red, _last_green, _last_blue))
+    return;
+
+  if (_colorBrightness > 0) {
+    _red = r; _green = g; _blue = b;
+    markDeviceUpdate();
+  }
+  else {
+    _last_red = r; _last_green = g; _last_blue = b;
+  }
+}
+
+/*****************************************************************************/
+
+void Supla::Control::Z2S_RGBCCTInterface::getHueSaturation(
+  float &hue, float &saturation) {
+
+  // still the colour of the last hue/saturation action - exact values
+  if ((_red == _hs_red) && (_green == _hs_green) && (_blue == _hs_blue)) {
+
+    hue = _hs_hue;
+    saturation = _hs_saturation;
+    return;
+  }
+
+  ColorRGB rgb = { (float)_red / 255, (float)_green / 255, 
+                   (float)_blue / 255 };
+  ColorHSV hsv = rgbToHsv(rgb);
+
+  // white has no hue - use the last one, so going back to colours
+  // doesn't always start from red
+  hue = (hsv.m_s > 0.0f) ? hsv.m_h : _last_hue;
+  saturation = hsv.m_s;
+}
+
+/*****************************************************************************/
+
+void Supla::Control::Z2S_RGBCCTInterface::applyHueSaturation(
+  float hue, float saturation) {
+
+  if (saturation > 0.0f)
+    _last_hue = hue;
+
+  // Supla keeps colours at full value, brightness is separate
+  ColorHSV hsv = { hue, saturation, 1.0f };
+  ColorRGB rgb = hsvToRgb(hsv);
+
+  int16_t red   = constrain(lroundf(rgb.m_r * 255), 0, 255);
+  int16_t green = constrain(lroundf(rgb.m_g * 255), 0, 255);
+  int16_t blue  = constrain(lroundf(rgb.m_b * 255), 0, 255);
+
+  _hs_hue = hue;
+  _hs_saturation = saturation;
+  _hs_red = red;
+  _hs_green = green;
+  _hs_blue = blue;
+
+  log_i("light %d: hue %u, saturation %u -> red %d, green %d, blue %d",
+        getChannelNumber(), (uint16_t)lroundf(hue * 360), 
+        (uint16_t)lroundf(saturation * 100), red, green, blue);
+
+  applyTarget(red, green, blue, -1, -1, -1);
+}
+
+/*****************************************************************************/
+
+void Supla::Control::Z2S_RGBCCTInterface::activateMusicMode(uint8_t mode_id) {
+
+  if (!isTuyaLEDController()) {
+
+    log_i("light %d: music mode not supported", getChannelNumber());
+    return;
+  }
+
+  if (mode_id > 5)
+    mode_id = 0;
+
+  if (sendMusicMode(mode_id, getMusicSensitivity()))
+    setCurrentMusicModeId(mode_id);
+}
+
+/*****************************************************************************/
+
 void Supla::Control::Z2S_RGBCCTInterface::handleAction(
   int event, int action) {
 
@@ -2043,6 +2352,30 @@ void Supla::Control::Z2S_RGBCCTInterface::handleAction(
     case BRIGHTEN_W:
 
       increaseBrightness(10);
+    break;
+
+
+    case DIM_RGB:
+
+      increaseColorBrightness(-10);
+    break;
+
+
+    case BRIGHTEN_RGB:
+
+      increaseColorBrightness(10);
+    break;
+
+
+    case DIM_ALL:
+
+      increaseActiveBrightness(-10);
+    break;
+
+
+    case BRIGHTEN_ALL:
+
+      increaseActiveBrightness(10);
     break;
 
 
@@ -2092,6 +2425,9 @@ void Supla::Control::Z2S_RGBCCTInterface::handleAction(
 
     case Z2S_SUPLA_ACTION_ACTIVATE_NEXT_SCENE: {
 
+      if (!isTuyaLEDController())
+        break;
+
       uint8_t next_scene_id = (getCurrentSceneId() < 15) ?
         (getCurrentSceneId()) + 1 : 0;
 
@@ -2102,12 +2438,30 @@ void Supla::Control::Z2S_RGBCCTInterface::handleAction(
 
     case Z2S_SUPLA_ACTION_ACTIVATE_PREV_SCENE: {
 
+      if (!isTuyaLEDController())
+        break;
+
       uint8_t prev_scene_id = (getCurrentSceneId() > 0) ?
         (getCurrentSceneId() - 1) : 15;
 
       if (sendSceneById(prev_scene_id))
         setCurrentSceneId(prev_scene_id);
     } break;
+
+
+    case Z2S_SUPLA_ACTION_ACTIVATE_NEXT_MUSIC_MODE:
+
+      activateMusicMode(
+        (getCurrentMusicModeId() < 5) ? getCurrentMusicModeId() + 1 : 0);
+    break;
+
+
+    case Z2S_SUPLA_ACTION_ACTIVATE_PREV_MUSIC_MODE:
+
+      activateMusicMode(
+        ((getCurrentMusicModeId() > 0) && (getCurrentMusicModeId() <= 5)) ?
+        getCurrentMusicModeId() - 1 : 5);
+    break;
   }
 
   if ((action >= Z2S_SUPLA_ACTION_BRIGHTEN_W_WITH_STEP_FIRST_ACTION) &&
@@ -2127,6 +2481,48 @@ void Supla::Control::Z2S_RGBCCTInterface::handleAction(
 
     increaseBrightness(add_to_brightness);
   }
+
+  if ((action >= Z2S_SUPLA_ACTION_BRIGHTEN_RGB_WITH_STEP_FIRST_ACTION) &&
+      (action <= Z2S_SUPLA_ACTION_BRIGHTEN_RGB_WITH_STEP_LAST_ACTION))
+    increaseColorBrightness(
+      action - Z2S_SUPLA_ACTION_BRIGHTEN_RGB_WITH_STEP_FIRST_ACTION);
+
+  if ((action >= Z2S_SUPLA_ACTION_DIM_RGB_WITH_STEP_FIRST_ACTION) &&
+      (action <= Z2S_SUPLA_ACTION_DIM_RGB_WITH_STEP_LAST_ACTION))
+    increaseColorBrightness(
+      -1 * (action - Z2S_SUPLA_ACTION_DIM_RGB_WITH_STEP_FIRST_ACTION));
+
+  if ((action >= Z2S_SUPLA_ACTION_HUE_UP_WITH_STEP_FIRST_ACTION) &&
+      (action <= Z2S_SUPLA_ACTION_HUE_UP_WITH_STEP_LAST_ACTION))
+    changeHue(action - Z2S_SUPLA_ACTION_HUE_UP_WITH_STEP_FIRST_ACTION);
+
+  if ((action >= Z2S_SUPLA_ACTION_HUE_DOWN_WITH_STEP_FIRST_ACTION) &&
+      (action <= Z2S_SUPLA_ACTION_HUE_DOWN_WITH_STEP_LAST_ACTION))
+    changeHue(-1 * (action - Z2S_SUPLA_ACTION_HUE_DOWN_WITH_STEP_FIRST_ACTION));
+
+  if ((action >= Z2S_SUPLA_ACTION_SATURATION_UP_WITH_STEP_FIRST_ACTION) &&
+      (action <= Z2S_SUPLA_ACTION_SATURATION_UP_WITH_STEP_LAST_ACTION))
+    changeSaturation(
+      action - Z2S_SUPLA_ACTION_SATURATION_UP_WITH_STEP_FIRST_ACTION);
+
+  if ((action >= Z2S_SUPLA_ACTION_SATURATION_DOWN_WITH_STEP_FIRST_ACTION) &&
+      (action <= Z2S_SUPLA_ACTION_SATURATION_DOWN_WITH_STEP_LAST_ACTION))
+    changeSaturation(
+      -1 * (action - Z2S_SUPLA_ACTION_SATURATION_DOWN_WITH_STEP_FIRST_ACTION));
+
+  if ((action >= Z2S_SUPLA_ACTION_BRIGHTEN_ACTIVE_WITH_STEP_FIRST_ACTION) &&
+      (action <= Z2S_SUPLA_ACTION_BRIGHTEN_ACTIVE_WITH_STEP_LAST_ACTION))
+    increaseActiveBrightness(
+      action - Z2S_SUPLA_ACTION_BRIGHTEN_ACTIVE_WITH_STEP_FIRST_ACTION);
+
+  if ((action >= Z2S_SUPLA_ACTION_DIM_ACTIVE_WITH_STEP_FIRST_ACTION) &&
+      (action <= Z2S_SUPLA_ACTION_DIM_ACTIVE_WITH_STEP_LAST_ACTION))
+    increaseActiveBrightness(
+      -1 * (action - Z2S_SUPLA_ACTION_DIM_ACTIVE_WITH_STEP_FIRST_ACTION));
+
+  if ((action >= Z2S_SUPLA_ACTION_ACTIVATE_MUSIC_MODE_FIRST_ACTION) &&
+      (action <= Z2S_SUPLA_ACTION_ACTIVATE_MUSIC_MODE_LAST_ACTION))
+    activateMusicMode(action - Z2S_SUPLA_ACTION_ACTIVATE_MUSIC_MODE_FIRST_ACTION);
 }
 
 /*****************************************************************************/

@@ -28,4 +28,9 @@ ColorHSV rgbToHsv(ColorRGB rgb);
 // all normalized
 ColorRGB hsvToRgb(ColorHSV hsv);
 
+// CIE 1931 xy (0..1) -> sRGB at full value (largest channel = 1), D65,
+// for ZCL CurrentX/CurrentY (attribute / 65535); returns false for x/y
+// that can't be a colour
+bool xyToRgb(float x, float y, ColorRGB &rgb);
+
 #endif

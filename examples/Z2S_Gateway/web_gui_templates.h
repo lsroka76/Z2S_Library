@@ -477,6 +477,12 @@ inline constexpr Supla_action_type_t Supla_actions [] PROGMEM = {
 	{ .Supla_action_id = (Supla::Action)Z2S_SUPLA_ACTION_CORE_ACTION_DIM_W,
 		.Supla_action_name = "DIM WHITE" },
 
+	{ .Supla_action_id = (Supla::Action)Z2S_SUPLA_ACTION_CORE_ACTION_BRIGHTEN_RGB,
+		.Supla_action_name = "BRIGHTEN RGB" },
+
+	{ .Supla_action_id = (Supla::Action)Z2S_SUPLA_ACTION_CORE_ACTION_DIM_RGB,
+		.Supla_action_name = "DIM RGB" },
+
 	{ .Supla_action_id = (Supla::Action)Z2S_SUPLA_ACTION_CORE_ACTION_RESET,
 		.Supla_action_name = "RESET COUNTER" },
 
@@ -606,12 +612,57 @@ inline constexpr Supla_action_type_t Supla_actions [] PROGMEM = {
 		.Supla_action_name = "DIM WHITE WITH STEP (USE SUBACTION 0-100)",
 		.max_subactions_number = 101 },
 
+	{ .Supla_action_id = (Supla::Action)Z2S_SUPLA_ACTION_BRIGHTEN_RGB_WITH_STEP_FIRST_ACTION,
+		.Supla_action_name = "BRIGHTEN RGB WITH STEP (USE SUBACTION 0-100)",
+		.max_subactions_number = 101 },
+
+	{ .Supla_action_id = (Supla::Action)Z2S_SUPLA_ACTION_DIM_RGB_WITH_STEP_FIRST_ACTION,
+		.Supla_action_name = "DIM RGB WITH STEP (USE SUBACTION 0-100)",
+		.max_subactions_number = 101 },
+
+	{ .Supla_action_id = (Supla::Action)Z2S_SUPLA_ACTION_BRIGHTEN_ACTIVE_WITH_STEP_FIRST_ACTION,
+		.Supla_action_name = "BRIGHTEN WHITE OR RGB WITH STEP (USE SUBACTION 0-100)",
+		.max_subactions_number = 101 },
+
+	{ .Supla_action_id = (Supla::Action)Z2S_SUPLA_ACTION_DIM_ACTIVE_WITH_STEP_FIRST_ACTION,
+		.Supla_action_name = "DIM WHITE OR RGB WITH STEP (USE SUBACTION 0-100)",
+		.max_subactions_number = 101 },
+
+	{ .Supla_action_id = (Supla::Action)Z2S_SUPLA_ACTION_HUE_UP_WITH_STEP_FIRST_ACTION,
+		.Supla_action_name = "HUE UP WITH STEP (USE SUBACTION 0-180, DEGREES)",
+		.max_subactions_number = 181 },
+
+	{ .Supla_action_id = (Supla::Action)Z2S_SUPLA_ACTION_HUE_DOWN_WITH_STEP_FIRST_ACTION,
+		.Supla_action_name = "HUE DOWN WITH STEP (USE SUBACTION 0-180, DEGREES)",
+		.max_subactions_number = 181 },
+
+	{ .Supla_action_id = (Supla::Action)Z2S_SUPLA_ACTION_SATURATION_UP_WITH_STEP_FIRST_ACTION,
+		.Supla_action_name = "SATURATION UP WITH STEP (USE SUBACTION 0-100)",
+		.max_subactions_number = 101 },
+
+	{ .Supla_action_id = (Supla::Action)Z2S_SUPLA_ACTION_SATURATION_DOWN_WITH_STEP_FIRST_ACTION,
+		.Supla_action_name = "SATURATION DOWN WITH STEP (USE SUBACTION 0-100)",
+		.max_subactions_number = 101 },
+
 	{ .Supla_action_id = (Supla::Action)Z2S_SUPLA_ACTION_ACTIVATE_NEXT_SCENE,
 		.Supla_action_name = "ACTIVATE NEXT SCENE",
 		.max_subactions_number = 0},
 
 	{ .Supla_action_id = (Supla::Action)Z2S_SUPLA_ACTION_ACTIVATE_PREV_SCENE,
 		.Supla_action_name = "ACTIVATE PREVIOUS SCENE",
+		.max_subactions_number = 0 },
+
+	{ .Supla_action_id = (Supla::Action)Z2S_SUPLA_ACTION_ACTIVATE_MUSIC_MODE_FIRST_ACTION,
+		.Supla_action_name = "ACTIVATE MUSIC MODE (USE SUBACTION 0-5: ROCK, JAZZ, "
+		  "CLASSIC, ROLLING, ENERGY, SPECTRUM)",
+		.max_subactions_number = 6 },
+
+	{ .Supla_action_id = (Supla::Action)Z2S_SUPLA_ACTION_ACTIVATE_NEXT_MUSIC_MODE,
+		.Supla_action_name = "ACTIVATE NEXT MUSIC MODE",
+		.max_subactions_number = 0 },
+
+	{ .Supla_action_id = (Supla::Action)Z2S_SUPLA_ACTION_ACTIVATE_PREV_MUSIC_MODE,
+		.Supla_action_name = "ACTIVATE PREVIOUS MUSIC MODE",
 		.max_subactions_number = 0 },
 
 	{ .Supla_action_id = (Supla::Action)Z2S_SUPLA_ACTION_SEND_IR_CODE_FIRST_ACTION,
