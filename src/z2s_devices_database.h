@@ -5633,6 +5633,11 @@ inline constexpr z2s_device_entity_t Z2S_DEVICES_LIST[] PROGMEM = {
 	  .z2s_device_desc_id = Z2S_DEVICE_DESC_TUYA_RELAY,
 	  .z2s_device_endpoints_count = 1},
 
+  {	.manufacturer_name = "_TZ3000_ctftgjwb", .model_name = "TS0001",
+    .z2s_device_uid = 11115,
+	  .z2s_device_desc_id = Z2S_DEVICE_DESC_TUYA_RELAY,
+	  .z2s_device_endpoints_count = 1},
+
   {	.manufacturer_name = "LUMI", .model_name = "lumi.switch.b1lc04",
     .z2s_device_uid = 11200,
 	  .z2s_device_desc_id = Z2S_DEVICE_DESC_LUMI_SWITCH,
