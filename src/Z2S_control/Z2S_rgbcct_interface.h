@@ -317,6 +317,11 @@ protected:
   bool sendSceneById(uint8_t scene_id);
   bool sendMusicMode(uint8_t mode_id, uint8_t sensitivity);
   void activateMusicMode(uint8_t mode_id);
+  // white <-> colour; when off: the part that was not on last time
+  void switchWhiteRGB();
+  // keep one colour part (0 red, 1 green, 2 blue), clear the other two;
+  // colour brightness unchanged
+  void setSingleColorPart(uint8_t part);
 
   Z2S_LightLayout _layout = Z2S_LightLayout::RGBCCT;
   z2s_light_profile_t _profile;

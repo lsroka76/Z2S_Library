@@ -612,6 +612,22 @@ inline constexpr Supla_action_type_t Supla_actions [] PROGMEM = {
 		.Supla_action_name = "DIM WHITE WITH STEP (USE SUBACTION 0-100)",
 		.max_subactions_number = 101 },
 
+	{ .Supla_action_id = (Supla::Action)Z2S_SUPLA_ACTION_SWITCH_WHITE_RGB,
+		.Supla_action_name = "SWITCH WHITE / RGB",
+		.max_subactions_number = 0 },
+
+	{ .Supla_action_id = (Supla::Action)Z2S_SUPLA_ACTION_SET_RED,
+		.Supla_action_name = "SET RED (CLEAR GREEN AND BLUE)",
+		.max_subactions_number = 0 },
+
+	{ .Supla_action_id = (Supla::Action)Z2S_SUPLA_ACTION_SET_GREEN,
+		.Supla_action_name = "SET GREEN (CLEAR RED AND BLUE)",
+		.max_subactions_number = 0 },
+
+	{ .Supla_action_id = (Supla::Action)Z2S_SUPLA_ACTION_SET_BLUE,
+		.Supla_action_name = "SET BLUE (CLEAR RED AND GREEN)",
+		.max_subactions_number = 0 },
+
 	{ .Supla_action_id = (Supla::Action)Z2S_SUPLA_ACTION_BRIGHTEN_RGB_WITH_STEP_FIRST_ACTION,
 		.Supla_action_name = "BRIGHTEN RGB WITH STEP (USE SUBACTION 0-100)",
 		.max_subactions_number = 101 },

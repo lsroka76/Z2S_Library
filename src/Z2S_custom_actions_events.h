@@ -35,6 +35,10 @@
 #define Z2S_SUPLA_ACTION_ACTIVATE_PREV_SCENE                                  0x4511
 #define Z2S_SUPLA_ACTION_ACTIVATE_NEXT_MUSIC_MODE                             0x4512
 #define Z2S_SUPLA_ACTION_ACTIVATE_PREV_MUSIC_MODE                             0x4513
+#define Z2S_SUPLA_ACTION_SWITCH_WHITE_RGB                                     0x4514
+#define Z2S_SUPLA_ACTION_SET_RED                                              0x4515
+#define Z2S_SUPLA_ACTION_SET_GREEN                                            0x4516
+#define Z2S_SUPLA_ACTION_SET_BLUE                                             0x4517
 
 //31 subaction
 #define Z2S_SUPLA_ACTION_SET_LOGIC_GATE_PIN_FIRST_ACTION                      0x4600

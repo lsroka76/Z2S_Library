@@ -2224,11 +2224,21 @@ void Supla::Control::Z2S_RGBCCTInterface::applyDeviceColor(
   // a report of the colour we already have comes back slightly different
   // (ZCL hue/saturation 0..254, Tuya 0..360/0..1000, XY) - keep Supla's
   // exact value then, so it never drifts and small steps aren't undone
+  // reports are at full value (brightness is separate), Supla's colour may
+  // not be (e.g. 200,0,0) - compare both at full value
   auto same_colour = [](uint8_t r1, uint8_t g1, uint8_t b1,
                         uint8_t r2, uint8_t g2, uint8_t b2) {
-    return (abs((int)r1 - r2) <= Z2S_DEVICE_COLOR_TOLERANCE) &&
-           (abs((int)g1 - g2) <= Z2S_DEVICE_COLOR_TOLERANCE) &&
-           (abs((int)b1 - b2) <= Z2S_DEVICE_COLOR_TOLERANCE);
+    int max2 = r2;
+    if (g2 > max2) max2 = g2;
+    if (b2 > max2) max2 = b2;
+    if (max2 == 0)
+      return false;
+    int r2f = (r2 * 255 + max2 / 2) / max2;
+    int g2f = (g2 * 255 + max2 / 2) / max2;
+    int b2f = (b2 * 255 + max2 / 2) / max2;
+    return (abs((int)r1 - r2f) <= Z2S_DEVICE_COLOR_TOLERANCE) &&
+           (abs((int)g1 - g2f) <= Z2S_DEVICE_COLOR_TOLERANCE) &&
+           (abs((int)b1 - b2f) <= Z2S_DEVICE_COLOR_TOLERANCE);
   };
 
   if ((_colorBrightness > 0) ? same_colour(r, g, b, _red, _green, _blue) :
@@ -2294,6 +2304,59 @@ void Supla::Control::Z2S_RGBCCTInterface::applyHueSaturation(
         (uint16_t)lroundf(saturation * 100), red, green, blue);
 
   applyTarget(red, green, blue, -1, -1, -1);
+}
+
+/*****************************************************************************/
+
+void Supla::Control::Z2S_RGBCCTInterface::switchWhiteRGB() {
+
+  // both parts are needed to switch between them
+  if (!isRGBSupported() || !isDimmerSupported())
+    return;
+
+  if (_colorBrightness > 0)
+    turnOnDimmer();       // switches colour off (applyTarget)
+  else if (_brightness > 0)
+    turnOnRGB();          // switches white off
+  else if (_last_active_rgb)
+    turnOnDimmer();       // off: the other part than last time
+  else
+    turnOnRGB();
+}
+
+/*****************************************************************************/
+
+void Supla::Control::Z2S_RGBCCTInterface::setSingleColorPart(uint8_t part) {
+
+  if (!isRGBSupported() || (part > 2))
+    return;
+
+  // current colour, or the stored one when the colour part is off
+  uint8_t current[3] = {
+    (_colorBrightness > 0) ? _red : _last_red,
+    (_colorBrightness > 0) ? _green : _last_green,
+    (_colorBrightness > 0) ? _blue : _last_blue };
+
+  uint8_t rgb[3] = { 0, 0, 0 };
+
+  // keep the value of the selected part - full when it was 0 (e.g. SET RED
+  // on pure blue), otherwise the result would be black
+  rgb[part] = current[part] ? current[part] : 255;
+
+  log_i("light %d: single colour part %u -> red %u, green %u, blue %u",
+        getChannelNumber(), part, rgb[0], rgb[1], rgb[2]);
+
+  if (_colorBrightness > 0) {
+
+    applyTarget(rgb[0], rgb[1], rgb[2], -1, -1, -1);
+    return;
+  }
+
+  // colour off - like SET RGB WITHOUT TURN ON: used at the next colour on
+  _red = _last_red = rgb[0];
+  _green = _last_green = rgb[1];
+  _blue = _last_blue = rgb[2];
+  _lastDeviceMsgReceivedMs = millis() | 1; // channel value only
 }
 
 /*****************************************************************************/
@@ -2447,6 +2510,30 @@ void Supla::Control::Z2S_RGBCCTInterface::handleAction(
       if (sendSceneById(prev_scene_id))
         setCurrentSceneId(prev_scene_id);
     } break;
+
+
+    case Z2S_SUPLA_ACTION_SWITCH_WHITE_RGB:
+
+      switchWhiteRGB();
+    break;
+
+
+    case Z2S_SUPLA_ACTION_SET_RED:
+
+      setSingleColorPart(0);
+    break;
+
+
+    case Z2S_SUPLA_ACTION_SET_GREEN:
+
+      setSingleColorPart(1);
+    break;
+
+
+    case Z2S_SUPLA_ACTION_SET_BLUE:
+
+      setSingleColorPart(2);
+    break;
 
 
     case Z2S_SUPLA_ACTION_ACTIVATE_NEXT_MUSIC_MODE:
