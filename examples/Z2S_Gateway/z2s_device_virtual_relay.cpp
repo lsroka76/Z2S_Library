@@ -26,6 +26,18 @@ uint8_t getZ2SRelayFunctionId(uint32_t model_id, int8_t sub_id) {
     } break;
 
 
+    case Z2S_DEVICE_DESC_TUYA_RF_CLONER_8_SLOTS: {
+
+      if (sub_id <= TUYA_RF_CLONER_SLOT_8_SID)
+        z2s_function = Z2S_VIRTUAL_RELAY_FNC_TUYA_RF_SLOT;
+      else
+      if (sub_id == TUYA_RF_CLONER_LEARNING_MODE_SID)
+        z2s_function = Z2S_VIRTUAL_RELAY_FNC_TUYA_RF_LEARNING_MODE;
+      else
+        z2s_function = Z2S_VIRTUAL_RELAY_FNC_TUYA_DP_RELAY;
+    } break;
+
+
     case Z2S_DEVICE_DESC_LUMI_SMOKE_DETECTOR: {
 
       switch (sub_id) {
@@ -416,6 +428,22 @@ void initZ2SDeviceVirtualRelay(
         Supla_Z2S_VirtualRelay->Z2S_setFunctionValueU8(
           TUYA_DP_RELAY_STATE_DP);
       break;
+
+
+      case Z2S_DEVICE_DESC_TUYA_RF_CLONER_8_SLOTS: {
+
+        uint8_t sub_id = _z2s_channel->sub_id;
+        uint8_t dp_id  = TUYA_RF_CLONER_LONG_PACKET_DP;
+
+        if (sub_id <= TUYA_RF_CLONER_SLOT_8_SID)
+          dp_id = TUYA_RF_CLONER_START_1_DP + 
+                  (sub_id - TUYA_RF_CLONER_SLOT_1_SID);
+        else
+        if (sub_id == TUYA_RF_CLONER_LEARNING_MODE_SID)
+          dp_id = TUYA_RF_CLONER_LEARNING_MODE_DP;
+
+        Supla_Z2S_VirtualRelay->Z2S_setFunctionValueU8(dp_id);
+      } break;
 
 
       case Z2S_DEVICE_DESC_TUYA_PRESENCE_SENSOR_ZYM10024GV3:

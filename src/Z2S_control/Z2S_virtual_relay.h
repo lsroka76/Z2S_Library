@@ -58,6 +58,8 @@
 #define Z2S_VIRTUAL_RELAY_FNC_PRESENCE_SENSOR_STATE_MODE        0x52
 
 #define Z2S_VIRTUAL_RELAY_FNC_TUYA_DP_RELAY                     0x60
+#define Z2S_VIRTUAL_RELAY_FNC_TUYA_RF_SLOT                      0x61
+#define Z2S_VIRTUAL_RELAY_FNC_TUYA_RF_LEARNING_MODE             0x62
 
 #define Z2S_VIRTUAL_RELAY_FNC_LUMI_ATTRIBUTE_U8                 0x70
 #define Z2S_VIRTUAL_RELAY_FNC_LUMI_ATTRIBUTE_BOOL               0x71
@@ -127,6 +129,10 @@ public:
 
   void Z2S_setOnOff(bool on_off_state);
 
+  // Tuya RF cloner slot channel (Z2S_VIRTUAL_RELAY_FNC_TUYA_RF_SLOT)
+  void Z2S_setRFLearningMode(bool learning_mode);
+  bool Z2S_updateRFSlotState(uint8_t slot_state);
+
   void Z2S_setFunctionValueS8(int32_t z2s_function_value_S8);
   void Z2S_setFunctionValueU8(int32_t z2s_function_value_U8);
   void Z2S_setFunctionValueS32(int32_t z2s_function_value_S32);
@@ -160,6 +166,8 @@ public:
   uint32_t _z2s_function_value_U32 = UINT32_MAX;
 
   bool _fresh_start = true;
+
+  uint8_t _rf_flags = 0; // Tuya RF cloner: learning mode, saved, learn pending
 
   uint32_t _timer_ms = 0;
   int32_t _action = -1;

@@ -293,6 +293,7 @@ bool hasTuyaCustomCluster(uint32_t model_id) {
     case Z2S_DEVICE_DESC_TUYA_WATER_QUALITY_MONITOR:
     case Z2S_DEVICE_DESC_TS0601_TRV_GTVZB:
     case Z2S_DEVICE_DESC_DP_IR_REMOTE_CONTROL:
+    case Z2S_DEVICE_DESC_TUYA_RF_CLONER_8_SLOTS:
       return true;
     default:
       return false;

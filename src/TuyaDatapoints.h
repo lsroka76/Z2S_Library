@@ -607,6 +607,21 @@
 
 #define TUYA_DP_RELAY_STATE_DP                                      0x01
 
+// Tuya ZRF01 RF cloner, 8 slots (_TZE284_tdg4ckyh)
+#define TUYA_RF_CLONER_BUTTON_1_DP                                  0x65 // ENUM 101..108
+#define TUYA_RF_CLONER_START_1_DP                                   0x6D // ENUM 109..116
+#define TUYA_RF_CLONER_LEARNING_MODE_DP                             0x75 // BOOL 117
+#define TUYA_RF_CLONER_LONG_PACKET_DP                               0x76 // BOOL 118
+#define TUYA_RF_CLONER_ILLUMINANCE_DP                               0x77 // VALUE 119
+
+#define TUYA_RF_CLONER_BUTTON_LEARN                                 0x00
+#define TUYA_RF_CLONER_BUTTON_SAVED                                 0x01
+#define TUYA_RF_CLONER_BUTTON_DELETE                                0x02
+#define TUYA_RF_CLONER_START_TRANSMIT                               0x00
+
+// gateway switches learning mode off after this time without a saved code
+#define TUYA_RF_CLONER_LEARNING_TIMEOUT_MS                          120000
+
 #define TUYA_TS0603_GATE_CONTROLER_STATE_DP                         0x01
 #define TUYA_TS0603_GATE_CONTROLER_CONTACT_DP                       0x03
 

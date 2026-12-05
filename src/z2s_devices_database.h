@@ -433,6 +433,7 @@
 #define Z2S_DEVICE_DESC_IR_REMOTE_CONTROL                   0x6500
 #define Z2S_DEVICE_DESC_MOES_IR_REMOTE_CONTROL              0x6505
 #define Z2S_DEVICE_DESC_DP_IR_REMOTE_CONTROL                0x6510
+#define Z2S_DEVICE_DESC_TUYA_RF_CLONER_8_SLOTS              0x6520
 
 #define Z2S_DEVICE_DESC_TUYA_SIREN_ALARM                    0x6600
 #define Z2S_DEVICE_DESC_MOES_ALARM                          0x6610
@@ -983,6 +984,13 @@
 #define TUYA_WATER_QUALITY_MONITOR_SALINITY_SID             0x03
 #define TUYA_WATER_QUALITY_MONITOR_EC_SID                   0x04
 #define TUYA_WATER_QUALITY_MONITOR_SG_SID                   0x05
+
+#define TUYA_RF_CLONER_SLOTS                                8
+#define TUYA_RF_CLONER_SLOT_1_SID                           0x00 // 0x00..0x07
+#define TUYA_RF_CLONER_SLOT_8_SID                           0x07
+#define TUYA_RF_CLONER_LEARNING_MODE_SID                    0x10
+#define TUYA_RF_CLONER_LONG_PACKET_SID                      0x11
+#define TUYA_RF_CLONER_ILLUMINANCE_SID                      0x12
 
 [[maybe_unused]]
 inline constexpr const char *IKEA_STYRBAR_BUTTONS[] PROGMEM = { 
@@ -3840,6 +3848,12 @@ inline constexpr z2s_device_desc_t Z2S_DEVICES_DESC[] PROGMEM [[maybe_unused]] =
     .z2s_device_clusters_count = 1,
     .z2s_device_config_flags = 0,
     .z2s_device_clusters = { ESP_ZB_ZCL_CLUSTER_ID_POWER_CONFIG }},
+
+  {	.z2s_device_desc_id = Z2S_DEVICE_DESC_TUYA_RF_CLONER_8_SLOTS,
+    .z2s_device_clusters_count = 1,
+    .z2s_device_config_flags = Z2S_DEVICE_DESC_CONFIG_FLAG_TUYA_INIT |
+                               Z2S_DEVICE_DESC_CONFIG_FLAG_TUYA_QUERY,
+    .z2s_device_clusters = { TUYA_PRIVATE_CLUSTER_EF00 }},
 
   {	.z2s_device_desc_id = Z2S_DEVICE_DESC_SONOFF_SMART_VALVE,
     .z2s_device_clusters_count = 3,
@@ -7762,6 +7776,11 @@ inline constexpr z2s_device_entity_t Z2S_DEVICES_LIST[] PROGMEM = {
   {	.manufacturer_name = "_TZE200_33rdmvgw", .model_name = "ZG-IR01",
     .z2s_device_uid = 25055,
 	  .z2s_device_desc_id = Z2S_DEVICE_DESC_DP_IR_REMOTE_CONTROL,
+	  .z2s_device_endpoints_count = 1},
+
+  {	.manufacturer_name = "_TZE284_tdg4ckyh", .model_name = "TS0601",
+    .z2s_device_uid = 25060,
+	  .z2s_device_desc_id = Z2S_DEVICE_DESC_TUYA_RF_CLONER_8_SLOTS,
 	  .z2s_device_endpoints_count = 1},
 
   {	.manufacturer_name = "_TZ3210_ol1uhvza", .model_name = "TS130F",

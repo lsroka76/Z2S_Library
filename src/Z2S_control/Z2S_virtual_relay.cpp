@@ -29,6 +29,15 @@
 
 /*****************************************************************************/
 
+#define RF_FLAG_LEARNING_MODE   (1 << 0)
+#define RF_FLAG_SAVED           (1 << 1)
+#define RF_FLAG_LEARN_PENDING   (1 << 2)
+
+#define RF_SLOT_BUTTON_DP(start_dp) \
+  ((start_dp) - TUYA_RF_CLONER_START_1_DP + TUYA_RF_CLONER_BUTTON_1_DP)
+
+/*****************************************************************************/
+
 Supla::Control::Z2S_VirtualRelay::Z2S_VirtualRelay(uint8_t z2s_function)
   : Relay(-1, true, RELAY_FLAGS ), Z2S_Core(this), 
   _z2s_function(z2s_function) {
@@ -268,6 +277,45 @@ case Z2S_VIRTUAL_RELAY_FNC_PRESENCE_SENSOR_STATE_MODE: {
         sendTuyaRequestCmdBool(
           _short_addr, _endpoint, realy_dp_id, state);
         
+        channel.setNewValue(state);
+      } break;
+
+/*---------------------------------------------------------------------------*/
+
+      case Z2S_VIRTUAL_RELAY_FNC_TUYA_RF_SLOT: {
+
+        if (_rf_flags & RF_FLAG_LEARNING_MODE) {
+
+          // learning mode: ON = learn a new RF code into this slot
+          _rf_flags |= RF_FLAG_LEARN_PENDING;
+          state = true;
+
+          sendTuyaRequestCmdEnum8(
+            _short_addr, _endpoint, RF_SLOT_BUTTON_DP(_z2s_function_value_U8),
+            TUYA_RF_CLONER_BUTTON_LEARN);
+        } 
+        else {
+
+          // normal mode: momentary, send the saved RF code
+          state = false;
+
+          sendTuyaRequestCmdEnum8(
+            _short_addr, _endpoint, _z2s_function_value_U8, 
+            TUYA_RF_CLONER_START_TRANSMIT);
+        }
+        channel.setNewValue(state);
+      } break;
+
+/*---------------------------------------------------------------------------*/
+
+      case Z2S_VIRTUAL_RELAY_FNC_TUYA_RF_LEARNING_MODE: {
+
+        state = true;
+
+        sendTuyaRequestCmdBool(
+          _short_addr, _endpoint, _z2s_function_value_U8, state);
+        
+        _z2s_function_value_U32 = millis();
         channel.setNewValue(state);
       } break;
 
@@ -604,6 +652,35 @@ case Z2S_VIRTUAL_RELAY_FNC_PRESENCE_SENSOR_STATE_MODE: {
 
 /*---------------------------------------------------------------------------*/
 
+      case Z2S_VIRTUAL_RELAY_FNC_TUYA_RF_SLOT: {
+
+        if (_rf_flags & RF_FLAG_LEARNING_MODE) {
+
+          // learning mode: OFF = delete the RF code of this slot
+          _rf_flags &= ~RF_FLAG_LEARN_PENDING;
+
+          sendTuyaRequestCmdEnum8(
+            _short_addr, _endpoint, RF_SLOT_BUTTON_DP(_z2s_function_value_U8),
+            TUYA_RF_CLONER_BUTTON_DELETE);
+        }
+        state = false;
+        channel.setNewValue(state);
+      } break;
+
+/*---------------------------------------------------------------------------*/
+
+      case Z2S_VIRTUAL_RELAY_FNC_TUYA_RF_LEARNING_MODE: {
+
+        state = false;
+
+        sendTuyaRequestCmdBool(
+          _short_addr, _endpoint, _z2s_function_value_U8, state);
+        
+        channel.setNewValue(state);
+      } break;
+
+/*---------------------------------------------------------------------------*/
+
       case Z2S_VIRTUAL_RELAY_FNC_SONOFF_SIREN: {
 
         state = false;
@@ -644,7 +721,8 @@ void Supla::Control::Z2S_VirtualRelay::ping() {
 	switch (_z2s_function) {
 
 
-      case Z2S_VIRTUAL_RELAY_FNC_TUYA_DP_RELAY: {
+      case Z2S_VIRTUAL_RELAY_FNC_TUYA_DP_RELAY:
+      case Z2S_VIRTUAL_RELAY_FNC_TUYA_RF_LEARNING_MODE: {
 
         uint8_t relay_dp_id = _z2s_function_value_U8;
 
@@ -654,6 +732,7 @@ void Supla::Control::Z2S_VirtualRelay::ping() {
       } break;
 
       case Z2S_VIRTUAL_RELAY_FNC_IR_REMOTE_CONTROL:
+      case Z2S_VIRTUAL_RELAY_FNC_TUYA_RF_SLOT:
 
       break;
 
@@ -702,6 +781,23 @@ bool Supla::Control::Z2S_VirtualRelay::iterateConnected() {
 void Supla::Control::Z2S_VirtualRelay::iterateAlways() {
 
   Supla::Control::Relay::iterateAlways();
+
+  if (_z2s_function == Z2S_VIRTUAL_RELAY_FNC_TUYA_RF_LEARNING_MODE) {
+
+    if (!state)
+      _z2s_function_value_U32 = UINT32_MAX;
+    else
+    if (_z2s_function_value_U32 == UINT32_MAX) // turned on by the device
+      _z2s_function_value_U32 = millis();
+    else
+    if ((millis() - _z2s_function_value_U32) > 
+          TUYA_RF_CLONER_LEARNING_TIMEOUT_MS) {
+
+      log_i("RF cloner learning mode timeout - turning off");
+      _z2s_function_value_U32 = UINT32_MAX;
+      turnOff();
+    }
+  }
 
   //uint32_t current_millis = millis();
 
@@ -877,6 +973,47 @@ void Supla::Control::Z2S_VirtualRelay::handleAction(int event, int action) {
 bool Supla::Control::Z2S_VirtualRelay::isOn() {
   
    return state;
+}
+
+/*****************************************************************************/
+
+void Supla::Control::Z2S_VirtualRelay::Z2S_setRFLearningMode(
+  bool learning_mode) {
+
+  if (learning_mode)
+    _rf_flags |= RF_FLAG_LEARNING_MODE;
+  else
+    _rf_flags &= ~(RF_FLAG_LEARNING_MODE | RF_FLAG_LEARN_PENDING);
+
+  // learning mode: channel shows if the slot holds a code; normal: momentary
+  Z2S_setOnOff(learning_mode && (_rf_flags & RF_FLAG_SAVED));
+}
+
+/*****************************************************************************/
+
+bool Supla::Control::Z2S_VirtualRelay::Z2S_updateRFSlotState(
+  uint8_t slot_state) {
+
+  bool learn_done = false;
+
+  if (slot_state == TUYA_RF_CLONER_BUTTON_SAVED) {
+
+    _rf_flags |= RF_FLAG_SAVED;
+    learn_done = _rf_flags & RF_FLAG_LEARN_PENDING;
+  } 
+  else
+  if (slot_state == TUYA_RF_CLONER_BUTTON_DELETE)
+    _rf_flags &= ~RF_FLAG_SAVED;
+
+  if (slot_state != TUYA_RF_CLONER_BUTTON_LEARN) // 0 = learning in progress
+    _rf_flags &= ~RF_FLAG_LEARN_PENDING;
+
+  if (_rf_flags & RF_FLAG_LEARNING_MODE)
+    Z2S_setOnOff(slot_state != TUYA_RF_CLONER_BUTTON_DELETE);
+  else
+    Z2S_setOnOff(false);
+
+  return learn_done;
 }
 
 /*****************************************************************************/

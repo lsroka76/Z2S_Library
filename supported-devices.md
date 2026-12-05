@@ -1,6 +1,6 @@
 # Supported devices
 
-Generated from the device database of **Z2S-1.7.114-01/12/26**: 808 entries, 296 model IDs, 248 device drivers.
+Generated from the device database of **Z2S-1.7.130-05/12/26**: 815 entries, 299 model IDs, 251 device drivers.
 
 Zigbee devices identify themselves with two values: the **model ID** (for example `TS0201`) and the **manufacturer name** (for example `_TZ3000_akqdg6g7`). The gateway needs both to match an entry below exactly. Many Tuya devices share one model ID, so always check the manufacturer name too. *(empty)* means the device reports no value there.
 
@@ -48,6 +48,7 @@ Your device is missing? Open an issue with its model ID, manufacturer name and, 
 | `CK-TLSR8656-SS5-01(7003)` | `eWeLink` | `IAS_ZONE_SENSOR` |
 | `CK-TLSR8656-SS5-01(7014)` | `eWeLink` | `TEMPHUMIDITY_SENSOR` |
 | `CK-TLSR8656-SS5-01(7019)` | `eWeLink` | `IAS_ZONE_SENSOR_1_B` |
+| `Classic A60 W clear - LIGHTIFY` | `OSRAM` | `LED_DIMMER` |
 | `COSensor-EF-3.0` | `HEIMAN` | `IAS_ZONE_SENSOR` |
 | `DS01` | `eWeLink` | `IAS_ZONE_SENSOR` |
 | `DS01` | `Zbeacon` | `IAS_ZONE_SENSOR_1_B` |
@@ -192,6 +193,7 @@ Your device is missing? Open an issue with its model ID, manufacturer name and, 
 | `SNZB-05P` | `Zbeacon` | `IAS_ZONE_SENSOR_1_B` |
 | `SNZB-06P` | `SONOFF` | `SONOFF_PRESENCE_SENSOR_1` |
 | `SNZB-06P24` | `SONOFF` | `SONOFF_PRESENCE_SENSOR` |
+| `SNZB-09P` | `SONOFF` | `SONOFF_SIREN` |
 | `SOMRIG shortcut button` | `IKEA of Sweden` | `IKEA_SOMRIG_BUTTON` |
 | `SPLZB-132` | `Develco Products A/S` | `DEVELCO_RELAY_ELECTRICITY_METER` |
 | `SPLZB-137` | `Develco Products A/S` | `DEVELCO_RELAY_ELECTRICITY_METER` |
@@ -232,6 +234,7 @@ Your device is missing? Open an issue with its model ID, manufacturer name and, 
 | `TRADFRI Driver 10W` | `IKEA of Sweden` | `IKEA_WW_BULB` |
 | `TRADFRI Driver 30W` | `IKEA of Sweden` | `IKEA_WW_BULB` |
 | `TRADFRI on/off switch` | `IKEA of Sweden` | `IKEA_SMART_BUTTON_2F` |
+| `TRADFRI remote control` | `IKEA of Sweden` | `TRADFRI_REMOTE` |
 | `TRADFRI_bulb_GU10_WS_345lm` | `IKEA of Sweden` | `IKEA_WS_BULB` |
 | `TRADFRIbulbE12WSglobeopal470lm` | `IKEA of Sweden` | `IKEA_WS_BULB` |
 | `TRADFRIbulbE14WSglobeopal470lm` | `IKEA of Sweden` | `IKEA_WS_BULB` |
@@ -250,6 +253,7 @@ Your device is missing? Open an issue with its model ID, manufacturer name and, 
 | `TS0001` | `_TZ3000_ark8nv4y` | `TUYA_RELAY` |
 | `TS0001` | `_TZ3000_bhcpnvud` | `TUYA_RELAY` |
 | `TS0001` | `_TZ3000_cmcjbqup` | `TUYA_ON_OFF_VALVE_DC` |
+| `TS0001` | `_TZ3000_ctftgjwb` | `TUYA_RELAY` |
 | `TS0001` | `_TZ3000_cygcaxvv` | `TUYA_REPEATER` |
 | `TS0001` | `_TZ3000_czjsxcwp` | `TUYA_RELAY` |
 | `TS0001` | `_TZ3000_fdxihpp7` | `TUYA_RELAY` |
@@ -258,6 +262,7 @@ Your device is missing? Open an issue with its model ID, manufacturer name and, 
 | `TS0001` | `_TZ3000_h3noz0a5` | `TUYA_ON_OFF_VALVE_DC` |
 | `TS0001` | `_TZ3000_h8ngtlxy` | `TUYA_ON_OFF_VALVE_DC` |
 | `TS0001` | `_TZ3000_hktqahrq` | `TUYA_RELAY` |
+| `TS0001` | `_TZ3000_hyarhbyx` | `TUYA_RELAY` |
 | `TS0001` | `_TZ3000_i9oy2rdq` | `TUYA_RELAY` |
 | `TS0001` | `_TZ3000_iedbgyxt` | `TUYA_ON_OFF_VALVE_DC` |
 | `TS0001` | `_TZ3000_iutkth2a` | `TUYA_RELAY` |
@@ -430,6 +435,7 @@ Your device is missing? Open an issue with its model ID, manufacturer name and, 
 | `TS011F` | `_TZ3210_cehuw1lw` | `RELAY_1` |
 | `TS011F` | `_TZ3210_drzlxjne` | `TUYA_RELAY_ELECTRICITY_METER` |
 | `TS011F` | `_TZ3210_fgwhjm9j` | `TUYA_RELAY_ELECTRICITY_METER_1` |
+| `TS011F` | `_TZ3210_impjp8nb` | `TUYA_RELAY_ELECTRICITY_METER` |
 | `TS011F` | `_TZ3210_rwmitwj4` | `TUYA_RELAY_ELECTRICITY_METER_1` |
 | `TS011F` | `_TZ3210_w0qqde0g` | `TUYA_RELAY_ELECTRICITY_METER_1` |
 | `TS011F` | `Zbeacon` | `TUYA_RELAY_ELECTRICITY_METER_A` |
@@ -728,6 +734,7 @@ Your device is missing? Open an issue with its model ID, manufacturer name and, 
 | `TS0601` | `_TZE284_rccxox8p` | `TUYA_SMOKE_DETECTOR` |
 | `TS0601` | `_TZE284_rjxqso4a` | `TUYA_CO_DETECTOR` |
 | `TS0601` | `_TZE284_sgabhwa6` | `TUYA_SOIL_TEMPHUMIDITY_SENSOR` |
+| `TS0601` | `_TZE284_tdg4ckyh` | `TUYA_RF_CLONER_8_SLOTS` |
 | `TS0601` | `_TZE284_upagmta9` | `TUYA_TEMPHUMIDITY_EF00_SENSOR` |
 | `TS0601` | `_TZE284_vawy74yh` | `MOES_SMOKE_DETECTOR_ZSSHMSSD01` |
 | `TS0601` | `_TZE284_vvmbj46n` | `TUYA_TEMPHUMIDITY_EF00_SENSOR_1` |

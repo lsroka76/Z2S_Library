@@ -2093,6 +2093,106 @@ void processTuyaDPRelayDataReport(
 
 /*****************************************************************************/
 
+void processTuyaRFClonerDataReport(
+  uint16_t short_addr, uint8_t endpoint, uint16_t payload_size, 
+  uint8_t *payload, uint32_t model_id) {
+
+  Tuya_read_dp_result_t Tuya_read_dp_result = {};
+
+  auto learning_mode_relay = static_cast<Supla::Control::Z2S_VirtualRelay *>(
+    Z2S_findZ2SElement(
+      short_addr, endpoint, TUYA_CUSTOM_CLUSTER_EF00, SUPLA_CHANNELTYPE_RELAY,
+      TUYA_RF_CLONER_LEARNING_MODE_SID));
+
+  Supla::Control::Z2S_VirtualRelay *slot_relays[TUYA_RF_CLONER_SLOTS];
+
+  for (uint8_t slot = 0; slot < TUYA_RF_CLONER_SLOTS; slot++)
+    slot_relays[slot] = static_cast<Supla::Control::Z2S_VirtualRelay *>(
+      Z2S_findZ2SElement(
+        short_addr, endpoint, TUYA_CUSTOM_CLUSTER_EF00, 
+        SUPLA_CHANNELTYPE_RELAY, TUYA_RF_CLONER_SLOT_1_SID + slot));
+
+  // learning mode first - slot channels change meaning with it
+  if (Z2S_readTuyaDPvalue(
+        Tuya_read_dp_result, TUYA_RF_CLONER_LEARNING_MODE_DP, 
+        payload_size, payload)) {
+
+    log_i("RF cloner learning mode %u", Tuya_read_dp_result.dp_value);
+
+    if (learning_mode_relay)
+      msgZ2SDeviceVirtualRelay(
+        learning_mode_relay, Tuya_read_dp_result.dp_value);
+
+    for (uint8_t slot = 0; slot < TUYA_RF_CLONER_SLOTS; slot++)
+      if (slot_relays[slot])
+        slot_relays[slot]->Z2S_setRFLearningMode(
+          Tuya_read_dp_result.dp_value);
+  }
+
+  bool learn_done = false;
+
+  for (uint8_t slot = 0; slot < TUYA_RF_CLONER_SLOTS; slot++) {
+
+    if (!slot_relays[slot])
+      continue;
+
+    // slot state: 0 = learning, 1 = saved, 2 = deleted
+    if (Z2S_readTuyaDPvalue(
+          Tuya_read_dp_result, TUYA_RF_CLONER_BUTTON_1_DP + slot, 
+          payload_size, payload)) {
+
+      log_i(
+        "RF cloner slot %u state %u", slot + 1, Tuya_read_dp_result.dp_value);
+
+      if (slot_relays[slot]->Z2S_updateRFSlotState(
+            Tuya_read_dp_result.dp_value))
+        learn_done = true;
+    }
+
+    // transmit echo - only refresh last seen, channel state stays as is
+    if (Z2S_readTuyaDPvalue(
+          Tuya_read_dp_result, TUYA_RF_CLONER_START_1_DP + slot, 
+          payload_size, payload))
+      slot_relays[slot]->setZbDeviceLastSeenMs(millis());
+  }
+
+  // code saved - leave learning mode so slot channels send again
+  if (learn_done && learning_mode_relay && learning_mode_relay->isOn()) {
+
+    log_i("RF cloner code saved - turning learning mode off");
+    learning_mode_relay->turnOff();
+  }
+
+  if (Z2S_readTuyaDPvalue(
+        Tuya_read_dp_result, TUYA_RF_CLONER_LONG_PACKET_DP, 
+        payload_size, payload)) {
+
+    Supla::Element* element = Z2S_findZ2SElement(
+      short_addr, endpoint, TUYA_CUSTOM_CLUSTER_EF00, 
+      SUPLA_CHANNELTYPE_RELAY, TUYA_RF_CLONER_LONG_PACKET_SID);
+
+    if (element)
+      msgZ2SDeviceVirtualRelay(element, Tuya_read_dp_result.dp_value);
+  }
+
+  if (Z2S_readTuyaDPvalue(
+        Tuya_read_dp_result, TUYA_RF_CLONER_ILLUMINANCE_DP, 
+        payload_size, payload)) {
+
+    Supla::Element* element = Z2S_findZ2SElement(
+      short_addr, endpoint, TUYA_CUSTOM_CLUSTER_EF00, 
+      SUPLA_CHANNELTYPE_GENERAL_PURPOSE_MEASUREMENT, 
+      TUYA_RF_CLONER_ILLUMINANCE_SID);
+
+    if (element)
+      msgZ2SDeviceGeneralPurposeMeasurement(
+        element, ZS2_DEVICE_GENERAL_PURPOSE_MEASUREMENT_FNC_NONE, 
+        Tuya_read_dp_result.dp_value);
+  }
+}
+
+/*****************************************************************************/
+
 void processTuyaPresenceSensorDataReport(
   uint16_t short_addr, uint8_t endpoint, uint16_t payload_size, 
   uint8_t *payload, uint32_t model_id) {
@@ -4135,6 +4235,13 @@ void processTuyaDataReport(
     case Z2S_DEVICE_DESC_TUYA_DP_RELAY:
 
       processTuyaDPRelayDataReport(
+        short_addr, endpoint, payload_size, payload, model_id);
+    break;
+
+
+    case Z2S_DEVICE_DESC_TUYA_RF_CLONER_8_SLOTS:
+
+      processTuyaRFClonerDataReport(
         short_addr, endpoint, payload_size, payload, model_id);
     break;
 

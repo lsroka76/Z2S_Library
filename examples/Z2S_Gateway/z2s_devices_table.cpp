@@ -9098,6 +9098,19 @@ case Z2S_DEVICE_DESC_LUMI_W500: {
 
 /******************************************************************************/     
      
+      case Z2S_DEVICE_DESC_TUYA_RF_CLONER_8_SLOTS: {
+
+        if (sub_id == TUYA_RF_CLONER_ILLUMINANCE_SID)
+          addZ2SDeviceGeneralPurposeMeasurement(
+            device, first_free_slot, sub_id, name, func, unit); 
+        else
+          addZ2SDeviceVirtualRelay(
+            &zbGateway, device, first_free_slot, sub_id, name, 
+            SUPLA_CHANNELFNC_POWERSWITCH);
+      } break;
+
+/******************************************************************************/     
+     
       case Z2S_DEVICE_DESC_IR_REMOTE_CONTROL:
       case Z2S_DEVICE_DESC_DP_IR_REMOTE_CONTROL:
       case Z2S_DEVICE_DESC_MOES_IR_REMOTE_CONTROL:
@@ -10713,6 +10726,29 @@ void Z2S_buildSuplaChannels(
         Z2S_addZ2SDevice(
           joined_device, TUYA_8_RELAYS_CONTROLLER_STATUS_SID, "STATUS ?");
       }
+    } break;
+
+/*****************************************************************************/
+
+    case Z2S_DEVICE_DESC_TUYA_RF_CLONER_8_SLOTS: {
+
+      static const char* const RF_SLOT_NAMES[TUYA_RF_CLONER_SLOTS] = {
+        "RF 1", "RF 2", "RF 3", "RF 4", "RF 5", "RF 6", "RF 7", "RF 8" };
+
+      for (uint8_t slot = 0; slot < TUYA_RF_CLONER_SLOTS; slot++)
+        Z2S_addZ2SDevice(
+          joined_device, TUYA_RF_CLONER_SLOT_1_SID + slot, 
+          RF_SLOT_NAMES[slot]);
+
+      Z2S_addZ2SDevice(
+        joined_device, TUYA_RF_CLONER_LEARNING_MODE_SID, "RF LEARNING MODE");
+
+      Z2S_addZ2SDevice(
+        joined_device, TUYA_RF_CLONER_LONG_PACKET_SID, "RF LONG PACKET");
+
+      Z2S_addZ2SDevice(
+        joined_device, TUYA_RF_CLONER_ILLUMINANCE_SID, "ILLUMINANCE",
+        SUPLA_CHANNELFNC_GENERAL_PURPOSE_MEASUREMENT, "lx");
     } break;
 
 /*****************************************************************************/
