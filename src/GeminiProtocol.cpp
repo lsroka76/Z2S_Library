@@ -775,6 +775,20 @@ void GeminiBridge::hostGetTxPower(int8_t *power) {
   *power = s_tx_power;
 }
 
+bool GeminiBridge::hostChannelChange(uint8_t new_channel, G_PktChannelStatus *status) {
+  G_PktChannelStatus rsp = {};
+  // C6 NCP older than protocol v2 ignores the command -> timeout
+  if (!sendCommandWaitReply(G_CMD_CHANNEL_CHANGE, &new_channel, sizeof(new_channel),
+                            G_RSP_CHANNEL_STATUS, &rsp, sizeof(rsp), 1000)) {
+    return false;
+  }
+  if (rsp.current_channel >= 11 && rsp.current_channel <= 26) {
+    s_current_channel = rsp.current_channel;
+  }
+  if (status) *status = rsp;
+  return true;
+}
+
 void GeminiBridge::hostSetTxPower(int8_t power) {
   s_tx_power = power;
   sendFrame(G_CMD_SET_TX_POWER, &power, sizeof(power));
@@ -1365,6 +1379,17 @@ void GeminiBridge::cmdWorkerTask(void *arg) {
         uint32_t mask = 0;
         memcpy(&mask, p, sizeof(uint32_t));
         Zigbee.setNVRAMChannelMask(mask);
+      } break;
+
+      case G_CMD_CHANNEL_CHANGE: {
+        uint8_t new_channel = (item.hdr.payload_len >= 1) ? p[0] : 0;
+        if (new_channel != 0) {
+          Zigbee.changeChannel(new_channel);
+        }
+        G_PktChannelStatus rsp = {};
+        rsp.state = (uint8_t)Zigbee.getChannelChangeState(
+          &rsp.current_channel, &rsp.target_channel);
+        sendFrame(G_RSP_CHANNEL_STATUS, &rsp, sizeof(rsp), item.hdr.seq_num);
       } break;
 
       case G_CMD_GET_TX_POWER: {

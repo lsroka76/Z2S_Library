@@ -26,6 +26,21 @@ The GUI starts on its own after the start delay set in [First setup](../getting-
 
 <!-- TODO(vajera): check the one-line descriptions, especially SwitchBot. -->
 
+## Changing the Zigbee channel
+
+On the `ZigBee settings` tab, enter a channel (11 to 26) and press **Change**. The gateway asks you to press **Change** again within 30 s, then moves the running network to the new channel. Devices stay paired.
+
+- Mains-powered devices (plugs, bulbs, relays) switch right away.
+- Battery devices miss the switch and find the network again after their next failed poll. A device that reports rarely can stay offline until its next report, or until you press its button.
+- A few older devices never look for the network on other channels. Re-pair only those. Don't remove them from the gateway first: their channels and local actions stay unchanged.
+
+Press **Read** about 25 s later to see the result. The new channel is also saved, so a network formed later (after a Zigbee factory reset) uses it too. If Zigbee isn't running, **Change** only saves the channel for that later network.
+
+From telnet, `CHANGE-ZIGBEE-CHANNEL <channel> CONFIRM` does the same, and `GET-ZIGBEE-PRIMARY-CHANNEL` shows the result.
+
+!!! note "S3 gateway"
+    On the S3 the change runs on the C6 coprocessor. Update the C6 NCP firmware together with the S3 firmware; an older NCP doesn't support it.
+
 ## Choosing which tabs to show
 
 Every tab costs memory and makes the GUI slower to load, especially on phones, so show only the ones you need. There are two ways to choose:

@@ -28,6 +28,19 @@ typedef enum {
   ZIGBEE_END_DEVICE = 2
 } zigbee_role_t;
 
+// Live network channel change (Mgmt_NWK_Update_req, ScanDuration 0xFE).
+// Values travel over Gemini (G_PktChannelStatus.state) - append only.
+typedef enum : uint8_t {
+  ZB_CH_CHANGE_IDLE        = 0,  // no change requested since boot
+  ZB_CH_CHANGE_PENDING     = 1,  // broadcast sent, waiting for the switch
+  ZB_CH_CHANGE_RETRY       = 2,  // coordinator did not follow its broadcast, request sent to itself
+  ZB_CH_CHANGE_DONE        = 3,  // coordinator is on the new channel
+  ZB_CH_CHANGE_FAILED      = 4,  // coordinator still on the old channel
+  ZB_CH_CHANGE_UNSUPPORTED = 5   // S3: C6 NCP firmware too old (no reply)
+} zigbee_channel_change_state_t;
+
+#define ZB_CH_CHANGE_CHECK_MS 12000  // > nwkNetworkBroadcastDeliveryTime (9 s)
+
 #define ZB_SCAN_RUNNING (-1)
 #define ZB_SCAN_FAILED  (-2)
 
@@ -176,6 +189,13 @@ public:
 
   void setHostConfig(esp_zb_host_config_t config);
   esp_zb_host_config_t getHostConfig();
+
+  // Move the running network to another channel without re-pairing.
+  // Asynchronous: poll getChannelChangeState(). false = refused
+  // (not started, invalid channel, change already running, NCP too old).
+  bool changeChannel(uint8_t channel);
+  zigbee_channel_change_state_t getChannelChangeState(
+    uint8_t *current_channel = nullptr, uint8_t *target_channel = nullptr);
 
   void setPrimaryChannelMask(uint32_t mask);  // By default all channels are scanned (11-26) -> mask 0x07FFF800
   void setScanDuration(uint8_t duration);     // Can be set from 1 - 4. 1 is fastest, 4 is slowest

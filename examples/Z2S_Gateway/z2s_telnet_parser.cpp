@@ -490,6 +490,43 @@ void cmdGetPrimaryChannel(const Args &) {
   TOUT("\n\rZigbee primary channel(s):");
   for (uint8_t i = 11; i <= 26; i++)
     if (mask & (1UL << i)) TOUT(" %u", i);
+
+  if (!Zigbee.started()) return;
+
+  uint8_t current = 0, target = 0;
+  zigbee_channel_change_state_t state =
+    Zigbee.getChannelChangeState(&current, &target);
+  TOUT("\n\rCurrent network channel: %u", current);
+  switch (state) {
+    case ZB_CH_CHANGE_PENDING:
+    case ZB_CH_CHANGE_RETRY:
+      TOUT("\n\rChange to channel %u in progress", target); break;
+    case ZB_CH_CHANGE_DONE:
+      TOUT("\n\rLast change to channel %u: done", target); break;
+    case ZB_CH_CHANGE_FAILED:
+      TOUT("\n\rLast change to channel %u: FAILED", target); break;
+    case ZB_CH_CHANGE_UNSUPPORTED:
+      TOUT("\n\rC6 NCP firmware too old for channel change"); break;
+    default: break;
+  }
+}
+
+void cmdChangeChannel(const Args &a) {
+  uint8_t ch;
+  if (!a.u8(0, ch, 11, 26, "Zigbee channel")) return;
+  if (!Zigbee.started()) {
+    TOUT("\n\rZigbee not running - use SET-ZIGBEE-PRIMARY-CHANNEL");
+    return;
+  }
+  if (Supla::Storage::ConfigInstance()->setUInt32(Z2S_ZIGBEE_PRIMARY_CHANNEL,
+                                                  1UL << ch))
+    Supla::Storage::ConfigInstance()->commit();
+
+  if (Zigbee.changeChannel(ch))
+    TOUT("\n\rChannel change to %u started - check with "
+         "GET-ZIGBEE-PRIMARY-CHANNEL in about 25 s", ch);
+  else
+    TOUT("\n\rChannel change to %u refused (in progress, or NCP too old)", ch);
 }
 
 void cmdSetPrimaryChannel(const Args &a) {
@@ -1066,7 +1103,10 @@ const TelnetCommand TELNET_COMMANDS[] = {
    "Show Zigbee channel"},
   {"SET-ZIGBEE-PRIMARY-CHANNEL", nullptr, 1, 1, CMD_FLAG_CONFIRM,
    cmdSetPrimaryChannel, "channel(11..26) CONFIRM",
-   "Change Zigbee channel and restart"},
+   "Save channel for a new network (factory reset) and restart"},
+  {"CHANGE-ZIGBEE-CHANNEL", nullptr, 1, 1, CMD_FLAG_CONFIRM,
+   cmdChangeChannel, "channel(11..26) CONFIRM",
+   "Move the running network to a channel (no re-pairing)"},
   {"GET-ZIGBEE-TX-POWER", nullptr, 0, 0, 0, cmdGetTxPower, "",
    "Show TX power"},
   {"SET-ZIGBEE-TX-POWER", nullptr, 0, 1, 0, cmdSetTxPower,

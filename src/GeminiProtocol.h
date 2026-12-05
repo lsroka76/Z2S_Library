@@ -54,7 +54,7 @@
 #define GEMINI_SYNC_1           0x5A // 'Z'
 #define GEMINI_SYNC_2           0x32 // '2'
 #define GEMINI_MAX_PAYLOAD      320
-#define GEMINI_PROTOCOL_VERSION 1
+#define GEMINI_PROTOCOL_VERSION 2  // 2: G_CMD_CHANNEL_CHANGE / G_RSP_CHANNEL_STATUS
 
 // Header seq_num usage (backward compatible with seq 0 = "async"):
 //   0x00        async frame from a legacy peer (not numbered)
@@ -83,6 +83,7 @@ enum GeminiMsgType : uint8_t {
   G_CMD_GET_TX_POWER         = 0x0C,
   G_CMD_IC_ADD               = 0x0D,
   G_CMD_IC_REMOVE_ALL        = 0x0E,
+  G_CMD_CHANNEL_CHANGE       = 0x0F,  // u8 new channel (0 = status only) -> G_RSP_CHANNEL_STATUS
 
   G_CMD_QUERY_BASIC          = 0x10,
   G_CMD_READ_ATTR            = 0x11,
@@ -129,6 +130,7 @@ enum GeminiMsgType : uint8_t {
   G_RSP_TX_POWER             = 0x88,
   G_RSP_ZB_STORAGE_INFO      = 0x89,
   G_RSP_ZB_STORAGE_READ      = 0x8A,
+  G_RSP_CHANNEL_STATUS       = 0x8B,
 
   // --- C6 NCP -> S3 Host Asynchronous Events ---
   G_EVT_STACK_STARTED        = 0xA0,
@@ -180,6 +182,12 @@ struct __attribute__((packed)) G_PktEvtStackStarted {
   uint32_t c6_boot_id;
   uint32_t c6_uptime_ms;
   uint16_t protocol_version;
+};
+
+struct __attribute__((packed)) G_PktChannelStatus {
+  uint8_t current_channel;
+  uint8_t state;           // zigbee_channel_change_state_t
+  uint8_t target_channel;  // channel of the last change request (0 = none)
 };
 
 struct __attribute__((packed)) G_PktNcpOtaWrite {
@@ -476,6 +484,8 @@ public:
   static uint8_t getCurrentChannel();
   static void hostGetTxPower(int8_t *power);
   static void hostSetTxPower(int8_t power);
+  // new_channel 0 = status only. false = no reply (C6 NCP older than protocol v2)
+  static bool hostChannelChange(uint8_t new_channel, G_PktChannelStatus *status);
   static esp_err_t hostIcAdd(uint8_t *ieee, uint8_t ic_type, uint8_t *ic_data);
   static esp_err_t hostIcRemoveAll();
   static esp_zb_zcl_status_t hostSetTimeAttr(uint16_t attr_id, void *value_p);

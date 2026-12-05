@@ -723,16 +723,23 @@ static constexpr char *factory_reset_disabled_str PROGMEM =
   "Press Read to get current value or enter value between "
   "11 and 26 and press Update";*/
 
-static constexpr char *zigbee_primary_channel_update_str PROGMEM =
-  "New Zigbee primary channel write success!<br>"
-  "Unfortunately, due to ZBOSS stack limitation, "
-  "new channel can be activated only after "
-  "<b><i>Zigbee factory reset</i></b>, "
-  "which itself will require re-pairing every device!<br><br>"
-  //"with active switch "
-  //"<b><i>Force device to bind gateway again</i></b>"
-  "TIP: Before re-pairing device <b>don't remove</b> that device from gateway"
-	"via Cloud/GUI - all channels settings and actions will remain unchanged.";
+static constexpr char *zigbee_channel_confirm_str PROGMEM =
+  "Move the Zigbee network from channel %u to channel %u?<br>"
+  "Press <b><i>Change</i></b> again within 30 s to confirm.<br><br>"
+  "Mains-powered devices (routers) follow at once. "
+  "Battery devices find the network again after their next "
+  "failed poll - some only after a button press, a few older "
+  "ones may need re-pairing.<br>"
+  "TIP: <b>don't remove</b> such a device from the gateway before "
+  "re-pairing - its channels and actions will remain unchanged.";
+
+static constexpr char *zigbee_channel_started_str PROGMEM =
+  "Channel change to %u started. "
+  "Press <b><i>Read</i></b> in about 25 s to check the result.";
+
+static constexpr char *zigbee_channel_saved_str PROGMEM =
+  "Channel %u saved - Zigbee is not running, the network will be "
+  "formed on this channel after a Zigbee factory reset.";
 
 static constexpr char *OTA_server_notify_success_str PROGMEM =
   "OTA upgrade server notify sent successfully!";
@@ -1828,7 +1835,7 @@ void buildZigbeeTabGUI() {
 		zigbee_settings_label, generalZigbeeCallback, (void *)GUI_CB_SET_TX_FLAG);
 
 	zigbee_primary_channel_text = ESPUI.addControl(
-	  Control::Type::Number, "ZigBee primary channel (11...26)", (long int)0,
+	  Control::Type::Number, "ZigBee channel (11...26)", (long int)0,
 	  Control::Color::Dark, zigbee_settings_label, generalCallback);
 
 	auto zigbee_get_primary_channel_button = ESPUI.addControl(
@@ -1837,7 +1844,7 @@ void buildZigbeeTabGUI() {
 	  generalZigbeeCallback, (void *)GUI_CB_GET_PC_FLAG);
 	
 	auto zigbee_set_primary_channel_button = ESPUI.addControl(
-	  Control::Type::Button, empty_str, "Update",
+	  Control::Type::Button, empty_str, "Change",
 	  Control::Color::Dark, zigbee_settings_label,
 	  generalZigbeeCallback, (void *)GUI_CB_SET_PC_FLAG);
 
@@ -10097,53 +10104,153 @@ void generalZigbeeCallback(BasicControl *sender, int type, void *param) {
 			} break;
 
 
-			case GUI_CB_GET_PC_FLAG:
-				{  //read primary channel
+			case GUI_CB_GET_PC_FLAG: {  //read channel and last change result
 
-					uint32_t zb_primary_channel;
+					char label_buf[160] = {};
 
-					if (Supla::Storage::ConfigInstance()->getUInt32(
-					      Z2S_ZIGBEE_PRIMARY_CHANNEL, &zb_primary_channel)) {
+					if (!Zigbee.started()) {
 
-						for (uint8_t i = 11; i <= 26; i++) {
-							if (zb_primary_channel & (1 << i)) {
+						uint32_t zb_primary_channel;
 
-								//working_str = i;
-								ESPUI.updateNumber(zigbee_primary_channel_text, i);
-							}
+						if (Supla::Storage::ConfigInstance()->getUInt32(
+						      Z2S_ZIGBEE_PRIMARY_CHANNEL, &zb_primary_channel)) {
+
+							for (uint8_t i = 11; i <= 26; i++)
+								if (zb_primary_channel & (1UL << i))
+									ESPUI.updateNumber(zigbee_primary_channel_text, i);
 						}
+						ESPUI.updateLabel(zigbee_primary_channel_label, empty_str);
+						break;
 					}
-					ESPUI.updateLabel(
-					  zigbee_primary_channel_label, empty_str);
+
+					uint8_t current_channel = 0, target_channel = 0;
+					zigbee_channel_change_state_t state =
+					  Zigbee.getChannelChangeState(&current_channel, &target_channel);
+
+					ESPUI.updateNumber(zigbee_primary_channel_text, current_channel);
+
+					switch (state) {
+
+						case ZB_CH_CHANGE_PENDING:
+						case ZB_CH_CHANGE_RETRY:
+							snprintf(label_buf, sizeof(label_buf),
+							  "Change to channel %u in progress...", target_channel);
+							break;
+
+						case ZB_CH_CHANGE_DONE:
+							snprintf(label_buf, sizeof(label_buf),
+							  "Network is on channel %u - change done.", current_channel);
+							break;
+
+						case ZB_CH_CHANGE_FAILED:
+							snprintf(label_buf, sizeof(label_buf),
+							  "<span style='color:#f87171'><b>Change to channel %u FAILED"
+							  "</b> - coordinator still on channel %u.</span>",
+							  target_channel, current_channel);
+							break;
+
+						case ZB_CH_CHANGE_UNSUPPORTED:
+							snprintf(label_buf, sizeof(label_buf),
+							  "Channel %u. C6 NCP firmware too old for channel change "
+							  "- update NCP.", current_channel);
+							break;
+
+						default:
+							break;
+					}
+					ESPUI.updateLabel(zigbee_primary_channel_label, label_buf);
 				}
 				break;
 
 
-			case GUI_CB_SET_PC_FLAG: {  //write primary channel
+			case GUI_CB_SET_PC_FLAG: {  //change channel (press twice to confirm)
 
-					if ((ESPUI.getControl(
-					    	zigbee_primary_channel_text)->getValueInt()>= 11) && 
-							(ESPUI.getControl(
-					      zigbee_primary_channel_text)->getValueInt() <= 26)) {
+					static uint8_t  confirm_channel = 0;
+					static uint32_t confirm_ms      = 0;
 
-						uint32_t zb_primary_channel = ESPUI.getControl(
-						  zigbee_primary_channel_text)->getValueInt();
+					char label_buf[640] = {};
+
+					int32_t new_channel = ESPUI.getControl(
+					  zigbee_primary_channel_text)->getValueInt();
+
+					if ((new_channel < 11) || (new_channel > 26)) {
+
+						confirm_channel = 0;
+						ESPUI.updateLabel(zigbee_primary_channel_label, empty_str);
+						break;
+					}
+
+					if (!Zigbee.started()) {
 
 						if (Supla::Storage::ConfigInstance()->setUInt32(
-						      Z2S_ZIGBEE_PRIMARY_CHANNEL, (1 << zb_primary_channel))) {
-
-							ESPUI.updateLabel(
-							  zigbee_primary_channel_label, 
-								zigbee_primary_channel_update_str);
-
-							log_i(
-							  "New Zigbee primary channel set to 0x%08X",
-							  (1 << zb_primary_channel));
+						      Z2S_ZIGBEE_PRIMARY_CHANNEL, (1UL << new_channel))) {
 
 							Supla::Storage::ConfigInstance()->commit();
+							snprintf_P(label_buf, sizeof(label_buf),
+							  zigbee_channel_saved_str, (unsigned)new_channel);
+							ESPUI.updateLabel(zigbee_primary_channel_label, label_buf);
 						}
+						break;
+					}
+
+					uint8_t current_channel = 0;
+					zigbee_channel_change_state_t state =
+					  Zigbee.getChannelChangeState(&current_channel, nullptr);
+
+					if (state == ZB_CH_CHANGE_UNSUPPORTED) {
+
+						ESPUI.updateLabel(zigbee_primary_channel_label,
+						  "C6 NCP firmware too old for channel change - update NCP.");
+						break;
+					}
+
+					if ((state == ZB_CH_CHANGE_PENDING) ||
+					    (state == ZB_CH_CHANGE_RETRY)) {
+
+						ESPUI.updateLabel(zigbee_primary_channel_label,
+						  "Channel change already in progress - press Read.");
+						break;
+					}
+
+					if (current_channel == new_channel) {
+
+						confirm_channel = 0;
+						snprintf(label_buf, sizeof(label_buf),
+						  "Network is already on channel %u.", current_channel);
+						ESPUI.updateLabel(zigbee_primary_channel_label, label_buf);
+						break;
+					}
+
+					if ((confirm_channel != new_channel) ||
+					    (millis() - confirm_ms > 30000)) {
+
+						confirm_channel = new_channel;
+						confirm_ms      = millis();
+						snprintf_P(label_buf, sizeof(label_buf),
+						  zigbee_channel_confirm_str,
+						  (unsigned)current_channel, (unsigned)new_channel);
+						ESPUI.updateLabel(zigbee_primary_channel_label, label_buf);
+						break;
+					}
+
+					confirm_channel = 0;
+
+					// keep a later network formation on the same channel
+					if (Supla::Storage::ConfigInstance()->setUInt32(
+					      Z2S_ZIGBEE_PRIMARY_CHANNEL, (1UL << new_channel)))
+						Supla::Storage::ConfigInstance()->commit();
+
+					if (Zigbee.changeChannel(new_channel)) {
+
+						log_i("Zigbee channel change %u -> %u requested",
+						      current_channel, (unsigned)new_channel);
+						snprintf_P(label_buf, sizeof(label_buf),
+						  zigbee_channel_started_str, (unsigned)new_channel);
 					} else
-						ESPUI.updateLabel(zigbee_primary_channel_label, empty_str);
+						snprintf(label_buf, sizeof(label_buf),
+						  "Channel change to %u refused - see log.", (unsigned)new_channel);
+
+					ESPUI.updateLabel(zigbee_primary_channel_label, label_buf);
 				}
 				break;
 
