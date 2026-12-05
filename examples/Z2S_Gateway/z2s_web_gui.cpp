@@ -419,6 +419,28 @@ static bool Z2S_isZigbeeOtaTransferActive() {
 	uint32_t activity_ms = ota_image_activity_ms;
 	return (activity_ms != 0) && ((millis() - activity_ms) < ZIGBEE_OTA_IDLE_MS);
 }
+
+// Zigbee OTA file upload: per-request state kept in request->_tempObject
+// (allocated with calloc, freed by the AsyncWebServerRequest destructor)
+struct ZbOtaUploadState {
+	bool        failed;
+	int         code;
+	const char *err;   // string literal
+};
+
+// an owner that sent nothing for this long may be taken over by a new upload
+static constexpr uint32_t Z2S_OTA_UPLOAD_STALE_MS      = 30000;
+static constexpr uint32_t Z2S_OTA_UPLOAD_FINISH_LOCK_MS = 3000;
+
+// keeps the first failure - later ones are consequences of it
+static void zbOtaUploadFail(ZbOtaUploadState *st, int code, const char *err) {
+
+	if (st && !st->failed) {
+		st->failed = true;
+		st->code   = code;
+		st->err    = err;
+	}
+}
 //volatile uint32_t ota_image_last_offset = 0;
 
 enum GuiBuildControlFlag : uint16_t {
@@ -5801,7 +5823,7 @@ void Z2S_startWebGUI() {
 		});
 
 		static AsyncWebServerRequest *s_ota_upload_req = nullptr;
-		static bool   s_ota_upload_ok                  = false;
+		static uint32_t s_ota_upload_ms                = 0;  // last chunk written
 		static size_t s_ota_max_bytes                  = 0;
 
 		/*-------- Update Center: GitHub online update --------*/
@@ -5974,20 +5996,54 @@ void Z2S_startWebGUI() {
 		server->on(
 		  "/upload_zigbee_ota", HTTP_POST,
 		  [](AsyncWebServerRequest *request) {
-			  bool ok = false;
-			  if (Z2S_lockFs()) {
+			  // Runs after the whole body was parsed. The per-request state in
+			  // _tempObject holds the first failure reason; the request frees it.
+			  ZbOtaUploadState *st = static_cast<ZbOtaUploadState *>(request->_tempObject);
+
+			  bool ok         = false;
+			  int code        = 500;
+			  const char *msg = "Upload failed";
+
+			  if (st == nullptr) {
+				  code = 400;
+				  msg  = "No file received";
+			  } else if (st->failed) {
+				  code = st->code;
+				  msg  = st->err;
+			  }
+
+			  if (Z2S_lockFs(Z2S_OTA_UPLOAD_FINISH_LOCK_MS)) {
 				  if (s_ota_upload_req == request) {
-					  ok               = s_ota_upload_ok;
+					  ok = (st != nullptr) && !st->failed;
+					  if (!ok) {
+						  // a chunk may have been skipped (lock timeout) with the file
+						  // still open - never leave a partial image behind
+						  if (request->_tempFile) {
+							  request->_tempFile.close();
+						  }
+						  LittleFS.remove(Z2S_ZIGBEE_OTA_FILE);
+					  }
 					  s_ota_upload_req = nullptr;
 					  s_ota_max_bytes  = 0;
 				  }
 				  Z2S_unlockFs();
+			  } else {
+				  // ownership is released in onDisconnect; the file is complete
+				  // only if no chunk failed and the final chunk closed it
+				  ok = (st != nullptr) && !st->failed && !request->_tempFile &&
+				       (s_ota_upload_req == request);
+				  if (!ok && (st == nullptr || !st->failed)) {
+					  code = 503;
+					  msg  = "File system busy - try again";
+				  }
 			  }
 
 			  if (ok) {
+				  log_i("Zigbee OTA upload: OK");
 				  request->send(200, "text/plain", "Upload OK");
 			  } else {
-				  request->send(500, "text/plain", "Upload FAILED");
+				  log_w("Zigbee OTA upload: failed (%s)", msg);
+				  request->send(code, "text/plain", msg);
 			  }
 		  },
 		  [](AsyncWebServerRequest *request, String filename, size_t index,
@@ -5997,41 +6053,71 @@ void Z2S_startWebGUI() {
 			  // Keep headroom for LittleFS COW blocks, Z2S storage, and Supla config
 			  static constexpr size_t OTA_FS_RESERVE_BYTES = 64 * 1024;
 
+			  ZbOtaUploadState *st = static_cast<ZbOtaUploadState *>(request->_tempObject);
+
+			  if (index == 0 && st == nullptr) {
+				  // freed by the request destructor (free(_tempObject))
+				  st = static_cast<ZbOtaUploadState *>(calloc(1, sizeof(ZbOtaUploadState)));
+				  request->_tempObject = st;
+				  if (st == nullptr) {
+					  log_e("Zigbee OTA upload: out of memory");
+					  return;
+				  }
+			  }
+
+			  // after the first failure every further chunk is ignored -
+			  // the response handler reports it and removes the partial file
+			  if (st == nullptr || st->failed) {
+				  return;
+			  }
+
 			  // Call Z2S_initLittleFs() BEFORE Z2S_lockFs() to avoid recursive mutex deadlock
 			  if (index == 0 && !Z2S_initLittleFs()) {
 				  log_e("Zigbee OTA upload: LittleFS init failed");
+				  zbOtaUploadFail(st, 500, "File system not available");
 				  return;
 			  }
 
 			  if (!Z2S_lockFs()) {
+				  // this chunk is lost - the upload must fail, not report OK
 				  log_e("Zigbee OTA upload: mutex timeout at offset %u", (unsigned)index);
+				  zbOtaUploadFail(st, 503, "File system busy - try again");
 				  return;
 			  }
 
 			  if (index == 0) {
 				  if (s_ota_upload_req != nullptr && s_ota_upload_req != request) {
-					  log_w("Zigbee OTA upload: another upload is already in progress");
-					  Z2S_unlockFs();
-					  return;
+					  if ((millis() - s_ota_upload_ms) < Z2S_OTA_UPLOAD_STALE_MS) {
+						  log_w("Zigbee OTA upload: another upload is already in progress");
+						  zbOtaUploadFail(st, 409, "Another upload is in progress");
+						  Z2S_unlockFs();
+						  return;
+					  }
+					  // previous upload stopped sending data and was never released
+					  log_w("Zigbee OTA upload: taking over a stale upload");
+					  s_ota_upload_req = nullptr;
 				  }
 
 				  if (Z2S_isZigbeeOtaTransferActive()) {
 					  log_w("Zigbee OTA upload: file is being sent to a device");
+					  zbOtaUploadFail(st, 409, "The file is being sent to a device");
 					  Z2S_unlockFs();
 					  return;
 				  }
 
 				  s_ota_upload_req = request;
-				  s_ota_upload_ok  = false;
+				  s_ota_upload_ms  = millis();
 				  s_ota_max_bytes  = 0;
 
 				  request->onDisconnect([request]() {
 					  if (Z2S_lockFs()) {
-						  if (request->_tempFile) {
-							  request->_tempFile.close();
-							  LittleFS.remove(OTA_DST);
-						  }
+						  // only the owner may touch the file - a stale request must
+						  // not delete the upload that took over from it
 						  if (s_ota_upload_req == request) {
+							  if (request->_tempFile) {
+								  request->_tempFile.close();
+								  LittleFS.remove(OTA_DST);
+							  }
 							  s_ota_upload_req = nullptr;
 							  s_ota_max_bytes  = 0;
 						  }
@@ -6041,6 +6127,7 @@ void Z2S_startWebGUI() {
 
 				  if (!LittleFS.exists(OTA_DIR) && !LittleFS.mkdir(OTA_DIR)) {
 					  log_e("Zigbee OTA upload: failed to create %s", OTA_DIR);
+					  zbOtaUploadFail(st, 500, "Cannot create /zigbee_ota folder");
 					  Z2S_unlockFs();
 					  return;
 				  }
@@ -6057,6 +6144,7 @@ void Z2S_startWebGUI() {
 				  if (free_bytes <= OTA_FS_RESERVE_BYTES) {
 					  log_e("Zigbee OTA upload: insufficient LittleFS space (free=%u B)",
 					        (unsigned)free_bytes);
+					  zbOtaUploadFail(st, 507, "Not enough free space on the gateway");
 					  Z2S_unlockFs();
 					  return;
 				  }
@@ -6066,23 +6154,26 @@ void Z2S_startWebGUI() {
 				  request->_tempFile = LittleFS.open(OTA_DST, "w");
 				  if (!request->_tempFile) {
 					  log_e("Zigbee OTA upload: failed to open %s", OTA_DST);
+					  zbOtaUploadFail(st, 500, "Cannot create the OTA file");
 					  Z2S_unlockFs();
 					  return;
 				  }
-
-				  s_ota_upload_ok = true;
 			  }
 
 			  if (s_ota_upload_req != request) {
+				  // ownership was lost (stale take-over) - stop writing
+				  zbOtaUploadFail(st, 409, "Upload was interrupted");
 				  Z2S_unlockFs();
 				  return;
 			  }
 
-			  if (len > 0 && s_ota_upload_ok && request->_tempFile) {
+			  s_ota_upload_ms = millis();
+
+			  if (len > 0 && request->_tempFile) {
 				  if ((index + len) > s_ota_max_bytes) {
 					  log_e("Zigbee OTA upload: file exceeds safe LittleFS budget (%u > %u B)",
 					        (unsigned)(index + len), (unsigned)s_ota_max_bytes);
-					  s_ota_upload_ok = false;
+					  zbOtaUploadFail(st, 413, "File too large for the free space on the gateway");
 					  request->_tempFile.close();
 					  LittleFS.remove(OTA_DST);
 				  } else {
@@ -6090,21 +6181,21 @@ void Z2S_startWebGUI() {
 					  if (written != len) {
 						  log_e("Zigbee OTA upload: short write (%u/%u B) at offset %u",
 						        (unsigned)written, (unsigned)len, (unsigned)index);
-						  s_ota_upload_ok = false;
+						  zbOtaUploadFail(st, 500, "Write error on the gateway file system");
 						  request->_tempFile.close();
 						  LittleFS.remove(OTA_DST);
 					  }
 				  }
 			  }
 
-			  if (final) {
+			  if (final && !st->failed) {
 				  if (request->_tempFile) {
 					  request->_tempFile.flush();
 					  request->_tempFile.close();
 				  }
 
-				  if (!s_ota_upload_ok || (index + len) == 0) {
-					  s_ota_upload_ok = false;
+				  if ((index + len) == 0) {
+					  zbOtaUploadFail(st, 400, "The file is empty");
 					  LittleFS.remove(OTA_DST);
 				  }
 			  }
@@ -9735,9 +9826,26 @@ void startDeviceOTAMain() {
 
 	Z2S_endLittleFs();
 
+	if (bytes_read == 0) {
+		log_e("OTA file missing");
+		updateLabel_P(
+		  zigbee_ota_status_label,
+		  "No Zigbee OTA file uploaded - upload it in Gateway Update Center");
+		return;
+	}
+
 	if (bytes_read < sizeof(esp_zb_ota_image_header_t)) {
-		log_e("OTA file missing or truncated (%u bytes)", (unsigned)bytes_read);
-		updateLabel_P(zigbee_ota_status_label, OTA_server_notify_failure_str);
+		log_e("OTA file truncated (%u bytes)", (unsigned)bytes_read);
+		updateLabel_P(
+		  zigbee_ota_status_label, "Zigbee OTA file is truncated - upload it again");
+		return;
+	}
+
+	if (((esp_zb_ota_image_header_t *)esp_zb_ota_image_header)->upgrade_file_id !=
+	    OTA_UPGRADE_FILE_MAGIC_VALUE) {
+		log_e("OTA file header not recognised");
+		updateLabel_P(
+		  zigbee_ota_status_label, "Uploaded file is not a Zigbee OTA image");
 		return;
 	}
 
