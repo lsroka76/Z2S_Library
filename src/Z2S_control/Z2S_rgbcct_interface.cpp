@@ -2361,6 +2361,73 @@ void Supla::Control::Z2S_RGBCCTInterface::setSingleColorPart(uint8_t part) {
 
 /*****************************************************************************/
 
+uint8_t Supla::Control::Z2S_RGBCCTInterface::getColorTemperaturePct() {
+
+  // old CCT-only channel: the slider is the colour temperature
+  if (_layout == Z2S_LightLayout::LEGACY_CCT)
+    return _brightness;
+
+  return (_brightness > 0) ? _whiteTemperature : _last_whiteTemperature;
+}
+
+/*****************************************************************************/
+
+void Supla::Control::Z2S_RGBCCTInterface::setColorTemperaturePct(
+  int16_t color_temperature) {
+
+  if (!hasColorTemperature())
+    return;
+
+  if (color_temperature < 0) color_temperature = 0;
+  if (color_temperature > 100) color_temperature = 100;
+
+  log_i("light %d: colour temperature %d%%", getChannelNumber(), 
+        color_temperature);
+
+  // the normal path - ZCL mireds (user range too), Tuya E0 / EF00 DP 4 and
+  // the invert option are all handled in sendColorTemperatureToDevice()
+  if (_layout == Z2S_LightLayout::LEGACY_CCT) {
+
+    applyTarget(-1, -1, -1, -1, color_temperature, -1);
+    return;
+  }
+
+  if (_brightness > 0) {
+
+    applyTarget(-1, -1, -1, -1, -1, color_temperature);
+    return;
+  }
+
+  // white off (colour on or light off) - used at the next white on, no mode
+  // switch (like SET RED with the colour off)
+  _whiteTemperature = _last_whiteTemperature = color_temperature;
+  _lastDeviceMsgReceivedMs = millis() | 1; // channel value only
+}
+
+/*****************************************************************************/
+
+void Supla::Control::Z2S_RGBCCTInterface::nextColorTemperaturePreset() {
+
+  // warm -> neutral -> cool -> warm; from anywhere in between: the next
+  // preset towards cool
+  static constexpr uint8_t presets[] = { 0, 50, 100 };
+
+  uint8_t current = getColorTemperaturePct();
+  uint8_t next = presets[0];
+
+  for (uint8_t preset : presets) {
+
+    if (preset > current) {
+      next = preset;
+      break;
+    }
+  }
+
+  setColorTemperaturePct(next);
+}
+
+/*****************************************************************************/
+
 void Supla::Control::Z2S_RGBCCTInterface::activateMusicMode(uint8_t mode_id) {
 
   if (!isTuyaLEDController()) {
@@ -2536,6 +2603,12 @@ void Supla::Control::Z2S_RGBCCTInterface::handleAction(
     break;
 
 
+    case Z2S_SUPLA_ACTION_NEXT_COLOR_TEMPERATURE_PRESET:
+
+      nextColorTemperaturePreset();
+    break;
+
+
     case Z2S_SUPLA_ACTION_ACTIVATE_NEXT_MUSIC_MODE:
 
       activateMusicMode(
@@ -2606,6 +2679,22 @@ void Supla::Control::Z2S_RGBCCTInterface::handleAction(
       (action <= Z2S_SUPLA_ACTION_DIM_ACTIVE_WITH_STEP_LAST_ACTION))
     increaseActiveBrightness(
       -1 * (action - Z2S_SUPLA_ACTION_DIM_ACTIVE_WITH_STEP_FIRST_ACTION));
+
+  // Supla scale: 0 = warm, 100 = cool
+  if ((action >= Z2S_SUPLA_ACTION_WARMER_WITH_STEP_FIRST_ACTION) &&
+      (action <= Z2S_SUPLA_ACTION_WARMER_WITH_STEP_LAST_ACTION))
+    setColorTemperaturePct(getColorTemperaturePct() - 
+      (action - Z2S_SUPLA_ACTION_WARMER_WITH_STEP_FIRST_ACTION));
+
+  if ((action >= Z2S_SUPLA_ACTION_COOLER_WITH_STEP_FIRST_ACTION) &&
+      (action <= Z2S_SUPLA_ACTION_COOLER_WITH_STEP_LAST_ACTION))
+    setColorTemperaturePct(getColorTemperaturePct() + 
+      (action - Z2S_SUPLA_ACTION_COOLER_WITH_STEP_FIRST_ACTION));
+
+  if ((action >= Z2S_SUPLA_ACTION_SET_COLOR_TEMPERATURE_FIRST_ACTION) &&
+      (action <= Z2S_SUPLA_ACTION_SET_COLOR_TEMPERATURE_LAST_ACTION))
+    setColorTemperaturePct(
+      action - Z2S_SUPLA_ACTION_SET_COLOR_TEMPERATURE_FIRST_ACTION);
 
   if ((action >= Z2S_SUPLA_ACTION_ACTIVATE_MUSIC_MODE_FIRST_ACTION) &&
       (action <= Z2S_SUPLA_ACTION_ACTIVATE_MUSIC_MODE_LAST_ACTION))

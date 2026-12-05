@@ -322,6 +322,11 @@ protected:
   // keep one colour part (0 red, 1 green, 2 blue), clear the other two;
   // colour brightness unchanged
   void setSingleColorPart(uint8_t part);
+  // colour temperature in Supla scale 0..100 (0 = warm); white off: stored
+  // for the next white on; old CCT-only channels: their slider
+  uint8_t getColorTemperaturePct();
+  void setColorTemperaturePct(int16_t color_temperature);
+  void nextColorTemperaturePreset();
 
   Z2S_LightLayout _layout = Z2S_LightLayout::RGBCCT;
   z2s_light_profile_t _profile;

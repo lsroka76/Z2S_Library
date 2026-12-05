@@ -39,6 +39,7 @@
 #define Z2S_SUPLA_ACTION_SET_RED                                              0x4515
 #define Z2S_SUPLA_ACTION_SET_GREEN                                            0x4516
 #define Z2S_SUPLA_ACTION_SET_BLUE                                             0x4517
+#define Z2S_SUPLA_ACTION_NEXT_COLOR_TEMPERATURE_PRESET                        0x4518
 
 //31 subaction
 #define Z2S_SUPLA_ACTION_SET_LOGIC_GATE_PIN_FIRST_ACTION                      0x4600
@@ -148,6 +149,18 @@
 //101 subactions
 #define Z2S_SUPLA_ACTION_DIM_ACTIVE_WITH_STEP_FIRST_ACTION                    0x5A33
 #define Z2S_SUPLA_ACTION_DIM_ACTIVE_WITH_STEP_LAST_ACTION                     0x5A97
+
+//101 subactions - colour temperature step 0..100 % (Supla scale, 0 = warm)
+#define Z2S_SUPLA_ACTION_WARMER_WITH_STEP_FIRST_ACTION                        0x5A98
+#define Z2S_SUPLA_ACTION_WARMER_WITH_STEP_LAST_ACTION                         0x5AFC
+
+//101 subactions
+#define Z2S_SUPLA_ACTION_COOLER_WITH_STEP_FIRST_ACTION                        0x5AFD
+#define Z2S_SUPLA_ACTION_COOLER_WITH_STEP_LAST_ACTION                         0x5B61
+
+//101 subactions - colour temperature 0..100 (0 = warmest, 100 = coolest)
+#define Z2S_SUPLA_ACTION_SET_COLOR_TEMPERATURE_FIRST_ACTION                   0x5B62
+#define Z2S_SUPLA_ACTION_SET_COLOR_TEMPERATURE_LAST_ACTION                    0x5BC6
 
 
 /***********************************************************************************/

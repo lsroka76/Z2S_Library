@@ -628,6 +628,23 @@ inline constexpr Supla_action_type_t Supla_actions [] PROGMEM = {
 		.Supla_action_name = "SET BLUE (CLEAR RED AND GREEN)",
 		.max_subactions_number = 0 },
 
+	{ .Supla_action_id = (Supla::Action)Z2S_SUPLA_ACTION_WARMER_WITH_STEP_FIRST_ACTION,
+		.Supla_action_name = "WARMER WHITE WITH STEP (USE SUBACTION 0-100)",
+		.max_subactions_number = 101 },
+
+	{ .Supla_action_id = (Supla::Action)Z2S_SUPLA_ACTION_COOLER_WITH_STEP_FIRST_ACTION,
+		.Supla_action_name = "COOLER WHITE WITH STEP (USE SUBACTION 0-100)",
+		.max_subactions_number = 101 },
+
+	{ .Supla_action_id = (Supla::Action)Z2S_SUPLA_ACTION_SET_COLOR_TEMPERATURE_FIRST_ACTION,
+		.Supla_action_name = "SET COLOUR TEMPERATURE (USE SUBACTION 0-100, "
+		  "0 = WARMEST, 100 = COOLEST)",
+		.max_subactions_number = 101 },
+
+	{ .Supla_action_id = (Supla::Action)Z2S_SUPLA_ACTION_NEXT_COLOR_TEMPERATURE_PRESET,
+		.Supla_action_name = "NEXT COLOUR TEMPERATURE (WARM / NEUTRAL / COOL)",
+		.max_subactions_number = 0 },
+
 	{ .Supla_action_id = (Supla::Action)Z2S_SUPLA_ACTION_BRIGHTEN_RGB_WITH_STEP_FIRST_ACTION,
 		.Supla_action_name = "BRIGHTEN RGB WITH STEP (USE SUBACTION 0-100)",
 		.max_subactions_number = 101 },
