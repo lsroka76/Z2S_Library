@@ -681,7 +681,8 @@ static constexpr char *Tuya_device_payload_size_error_str PROGMEM =
   "Error - Tuya DP payload size has to be in range 0..58";
 
 static constexpr char *device_query_attr_size_mismatch_str PROGMEM =
-  "Error - attribute size and attribute value length mismatch";
+  "Error - payload size and value length mismatch "
+  "(2 hex digits per byte, or a number for 1..4 byte types)";
 
 static constexpr char *Tuya_device_payload_size_mismatch_str PROGMEM =
   "Error - Tuya payload type length and payload value length mismatch";
@@ -2610,13 +2611,14 @@ void buildClustersAttributesTab() {
     (void *)MAX_ZIGBEE_PAYLOAD_SIZE);
 
   clusters_attributes_table[device_attribute_value_selector] = ESPUI.addControl(
-    Control::Type::Select, "attribute values", (long int)-1,
+    Control::Type::Select, "attribute / command values", (long int)-1,
     Control::Color::Dark, main_panel, valueCallback);
 
   working_str = "0";
   clusters_attributes_table[device_attribute_value_text] = ESPUI.addControl(
-    Control::Type::Text, "attribute/payload value", working_str,
-    Control::Color::Dark, main_panel, generalCallback);
+    Control::Type::Text,
+    "value / payload - number (12 or 0x0C) or hex bytes (2 digits per byte)",
+    working_str, Control::Color::Dark, main_panel, generalCallback);
 
   ESPUI.setElementStyle(
     clusters_attributes_table[device_attribute_size_number],
