@@ -3292,7 +3292,10 @@ inline constexpr z2s_device_desc_t Z2S_DEVICES_DESC[] PROGMEM [[maybe_unused]] =
 
   {	.z2s_device_desc_id = Z2S_DEVICE_DESC_TUYA_RGBWCT_LED_EF00,
     .z2s_device_clusters_count = 1,
-    .z2s_device_config_flags = Z2S_DEVICE_DESC_CONFIG_FLAG_TUYA_INIT,
+    // rejoin query: after a power cut the controller comes back with its
+    // own state - its answer (DP 1/2/3/4/61) brings Supla up to date
+    .z2s_device_config_flags = Z2S_DEVICE_DESC_CONFIG_FLAG_TUYA_INIT |
+                               Z2S_DEVICE_DESC_CONFIG_FLAG_TUYA_REJOIN_QUERY,
     .z2s_device_clusters = { TUYA_PRIVATE_CLUSTER_EF00 }},
                              
   {	.z2s_device_desc_id = Z2S_DEVICE_DESC_IKEA_RGBW_BULB,

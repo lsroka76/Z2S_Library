@@ -1124,10 +1124,14 @@ void Supla::Control::Z2S_RGBCCTInterface::handleDeviceMessage(
 
       cct_pct = toDeviceCT(constrain(cct_pct, 0, 100)); // same both ways
 
+      // publish only real changes (Tuya LED controllers answer every
+      // keepalive query with all values)
       if (_layout == Z2S_LightLayout::LEGACY_CCT) {
         // the slider of this old channel is the colour temperature
-        _brightness = cct_pct;
-        markDeviceUpdate();
+        if (_brightness != cct_pct) {
+          _brightness = cct_pct;
+          markDeviceUpdate();
+        }
         return;
       }
 
@@ -1135,8 +1139,10 @@ void Supla::Control::Z2S_RGBCCTInterface::handleDeviceMessage(
         return;
 
       if (_brightness > 0) {
-        _whiteTemperature = cct_pct;
-        markDeviceUpdate();
+        if (_whiteTemperature != cct_pct) {
+          _whiteTemperature = cct_pct;
+          markDeviceUpdate();
+        }
       }
       else
         _last_whiteTemperature = cct_pct;
@@ -1241,9 +1247,14 @@ void Supla::Control::Z2S_RGBCCTInterface::handleDeviceMessage(
       int32_t color_brightness_pct = constrain(
         mapFloat(value_1000, 10, 1000, 1, 100), 1, 100);
 
-      // colour brightness first, so applyDeviceColor() publishes both
-      if (_colorBrightness > 0)
-        _colorBrightness = color_brightness_pct;
+      // colour brightness - published on its own when only it changed
+      // (applyDeviceColor() ignores a colour within rounding tolerance)
+      if (_colorBrightness > 0) {
+        if (_colorBrightness != color_brightness_pct) {
+          _colorBrightness = color_brightness_pct;
+          markDeviceUpdate();
+        }
+      }
       else
         _last_colorBrightness = color_brightness_pct;
 
@@ -1268,8 +1279,10 @@ void Supla::Control::Z2S_RGBCCTInterface::handleDeviceMessage(
         mapFloat(value, 10, 1000, 1, 100), 1, 100);
 
       if (_brightness > 0) {
-        _brightness = brightness_pct;
-        markDeviceUpdate();
+        if (_brightness != brightness_pct) {
+          _brightness = brightness_pct;
+          markDeviceUpdate();
+        }
       }
       else
         _last_brightness = brightness_pct;
@@ -1822,6 +1835,14 @@ void Supla::Control::Z2S_RGBCCTInterface::ping() {
   _fresh_start = false;
 
   if (!isZclDevice()) {
+
+    // Tuya LED controllers (GL-SPI-206P): a status query - answered by the
+    // MCU with all its DPs, so Supla follows what the controller really does
+    // (e.g. off after a power cut). One frame per keepalive, no burst
+    if (isTuyaLEDController()) {
+      sendTuyaQueryCmd(_short_addr, _endpoint);
+      return;
+    }
 
     // answered by the Zigbee module of Tuya devices - no MCU traffic
     zbGateway.sendAttributeRead(
