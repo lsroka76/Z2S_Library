@@ -2090,6 +2090,14 @@ void Supla::Control::Z2S_RGBCCTInterface::iterateAlways() {
   // pushed, so a running music mode or scene survives a gateway restart) -
   // ask once for their state: the reports (DP 1/2/3/4/61) update Supla and
   // the music-mode tracking; no answer (offline) = Supla keeps its state
+  if (_tuya_query_due_ms && Zigbee.started() &&
+      ((int32_t)(millis() - _tuya_query_due_ms) >= 0)) {
+
+    _tuya_query_due_ms = 0;
+    log_i("light %d: Tuya status query (MCU power-up)", getChannelNumber());
+    sendTuyaQueryCmd(_short_addr, _endpoint);
+  }
+
   if (!_tuya_status_queried && isTuyaLEDController() && Zigbee.started() &&
       (millis() > Z2S_TUYA_STATUS_QUERY_DELAY_MS)) {
 

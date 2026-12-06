@@ -4385,6 +4385,26 @@ void processTuyaCustomCluster(
 
     case TUYA_MCU_VERSION_RESPONSE: {
 
+      // sent by the MCU on its own after a power-up (no Device Announce from
+      // e.g. GL-SPI-206P) - a Tuya LED controller comes back with its own
+      // state (often off), so ask for it; its answer updates Supla
+      {
+        Z2S_Core* z2s_core = Z2S_findZ2SCore(
+          short_addr, endpoint, TUYA_PRIVATE_CLUSTER_EF00,
+          ALL_SUPLA_CHANNEL_TYPES, NO_CUSTOM_CMD_SID);
+
+        if (z2s_core && (z2s_core->getZ2SLocalChannelType() == 0) &&
+            (z2s_core->getChannelModelId() ==
+             Z2S_DEVICE_DESC_TUYA_RGBWCT_LED_EF00)) {
+
+          log_i("Tuya LED controller 0x%04X: MCU power-up, status query in 2 s",
+                short_addr);
+          // a moment for the MCU to finish starting
+          static_cast<Supla::Control::Z2S_RGBCCTInterface*>(
+            z2s_core->getZ2SElementPtr())->scheduleTuyaStatusQuery(2000);
+        }
+      }
+
       return;
 
       uint8_t seq[2];

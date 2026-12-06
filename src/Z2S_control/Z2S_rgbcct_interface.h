@@ -196,6 +196,13 @@ public:
       clearRGBCCTFlags(Z2S_RGBCCT_FLAG_DIM_STOPS_AT_MIN);
   }
   // old CCT-only channel: its "brightness" is the colour temperature
+  // Tuya LED controllers: status query after delay_ms (e.g. when the MCU
+  // reports after a power-up - it comes back with its own state)
+  void scheduleTuyaStatusQuery(uint32_t delay_ms) {
+    if (isTuyaLEDController())
+      _tuya_query_due_ms = (millis() + delay_ms) | 1;
+  }
+
   bool isLegacyCCT() const {
     return _layout == Z2S_LightLayout::LEGACY_CCT;
   }
@@ -383,6 +390,7 @@ protected:
   uint32_t _music_send_ms = 0;       // DP 52 pending since (0 = none)
   uint8_t  _music_pending_mode = 0;
   bool     _tuya_status_queried = false; // start-up status query sent
+  uint32_t _tuya_query_due_ms = 0;       // scheduled status query (0 = none)
 
   uint8_t _device_state = RGBCCT_STATE_UNKNOWN;
   uint8_t _device_color_mode = RGBCCT_COLOR_MODE_UNKNOWN;
