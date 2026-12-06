@@ -691,11 +691,11 @@ inline constexpr Supla_action_type_t Supla_actions [] PROGMEM = {
 		.max_subactions_number = 6 },
 
 	{ .Supla_action_id = (Supla::Action)Z2S_SUPLA_ACTION_ACTIVATE_NEXT_MUSIC_MODE,
-		.Supla_action_name = "ACTIVATE NEXT MUSIC MODE",
+		.Supla_action_name = "MUSIC MODE ON / NEXT PROGRAMME",
 		.max_subactions_number = 0 },
 
 	{ .Supla_action_id = (Supla::Action)Z2S_SUPLA_ACTION_ACTIVATE_PREV_MUSIC_MODE,
-		.Supla_action_name = "ACTIVATE PREVIOUS MUSIC MODE",
+		.Supla_action_name = "MUSIC MODE ON / PREVIOUS PROGRAMME",
 		.max_subactions_number = 0 },
 
 	{ .Supla_action_id = (Supla::Action)Z2S_SUPLA_ACTION_SEND_IR_CODE_FIRST_ACTION,

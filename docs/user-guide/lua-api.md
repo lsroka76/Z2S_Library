@@ -89,7 +89,7 @@ Sends an action to a channel, the same way a local action would.
 | Colour part of lights | `"on_rgb"`, `"off_rgb"`, `"toggle_rgb"`, `"brighten_rgb"`, `"dim_rgb"` |
 | Lights, whichever part is on | `"brighten_all"`, `"dim_all"` |
 | Lights, Z2S | `"switch_white_rgb"`, `"set_red"`, `"set_green"`, `"set_blue"`, `"next_cct"` |
-| Tuya LED controllers (GL-SPI-206P) | `"next_scene"`, `"prev_scene"`, `"next_music"`, `"prev_music"` |
+| Tuya LED controllers (GL-SPI-206P) | `"next_scene"`, `"prev_scene"`, `"next_music"`, `"prev_music"` (music not playing: starts it with the last programme; playing: next / previous programme) |
 | Thermostats | `"temp_up"`, `"temp_down"`, `"manual"`, `"heat"`, `"cool"`, `"heat_cool"`, `"schedule"` |
 
 Z2S's own actions can be given by number: `0x4000`–`0xFFFF`, except `0x6000`–`0x6065`.

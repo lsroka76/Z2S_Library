@@ -2717,19 +2717,32 @@ void Supla::Control::Z2S_RGBCCTInterface::handleAction(
     break;
 
 
-    case Z2S_SUPLA_ACTION_ACTIVATE_NEXT_MUSIC_MODE:
+    // one button: music not playing -> starts with the remembered programme,
+    // playing -> next / previous programme
+    case Z2S_SUPLA_ACTION_ACTIVATE_NEXT_MUSIC_MODE: {
 
-      activateMusicMode(
-        (getCurrentMusicModeId() < 5) ? getCurrentMusicModeId() + 1 : 0);
-    break;
+      uint8_t music_mode_id = getCurrentMusicModeId();
+
+      if (music_mode_id > 5)
+        music_mode_id = 0;
+      else if (_music_active && isOn())
+        music_mode_id = (music_mode_id < 5) ? music_mode_id + 1 : 0;
+
+      activateMusicMode(music_mode_id);
+    } break;
 
 
-    case Z2S_SUPLA_ACTION_ACTIVATE_PREV_MUSIC_MODE:
+    case Z2S_SUPLA_ACTION_ACTIVATE_PREV_MUSIC_MODE: {
 
-      activateMusicMode(
-        ((getCurrentMusicModeId() > 0) && (getCurrentMusicModeId() <= 5)) ?
-        getCurrentMusicModeId() - 1 : 5);
-    break;
+      uint8_t music_mode_id = getCurrentMusicModeId();
+
+      if (music_mode_id > 5)
+        music_mode_id = 0;
+      else if (_music_active && isOn())
+        music_mode_id = (music_mode_id > 0) ? music_mode_id - 1 : 5;
+
+      activateMusicMode(music_mode_id);
+    } break;
   }
 
   if ((action >= Z2S_SUPLA_ACTION_BRIGHTEN_W_WITH_STEP_FIRST_ACTION) &&
