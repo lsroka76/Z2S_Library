@@ -155,6 +155,8 @@ static_assert(sizeof(z2s_zb_device_params_t) == 120,
 #define Z2S_RGBCCT_FLAG_INVERT_CT             0x01  // swap warm <-> cold
 #define Z2S_RGBCCT_FLAG_USER_CT_RANGE         0x02  // light_ct_*_mireds set
                                                     // by user, not detected
+#define Z2S_RGBCCT_FLAG_DIM_STOPS_AT_MIN      0x04  // DIM actions keep 1 %,
+                                                    // never switch off
 
 typedef struct z2s_device_params_s {
 

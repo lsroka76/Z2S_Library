@@ -28,6 +28,13 @@
 // worst case after rounding: ZCL HS 3, Tuya DP 61 2, XY 1)
 #define Z2S_DEVICE_COLOR_TOLERANCE  6
 
+// music programme (DP 52) after "on + music mode" (Z2M sends them as separate
+// requests one after another)
+#define Z2S_MUSIC_DATA_DELAY_MS     600
+
+// Tuya LED controllers: status query this long after boot (network up)
+#define Z2S_TUYA_STATUS_QUERY_DELAY_MS  20000
+
 /*****************************************************************************/
 
 static const uint8_t SCENE_ICE_LAND_BLUE[]    = {0x01, 0x15, 0x0a, 0x52, 0x52, 0xe0, 0x00, 0x00, 0x64, 0x00, 0xc1, 0x61, 0x00, 0xb4, 0x30, 0x00, 0xb5, 0x52, 0x00, 0xc4, 0x63};
@@ -1245,6 +1252,13 @@ void Supla::Control::Z2S_RGBCCTInterface::handleDeviceMessage(
     } break;
 
 
+    case RGBCCTMessage::TUYA_WORK_MODE_MSG:
+
+      // remote / button may change the mode - keep track for music mode
+      _music_active = (value == 3);
+    break;
+
+
     case RGBCCTMessage::WHITE_LEVEL_1000_MSG: {
 
       if (_fresh_start || echo || !isDimmerSupported())
@@ -1367,6 +1381,10 @@ void Supla::Control::Z2S_RGBCCTInterface::sendValueToDevice(
 
   if (!Zigbee.started())
     return;
+
+  // any other command leaves music mode (and cancels a pending programme)
+  _music_active = false;
+  _music_send_ms = 0;
 
   _last_send_ms = millis();
   if (_last_send_ms == 0)
@@ -2047,10 +2065,30 @@ void Supla::Control::Z2S_RGBCCTInterface::iterateAlways() {
 
   iterateBrightnessAdjustment();
 
+  // Tuya LED controllers (GL-SPI-206P) are not synced at start (nothing is
+  // pushed, so a running music mode or scene survives a gateway restart) -
+  // ask once for their state: the reports (DP 1/2/3/4/61) update Supla and
+  // the music-mode tracking; no answer (offline) = Supla keeps its state
+  if (!_tuya_status_queried && isTuyaLEDController() && Zigbee.started() &&
+      (millis() > Z2S_TUYA_STATUS_QUERY_DELAY_MS)) {
+
+    _tuya_status_queried = true;
+    log_i("light %d: Tuya status query", getChannelNumber());
+    sendTuyaQueryCmd(_short_addr, _endpoint);
+  }
+
   if (_detect_store_ms && (millis() - _detect_store_ms > 2000)) {
 
     _detect_store_ms = 0;
     storeDetectedCapabilities();
+  }
+
+  if (_music_send_ms && (millis() - _music_send_ms > Z2S_MUSIC_DATA_DELAY_MS)) {
+
+    _music_send_ms = 0;
+
+    if (Zigbee.started())
+      sendMusicMode(_music_pending_mode, getMusicSensitivity());
   }
 
   if (_resend_ct) {
@@ -2144,6 +2182,12 @@ void Supla::Control::Z2S_RGBCCTInterface::increaseBrightness(
   if (new_brightness < 0) new_brightness = 0;
   if (new_brightness > 100) new_brightness = 100;
 
+  // option: dimming never switches the light off (old CCT-only channels:
+  // the value is the colour temperature, 0 is valid there)
+  if ((add_to_brightness < 0) && (_brightness > 0) && (new_brightness < 1) &&
+      !isLegacyCCT() && isDimStoppingAtMin())
+    new_brightness = 1;
+
   applyTarget(-1, -1, -1, -1, new_brightness, -1);
 }
 
@@ -2178,6 +2222,10 @@ void Supla::Control::Z2S_RGBCCTInterface::increaseColorBrightness(
 
   if (new_color_brightness < 0) new_color_brightness = 0;
   if (new_color_brightness > 100) new_color_brightness = 100;
+
+  if ((add_to_color_brightness < 0) && (_colorBrightness > 0) &&
+      (new_color_brightness < 1) && isDimStoppingAtMin())
+    new_color_brightness = 1;
 
   applyTarget(-1, -1, -1, new_color_brightness, -1, -1);
 }
@@ -2484,8 +2532,23 @@ void Supla::Control::Z2S_RGBCCTInterface::activateMusicMode(uint8_t mode_id) {
   if (mode_id > 5)
     mode_id = 0;
 
-  if (sendMusicMode(mode_id, getMusicSensitivity()))
+  // already on in music mode - the programme alone (like Z2M)
+  if (_music_active && isOn()) {
+
+    if (sendMusicMode(mode_id, getMusicSensitivity()))
+      setCurrentMusicModeId(mode_id);
+    return;
+  }
+
+  // off or another mode: on + music mode now, programme a moment later
+  // (iterateAlways) - in one frame the controller ignores the programme
+  if (sendMusicPrepare()) {
+
+    _music_pending_mode = mode_id;
+    _music_send_ms = millis() | 1;
+    _music_active = true;
     setCurrentMusicModeId(mode_id);
+  }
 }
 
 /*****************************************************************************/
@@ -2751,6 +2814,11 @@ void Supla::Control::Z2S_RGBCCTInterface::handleAction(
 bool Supla::Control::Z2S_RGBCCTInterface::sendSceneById(
   uint8_t scene_id) {
 
+  // a scene leaves music mode (and cancels a pending programme)
+  _music_active = false;
+  _music_send_ms = 0;
+
+
   const uint8_t *scene_data = nullptr;
   uint8_t scene_len = 0;
 
@@ -2812,14 +2880,43 @@ bool Supla::Control::Z2S_RGBCCTInterface::sendSceneById(
 
 /*****************************************************************************/
 
+bool Supla::Control::Z2S_RGBCCTInterface::sendMusicPrepare() {
+
+  // DP 1 on + DP 2 = 3 (music)
+  uint8_t test_buffer[12];
+  uint16_t seq_num = random() & 0xFFFF;
+
+  test_buffer[0] = (seq_num >> 8) & 0x00FF;
+  test_buffer[1] = seq_num & 0x00FF;
+
+  test_buffer[2] = 0x01;
+  test_buffer[3] = TUYA_DP_TYPE_BOOL;
+  test_buffer[4] = 0x00;
+  test_buffer[5] = 0x01;
+  test_buffer[6] = 0x01;
+
+  test_buffer[7]  = 0x02;
+  test_buffer[8]  = TUYA_DP_TYPE_ENUM;
+  test_buffer[9]  = 0x00;
+  test_buffer[10] = 0x01;
+  test_buffer[11] = 0x03;
+
+  zbGateway.sendCustomClusterCmd(
+    _short_addr, _endpoint, TUYA_PRIVATE_CLUSTER_EF00, TUYA_REQUEST_CMD,
+    ESP_ZB_ZCL_ATTR_TYPE_SET, sizeof(test_buffer), test_buffer, false);
+
+  return true;
+}
+
+/*****************************************************************************/
+
 bool Supla::Control::Z2S_RGBCCTInterface::sendMusicMode(
-  uint8_t mode_id, uint8_t sensitivity) {
+  uint8_t mode_id, uint8_t sensitivity, bool with_on_and_mode) {
 
   if (mode_id >= 6) {
     return false; 
   }
 
-  
   if (sensitivity < 1)   sensitivity = 1;
   if (sensitivity > 100) sensitivity = 100;
 
@@ -2829,25 +2926,31 @@ bool Supla::Control::Z2S_RGBCCTInterface::sendMusicMode(
   test_buffer[0] = (seq_num >> 8) & 0x00FF;
   test_buffer[1] = seq_num & 0x00FF;
 
-  test_buffer[2] = 0x01;              
-  test_buffer[3] = TUYA_DP_TYPE_BOOL; 
-  test_buffer[4] = 0x00;
-  test_buffer[5] = 0x01;             
-  test_buffer[6] = 0x01;              
+  uint8_t pos = 2;
 
-  test_buffer[7]  = 0x02;             
-  test_buffer[8]  = TUYA_DP_TYPE_ENUM; 
-  test_buffer[9]  = 0x00;
-  test_buffer[10] = 0x01;              
-  test_buffer[11] = 0x03;              
+  if (with_on_and_mode) {
 
-  test_buffer[12] = 52;                
-  test_buffer[13] = TUYA_DP_TYPE_RAW; 
-  test_buffer[14] = 0x00;
-  test_buffer[15] = 31;           
+    test_buffer[pos++] = 0x01;              // DP 1 on
+    test_buffer[pos++] = TUYA_DP_TYPE_BOOL;
+    test_buffer[pos++] = 0x00;
+    test_buffer[pos++] = 0x01;
+    test_buffer[pos++] = 0x01;
 
-  uint8_t *dp52_payload = &test_buffer[16];
+    test_buffer[pos++] = 0x02;              // DP 2 = 3 music
+    test_buffer[pos++] = TUYA_DP_TYPE_ENUM;
+    test_buffer[pos++] = 0x00;
+    test_buffer[pos++] = 0x01;
+    test_buffer[pos++] = 0x03;
+  }
+
+  test_buffer[pos++] = 52;                  // DP 52 programme
+  test_buffer[pos++] = TUYA_DP_TYPE_RAW;
+  test_buffer[pos++] = 0x00;
+  test_buffer[pos++] = 31;
+
+  uint8_t *dp52_payload = &test_buffer[pos];
   memcpy(dp52_payload, GL_SPI_MUSIC_BASE, 31);
+  pos += 31;
 
   dp52_payload[2] = GL_SPI_MUSIC_MODES[mode_id].byte2;
   dp52_payload[3] = GL_SPI_MUSIC_MODES[mode_id].byte3;
@@ -2865,7 +2968,7 @@ bool Supla::Control::Z2S_RGBCCTInterface::sendMusicMode(
 
   zbGateway.sendCustomClusterCmd(
     _short_addr, _endpoint, TUYA_PRIVATE_CLUSTER_EF00, TUYA_REQUEST_CMD, 
-    ESP_ZB_ZCL_ATTR_TYPE_SET, sizeof(test_buffer), test_buffer, false);
+    ESP_ZB_ZCL_ATTR_TYPE_SET, pos, test_buffer, false);
 
   return true;
 }

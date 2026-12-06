@@ -100,7 +100,9 @@ enum class RGBCCTMessage {
   CURRENT_Y_MSG,          // ZCL CurrentY 0x0004 (y * 65536)
   TUYA_HSV_MSG,           // Tuya EF00 DP 61: hue 0..360 << 20 |
                           // saturation 0..1000 << 10 | value 10..1000
-  WHITE_LEVEL_1000_MSG    // Tuya EF00 DP 3: white brightness 10..1000
+  WHITE_LEVEL_1000_MSG,   // Tuya EF00 DP 3: white brightness 10..1000
+  TUYA_WORK_MODE_MSG      // Tuya EF00 DP 2 raw: 0 white, 1 colour, 2 scene,
+                          // 3 music
 };
 
 /*****************************************************************************/
@@ -180,6 +182,22 @@ public:
   // Tuya EF00 LED controller (GL-SPI-206P) - scenes and music mode
   bool isTuyaLEDController() const {
     return _profile.level_mode == Z2S_LIGHT_LEVEL_TUYA_RGBWCT;
+  }
+
+  // DIM actions stop at 1 % instead of switching off (app, TURN_OFF and Lua
+  // set_brightness(0) still switch off)
+  bool isDimStoppingAtMin() {
+    return checkRGBCCTFlags(Z2S_RGBCCT_FLAG_DIM_STOPS_AT_MIN);
+  }
+  void setDimStoppingAtMin(bool stop_at_min) {
+    if (stop_at_min)
+      setRGBCCTFlags(Z2S_RGBCCT_FLAG_DIM_STOPS_AT_MIN);
+    else
+      clearRGBCCTFlags(Z2S_RGBCCT_FLAG_DIM_STOPS_AT_MIN);
+  }
+  // old CCT-only channel: its "brightness" is the colour temperature
+  bool isLegacyCCT() const {
+    return _layout == Z2S_LightLayout::LEGACY_CCT;
   }
 
   bool isUserCTRange() {
@@ -327,7 +345,12 @@ protected:
   void sendTuyaGangBrightness(uint8_t brightness);
 
   bool sendSceneById(uint8_t scene_id);
-  bool sendMusicMode(uint8_t mode_id, uint8_t sensitivity);
+  // with_on_and_mode: DP 1 on + DP 2 music in the same frame (only when the
+  // controller is already on in music mode does it apply the programme
+  // from such a frame - otherwise send sendMusicPrepare() first)
+  bool sendMusicMode(uint8_t mode_id, uint8_t sensitivity,
+                     bool with_on_and_mode = false);
+  bool sendMusicPrepare();
   void activateMusicMode(uint8_t mode_id);
   // white <-> colour; when off: the part that was not on last time
   void switchWhiteRGB();
@@ -353,6 +376,13 @@ protected:
   bool     _device_color_capabilities_known = false;
   uint32_t _detect_store_ms = 0; // store to the record once the burst ends
   volatile bool _resend_ct = false; // colour temperature option changed
+
+  // music mode: the controller ignores the programme (DP 52) when the same
+  // frame turns it on / into music mode - so on + mode first, DP 52 later
+  bool     _music_active = false;    // last known: on, in music mode
+  uint32_t _music_send_ms = 0;       // DP 52 pending since (0 = none)
+  uint8_t  _music_pending_mode = 0;
+  bool     _tuya_status_queried = false; // start-up status query sent
 
   uint8_t _device_state = RGBCCT_STATE_UNKNOWN;
   uint8_t _device_color_mode = RGBCCT_COLOR_MODE_UNKNOWN;

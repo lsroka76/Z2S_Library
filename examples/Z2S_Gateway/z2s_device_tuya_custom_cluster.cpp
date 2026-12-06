@@ -681,11 +681,18 @@ void processTuyaRGBWCTLedDataReport(
   // (scene and music run on the colour LEDs - shown as colour in Supla)
   if (Z2S_readTuyaDPvalue(
         Tuya_read_dp_result, TUYA_RGBWCT_LED_EF00_MODE_DP, payload_size,
-        payload))
+        payload)) {
+
+    // raw mode first - the light class tracks music mode with it
+    msgZ2SDeviceLight(
+      short_addr, endpoint, RGBCCTMessage::TUYA_WORK_MODE_MSG,
+      Tuya_read_dp_result.dp_value);
+
     msgZ2SDeviceLight(
       short_addr, endpoint, RGBCCTMessage::COLOR_MODE_MSG,
       (Tuya_read_dp_result.dp_value == 0) ? RGBCCT_COLOR_MODE_CT :
                                             RGBCCT_COLOR_MODE_HS);
+  }
 
   // DP 4 - colour temperature 0..1000 (0 = warm)
   if (Z2S_readTuyaDPvalue(

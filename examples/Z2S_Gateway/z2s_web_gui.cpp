@@ -176,6 +176,7 @@ uint16_t enable_resend_temperature_switcher;
 uint16_t skip_subdevice_registation_switcher;
 uint16_t em_sw_reverse_energy_switcher;
 uint16_t rgbcct_invert_ct_switcher;
+uint16_t rgbcct_dim_stops_at_min_switcher;
 uint16_t param_1_text;
 uint16_t param_1_desc_label;
 uint16_t param_1_save_button;
@@ -618,6 +619,7 @@ static void Z2S_applyGuiHostNames() {
 #define GUI_CB_SKIP_SUBDEVICE_REGISTRATION_FLAG 0x400C
 #define GUI_CB_EM_SW_REVERSE_ENERGY_FLAG 0x400D
 #define GUI_CB_RGBCCT_INVERT_CT_FLAG 0x400E
+#define GUI_CB_RGBCCT_DIM_STOPS_AT_MIN_FLAG 0x400F
 
 #define GUI_CB_UPDATE_KEEPALIVE_FLAG 0x4020
 #define GUI_CB_UPDATE_TIMEOUT_FLAG 0x4021
@@ -2295,6 +2297,12 @@ void buildChannelsTabGUI() {
 	  Control::Type::Switcher, "Invert colour temperature (warm &#8644; cold)",
 	  (long int)0, Control::Color::Dark, zb_channel_flags_label,
 	  editChannelFlagsCallback, (void *)GUI_CB_RGBCCT_INVERT_CT_FLAG);
+
+	rgbcct_dim_stops_at_min_switcher = ESPUI.addControl(
+	  Control::Type::Switcher,
+	  "DIM actions stop at 1% (never switch off; app, OFF and Lua still do)",
+	  (long int)0, Control::Color::Dark, zb_channel_flags_label,
+	  editChannelFlagsCallback, (void *)GUI_CB_RGBCCT_DIM_STOPS_AT_MIN_FLAG);
 
 	ESPUI.setPanelWide(zb_channel_flags_label, true);
 
@@ -7762,6 +7770,7 @@ void enableChannelControls(bool enable) {
 	ESPUI.updateNumber(skip_subdevice_registation_switcher, 0);
 	ESPUI.updateNumber(em_sw_reverse_energy_switcher, 0);
 	ESPUI.updateNumber(rgbcct_invert_ct_switcher, 0);
+	ESPUI.updateNumber(rgbcct_dim_stops_at_min_switcher, 0);
 	ESPUI.updateSelect(local_channel_function_selector, -1);
 
 	enableControlStyle(channel_name_text, enable);
@@ -7776,6 +7785,7 @@ void enableChannelControls(bool enable) {
 	enableControlStyle(skip_subdevice_registation_switcher, enable);
 	enableControlStyle(em_sw_reverse_energy_switcher, enable);
 	enableControlStyle(rgbcct_invert_ct_switcher, enable);
+	enableControlStyle(rgbcct_dim_stops_at_min_switcher, enable);
 	enableControlStyle(param_1_text, enable);
 	enableControlStyle(param_2_text, enable);
 	enableControlStyle(param_3_number, enable);
@@ -7900,6 +7910,14 @@ void enableChannelFlags(uint8_t flags_mask) {
 	else {
 		ESPUI.updateNumber(rgbcct_invert_ct_switcher, 0);
 		enableControlStyle(rgbcct_invert_ct_switcher, false);
+	}
+
+	// last free bit of the uint8_t mask - widen it for further switches
+	if (flags_mask & 128)
+		enableControlStyle(rgbcct_dim_stops_at_min_switcher, true);
+	else {
+		ESPUI.updateNumber(rgbcct_dim_stops_at_min_switcher, 0);
+		enableControlStyle(rgbcct_dim_stops_at_min_switcher, false);
 	}
 
 	if (flags_mask == 0)
@@ -8090,8 +8108,13 @@ void updateLightCTControls(
 	bool music = light && light->isTuyaLEDController() &&
 							 (z2s_core->getZ2SChannelType() != SUPLA_CHANNELTYPE_DIMMER);
 
+	// dimming makes no sense on old CCT-only channels (value = temperature)
+	bool dim_option = light && !light->isLegacyCCT();
+
 	if (has_ct)
 		flags_mask |= 64;
+	if (dim_option)
+		flags_mask |= 128;
 	if (mireds)
 		params_mask |= 4 + 8;
 	if (music)
@@ -8099,6 +8122,10 @@ void updateLightCTControls(
 
 	enableChannelFlags(flags_mask);
 	enableChannelParams(params_mask);
+
+	if (dim_option)
+		ESPUI.updateNumber(
+			rgbcct_dim_stops_at_min_switcher, light->isDimStoppingAtMin() ? 1 : 0);
 
 	if (music) {
 
@@ -11332,6 +11359,15 @@ void editChannelFlagsCallback(BasicControl *sender, int type, void *param) {
 				break;
 
 			
+			case GUI_CB_RGBCCT_DIM_STOPS_AT_MIN_FLAG: {
+
+				auto *light = getZ2SLightElement(z2s_core);
+
+				if (light)
+					light->setDimStoppingAtMin(type == S_ACTIVE);
+			} break;
+
+
 			case GUI_CB_RGBCCT_INVERT_CT_FLAG: {
 
 				auto *light = getZ2SLightElement(z2s_core);
