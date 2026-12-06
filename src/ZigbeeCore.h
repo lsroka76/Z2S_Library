@@ -33,13 +33,14 @@ typedef enum {
 typedef enum : uint8_t {
   ZB_CH_CHANGE_IDLE        = 0,  // no change requested since boot
   ZB_CH_CHANGE_PENDING     = 1,  // broadcast sent, waiting for the switch
-  ZB_CH_CHANGE_RETRY       = 2,  // coordinator did not follow its broadcast, request sent to itself
+  ZB_CH_CHANGE_RETRY       = 2,  // request sent to the coordinator itself, waiting for its switch
   ZB_CH_CHANGE_DONE        = 3,  // coordinator is on the new channel
   ZB_CH_CHANGE_FAILED      = 4,  // coordinator still on the old channel
   ZB_CH_CHANGE_UNSUPPORTED = 5   // S3: C6 NCP firmware too old (no reply)
 } zigbee_channel_change_state_t;
 
-#define ZB_CH_CHANGE_CHECK_MS 12000  // > nwkNetworkBroadcastDeliveryTime (9 s)
+#define ZB_CH_CHANGE_SELF_REQ_MS 9000   // = nwkNetworkBroadcastDeliveryTime: routers switch now
+#define ZB_CH_CHANGE_VERIFY_MS   12000  // coordinator switches ~3-5 s after the request to itself
 
 #define ZB_SCAN_RUNNING (-1)
 #define ZB_SCAN_FAILED  (-2)

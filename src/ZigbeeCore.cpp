@@ -296,8 +296,10 @@ void ZigbeeCore::factoryReset() {
 // after nwkNetworkBroadcastDeliveryTime, keeping network key, PAN ID and
 // addresses. Sleepy end devices miss it and find the network again by
 // rejoin scan after their next failed poll.
-// Whether ZBOSS also moves the coordinator on its own broadcast is checked
-// after ZB_CH_CHANGE_CHECK_MS; if not, the same request is sent to 0x0000.
+// ZBOSS in esp-zigbee-lib does not move the coordinator on its own broadcast
+// (tested on C6, Dec 2026), so after ZB_CH_CHANGE_SELF_REQ_MS - when the
+// routers have switched - the same request is sent to 0x0000, and the
+// result is checked ZB_CH_CHANGE_VERIFY_MS later.
 // ---------------------------------------------------------------------------
 #if !defined(USE_GEMINI_PROTOCOL_HOST)
 
@@ -306,8 +308,10 @@ static volatile uint8_t s_ch_change_target = 0;
 
 static void chChangeNotifyCb(const esp_zb_zdo_mgmt_update_notify_t *notify, void *user_ctx) {
   (void)user_ctx;
-  if (notify) {
-    log_d("Mgmt_NWK_Update_notify status 0x%02X", notify->status);
+  // A broadcast with ScanDuration 0xFE gets no reply: 0x85 (timeout) is expected
+  if (notify && notify->status != ESP_ZB_ZDP_STATUS_SUCCESS &&
+      notify->status != ESP_ZB_ZDP_STATUS_TIMEOUT) {
+    log_w("Mgmt_NWK_Update_notify status 0x%02X", notify->status);
   }
 }
 
@@ -335,7 +339,7 @@ static void chChangeVerifyCb(uint8_t channel) {
   if (current == channel) {
     chChangeStoreMask(channel);
     s_ch_change_state = ZB_CH_CHANGE_DONE;
-    log_i("Zigbee channel change: coordinator on channel %u (after direct request)", channel);
+    log_i("Zigbee channel change: coordinator on channel %u - done", channel);
   } else {
     s_ch_change_state = ZB_CH_CHANGE_FAILED;
     log_e("Zigbee channel change FAILED: coordinator still on channel %u, devices moved to %u",
@@ -343,19 +347,17 @@ static void chChangeVerifyCb(uint8_t channel) {
   }
 }
 
-static void chChangeCheckCb(uint8_t channel) {
-  uint8_t current = esp_zb_get_current_channel();
-  if (current == channel) {
+static void chChangeSelfReqCb(uint8_t channel) {
+  if (esp_zb_get_current_channel() == channel) {  // a stack version that follows by itself
     chChangeStoreMask(channel);
     s_ch_change_state = ZB_CH_CHANGE_DONE;
     log_i("Zigbee channel change: coordinator followed its broadcast to channel %u", channel);
     return;
   }
-  log_w("Zigbee channel change: coordinator still on channel %u, sending request to itself",
-        current);
+  log_i("Zigbee channel change: routers switched, moving coordinator to channel %u", channel);
   s_ch_change_state = ZB_CH_CHANGE_RETRY;
   chChangeSendReq(channel, 0x0000);
-  esp_zb_scheduler_alarm(chChangeVerifyCb, channel, ZB_CH_CHANGE_CHECK_MS);
+  esp_zb_scheduler_alarm(chChangeVerifyCb, channel, ZB_CH_CHANGE_VERIFY_MS);
 }
 
 bool ZigbeeCore::changeChannel(uint8_t channel) {
@@ -375,7 +377,7 @@ bool ZigbeeCore::changeChannel(uint8_t channel) {
   } else {
     s_ch_change_state = ZB_CH_CHANGE_PENDING;
     chChangeSendReq(channel, 0xFFFD);  // all rx-on-when-idle devices
-    esp_zb_scheduler_alarm(chChangeCheckCb, channel, ZB_CH_CHANGE_CHECK_MS);
+    esp_zb_scheduler_alarm(chChangeSelfReqCb, channel, ZB_CH_CHANGE_SELF_REQ_MS);
     log_i("Zigbee channel change %u -> %u: broadcast sent", current, channel);
   }
   esp_zb_lock_release();
