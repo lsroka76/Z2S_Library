@@ -146,6 +146,7 @@ typedef struct esp_zb_ota_image_header_s {
 /*ZBMINIR2*/
 #define SONOFF_CUSTOM_CLUSTER_TURBO_MODE_ID                   0x0012 //S16
 #define SONOFF_CUSTOM_CLUSTER_DETACHED_RELAY_MODE_ID          0x0017 //BOOL
+#define SONOFF_CUSTOM_CLUSTER_DETACHED_RELAY_MODE_2_ID        0x0019 //8BITMAP MINI-ZB2GS(-L), ZBM5: bit0 ch1, bit1 ch2, bit2 ch3 (write on ep 1)
 #define SONOFF_CUSTOM_CLUSTER_DETACHED_RELAY_EVENT_ID         0x0028
 /*SNZB-02LD, SNZB-02WD, SNZB-02P*/
 #define SONOFF_CUSTOM_CLUSTER_TEMPERATURE_UNITS_ID            0x0007 //U16 //0 Celcius 1 Fahrenheit

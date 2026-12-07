@@ -1815,6 +1815,16 @@ inline constexpr zigbee_attribute_t zigbee_attributes[] PROGMEM = {
 		.zigbee_attribute_datatype_id = ESP_ZB_ZCL_ATTR_TYPE_U8,
 		.zigbee_attribute_name = "EXTERNAL TRIGGER MODE" },
 
+	{ .zigbee_attribute_id  = SONOFF_CUSTOM_CLUSTER_DETACHED_RELAY_MODE_ID, 
+		.zigbee_attribute_cluster_id = SONOFF_CUSTOM_CLUSTER, 
+		.zigbee_attribute_datatype_id = ESP_ZB_ZCL_ATTR_TYPE_BOOL,
+		.zigbee_attribute_name = "DETACHED RELAY MODE (ZBMINIR2, MINI-ZBD)" },
+
+	{ .zigbee_attribute_id  = SONOFF_CUSTOM_CLUSTER_DETACHED_RELAY_MODE_2_ID, 
+		.zigbee_attribute_cluster_id = SONOFF_CUSTOM_CLUSTER, 
+		.zigbee_attribute_datatype_id = ESP_ZB_ZCL_ATTR_TYPE_8BITMAP,
+		.zigbee_attribute_name = "DETACHED RELAY MODE (MINI-ZB2GS, ZBM5) - EP 1, BIT/CHANNEL" },
+
 	{ .zigbee_attribute_id  = SONOFF_CUSTOM_CLUSTER_MOTOR_CALIBRATION_ACTION_ID, 
 		.zigbee_attribute_cluster_id = SONOFF_CUSTOM_CLUSTER, 
 		.zigbee_attribute_datatype_id = ESP_ZB_ZCL_ATTR_TYPE_U8,
@@ -2273,6 +2283,66 @@ inline constexpr zigbee_attribute_value_t zigbee_attribute_values [] PROGMEM = {
 		.zigbee_cluster_id = SONOFF_CUSTOM_CLUSTER,
 		.zigbee_attribute_value_name = "FOLLOWING (ON)",
 		.zigbee_attribute_value = 0x82
+	},
+	{
+		.zigbee_attribute_id = SONOFF_CUSTOM_CLUSTER_DETACHED_RELAY_MODE_ID,
+		.zigbee_cluster_id = SONOFF_CUSTOM_CLUSTER,
+		.zigbee_attribute_value_name = "NO",
+		.zigbee_attribute_value = 0x00
+	},
+	{
+		.zigbee_attribute_id = SONOFF_CUSTOM_CLUSTER_DETACHED_RELAY_MODE_ID,
+		.zigbee_cluster_id = SONOFF_CUSTOM_CLUSTER,
+		.zigbee_attribute_value_name = "YES",
+		.zigbee_attribute_value = 0x01
+	},
+	{
+		.zigbee_attribute_id = SONOFF_CUSTOM_CLUSTER_DETACHED_RELAY_MODE_2_ID,
+		.zigbee_cluster_id = SONOFF_CUSTOM_CLUSTER,
+		.zigbee_attribute_value_name = "NONE (ALL ATTACHED)",
+		.zigbee_attribute_value = 0x00
+	},
+	{
+		.zigbee_attribute_id = SONOFF_CUSTOM_CLUSTER_DETACHED_RELAY_MODE_2_ID,
+		.zigbee_cluster_id = SONOFF_CUSTOM_CLUSTER,
+		.zigbee_attribute_value_name = "CH 1",
+		.zigbee_attribute_value = 0x01
+	},
+	{
+		.zigbee_attribute_id = SONOFF_CUSTOM_CLUSTER_DETACHED_RELAY_MODE_2_ID,
+		.zigbee_cluster_id = SONOFF_CUSTOM_CLUSTER,
+		.zigbee_attribute_value_name = "CH 2",
+		.zigbee_attribute_value = 0x02
+	},
+	{
+		.zigbee_attribute_id = SONOFF_CUSTOM_CLUSTER_DETACHED_RELAY_MODE_2_ID,
+		.zigbee_cluster_id = SONOFF_CUSTOM_CLUSTER,
+		.zigbee_attribute_value_name = "CH 1 + CH 2",
+		.zigbee_attribute_value = 0x03
+	},
+	{
+		.zigbee_attribute_id = SONOFF_CUSTOM_CLUSTER_DETACHED_RELAY_MODE_2_ID,
+		.zigbee_cluster_id = SONOFF_CUSTOM_CLUSTER,
+		.zigbee_attribute_value_name = "CH 3 (ZBM5-3C)",
+		.zigbee_attribute_value = 0x04
+	},
+	{
+		.zigbee_attribute_id = SONOFF_CUSTOM_CLUSTER_DETACHED_RELAY_MODE_2_ID,
+		.zigbee_cluster_id = SONOFF_CUSTOM_CLUSTER,
+		.zigbee_attribute_value_name = "CH 1 + CH 3 (ZBM5-3C)",
+		.zigbee_attribute_value = 0x05
+	},
+	{
+		.zigbee_attribute_id = SONOFF_CUSTOM_CLUSTER_DETACHED_RELAY_MODE_2_ID,
+		.zigbee_cluster_id = SONOFF_CUSTOM_CLUSTER,
+		.zigbee_attribute_value_name = "CH 2 + CH 3 (ZBM5-3C)",
+		.zigbee_attribute_value = 0x06
+	},
+	{
+		.zigbee_attribute_id = SONOFF_CUSTOM_CLUSTER_DETACHED_RELAY_MODE_2_ID,
+		.zigbee_cluster_id = SONOFF_CUSTOM_CLUSTER,
+		.zigbee_attribute_value_name = "CH 1 + CH 2 + CH 3 (ZBM5-3C)",
+		.zigbee_attribute_value = 0x07
 	},
 	{
 		.zigbee_attribute_id = SONOFF_CUSTOM_CLUSTER_MOTOR_CALIBRATION_ACTION_ID,
