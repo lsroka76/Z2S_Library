@@ -28,7 +28,7 @@ uint8_t getZ2SDeviceHvacCmdSet(uint32_t model_id, uint8_t Zb_device_id) {
       if (device->hasManufacturerName("_TZE200_9xfjixap") ||
           device->hasManufacturerName("_TZE200_hvaxb2tc") ||
           device->hasManufacturerName("_TZE200_rxq4iti9") ||
-          device->hasManufacturerName("_TZE200_p3dbf6qs ")) 
+          device->hasManufacturerName("_TZE200_p3dbf6qs")) 
         return me167_no_pi_cmd_set;
       else
         return me167_cmd_set;
