@@ -8116,13 +8116,6 @@ inline constexpr z2s_device_entity_t Z2S_DEVICES_LIST[] PROGMEM = {
     .z2s_device_desc_id = Z2S_DEVICE_DESC_TUYA_LCD_3_RELAYS,
     .z2s_device_endpoints_count = 1},
 
-  /*{ .manufacturer_name = "_TZE200_oahqgdig", .model_name = "TS0601",
-    .z2s_device_uid = 28100,
-    .z2s_device_desc_id = Z2S_DEVICE_DESC_TUYA_FLOOR_HEATING_BOX_6_ZONES,
-    .z2s_device_flags = Z2S_DEVICE_CONFIG_FLAG_MIRROR_ALL_ENDPOINTS,
-    .z2s_device_endpoints_count = 6,
-    .z2s_device_endpoints = {{ 1, 0, 0, Z2S_DEVICE_DESC_TUYA_FLOOR_HEATING_BOX_6_ZONES }}},*/
-
   { .manufacturer_name = "_TZE200_oahqgdig", .model_name = "TS0601",
     .z2s_device_uid = 28100,
     .z2s_device_desc_id = Z2S_DEVICE_DESC_TUYA_FLOOR_HEATING_BOX_6_ZONES,
