@@ -4290,6 +4290,12 @@ void processTuyaDataReport(
 
 /*****************************************************************************/
 
+volatile uint16_t tuya_mcu_version_short_addr = 0xFFFF;
+volatile uint8_t  tuya_mcu_version_value      = 0;
+volatile uint32_t tuya_mcu_version_ms         = 0;
+
+/*****************************************************************************/
+
 void processTuyaCustomCluster(
   uint8_t tsn, uint16_t short_addr, uint16_t endpoint, uint8_t command_id, 
   uint16_t payload_size, uint8_t *payload) {
@@ -4384,6 +4390,18 @@ void processTuyaCustomCluster(
 
 
     case TUYA_MCU_VERSION_RESPONSE: {
+
+      // payload: seq (uint16, BE), version (uint8)
+      if (payload && (payload_size >= 3)) {
+
+        uint8_t v = payload[2];
+        log_i("Tuya MCU version 0x%04X(EP#%02u): %u.%u.%u (0x%02X)",
+              short_addr, endpoint, (v >> 6) & 0x03, (v >> 4) & 0x03,
+              v & 0x0F, v);
+        tuya_mcu_version_short_addr = short_addr;
+        tuya_mcu_version_value      = v;
+        tuya_mcu_version_ms         = millis(); // written last - GUI waits for it
+      }
 
       // sent by the MCU on its own after a power-up (no Device Announce from
       // e.g. GL-SPI-206P) - a Tuya LED controller comes back with its own

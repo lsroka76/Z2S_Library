@@ -26,6 +26,12 @@ void processTuyaCustomCluster(
   uint8_t tsn, uint16_t short_addr, uint16_t endpoint, uint8_t command_id, 
   uint16_t payload_size, uint8_t *payload);
 
+// last Tuya MCU version (EF00 cmd 0x11), read by the web GUI
+// version byte: major = bits 7-6, minor = bits 5-4, patch = bits 3-0
+extern volatile uint16_t tuya_mcu_version_short_addr;
+extern volatile uint8_t  tuya_mcu_version_value;
+extern volatile uint32_t tuya_mcu_version_ms;
+
 /*****************************************************************************/
 
 void processZosungCustomCluster(

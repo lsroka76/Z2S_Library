@@ -9066,7 +9066,7 @@ void getZigbeeDeviceQueryCallback(
 
 void getZigbeeDeviceQueryMain(int32_t query_flag) {
 
-	char general_purpose_gui_buffer[64] = {};
+	char general_purpose_gui_buffer[96] = {};
 
 	int32_t selected_slot = ESPUI.getControl(device_selector)->getValueInt();
 	if (selected_slot < 0)
@@ -9095,22 +9095,87 @@ void getZigbeeDeviceQueryMain(int32_t query_flag) {
 
 	switch ((uint32_t)query_flag) {
 
-		case GUI_CB_SWBUILD_FLAG: { // software build ID
+		case GUI_CB_SWBUILD_FLAG: { // software build ID + app version (+ Tuya MCU)
+
+			// Tuya modules usually reject 0x4000 - show 0x0001 too and,
+			// for TS0601, the MCU version (EF00 0x10 -> 0x11)
+			char sw_build[16] = "-";
+			bool sw_ok = false, app_ok = false, mcu_ok = false;
+			uint8_t app_version = 0, mcu_version = 0;
+			bool is_tuya_ef00 = false;
+
+			{
+				Z2S_DevicesLock lock;
+				Z2S_Device *z2s_device = Z2S_Device::getZ2SDeviceByDeviceIndex(
+					device_selector_value);
+				if (z2s_device)
+					is_tuya_ef00 = z2s_device->isModelName("TS0601");
+			}
 
 			zbGateway.clearQueryBasicClusterData();
-
 			if (zbGateway.zbQueryDeviceBasicCluster(
-			      &device, true, ESP_ZB_ZCL_ATTR_BASIC_SW_BUILD_ID)) {
+			      &device, true, ESP_ZB_ZCL_ATTR_BASIC_SW_BUILD_ID) &&
+			    (strlen(
+			       zbGateway.getQueryBasicClusterData()->software_build_ID) > 0)) {
+				strncpy(
+				  sw_build, zbGateway.getQueryBasicClusterData()->software_build_ID,
+				  sizeof(sw_build) - 1);
+				sw_ok = true;
+			}
 
-				if (strlen(
-				      zbGateway.getQueryBasicClusterData()->software_build_ID) > 0)
-					updateLabel_P(
-					  rssilabel,
-					  zbGateway.getQueryBasicClusterData()->software_build_ID);
-				else
-					updateLabel_P(rssilabel, three_dots_str);
-			} else
+			zbGateway.clearQueryBasicClusterData();
+			if (zbGateway.zbQueryDeviceBasicCluster(
+			      &device, true, ESP_ZB_ZCL_ATTR_BASIC_APPLICATION_VERSION_ID)) {
+				app_version =
+				  zbGateway.getQueryBasicClusterData()->zcl_application_version_id;
+				app_ok = true;
+			}
+
+			if (is_tuya_ef00) {
+
+				uint32_t last_ms = tuya_mcu_version_ms;
+				uint8_t seq[2] = {0x00, 0x02};
+
+				zbGateway.sendCustomClusterCmd(
+				  &device, TUYA_PRIVATE_CLUSTER_EF00, TUYA_MCU_VERSION_REQUEST,
+				  ESP_ZB_ZCL_ATTR_TYPE_SET, 2, seq, false);
+
+				for (uint8_t i = 0; i < 30; i++) { // up to 3 s
+
+					vTaskDelay(pdMS_TO_TICKS(100));
+					if ((tuya_mcu_version_ms != last_ms) &&
+					    (tuya_mcu_version_short_addr == device.short_addr)) {
+						mcu_version = tuya_mcu_version_value;
+						mcu_ok = true;
+						break;
+					}
+				}
+			}
+
+			if (!sw_ok && !app_ok && !mcu_ok) {
 				updateLabel_C(rssilabel, device_query_failed_str);
+				break;
+			}
+
+			int len = snprintf(
+			  general_purpose_gui_buffer, sizeof(general_purpose_gui_buffer),
+			  "SW: %s", sw_build);
+
+			if (app_ok && (len > 0) && (len < (int)sizeof(general_purpose_gui_buffer)))
+				len += snprintf(
+				  general_purpose_gui_buffer + len,
+				  sizeof(general_purpose_gui_buffer) - len,
+				  " | APP: 0x%02X (%u.%u.%u)", app_version, (app_version >> 6) & 0x03,
+				  (app_version >> 4) & 0x03, app_version & 0x0F);
+
+			if (mcu_ok && (len > 0) && (len < (int)sizeof(general_purpose_gui_buffer)))
+				snprintf(
+				  general_purpose_gui_buffer + len,
+				  sizeof(general_purpose_gui_buffer) - len,
+				  " | MCU: %u.%u.%u", (mcu_version >> 6) & 0x03,
+				  (mcu_version >> 4) & 0x03, mcu_version & 0x0F);
+
+			updateLabel_P(rssilabel, general_purpose_gui_buffer);
 		} break;
 
 		case GUI_CB_RSSI_FLAG: { // RSSI
