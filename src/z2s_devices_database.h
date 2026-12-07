@@ -6429,19 +6429,60 @@ inline constexpr z2s_device_entity_t Z2S_DEVICES_LIST[] PROGMEM = {
 
   {	.manufacturer_name = "SONOFF", .model_name = "MINI-ZB2GS-L",
     .z2s_device_uid = 16575,
-	  .z2s_device_desc_id = Z2S_DEVICE_DESC_RELAY_1,
+	  .z2s_device_desc_id = Z2S_DEVICE_DESC_SONOFF_RELAY,
 	  .z2s_device_endpoints_count = 2,
     .z2s_device_endpoints = {
-      { 1, Z2S_REPORTING_SET_FLAG_STANDARD, 
-        Z2S_REPORTING_SET_DESC_SONOFF_ONOFF_1, Z2S_DEVICE_DESC_RELAY_1 },
-      { 2, 0, 0, Z2S_DEVICE_DESC_RELAY_2 }
-    }
-  },
+      { 1, 0, 0, Z2S_DEVICE_DESC_SONOFF_RELAY },
+      { 2, 0, 0, Z2S_DEVICE_DESC_SONOFF_RELAY }}},
 
   {	.manufacturer_name = "SONOFF", .model_name = "01MINIZB",
     .z2s_device_uid = 16600,
 	  .z2s_device_desc_id = Z2S_DEVICE_DESC_RELAY_1,
 	  .z2s_device_endpoints_count = 1},
+
+  {	.manufacturer_name = "SONOFF", .model_name = "ZBM5-1C-120",
+    .z2s_device_uid = 16610,
+	  .z2s_device_desc_id = Z2S_DEVICE_DESC_SONOFF_RELAY,
+	  .z2s_device_endpoints_count = 1},
+
+  {	.manufacturer_name = "SONOFF", .model_name = "ZBM5-1C-80/86",
+    .z2s_device_uid = 16615,
+	  .z2s_device_desc_id = Z2S_DEVICE_DESC_SONOFF_RELAY,
+	  .z2s_device_endpoints_count = 1},
+
+  {	.manufacturer_name = "SONOFF", .model_name = "ZBM5-2C-120",
+    .z2s_device_uid = 16620,
+	  .z2s_device_desc_id = Z2S_DEVICE_DESC_SONOFF_RELAY,
+	  .z2s_device_endpoints_count = 2,
+    .z2s_device_endpoints = {
+      { 1, 0, 0, Z2S_DEVICE_DESC_SONOFF_RELAY },
+      { 2, 0, 0, Z2S_DEVICE_DESC_SONOFF_RELAY }}},
+
+  {	.manufacturer_name = "SONOFF", .model_name = "ZBM5-2C-80/86",
+    .z2s_device_uid = 16625,
+	  .z2s_device_desc_id = Z2S_DEVICE_DESC_SONOFF_RELAY,
+	  .z2s_device_endpoints_count = 2,
+    .z2s_device_endpoints = {
+      { 1, 0, 0, Z2S_DEVICE_DESC_SONOFF_RELAY },
+      { 2, 0, 0, Z2S_DEVICE_DESC_SONOFF_RELAY }}},
+
+  {	.manufacturer_name = "SONOFF", .model_name = "ZBM5-3C-120",
+    .z2s_device_uid = 16630,
+	  .z2s_device_desc_id = Z2S_DEVICE_DESC_SONOFF_RELAY,
+	  .z2s_device_endpoints_count = 3,
+    .z2s_device_endpoints = {
+      { 1, 0, 0, Z2S_DEVICE_DESC_SONOFF_RELAY },
+      { 2, 0, 0, Z2S_DEVICE_DESC_SONOFF_RELAY },
+      { 3, 0, 0, Z2S_DEVICE_DESC_SONOFF_RELAY }}},
+
+  {	.manufacturer_name = "SONOFF", .model_name = "ZBM5-3C-80/86",
+    .z2s_device_uid = 16635,
+	  .z2s_device_desc_id = Z2S_DEVICE_DESC_SONOFF_RELAY,
+	  .z2s_device_endpoints_count = 3,
+    .z2s_device_endpoints = {
+      { 1, 0, 0, Z2S_DEVICE_DESC_SONOFF_RELAY },
+      { 2, 0, 0, Z2S_DEVICE_DESC_SONOFF_RELAY },
+      { 3, 0, 0, Z2S_DEVICE_DESC_SONOFF_RELAY }}},
 
   {	.manufacturer_name = "_TZ3000_wamqdr3f", .model_name = "TS011F",
     .z2s_device_uid = 16650,

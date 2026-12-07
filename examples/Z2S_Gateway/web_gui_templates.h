@@ -1667,7 +1667,7 @@ inline constexpr zigbee_attribute_t zigbee_attributes[] PROGMEM = {
 	.zigbee_attribute_id  = SONOFF_CUSTOM_CLUSTER_TURBO_MODE_ID, 
 	.zigbee_attribute_cluster_id = SONOFF_CUSTOM_CLUSTER, 
 	.zigbee_attribute_datatype_id = ESP_ZB_ZCL_ATTR_TYPE_S16,
-	.zigbee_attribute_name = "TURBO MODE (ZBMINI, ZBMICRO)"
+	.zigbee_attribute_name = "TURBO MODE (ZBMINI, ZBMICRO, ZBMINIR2, MINI-ZB2GS)"
 	},
 	{
 	.zigbee_attribute_id  = SONOFF_CUSTOM_CLUSTER_OPEN_WINDOW_ID, 
@@ -1824,6 +1824,26 @@ inline constexpr zigbee_attribute_t zigbee_attributes[] PROGMEM = {
 		.zigbee_attribute_cluster_id = SONOFF_CUSTOM_CLUSTER, 
 		.zigbee_attribute_datatype_id = ESP_ZB_ZCL_ATTR_TYPE_8BITMAP,
 		.zigbee_attribute_name = "DETACHED RELAY MODE (MINI-ZB2GS, ZBM5) - EP 1, BIT/CHANNEL" },
+
+	{ .zigbee_attribute_id  = SONOFF_CUSTOM_CLUSTER_NETWORK_LED_ID, 
+		.zigbee_attribute_cluster_id = SONOFF_CUSTOM_CLUSTER, 
+		.zigbee_attribute_datatype_id = ESP_ZB_ZCL_ATTR_TYPE_BOOL,
+		.zigbee_attribute_name = "NETWORK INDICATOR LED (ZBMINIR2, MINI-ZB2GS, ZBM5)" },
+
+	{ .zigbee_attribute_id  = SONOFF_CUSTOM_CLUSTER_DELAYED_POWER_ON_STATE_ID, 
+		.zigbee_attribute_cluster_id = SONOFF_CUSTOM_CLUSTER, 
+		.zigbee_attribute_datatype_id = ESP_ZB_ZCL_ATTR_TYPE_BOOL,
+		.zigbee_attribute_name = "DELAYED POWER-ON STATE (ZBMINIR2, MINI-ZB2GS - PER EP)" },
+
+	{ .zigbee_attribute_id  = SONOFF_CUSTOM_CLUSTER_DELAYED_POWER_ON_TIME_ID, 
+		.zigbee_attribute_cluster_id = SONOFF_CUSTOM_CLUSTER, 
+		.zigbee_attribute_datatype_id = ESP_ZB_ZCL_ATTR_TYPE_U16,
+		.zigbee_attribute_name = "DELAYED POWER-ON TIME [0.5 s] (1-7199 = 0.5-3599.5 s)" },
+
+	{ .zigbee_attribute_id  = SONOFF_CUSTOM_CLUSTER_DEVICE_WORK_MODE_ID, 
+		.zigbee_attribute_cluster_id = SONOFF_CUSTOM_CLUSTER, 
+		.zigbee_attribute_datatype_id = ESP_ZB_ZCL_ATTR_TYPE_U8,
+		.zigbee_attribute_name = "DEVICE WORK MODE (ZBM5, READ ONLY: 0 END DEVICE, 1 ROUTER)" },
 
 	{ .zigbee_attribute_id  = SONOFF_CUSTOM_CLUSTER_MOTOR_CALIBRATION_ACTION_ID, 
 		.zigbee_attribute_cluster_id = SONOFF_CUSTOM_CLUSTER, 
@@ -2343,6 +2363,84 @@ inline constexpr zigbee_attribute_value_t zigbee_attribute_values [] PROGMEM = {
 		.zigbee_cluster_id = SONOFF_CUSTOM_CLUSTER,
 		.zigbee_attribute_value_name = "CH 1 + CH 2 + CH 3 (ZBM5-3C)",
 		.zigbee_attribute_value = 0x07
+	},
+	{
+		.zigbee_attribute_id = SONOFF_CUSTOM_CLUSTER_NETWORK_LED_ID,
+		.zigbee_cluster_id = SONOFF_CUSTOM_CLUSTER,
+		.zigbee_attribute_value_name = "OFF",
+		.zigbee_attribute_value = 0x00
+	},
+	{
+		.zigbee_attribute_id = SONOFF_CUSTOM_CLUSTER_NETWORK_LED_ID,
+		.zigbee_cluster_id = SONOFF_CUSTOM_CLUSTER,
+		.zigbee_attribute_value_name = "ON",
+		.zigbee_attribute_value = 0x01
+	},
+	{
+		.zigbee_attribute_id = SONOFF_CUSTOM_CLUSTER_DELAYED_POWER_ON_STATE_ID,
+		.zigbee_cluster_id = SONOFF_CUSTOM_CLUSTER,
+		.zigbee_attribute_value_name = "OFF",
+		.zigbee_attribute_value = 0x00
+	},
+	{
+		.zigbee_attribute_id = SONOFF_CUSTOM_CLUSTER_DELAYED_POWER_ON_STATE_ID,
+		.zigbee_cluster_id = SONOFF_CUSTOM_CLUSTER,
+		.zigbee_attribute_value_name = "ON",
+		.zigbee_attribute_value = 0x01
+	},
+	{
+		.zigbee_attribute_id = SONOFF_CUSTOM_CLUSTER_DELAYED_POWER_ON_TIME_ID,
+		.zigbee_cluster_id = SONOFF_CUSTOM_CLUSTER,
+		.zigbee_attribute_value_name = "0.5 s",
+		.zigbee_attribute_value = 1
+	},
+	{
+		.zigbee_attribute_id = SONOFF_CUSTOM_CLUSTER_DELAYED_POWER_ON_TIME_ID,
+		.zigbee_cluster_id = SONOFF_CUSTOM_CLUSTER,
+		.zigbee_attribute_value_name = "1 s",
+		.zigbee_attribute_value = 2
+	},
+	{
+		.zigbee_attribute_id = SONOFF_CUSTOM_CLUSTER_DELAYED_POWER_ON_TIME_ID,
+		.zigbee_cluster_id = SONOFF_CUSTOM_CLUSTER,
+		.zigbee_attribute_value_name = "2 s",
+		.zigbee_attribute_value = 4
+	},
+	{
+		.zigbee_attribute_id = SONOFF_CUSTOM_CLUSTER_DELAYED_POWER_ON_TIME_ID,
+		.zigbee_cluster_id = SONOFF_CUSTOM_CLUSTER,
+		.zigbee_attribute_value_name = "5 s",
+		.zigbee_attribute_value = 10
+	},
+	{
+		.zigbee_attribute_id = SONOFF_CUSTOM_CLUSTER_DELAYED_POWER_ON_TIME_ID,
+		.zigbee_cluster_id = SONOFF_CUSTOM_CLUSTER,
+		.zigbee_attribute_value_name = "10 s",
+		.zigbee_attribute_value = 20
+	},
+	{
+		.zigbee_attribute_id = SONOFF_CUSTOM_CLUSTER_DELAYED_POWER_ON_TIME_ID,
+		.zigbee_cluster_id = SONOFF_CUSTOM_CLUSTER,
+		.zigbee_attribute_value_name = "30 s",
+		.zigbee_attribute_value = 60
+	},
+	{
+		.zigbee_attribute_id = SONOFF_CUSTOM_CLUSTER_DELAYED_POWER_ON_TIME_ID,
+		.zigbee_cluster_id = SONOFF_CUSTOM_CLUSTER,
+		.zigbee_attribute_value_name = "1 min",
+		.zigbee_attribute_value = 120
+	},
+	{
+		.zigbee_attribute_id = SONOFF_CUSTOM_CLUSTER_DELAYED_POWER_ON_TIME_ID,
+		.zigbee_cluster_id = SONOFF_CUSTOM_CLUSTER,
+		.zigbee_attribute_value_name = "5 min",
+		.zigbee_attribute_value = 600
+	},
+	{
+		.zigbee_attribute_id = SONOFF_CUSTOM_CLUSTER_DELAYED_POWER_ON_TIME_ID,
+		.zigbee_cluster_id = SONOFF_CUSTOM_CLUSTER,
+		.zigbee_attribute_value_name = "MAX (3599.5 s)",
+		.zigbee_attribute_value = 7199
 	},
 	{
 		.zigbee_attribute_id = SONOFF_CUSTOM_CLUSTER_MOTOR_CALIBRATION_ACTION_ID,
