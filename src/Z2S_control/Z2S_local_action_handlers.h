@@ -36,8 +36,6 @@
 #include <supla/control/hvac_base.h>
 #include <supla/sensor/virtual_binary.h>
 #include <supla/sensor/virtual_therm_hygro_meter.h>
-#include <supla/sensor/HC_SR04_GPM.h>
-#include <supla/sensor/DS18B20.h>
 #include <supla/sensor/SHT3x.h>
 #include <supla/sensor/bh1750.h>
 #include <supla/sensor/general_purpose_measurement.h>
@@ -54,6 +52,8 @@
 #include "Z2S_sensor/virtual_general_purpose_measurement.h"
 #include "Z2S_sensor/virtual_thermometer_with_actions.h"
 #include "Z2S_sensor/Z2S_SHT4x.h"
+#include "Z2S_sensor/Z2S_HC_SR04_GPM.h"
+#include "Z2S_sensor/Z2S_DS18B20.h"
 
 /*****************************************************************************/
 
@@ -691,11 +691,11 @@ class CalculatedGPM : public VirtualGeneralPurposeMeasurement,
 
 /*****************************************************************************/
 
-class LocalHCSR04: public HC_SR04_GPM, public Z2S_Core {
+class LocalHCSR04: public Z2S_HC_SR04_GPM, public Z2S_Core {
 
   public:
 
-    LocalHCSR04() : HC_SR04_GPM(5, 6, 0, 500, 0, 500), Z2S_Core(this) {
+    LocalHCSR04() : Z2S_HC_SR04_GPM(5, 6, 0, 500, 0, 500), Z2S_Core(this) {
 
     }
 
@@ -768,7 +768,7 @@ class LocalHCSR04: public HC_SR04_GPM, public Z2S_Core {
 
 /*****************************************************************************/
 
-class LocalDS18B20: public DS18B20, public Z2S_Core {
+class LocalDS18B20: public Z2S_DS18B20, public Z2S_Core {
 
   public:
 

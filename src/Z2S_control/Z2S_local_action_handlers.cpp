@@ -3307,7 +3307,7 @@ void Supla::Sensor::LocalVirtualGPM::iterateAlways() {
 
 Supla::Sensor::LocalDS18B20::LocalDS18B20(
   uint8_t gpio_pin, uint8_t *sensor_address) 
-  : DS18B20(gpio_pin, sensor_address), Z2S_Core(this) {
+  : Z2S_DS18B20(gpio_pin, sensor_address), Z2S_Core(this) {
 
 } 
 
