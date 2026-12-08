@@ -26,6 +26,7 @@
 #include <supla/crc16.h>
 #include <EEPROM.h>
 #include <supla/storage/littlefs_config.h>
+#include <z2s_littlefs_config.h>
 #include <supla/clock/clock.h>
 //#include <supla/actions.h>
 #include <supla/control/button.h>
@@ -117,7 +118,7 @@ char   remote_cmd_request[64];
 Supla::Eeprom             eeprom(0, 2048);
 //Supla::ESPWifi            wifi;
 Z2S_ESPWifi                 wifi;
-Supla::LittleFsConfig     configSupla(4160);
+Z2S_LittleFsConfig        configSupla(4160);
 
 Supla::EspWebServer *suplaServer;
 
@@ -1280,6 +1281,9 @@ void setup() {
 
   }
 
+
+  // GitHub updater for Cloud check/update and the Web GUI gateway update
+  SuplaDevice.setSwUpdateFactory(Z2S_createSwUpdate);
 
   if (isHardwareCapableOfOta() && _enable_cloud_ota) {
     

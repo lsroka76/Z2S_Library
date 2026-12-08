@@ -8,10 +8,11 @@
 #include <HTTPUpdate.h>
 #include <ArduinoJson.h>
 #include <esp_ota_ops.h>
+#include <supla/device/sw_update.h>
 
 /*****************************************************************************/
 
-#define Z2S_VERSION "Z2S-1.7.140-08/12/26"
+#define Z2S_VERSION "Z2S-1.8.0-08/12/26"
 
 /*****************************************************************************/
 
@@ -35,6 +36,10 @@ bool isVersionNewer(const char* current, const char* latest);
 /*****************************************************************************/
 
 bool isHardwareCapableOfOta();
+
+// SuplaDevice SW update factory (GitHub releases), see setSwUpdateFactory()
+Supla::Device::SwUpdate *Z2S_createSwUpdate(
+  SuplaDeviceClass *sdc, const char *newUrl, Supla::SwUpdateMode mode);
 
 /*****************************************************************************/
 

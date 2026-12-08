@@ -1145,11 +1145,13 @@ class Z2sGitHubSwUpdate : public Supla::Device::SwUpdate {
       }
       notifyFinished(true);
       end(nullptr);
-    } else {
+    } else if (st.check_ok) {
       notifyFinished(Supla::Device::SwUpdateResult::UP_TO_DATE);
-      // a failed check can only be reported as "up to date" - keep the
-      // reason in the device state log
-      end(st.check_ok ? nullptr : "SW update: GitHub check failed");
+      end(nullptr);
+    } else {
+      notifyFinished(Supla::Device::SwUpdateResult::FAILED,
+                     "GitHub check failed");
+      end("SW update: GitHub check failed");
     }
   }
 
@@ -1165,6 +1167,14 @@ class Z2sGitHubSwUpdate : public Supla::Device::SwUpdate {
         if (from_gui) {
           finishJob(OtaJobState::FAILED, "Gateway update refused");
         }
+        return;
+      }
+
+      // Security-only attempt (Cloud security update / SecurityOnly policy):
+      // GitHub releases carry no security flag, so none qualifies.
+      if (!from_gui && isSecurityOnly()) {
+        notifyFinished(Supla::Device::SwUpdateResult::UP_TO_DATE);
+        end("SW update: no security-only release on GitHub");
         return;
       }
 
@@ -1184,10 +1194,15 @@ class Z2sGitHubSwUpdate : public Supla::Device::SwUpdate {
     if (step == Step::WAIT_CHECK) {
       if (!jobDone(st)) return;
 
-      if (!st.check_ok || !st.gw_newer) {
+      if (!st.check_ok) {
+        notifyFinished(Supla::Device::SwUpdateResult::FAILED,
+                       "GitHub check failed");
+        end("SW update: GitHub check failed");
+        return;
+      }
+      if (!st.gw_newer) {
         notifyFinished(Supla::Device::SwUpdateResult::UP_TO_DATE);
-        end(st.check_ok ? "SW update: firmware is already up to date"
-                        : "SW update: GitHub check failed");
+        end("SW update: firmware is already up to date");
         return;
       }
       if (!startJob(OtaJob::GATEWAY, "Updating gateway...")) return;
@@ -1218,7 +1233,8 @@ class Z2sGitHubSwUpdate : public Supla::Device::SwUpdate {
   }
 };
 
-Supla::Device::SwUpdate *Supla::Device::SwUpdate::Create(
+// Registered with SuplaDevice.setSwUpdateFactory() before SuplaDevice.begin()
+Supla::Device::SwUpdate *Z2S_createSwUpdate(
     SuplaDeviceClass *sdc, const char *newUrl, Supla::SwUpdateMode mode) {
   return new Z2sGitHubSwUpdate(sdc, newUrl, mode);
 }
