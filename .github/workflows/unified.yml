@@ -22,6 +22,10 @@ on:
         description: 'Release / Test Notes (optional)'
         required: false
         default: ''
+      custom_version:
+        description: 'Force version, e.g. 1.8.0 (without v). Empty = automatic bump'
+        required: false
+        default: ''
 
 permissions:
   contents: write
@@ -242,6 +246,7 @@ jobs:
           github_token: ${{ secrets.GITHUB_TOKEN }}
           fetch_all_tags: true
           tag_prefix: ${{ inputs.build_mode == 'ncp_only' && 'ncp-v' || 'v' }}
+          custom_tag: ${{ inputs.custom_version }}
 
       # Small manifest read by the gateway's online update (Update Center):
       # the rolling ncp-latest release has no version in its tag
