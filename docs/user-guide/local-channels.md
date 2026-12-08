@@ -27,7 +27,7 @@ The label of each field tells you what it means for the selected channel. To del
 | `Add virtual GPM` | A general-purpose measurement set by actions. |
 | `Add local relay (GPIO)` / `Add local binary (GPIO)` | A relay output or a binary input on one of the board's pins. |
 | `Add local hvac (GPIO)` | A thermostat that switches one of the board's pins. |
-| `Add local DS18B20 (GPIO)`, `Add local SHT3x (I2C)`, `Add local SHT4x (I2C)`, `Add local BH1750 (I2C)`, `Add local HC-SR04 (GPIO)`, `Add local ADC (GPIO)` | Sensors wired to the board: temperature, temperature and humidity, light, ultrasonic distance, analog voltage. |
+| `Add local DS18B20 (GPIO)`, `Add local SHT3x (I2C)`, `Add local SHT4x (I2C)`, `Add local BH1750 (I2C)`, `Add local MAX44009 (I2C)`, `Add local HC-SR04 (GPIO)`, `Add local ADC (GPIO)` | Sensors wired to the board: temperature, temperature and humidity, light, ultrasonic distance, analog voltage. |
 | `Add local PWM (GPIO)` | A PWM output on one of the board's pins, shown in Supla as a dimmer. See [Local PWM](#local-pwm). |
 
 !!! warning "Pins"

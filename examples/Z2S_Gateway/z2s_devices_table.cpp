@@ -9754,7 +9754,8 @@ Supla::ActionHandler *getActionHandlerPtr(uint8_t Supla_channel_number) {
 
       case SUPLA_CHANNELTYPE_GENERAL_PURPOSE_MEASUREMENT:
         if (local_type == LOCAL_CHANNEL_TYPE_GPIO_HCSR04 ||
-            local_type == LOCAL_CHANNEL_TYPE_GPIO_BH1750)
+            local_type == LOCAL_CHANNEL_TYPE_GPIO_BH1750 ||
+            local_type == LOCAL_CHANNEL_TYPE_GPIO_MAX44009)
           return nullptr;
         return (static_cast<Supla::Sensor::VirtualGeneralPurposeMeasurement *>(
           Supla_element))->getRealClient();

@@ -335,6 +335,26 @@ constexpr LocalChannelDescriptor LOCAL_CHANNEL_REGISTRY[] = {
     }
   },
   {
+    LOCAL_CHANNEL_TYPE_GPIO_MAX44009,
+    "Local MAX44009 (I2C)",
+    LOCAL_GPIO_MAX44009_NAME,
+    SUPLA_CHANNELFNC_GENERAL_PURPOSE_MEASUREMENT,
+    true,
+    [](uint16_t idx, z2s_device_params_t* ch, Supla::Element* el) {
+      auto* mx = initOrCastLocalElement<Supla::Sensor::LocalMAX44009>(
+          idx, ch, el, true);
+      mx->updateLocalMAX44009Params();
+    },
+    [](uint8_t slot, const LocalChannelDescriptor& d, uint32_t func, uint8_t) {
+      auto* mx = new Supla::Sensor::LocalMAX44009();
+      registerNewLocalChannel(mx, slot, d, func, nullptr, [](auto* mx) {
+        mx->setLocalMAX44009SdaPin(0);
+        mx->setLocalMAX44009SclPin(0);
+        mx->setLocalMAX44009Address(0x4A);
+      });
+    }
+  },
+  {
     LOCAL_CHANNEL_TYPE_GPIO_ADC,
     "Local ADC (GPIO)",
     LOCAL_GPIO_ADC_NAME,

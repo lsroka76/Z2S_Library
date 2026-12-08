@@ -300,6 +300,12 @@ union {
       uint8_t         wire_pins_changed : 1;
     } local_bh1750_data;
     struct {
+      uint8_t         sda_pin;
+      uint8_t         scl_pin;
+      int8_t          max44009_address;
+      uint8_t         wire_pins_changed : 1;
+    } local_max44009_data;
+    struct {
       uint8_t         adc_pin;
       uint8_t         adc_attenuation;
     } local_adc_data;

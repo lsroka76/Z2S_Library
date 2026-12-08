@@ -113,6 +113,7 @@
 #define LOCAL_CHANNEL_TYPE_GPIO_HCSR04                          0x6A
 #define LOCAL_CHANNEL_TYPE_GPIO_ADC                             0x6B
 #define LOCAL_CHANNEL_TYPE_GPIO_PWM                             0x6C
+#define LOCAL_CHANNEL_TYPE_GPIO_MAX44009                        0x6D
 
 
 #define LOCAL_CHANNEL_TYPE_GATEWAY_EVENTS                       0x80
@@ -1656,6 +1657,48 @@ public:
   }
 
   bool updateLocalBH1750Params();
+
+/*****************************************************************************/
+
+  uint8_t getLocalMAX44009SdaPin() {
+
+    return _z2s_channel.local_max44009_data.sda_pin;
+  }
+
+  void setLocalMAX44009SdaPin(uint8_t pin, bool save = false) {
+
+    _z2s_channel.local_max44009_data.sda_pin = pin;
+    if (save)
+      saveChannelData();
+    _z2s_channel.local_max44009_data.wire_pins_changed = true;
+  }
+
+  uint8_t getLocalMAX44009SclPin() {
+
+    return _z2s_channel.local_max44009_data.scl_pin;
+  }
+
+  void setLocalMAX44009SclPin(uint8_t pin, bool save = false) {
+
+    _z2s_channel.local_max44009_data.scl_pin = pin;
+    if (save)
+      saveChannelData();
+    _z2s_channel.local_max44009_data.wire_pins_changed = true;
+  }
+
+  int8_t getLocalMAX44009Address() {
+
+    return _z2s_channel.local_max44009_data.max44009_address;
+  }
+
+  void setLocalMAX44009Address(int8_t addr, bool save = false) {
+
+    _z2s_channel.local_max44009_data.max44009_address = addr;
+    if (save)
+      saveChannelData();
+  }
+
+  bool updateLocalMAX44009Params();
 
 /*****************************************************************************/
 

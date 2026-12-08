@@ -40,6 +40,7 @@
 #include <supla/sensor/DS18B20.h>
 #include <supla/sensor/SHT3x.h>
 #include <supla/sensor/bh1750.h>
+#include <supla/sensor/general_purpose_measurement.h>
 #include <supla/sensor/binary.h>
 #include <supla/device/notifications.h>
 #include <supla/log_wrapper.h>
@@ -931,6 +932,126 @@ class LocalBH1750 : public Bh1750, public Z2S_Core {
     lastValue = value;
     return value;
   }
+};
+
+/*****************************************************************************/
+
+// MAX44009 ambient light sensor (I2C, 0x4A or 0x4B), read with plain Wire.
+// lux = 2^exponent * mantissa * 0.045; exponent 15 means overrange.
+// 0 lx is a valid reading (darkness), unlike Supla::Sensor::Max44009.
+
+class LocalMAX44009 : public GeneralPurposeMeasurement, public Z2S_Core {
+
+ public:
+
+  static constexpr uint8_t kRegConfig   = 0x02;
+  static constexpr uint8_t kRegLuxHigh  = 0x03;
+  static constexpr uint8_t kRegLuxLow   = 0x04;
+
+  LocalMAX44009()
+      : GeneralPurposeMeasurement(nullptr, false), Z2S_Core(this) {
+    setDefaultUnitAfterValue("lx");
+    getChannel()->setDefaultIcon(14);
+  }
+
+  bool initMAX44009() {
+
+    if (!ensureLocalI2C(getLocalMAX44009SdaPin(),
+                        getLocalMAX44009SclPin())) {
+      return false;
+    }
+    uint8_t addr = getLocalMAX44009Address();
+    if (addr != 0x4A && addr != 0x4B) {
+      addr = 0x4A;
+    }
+    address = addr;
+
+    // default mode: automatic range, measurement every 800 ms
+    Wire.beginTransmission(address);
+    Wire.write(kRegConfig);
+    Wire.write(0x00);
+    if (Wire.endTransmission() == 0) {
+      SUPLA_LOG_DEBUG("MAX44009[%d]: initialized (addr 0x%02X)",
+                      getChannelNumber(), address);
+      return true;
+    }
+    SUPLA_LOG_WARNING("MAX44009[%d]: not found at 0x%02X",
+                      getChannelNumber(), address);
+    return false;
+  }
+
+  void onInit() override {
+
+    if (initMAX44009()) {
+      channel.setNewValue(getValue());
+    }
+  }
+
+  void setAddress(int8_t addr) {
+
+    (void)addr;
+    if (initMAX44009()) {
+      channel.setNewValue(getValue());
+    }
+  }
+
+  double getValue() override {
+
+    if (!ensureLocalI2C(getLocalMAX44009SdaPin(),
+                        getLocalMAX44009SclPin())) {
+      return NAN;
+    }
+    double value = readLux();
+    if (isnan(value)) {
+      invalidCounter++;
+      if (invalidCounter < 4) {
+        return lastValue;
+      } else {
+        invalidCounter = 0;
+        initMAX44009();
+      }
+      lastValue = NAN;
+      return lastValue;
+    }
+    invalidCounter = 0;
+    lastValue = value;
+    return value;
+  }
+
+ protected:
+
+  bool readRegister(uint8_t reg, uint8_t &data) {
+
+    Wire.beginTransmission(address);
+    Wire.write(reg);
+    if (Wire.endTransmission(false) != 0) {   // repeated start
+      return false;
+    }
+    if (Wire.requestFrom(address, (uint8_t)1) != 1) {
+      return false;
+    }
+    data = Wire.read();
+    return true;
+  }
+
+  double readLux() {
+
+    uint8_t high = 0;
+    uint8_t low = 0;
+    if (!readRegister(kRegLuxHigh, high) || !readRegister(kRegLuxLow, low)) {
+      return NAN;
+    }
+    uint8_t exponent = high >> 4;
+    if (exponent == 0x0F) {   // overrange
+      return NAN;
+    }
+    uint32_t mantissa = ((high & 0x0F) << 4) | (low & 0x0F);
+    return (double)(mantissa << exponent) * 0.045;
+  }
+
+  uint8_t address = 0x4A;
+  double lastValue = NAN;
+  int invalidCounter = 0;
 };
 
 /*****************************************************************************/

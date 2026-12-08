@@ -2546,6 +2546,11 @@ void buildChannelsTabGUI() {
 	  (void *)gui_cmd_add_local_bh1750);
 
 	ESPUI.addControl(
+	  Control::Type::Button, empty_str, "Add local MAX44009 (I2C)",
+	  Control::Color::Dark, lah_panel, addLocalChannelCallback,
+	  (void *)gui_cmd_add_local_max44009);
+
+	ESPUI.addControl(
 	  Control::Type::Button, empty_str, "Add local ADC (GPIO)",
 	  Control::Color::Dark, lah_panel, addLocalChannelCallback,
 	  (void *)gui_cmd_add_local_adc);
@@ -6889,6 +6894,23 @@ void Z2S_loopWebGUI() {
 			} break;
 
 
+			case gui_cmd_add_local_max44009: {
+
+				int16_t new_channel_slot = addZ2SDeviceLocalActionHandler(
+					LOCAL_CHANNEL_TYPE_GPIO_MAX44009, 0);
+				
+				if (new_channel_slot >= 0) {
+					
+					ESPUI.updateLabel(
+						lah_status_label, 
+						"The local MAX44009 sensor has been successfully added and is "
+						"available for use.");
+					
+					addGUICommand(gui_cmd_sort_channels_selectors, new_channel_slot);
+				}
+			} break;
+
+
 			case gui_cmd_add_local_adc: {
 				int16_t new_channel_slot = addZ2SDeviceLocalActionHandler(
 					LOCAL_CHANNEL_TYPE_GPIO_ADC, 0);
@@ -8743,6 +8765,31 @@ void updateChannelInfoLabel(
 					
 					ESPUI.updateControlLabel(param_2_text, working_str_ptr);
 					ESPUI.updateNumber(param_2_text, z2s_core->getLocalBH1750Address());
+				}
+
+				if (z2s_channel.local_channel_type == LOCAL_CHANNEL_TYPE_GPIO_MAX44009) {
+					
+					enableChannelTimings(0);
+					enableChannelParams(1 + 2);
+
+					char *working_str_ptr =
+					  "Enter local MAX44009 parameters: use this format:<br>SDApin,SCLpin"
+						", e.g. 21,22";
+
+					ESPUI.updateControlLabel(param_1_text, working_str_ptr);
+					sprintf(general_purpose_gui_buffer, "%i,%i",
+					  z2s_core->getLocalMAX44009SdaPin(),
+					  z2s_core->getLocalMAX44009SclPin());
+
+					ESPUI.updateText(param_1_text, general_purpose_gui_buffer);
+
+					working_str_ptr =
+					  "Enter local MAX44009 address (decimal or 0x hex, e.g. 74 or 0x4A)";
+					ESPUI.updateControlLabel(param_2_text, working_str_ptr);
+					snprintf(
+					  general_purpose_gui_buffer, sizeof(general_purpose_gui_buffer),
+					  "0x%02X", (uint8_t)z2s_core->getLocalMAX44009Address());
+					ESPUI.updateText(param_2_text, general_purpose_gui_buffer);
 				}
 
 				if (z2s_channel.local_channel_type == LOCAL_CHANNEL_TYPE_GPIO_ADC) {
@@ -10899,6 +10946,22 @@ void editChannelMain(uint32_t update_channel_flag) {
 							} break;
 
 
+							case LOCAL_CHANNEL_TYPE_GPIO_MAX44009: {
+									
+								long max44009_params[2];
+								size_t params_found = parseCsvNumbers(
+									ESPUI.getControl(param_1_text)->getValueCstr(),
+									max44009_params, 2);
+
+								if (params_found == 2) {
+									z2s_core->setLocalMAX44009SdaPin(max44009_params[0]);
+									z2s_core->setLocalMAX44009SclPin(max44009_params[1]);
+									z2s_core->saveChannelData();
+									z2s_core->updateLocalMAX44009Params();
+								}
+							} break;
+
+
 							case LOCAL_CHANNEL_TYPE_GPIO_ADC: {
 
 								z2s_core->setLocalAdcPin(
@@ -11077,6 +11140,13 @@ void editChannelMain(uint32_t update_channel_flag) {
 
 								z2s_core->setLocalBH1750Address(getParam2Int(), true);
 								z2s_core->updateLocalBH1750Params();
+							} break;
+
+
+							case LOCAL_CHANNEL_TYPE_GPIO_MAX44009: {
+
+								z2s_core->setLocalMAX44009Address(getParam2Int(), true);
+								z2s_core->updateLocalMAX44009Params();
 							} break;
 
 

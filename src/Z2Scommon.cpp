@@ -1370,6 +1370,20 @@ bool Z2S_Core::updateLocalBH1750Params() {
 
 /*****************************************************************************/
 
+bool Z2S_Core::updateLocalMAX44009Params() {
+
+  if (_z2s_channel.local_channel_type == LOCAL_CHANNEL_TYPE_GPIO_MAX44009 &&
+      _z2s_element) {
+
+    auto *mx = static_cast<Supla::Sensor::LocalMAX44009 *>(_z2s_element);
+    mx->setAddress(getLocalMAX44009Address());
+    return true;
+  }
+  return false;
+}
+
+/*****************************************************************************/
+
 bool Z2S_Core::updateCalculatedGpmParams() {
 
   if (_z2s_channel.local_channel_type == LOCAL_CHANNEL_TYPE_CALC_GPM &&
