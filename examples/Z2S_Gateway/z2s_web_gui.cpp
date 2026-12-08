@@ -8890,21 +8890,21 @@ void updateChannelInfoLabel(
 
 					ESPUI.updateText(param_1_text, general_purpose_gui_buffer);
 
-					working_str_ptr = 
+					working_str_ptr = (char *)(
 						(z2s_channel.local_channel_type == LOCAL_CHANNEL_TYPE_I2C_SCD4X) ?
 						"Sensor I2C address (SCD4x: always 0x62)" :
-						"Enter sensor I2C address (0x76 or 0x77)";
+						"Enter sensor I2C address (0x76 or 0x77)");
 					ESPUI.updateControlLabel(param_2_text, working_str_ptr);
 					snprintf(
 					  general_purpose_gui_buffer, sizeof(general_purpose_gui_buffer),
 					  "0x%02X", (uint8_t)z2s_core->getLocalI2CGroupAddress());
 					ESPUI.updateText(param_2_text, general_purpose_gui_buffer);
 
-					working_str_ptr = 
+					working_str_ptr = (char *)(
 						(z2s_channel.local_channel_type == LOCAL_CHANNEL_TYPE_I2C_SCD4X) ?
 						"Enter altitude in meters (CO2 compensation, 0 = sea level)" :
 						"Enter altitude in meters (sea-level pressure, 0 = measured "
-						"pressure)";
+						"pressure)");
 					ESPUI.updateControlLabel(param_3_number, working_str_ptr);
 					ESPUI.updateNumber(
 					  param_3_number, z2s_core->getLocalI2CGroupAltitude());
