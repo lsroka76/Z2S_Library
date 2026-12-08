@@ -398,7 +398,7 @@
 #define Z2S_DEVICE_DESC_LUMI_W500                           0x600A
 #define Z2S_DEVICE_DESC_SALUS_SQ610NH                       0x600B
 #define Z2S_DEVICE_DESC_SALUS_SQ610RFNH                     0x600C
-                                                            //0x600D
+#define Z2S_DEVICE_DESC_SONOFF_TP_WGZBA                     0x600D
                                                             //0x600E
                                                             //0x600F
                                                             
@@ -889,6 +889,10 @@
 #define IAS_WD_LOUD_ALARM_SID                               0x01
 
 #define SONOFF_SIREN_ALARM_SID                              0x00
+
+//TP-WGZBA: room thermometer and HVAC use NO_CUSTOM_CMD_SID
+#define SONOFF_TP_WGZBA_NTC_TEMPERATURE_SID                 0x01
+#define SONOFF_TP_WGZBA_OCCUPANCY_SID                       0x02
 
 #define IAS_ACE_ARM_CMD_SID                                 0x00
 #define IAS_ACE_PANIC_CMD_SID                               0x01
@@ -2936,6 +2940,14 @@ inline constexpr z2s_device_desc_t Z2S_DEVICES_DESC[] PROGMEM [[maybe_unused]] =
       ESP_ZB_ZCL_CLUSTER_ID_THERMOSTAT,
       LUMI_CUSTOM_CLUSTER,
       ESP_ZB_ZCL_CLUSTER_ID_ELECTRICAL_MEASUREMENT }},
+
+  {	.z2s_device_desc_id = Z2S_DEVICE_DESC_SONOFF_TP_WGZBA,
+    .z2s_device_clusters_count = 3,
+    .z2s_device_config_flags = 0x0,
+    .z2s_device_clusters = { 
+      ESP_ZB_ZCL_CLUSTER_ID_THERMOSTAT,
+      SONOFF_CUSTOM_CLUSTER,
+      ESP_ZB_ZCL_CLUSTER_ID_OCCUPANCY_SENSING }},
 
   { .z2s_device_desc_id = Z2S_DEVICE_DESC_SALUS_SQ610NH,
     .z2s_device_clusters_count = 0,
@@ -6720,6 +6732,11 @@ inline constexpr z2s_device_entity_t Z2S_DEVICES_LIST[] PROGMEM = {
   {	.manufacturer_name = "SONOFF", .model_name = "TRV-ZBT",
     .z2s_device_uid = 18550,
 	  .z2s_device_desc_id = Z2S_DEVICE_DESC_SONOFF_TRVZB,
+	  .z2s_device_endpoints_count = 1},
+
+  {	.manufacturer_name = "SONOFF", .model_name = "TP-WGZBA",
+    .z2s_device_uid = 18560,
+	  .z2s_device_desc_id = Z2S_DEVICE_DESC_SONOFF_TP_WGZBA,
 	  .z2s_device_endpoints_count = 1},
 
   {	.manufacturer_name = "_TZ3000_keabpigv", .model_name = "TS0505A",

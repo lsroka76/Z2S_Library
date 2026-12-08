@@ -105,7 +105,19 @@
 #define SALUS_IT600_CMD_SET 0x46
 
 #define SALUS_IT600_CMD_SET_HEATSETPOINT_MIN    0x01F4 // 500
-#define SALUS_IT600_CMD_SET_HEATSETPOINT_MAX    0x0DAC // 3500 
+#define SALUS_IT600_CMD_SET_HEATSETPOINT_MAX    0x0DAC // 3500
+
+/*****************************************************************************/
+
+//SONOFF TP-WGZBA - TRVZB set, external temperature via 0xFC11/0x601E ARRAY
+#define TP_WGZBA_CMD_SET 0x47
+
+#define TP_WGZBA_CMD_SET_HEATSETPOINT_MIN       0x01F4 // 500
+#define TP_WGZBA_CMD_SET_HEATSETPOINT_MAX       0x0BB8 // 3000
+
+#define TP_WGZBA_REMOTE_SENSOR_LOCAL            0x00
+#define TP_WGZBA_REMOTE_SENSOR_REMOTE           0x01
+#define TP_WGZBA_EXTERNAL_TEMPERATURE_MAX       9990   // 99.9 C x100
 
 /*****************************************************************************/
 
@@ -2123,6 +2135,8 @@ protected:
   void sendTRVTemperatureCalibration(int32_t temperature_calibration);
   void sendTRVExternalSensorTemperature(int32_t external_sensor_temperature);
   void sendTRVExternalSensorInput(bool trv_external_sensor_present);
+  void sendTPWGZBARemoteTemperature(
+    uint8_t sensor_status, int32_t temperature);
   void sendTRVScheduleMode(uint8_t trv_schedule_mode);
   void sendTRVTemperatureHysteresis(int32_t temperature_hysteresis);
   void sendTRVPing();

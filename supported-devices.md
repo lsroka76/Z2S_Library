@@ -1,6 +1,6 @@
 # Supported devices
 
-Generated from the device database of **Z2S-1.7.130-05/12/26**: 815 entries, 299 model IDs, 251 device drivers.
+Generated from the device database of **Z2S-1.8.0-08/12/26**: 823 entries, 306 model IDs, 252 device drivers.
 
 Zigbee devices identify themselves with two values: the **model ID** (for example `TS0201`) and the **manufacturer name** (for example `_TZ3000_akqdg6g7`). The gateway needs both to match an entry below exactly. Many Tuya devices share one model ID, so always check the manufacturer name too. *(empty)* means the device reports no value there.
 
@@ -134,7 +134,7 @@ Your device is missing? Open an issue with its model ID, manufacturer name and, 
 | `LYWSD03MMC` | `Xiaomi` | `TEMPHUMIDITY_SENSOR_1` |
 | `LYWSD03MMC-z` | `Xiaomi` | `TEMPHUMIDITY_SENSOR_1` |
 | `MINI-ZB2GS` | `SONOFF` | `SONOFF_RELAY` |
-| `MINI-ZB2GS-L` | `SONOFF` | `RELAY_1` |
+| `MINI-ZB2GS-L` | `SONOFF` | `SONOFF_RELAY` |
 | `MINI-ZBD` | `SONOFF` | `RELAY_1` |
 | `MINI-ZBDIM` | `SONOFF` | `SONOFF_SMART_DIMMER` |
 | `MINI-ZBRBS` | `SONOFF` | `WINDOW_COVERING_SINGLE` |
@@ -217,6 +217,7 @@ Your device is missing? Open an issue with its model ID, manufacturer name and, 
 | `TH01` | `Zbeacon` | `TUYA_TEMPHUMIDITY_SENSOR` |
 | `TLSR82xx` | `AwoX` | `DIMMER_CT_BULB` |
 | `TLSR82xx` | `TELINK` | `TEMPHUMIDITY_SENSOR` |
+| `TP-WGZBA` | `SONOFF` | `SONOFF_TP_WGZBA` |
 | `TRADFRI bulb E14 CWS globe 806lm` | `IKEA of Sweden` | `IKEA_RGBCCT_BULB` |
 | `TRADFRI bulb E14 WS globe 470lm` | `IKEA of Sweden` | `IKEA_WS_BULB` |
 | `TRADFRI bulb E17 WS globe 440lm` | `IKEA of Sweden` | `IKEA_WS_BULB` |
@@ -435,6 +436,7 @@ Your device is missing? Open an issue with its model ID, manufacturer name and, 
 | `TS011F` | `_TZ3210_cehuw1lw` | `RELAY_1` |
 | `TS011F` | `_TZ3210_drzlxjne` | `TUYA_RELAY_ELECTRICITY_METER` |
 | `TS011F` | `_TZ3210_fgwhjm9j` | `TUYA_RELAY_ELECTRICITY_METER_1` |
+| `TS011F` | `_TZ3210_ho44khu8` | `TUYA_RELAY_ELECTRICITY_METER` |
 | `TS011F` | `_TZ3210_impjp8nb` | `TUYA_RELAY_ELECTRICITY_METER` |
 | `TS011F` | `_TZ3210_rwmitwj4` | `TUYA_RELAY_ELECTRICITY_METER_1` |
 | `TS011F` | `_TZ3210_w0qqde0g` | `TUYA_RELAY_ELECTRICITY_METER_1` |
@@ -796,6 +798,12 @@ Your device is missing? Open an issue with its model ID, manufacturer name and, 
 | `ZBEK-4` | `Adeo` | `RGBCCT_LIGHT_SOURCE` |
 | `ZBFairyLight1` | `@Vajera` | `RELAY_1` |
 | `ZBLevel_Sensor` | `DIY_george1255` | `TUYA_ILLUMINANCE_SENSOR` |
+| `ZBM5-1C-120` | `SONOFF` | `SONOFF_RELAY` |
+| `ZBM5-1C-80/86` | `SONOFF` | `SONOFF_RELAY` |
+| `ZBM5-2C-120` | `SONOFF` | `SONOFF_RELAY` |
+| `ZBM5-2C-80/86` | `SONOFF` | `SONOFF_RELAY` |
+| `ZBM5-3C-120` | `SONOFF` | `SONOFF_RELAY` |
+| `ZBM5-3C-80/86` | `SONOFF` | `SONOFF_RELAY` |
 | `ZBMicro` | `SONOFF` | `RELAY_1` |
 | `ZBMINI-L` | `SONOFF` | `RELAY_1` |
 | `ZBMINIL2` | `SONOFF` | `RELAY_1` |

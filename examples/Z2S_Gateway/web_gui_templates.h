@@ -1448,7 +1448,7 @@ inline constexpr zigbee_attribute_t zigbee_attributes[] PROGMEM = {
 		.zigbee_attribute_id  = 0x0020, 
 	  .zigbee_attribute_cluster_id = ESP_ZB_ZCL_CLUSTER_ID_OCCUPANCY_SENSING, 
 		.zigbee_attribute_datatype_id = ESP_ZB_ZCL_ATTR_TYPE_U16,
-		.zigbee_attribute_name = "SNZB-03P/06P MOTION TIMEOUT (03P: 5-60, 06P: 15-65535 [s])"
+		.zigbee_attribute_name = "SNZB-03P/06P/TP-WGZBA MOTION TIMEOUT (03P: 5-60, 06P: 15-65535, TP: 10-3600 [s])"
 	},
 	{
 		.zigbee_attribute_id  = 0x0022, 
@@ -1661,7 +1661,7 @@ inline constexpr zigbee_attribute_t zigbee_attributes[] PROGMEM = {
 	.zigbee_attribute_id  = SONOFF_CUSTOM_CLUSTER_CHILD_LOCK_ID, 
 	.zigbee_attribute_cluster_id = SONOFF_CUSTOM_CLUSTER, 
 	.zigbee_attribute_datatype_id = ESP_ZB_ZCL_ATTR_TYPE_BOOL,
-	.zigbee_attribute_name = "CHILD LOCK (TRVZB)"
+	.zigbee_attribute_name = "CHILD LOCK (TRVZB/TP-WGZBA)"
 	},
 	{
 	.zigbee_attribute_id  = SONOFF_CUSTOM_CLUSTER_TURBO_MODE_ID, 
@@ -1673,13 +1673,13 @@ inline constexpr zigbee_attribute_t zigbee_attributes[] PROGMEM = {
 	.zigbee_attribute_id  = SONOFF_CUSTOM_CLUSTER_OPEN_WINDOW_ID, 
 	.zigbee_attribute_cluster_id = SONOFF_CUSTOM_CLUSTER, 
 	.zigbee_attribute_datatype_id = ESP_ZB_ZCL_ATTR_TYPE_BOOL,
-	.zigbee_attribute_name = "OPEN WINDOW (TRVZB)"
+	.zigbee_attribute_name = "OPEN WINDOW (TRVZB/TP-WGZBA)"
 	},
 	{
 	.zigbee_attribute_id  = SONOFF_CUSTOM_CLUSTER_FROST_PROTECTION_TEMPERATURE_ID, 
 	.zigbee_attribute_cluster_id = SONOFF_CUSTOM_CLUSTER, 
 	.zigbee_attribute_datatype_id = ESP_ZB_ZCL_ATTR_TYPE_S16,
-	.zigbee_attribute_name = "FROST PROTECTION [4°C...35°C/0.5°C/x100] (TRVZB)"
+	.zigbee_attribute_name = "FROST PROTECTION [TRVZB 4°C...35°C, TP-WGZBA 5°C...15°C/0.5°C/x100]"
 	},
 	{
 	.zigbee_attribute_id  = SONOFF_CUSTOM_CLUSTER_IDLE_STEPS_ID, 
@@ -1752,6 +1752,90 @@ inline constexpr zigbee_attribute_t zigbee_attributes[] PROGMEM = {
 	.zigbee_attribute_cluster_id = SONOFF_CUSTOM_CLUSTER, 
 	.zigbee_attribute_datatype_id = ESP_ZB_ZCL_ATTR_TYPE_8BITMAP,
 	.zigbee_attribute_name = "PID MODE (TRVZB 1.4.4) - by@LukiSpajder"
+	},
+	{
+	.zigbee_attribute_id  = SONOFF_CUSTOM_CLUSTER_TP_RELAY_OUTPUT_TYPE_ID, 
+	.zigbee_attribute_cluster_id = SONOFF_CUSTOM_CLUSTER, 
+	.zigbee_attribute_datatype_id = ESP_ZB_ZCL_ATTR_TYPE_8BITMAP,
+	.zigbee_attribute_name = "RELAY OUTPUT TYPE (TP-WGZBA)"
+	},
+	{
+	.zigbee_attribute_id  = SONOFF_CUSTOM_CLUSTER_TP_NTC_TEMPERATURE_ID, 
+	.zigbee_attribute_cluster_id = SONOFF_CUSTOM_CLUSTER, 
+	.zigbee_attribute_datatype_id = ESP_ZB_ZCL_ATTR_TYPE_S16,
+	.zigbee_attribute_name = "NTC PROBE TEMPERATURE [°C x100] (TP-WGZBA, READ ONLY)"
+	},
+	{
+	.zigbee_attribute_id  = SONOFF_CUSTOM_CLUSTER_TP_OVERHEAT_ENABLE_ID, 
+	.zigbee_attribute_cluster_id = SONOFF_CUSTOM_CLUSTER, 
+	.zigbee_attribute_datatype_id = ESP_ZB_ZCL_ATTR_TYPE_BOOL,
+	.zigbee_attribute_name = "NTC OVERHEAT PROTECTION (TP-WGZBA)"
+	},
+	{
+	.zigbee_attribute_id  = SONOFF_CUSTOM_CLUSTER_TP_OVERHEAT_TEMPERATURE_ID, 
+	.zigbee_attribute_cluster_id = SONOFF_CUSTOM_CLUSTER, 
+	.zigbee_attribute_datatype_id = ESP_ZB_ZCL_ATTR_TYPE_S16,
+	.zigbee_attribute_name = "NTC OVERHEAT TEMPERATURE [20°C...50°C/0.5°C/x100] (TP-WGZBA)"
+	},
+	{
+	.zigbee_attribute_id  = SONOFF_CUSTOM_CLUSTER_TP_RADAR_ENABLE_ID, 
+	.zigbee_attribute_cluster_id = SONOFF_CUSTOM_CLUSTER, 
+	.zigbee_attribute_datatype_id = ESP_ZB_ZCL_ATTR_TYPE_BOOL,
+	.zigbee_attribute_name = "RADAR DETECTION (TP-WGZBA)"
+	},
+	{
+	.zigbee_attribute_id  = SONOFF_CUSTOM_CLUSTER_TP_RADAR_SENSITIVITY_ID, 
+	.zigbee_attribute_cluster_id = SONOFF_CUSTOM_CLUSTER, 
+	.zigbee_attribute_datatype_id = ESP_ZB_ZCL_ATTR_TYPE_U8,
+	.zigbee_attribute_name = "RADAR SENSITIVITY (TP-WGZBA)"
+	},
+	{
+	.zigbee_attribute_id  = SONOFF_CUSTOM_CLUSTER_TP_RADAR_DND_ENABLE_ID, 
+	.zigbee_attribute_cluster_id = SONOFF_CUSTOM_CLUSTER, 
+	.zigbee_attribute_datatype_id = ESP_ZB_ZCL_ATTR_TYPE_BOOL,
+	.zigbee_attribute_name = "RADAR DO NOT DISTURB (TP-WGZBA)"
+	},
+	{
+	.zigbee_attribute_id  = SONOFF_CUSTOM_CLUSTER_TP_DEFAULT_DISPLAY_PAGE_ID, 
+	.zigbee_attribute_cluster_id = SONOFF_CUSTOM_CLUSTER, 
+	.zigbee_attribute_datatype_id = ESP_ZB_ZCL_ATTR_TYPE_U8,
+	.zigbee_attribute_name = "SCREEN TEMPERATURE DISPLAY (TP-WGZBA 1.0.6)"
+	},
+	{
+	.zigbee_attribute_id  = SONOFF_CUSTOM_CLUSTER_TP_SCREEN_WORKING_BRIGHTNESS_ID, 
+	.zigbee_attribute_cluster_id = SONOFF_CUSTOM_CLUSTER, 
+	.zigbee_attribute_datatype_id = ESP_ZB_ZCL_ATTR_TYPE_U8,
+	.zigbee_attribute_name = "SCREEN ACTIVE BRIGHTNESS [0-8] (TP-WGZBA)"
+	},
+	{
+	.zigbee_attribute_id  = SONOFF_CUSTOM_CLUSTER_TP_SCREEN_STANDBY_BRIGHTNESS_ID, 
+	.zigbee_attribute_cluster_id = SONOFF_CUSTOM_CLUSTER, 
+	.zigbee_attribute_datatype_id = ESP_ZB_ZCL_ATTR_TYPE_U8,
+	.zigbee_attribute_name = "SCREEN STANDBY BRIGHTNESS [0-8] (TP-WGZBA)"
+	},
+	{
+	.zigbee_attribute_id  = SONOFF_CUSTOM_CLUSTER_TP_SCREEN_NIGHT_MODE_ENABLE_ID, 
+	.zigbee_attribute_cluster_id = SONOFF_CUSTOM_CLUSTER, 
+	.zigbee_attribute_datatype_id = ESP_ZB_ZCL_ATTR_TYPE_BOOL,
+	.zigbee_attribute_name = "SCREEN NIGHT MODE (TP-WGZBA)"
+	},
+	{
+	.zigbee_attribute_id  = SONOFF_CUSTOM_CLUSTER_TP_SCREEN_NIGHT_BRIGHTNESS_ID, 
+	.zigbee_attribute_cluster_id = SONOFF_CUSTOM_CLUSTER, 
+	.zigbee_attribute_datatype_id = ESP_ZB_ZCL_ATTR_TYPE_U8,
+	.zigbee_attribute_name = "SCREEN NIGHT BRIGHTNESS [0-8] (TP-WGZBA)"
+	},
+	{
+	.zigbee_attribute_id  = SONOFF_CUSTOM_CLUSTER_TP_HOLIDAY_ENABLE_ID, 
+	.zigbee_attribute_cluster_id = SONOFF_CUSTOM_CLUSTER, 
+	.zigbee_attribute_datatype_id = ESP_ZB_ZCL_ATTR_TYPE_BOOL,
+	.zigbee_attribute_name = "HOLIDAY MODE (TP-WGZBA 1.0.6)"
+	},
+	{
+	.zigbee_attribute_id  = SONOFF_CUSTOM_CLUSTER_TP_ANTI_STUCK_ENABLE_ID, 
+	.zigbee_attribute_cluster_id = SONOFF_CUSTOM_CLUSTER, 
+	.zigbee_attribute_datatype_id = ESP_ZB_ZCL_ATTR_TYPE_BOOL,
+	.zigbee_attribute_name = "ANTI-STUCK (TP-WGZBA 1.0.6)"
 	},
 	{
 	.zigbee_attribute_id  = SONOFF_CUSTOM_CLUSTER_AC_CURRENT_ID, 
@@ -2254,6 +2338,120 @@ inline constexpr zigbee_attribute_value_t zigbee_attribute_values [] PROGMEM = {
 		.zigbee_cluster_id = SONOFF_CUSTOM_CLUSTER,
 		.zigbee_attribute_value_name = "PID",
 		.zigbee_attribute_value = 0x02
+	},
+	{
+		.zigbee_attribute_id = SONOFF_CUSTOM_CLUSTER_TP_OVERHEAT_ENABLE_ID,
+		.zigbee_cluster_id = SONOFF_CUSTOM_CLUSTER,
+		.zigbee_attribute_value_name = "OFF",
+		.zigbee_attribute_value = 0x00
+	},
+	{
+		.zigbee_attribute_id = SONOFF_CUSTOM_CLUSTER_TP_OVERHEAT_ENABLE_ID,
+		.zigbee_cluster_id = SONOFF_CUSTOM_CLUSTER,
+		.zigbee_attribute_value_name = "ON",
+		.zigbee_attribute_value = 0x01
+	},
+	{
+		.zigbee_attribute_id = SONOFF_CUSTOM_CLUSTER_TP_RADAR_ENABLE_ID,
+		.zigbee_cluster_id = SONOFF_CUSTOM_CLUSTER,
+		.zigbee_attribute_value_name = "OFF",
+		.zigbee_attribute_value = 0x00
+	},
+	{
+		.zigbee_attribute_id = SONOFF_CUSTOM_CLUSTER_TP_RADAR_ENABLE_ID,
+		.zigbee_cluster_id = SONOFF_CUSTOM_CLUSTER,
+		.zigbee_attribute_value_name = "ON",
+		.zigbee_attribute_value = 0x01
+	},
+	{
+		.zigbee_attribute_id = SONOFF_CUSTOM_CLUSTER_TP_RADAR_DND_ENABLE_ID,
+		.zigbee_cluster_id = SONOFF_CUSTOM_CLUSTER,
+		.zigbee_attribute_value_name = "OFF",
+		.zigbee_attribute_value = 0x00
+	},
+	{
+		.zigbee_attribute_id = SONOFF_CUSTOM_CLUSTER_TP_RADAR_DND_ENABLE_ID,
+		.zigbee_cluster_id = SONOFF_CUSTOM_CLUSTER,
+		.zigbee_attribute_value_name = "ON",
+		.zigbee_attribute_value = 0x01
+	},
+	{
+		.zigbee_attribute_id = SONOFF_CUSTOM_CLUSTER_TP_SCREEN_NIGHT_MODE_ENABLE_ID,
+		.zigbee_cluster_id = SONOFF_CUSTOM_CLUSTER,
+		.zigbee_attribute_value_name = "OFF",
+		.zigbee_attribute_value = 0x00
+	},
+	{
+		.zigbee_attribute_id = SONOFF_CUSTOM_CLUSTER_TP_SCREEN_NIGHT_MODE_ENABLE_ID,
+		.zigbee_cluster_id = SONOFF_CUSTOM_CLUSTER,
+		.zigbee_attribute_value_name = "ON",
+		.zigbee_attribute_value = 0x01
+	},
+	{
+		.zigbee_attribute_id = SONOFF_CUSTOM_CLUSTER_TP_HOLIDAY_ENABLE_ID,
+		.zigbee_cluster_id = SONOFF_CUSTOM_CLUSTER,
+		.zigbee_attribute_value_name = "OFF",
+		.zigbee_attribute_value = 0x00
+	},
+	{
+		.zigbee_attribute_id = SONOFF_CUSTOM_CLUSTER_TP_HOLIDAY_ENABLE_ID,
+		.zigbee_cluster_id = SONOFF_CUSTOM_CLUSTER,
+		.zigbee_attribute_value_name = "ON",
+		.zigbee_attribute_value = 0x01
+	},
+	{
+		.zigbee_attribute_id = SONOFF_CUSTOM_CLUSTER_TP_ANTI_STUCK_ENABLE_ID,
+		.zigbee_cluster_id = SONOFF_CUSTOM_CLUSTER,
+		.zigbee_attribute_value_name = "OFF",
+		.zigbee_attribute_value = 0x00
+	},
+	{
+		.zigbee_attribute_id = SONOFF_CUSTOM_CLUSTER_TP_ANTI_STUCK_ENABLE_ID,
+		.zigbee_cluster_id = SONOFF_CUSTOM_CLUSTER,
+		.zigbee_attribute_value_name = "ON",
+		.zigbee_attribute_value = 0x01
+	},
+	{
+		.zigbee_attribute_id = SONOFF_CUSTOM_CLUSTER_TP_RELAY_OUTPUT_TYPE_ID,
+		.zigbee_cluster_id = SONOFF_CUSTOM_CLUSTER,
+		.zigbee_attribute_value_name = "NORMALLY OPEN (NO)",
+		.zigbee_attribute_value = 0x00
+	},
+	{
+		.zigbee_attribute_id = SONOFF_CUSTOM_CLUSTER_TP_RELAY_OUTPUT_TYPE_ID,
+		.zigbee_cluster_id = SONOFF_CUSTOM_CLUSTER,
+		.zigbee_attribute_value_name = "NORMALLY CLOSED (NC)",
+		.zigbee_attribute_value = 0x01
+	},
+	{
+		.zigbee_attribute_id = SONOFF_CUSTOM_CLUSTER_TP_RADAR_SENSITIVITY_ID,
+		.zigbee_cluster_id = SONOFF_CUSTOM_CLUSTER,
+		.zigbee_attribute_value_name = "LOW",
+		.zigbee_attribute_value = 0x00
+	},
+	{
+		.zigbee_attribute_id = SONOFF_CUSTOM_CLUSTER_TP_RADAR_SENSITIVITY_ID,
+		.zigbee_cluster_id = SONOFF_CUSTOM_CLUSTER,
+		.zigbee_attribute_value_name = "MEDIUM",
+		.zigbee_attribute_value = 0x01
+	},
+	{
+		.zigbee_attribute_id = SONOFF_CUSTOM_CLUSTER_TP_RADAR_SENSITIVITY_ID,
+		.zigbee_cluster_id = SONOFF_CUSTOM_CLUSTER,
+		.zigbee_attribute_value_name = "HIGH",
+		.zigbee_attribute_value = 0x02
+	},
+	{
+		.zigbee_attribute_id = SONOFF_CUSTOM_CLUSTER_TP_DEFAULT_DISPLAY_PAGE_ID,
+		.zigbee_cluster_id = SONOFF_CUSTOM_CLUSTER,
+		.zigbee_attribute_value_name = "AMBIENT TEMPERATURE",
+		.zigbee_attribute_value = 0x00
+	},
+	{
+		.zigbee_attribute_id = SONOFF_CUSTOM_CLUSTER_TP_DEFAULT_DISPLAY_PAGE_ID,
+		.zigbee_cluster_id = SONOFF_CUSTOM_CLUSTER,
+		.zigbee_attribute_value_name = "TARGET TEMPERATURE",
+		.zigbee_attribute_value = 0x01
 	},
 	{
 		.zigbee_attribute_id = SONOFF_CUSTOM_CLUSTER_OUTLET_CONTROL_PROTECT_ID,

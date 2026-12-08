@@ -2414,6 +2414,12 @@ void Z2S_onOccupancyReceive(
 
       sub_id = SONOFF_PRESENCE_SENSOR_OCCUPANCY_SID;
     break;
+
+
+    case Z2S_DEVICE_DESC_SONOFF_TP_WGZBA:
+
+      sub_id = SONOFF_TP_WGZBA_OCCUPANCY_SID;
+    break;
   }
 
   if (z2s_core->getChannelSubId() != sub_id)
@@ -2546,10 +2552,25 @@ void Z2S_onThermostatReceive(
     short_addr, endpoint, cluster, SUPLA_CHANNELTYPE_HUMIDITYANDTEMPSENSOR, 
     NO_CUSTOM_CMD_SID);
 
-  if (!element_1)
-    element_1 = Z2S_findZ2SElement(
-      short_addr, endpoint, cluster, SUPLA_CHANNELTYPE_THERMOMETER, 
-      NO_CUSTOM_CMD_SID);
+  if (!element_1) {
+
+    //room thermometer of the thermostat - TP-WGZBA has a second thermometer
+    //(NTC probe, own sub id), so skip channels with that sub id
+    for (Z2S_Core *z2s_core : Z2S_Cores) {
+
+      if ((z2s_core->getChannelShortAddress() == short_addr) &&
+          (z2s_core->getChannelEndpoint() == endpoint) &&
+          (z2s_core->getZ2SChannelType() == SUPLA_CHANNELTYPE_THERMOMETER) &&
+          !((z2s_core->getChannelModelId() == 
+             Z2S_DEVICE_DESC_SONOFF_TP_WGZBA) &&
+            (z2s_core->getChannelSubId() == 
+             SONOFF_TP_WGZBA_NTC_TEMPERATURE_SID))) {
+
+        element_1 = z2s_core->getZ2SElementPtr();
+        break;
+      }
+    }
+  }
 
   Supla::Element* element_2 = Z2S_findZ2SElement(
     short_addr, endpoint, cluster, SUPLA_CHANNELTYPE_HVAC, 
@@ -3983,6 +4004,35 @@ void Z2S_onSonoffCustomClusterReceive(
       
       msgZ2SDeviceHvac(
         element, TRV_CHILD_LOCK_MSG, readAttr<uint8_t>(attribute));
+    } break;
+
+    //TP-WGZBA NTC probe: S16 0.01 C or fault code (z2m 
+    //parseSonoffTpWgzbaNtcTemperature)
+    case SONOFF_CUSTOM_CLUSTER_TP_NTC_TEMPERATURE_ID: {
+
+      Supla::Element* element = Z2S_findZ2SElement(
+        short_addr, endpoint, cluster, SUPLA_CHANNELTYPE_THERMOMETER, 
+        SONOFF_TP_WGZBA_NTC_TEMPERATURE_SID);
+      
+      if (!element) {
+        no_channel_found_error_func(short_addr);
+        return;
+      }
+
+      uint16_t ntc_raw = readAttr<uint16_t>(attribute);
+      int16_t ntc_temperature = (int16_t)ntc_raw;
+
+      if ((ntc_raw == SONOFF_TP_NTC_INVALID_UNKNOWN) ||
+          (ntc_raw == SONOFF_TP_NTC_NOT_CONNECTED) ||
+          (ntc_raw == SONOFF_TP_NTC_SHORT_CIRCUIT) ||
+          (ntc_raw == SONOFF_TP_NTC_ADC_INVALID) ||
+          (ntc_temperature < SONOFF_TP_NTC_MINIMUM_RAW)) {
+
+        log_w("TP-WGZBA NTC probe fault/invalid: 0x%04X", ntc_raw);
+        msgZ2SDeviceTempHumidityTemp(element, TEMPERATURE_NOT_AVAILABLE);
+      } else
+        msgZ2SDeviceTempHumidityTemp(
+          element, (float)ntc_temperature / 100);
     } break;
 
     case SONOFF_CUSTOM_CLUSTER_TAMPER_ID: {
@@ -8098,6 +8148,51 @@ case Z2S_DEVICE_DESC_TUYA_3PHASES_V1_ELECTRICITY_METER: {
         addZ2SDeviceHvac(
           &zbGateway, device, first_free_slot, 
           Z2S_Core::getZ2SChannelNumberByChannelIndex(trv_thermometer_slot)); 
+      } break;
+      
+/*****************************************************************************/   
+
+      case Z2S_DEVICE_DESC_SONOFF_TP_WGZBA: {
+      
+        addZ2SDeviceTempHumidity(
+          device, first_free_slot, NO_CUSTOM_CMD_SID, "HVAC TEMP", 0, false);
+        
+        uint8_t trv_thermometer_slot = first_free_slot;
+        Z2S_setChannelFlags(
+          trv_thermometer_slot, USER_DATA_FLAG_CORRECTIONS_DISABLED);
+        
+        first_free_slot = Z2S_findFirstFreeChannelsTableSlot();
+        if (first_free_slot == 0xFF) {
+
+          devices_table_full_error_func();
+          return ADD_Z2S_DEVICE_STATUS_DT_FWA;
+        }
+
+        addZ2SDeviceHvac(
+          &zbGateway, device, first_free_slot, 
+          Z2S_Core::getZ2SChannelNumberByChannelIndex(trv_thermometer_slot)); 
+
+        first_free_slot = Z2S_findFirstFreeChannelsTableSlot();
+        if (first_free_slot == 0xFF) {
+
+          devices_table_full_error_func();
+          return ADD_Z2S_DEVICE_STATUS_DT_FWA;
+        }
+
+        addZ2SDeviceTempHumidity(
+          device, first_free_slot, SONOFF_TP_WGZBA_NTC_TEMPERATURE_SID, 
+          "NTC PROBE", 0, false);
+
+        first_free_slot = Z2S_findFirstFreeChannelsTableSlot();
+        if (first_free_slot == 0xFF) {
+
+          devices_table_full_error_func();
+          return ADD_Z2S_DEVICE_STATUS_DT_FWA;
+        }
+
+        addZ2SDeviceIASzone(
+          device, first_free_slot, SONOFF_TP_WGZBA_OCCUPANCY_SID, "RADAR", 
+          SUPLA_CHANNELFNC_ALARMARMAMENTSENSOR);
       } break;
       
 /*****************************************************************************/   

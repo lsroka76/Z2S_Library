@@ -162,6 +162,12 @@ uint8_t getZ2SDeviceHvacCmdSet(uint32_t model_id, uint8_t Zb_device_id) {
     } break;
 
 
+    case Z2S_DEVICE_DESC_SONOFF_TP_WGZBA: {
+
+      return TP_WGZBA_CMD_SET;
+    } break;
+
+
     case Z2S_DEVICE_DESC_BOSCH_BTHRA: {
 
       return BOSCH_CMD_SET;
@@ -264,6 +270,14 @@ void initZ2SDeviceHvacExt(
         trv_external_sensor_mode = EXTERNAL_TEMPERATURE_SENSOR_USE_INPUT; 
         hvac_room_temperature_min = TRVZB_CMD_SET_HEATSETPOINT_MIN;
         hvac_room_temperature_max = TRVZB_CMD_SET_HEATSETPOINT_MAX;
+      } break;
+
+
+      case TP_WGZBA_CMD_SET: {
+
+        trv_external_sensor_mode = EXTERNAL_TEMPERATURE_SENSOR_USE_INPUT; 
+        hvac_room_temperature_min = TP_WGZBA_CMD_SET_HEATSETPOINT_MIN;
+        hvac_room_temperature_max = TP_WGZBA_CMD_SET_HEATSETPOINT_MAX;
       } break;
 
 

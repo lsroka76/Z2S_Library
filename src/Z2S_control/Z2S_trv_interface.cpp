@@ -88,6 +88,7 @@ Supla::Control::Z2S_TRVInterface::Z2S_TRVInterface(
   switch (_trv_commands_set) {
 
     case TRVZB_CMD_SET:
+    case TP_WGZBA_CMD_SET:
     case BOSCH_CMD_SET:
     case EUROTRONIC_CMD_SET:
     case LUMI_CMD_SET:
@@ -437,6 +438,7 @@ void Supla::Control::Z2S_TRVInterface::sendTRVTemperatureSetpoint(
     } else
 
     if ((_trv_commands_set == TRVZB_CMD_SET) ||
+        (_trv_commands_set == TP_WGZBA_CMD_SET) ||
         (_trv_commands_set == BOSCH_CMD_SET) ||
         (_trv_commands_set == LUMI_CMD_SET) ||
         (_trv_commands_set == DANFOSS_CMD_SET) ||
@@ -512,6 +514,7 @@ void Supla::Control::Z2S_TRVInterface::readTRVLocalTemperature(
     } else
 
     if ((_trv_commands_set == TRVZB_CMD_SET) ||
+        (_trv_commands_set == TP_WGZBA_CMD_SET) ||
         (_trv_commands_set == BOSCH_CMD_SET) ||
         (_trv_commands_set == EUROTRONIC_CMD_SET) ||
         (_trv_commands_set == LUMI_CMD_SET) ||
@@ -571,6 +574,7 @@ void Supla::Control::Z2S_TRVInterface::sendTRVTemperatureCalibration(
     } else 
 
     if ((_trv_commands_set == TRVZB_CMD_SET) ||
+        (_trv_commands_set == TP_WGZBA_CMD_SET) ||
         (_trv_commands_set == BOSCH_CMD_SET) ||
         (_trv_commands_set == EUROTRONIC_CMD_SET) ||
         (_trv_commands_set == LUMI_CMD_SET) ||
@@ -770,6 +774,38 @@ uint8_t buildLumiFFF2CmdSendTemperatureParams(
 
 /*****************************************************************************/
 
+//TP-WGZBA remote temperature, 0xFC11/0x601E ARRAY of U8 (as z2m
+//buildSonoffTpWgzbaRemoteAttributeLinkage, no manufacturer code):
+//01 01 00 01 03 <status> <temperature x100 S16 LE>
+//status: 0 local sensor, 1 remote sensor
+
+void Supla::Control::Z2S_TRVInterface::sendTPWGZBARemoteTemperature(
+  uint8_t sensor_status, int32_t temperature) {
+
+  temperature = constrain(temperature, 0, TP_WGZBA_EXTERNAL_TEMPERATURE_MAX);
+
+  int16_t temperature_s16 = (int16_t)temperature;
+
+  uint8_t array_buffer[11] = {
+    (uint8_t)ESP_ZB_ZCL_ATTR_TYPE_U8, //array element type
+    0x08, 0x00,                     //elements count (LE)
+    0x01, 0x01, 0x00, 0x01, 0x03,
+    sensor_status,
+    (uint8_t)(temperature_s16 & 0xFF),
+    (uint8_t)((temperature_s16 >> 8) & 0xFF) };
+
+  log_i(
+    "TP-WGZBA remote temperature: status %u, temperature %d", 
+    sensor_status, temperature_s16);
+
+  zbGateway.sendAttributeWriteExt(
+    _short_addr, _endpoint, SONOFF_CUSTOM_CLUSTER, 
+    SONOFF_CUSTOM_CLUSTER_REMOTE_SENSOR_DATA, ESP_ZB_ZCL_ATTR_TYPE_ARRAY,
+    sizeof(array_buffer), array_buffer);
+}
+
+/*****************************************************************************/
+
 void Supla::Control::Z2S_TRVInterface::sendTRVExternalSensorTemperature(
   int32_t external_sensor_temperature) {
 
@@ -792,6 +828,10 @@ void Supla::Control::Z2S_TRVInterface::sendTRVExternalSensorTemperature(
         TRVZB_CMD_SET_EXTERNAL_TEMPERATURE_INPUT, 
         ESP_ZB_ZCL_ATTR_TYPE_S16, 2, &external_sensor_temperature);
     }
+
+    if (_trv_commands_set == TP_WGZBA_CMD_SET) 
+      sendTPWGZBARemoteTemperature(
+        TP_WGZBA_REMOTE_SENSOR_REMOTE, external_sensor_temperature);
 
     if (_trv_commands_set == BOSCH_CMD_SET) {
       
@@ -856,6 +896,11 @@ void Supla::Control::Z2S_TRVInterface::sendTRVExternalSensorInput(
         TRVZB_CMD_SET_TEMPERATURE_SENSOR_SELECT, ESP_ZB_ZCL_ATTR_TYPE_U8, 1, 
         &temperature_selector);
     }
+
+    //z2m: switching to local sends status 0 with temperature 0
+    if ((_trv_commands_set == TP_WGZBA_CMD_SET) && 
+        (!trv_external_sensor_present))
+      sendTPWGZBARemoteTemperature(TP_WGZBA_REMOTE_SENSOR_LOCAL, 0);
 
     if (_trv_commands_set == LUMI_CMD_SET) {
 
@@ -1028,6 +1073,7 @@ void Supla::Control::Z2S_TRVInterface::sendTRVSystemMode(
               _trv_commands_set);
     } else 
     if ((_trv_commands_set == TRVZB_CMD_SET) ||
+        (_trv_commands_set == TP_WGZBA_CMD_SET) ||
         (_trv_commands_set == LUMI_W500_CMD_SET)) {
       
       trv_system_mode = (trv_system_mode == 0) ? 0 : 4; //
@@ -1166,6 +1212,7 @@ void Supla::Control::Z2S_TRVInterface::sendTRVScheduleMode(
               _trv_commands_set);
     } else 
     if ((_trv_commands_set == TRVZB_CMD_SET) ||
+        (_trv_commands_set == TP_WGZBA_CMD_SET) ||
         (_trv_commands_set == DANFOSS_CMD_SET)) {
 
       trv_schedule_mode = (trv_schedule_mode == 0) ? 4 : 1; //
@@ -1279,7 +1326,8 @@ void Supla::Control::Z2S_TRVInterface::sendTRVChildLock(
               _trv_commands_set);
     } else 
 
-    if (_trv_commands_set == TRVZB_CMD_SET) {
+    if ((_trv_commands_set == TRVZB_CMD_SET) ||
+        (_trv_commands_set == TP_WGZBA_CMD_SET)) {
 
       if (send_value) {
 
@@ -1437,6 +1485,7 @@ void Supla::Control::Z2S_TRVInterface::sendTRVPing() {
     log_i("sending ping");
  
     if ((_trv_commands_set == TRVZB_CMD_SET) ||
+        (_trv_commands_set == TP_WGZBA_CMD_SET) ||
         (_trv_commands_set == BOSCH_CMD_SET) ||
         (_trv_commands_set == EUROTRONIC_CMD_SET) ||
         (_trv_commands_set == DANFOSS_CMD_SET) ||
@@ -1453,6 +1502,11 @@ void Supla::Control::Z2S_TRVInterface::sendTRVPing() {
         _short_addr, _endpoint, ESP_ZB_ZCL_CLUSTER_ID_THERMOSTAT, 5, 
         &attributes[0]);
     }
+
+    if (_trv_commands_set == TP_WGZBA_CMD_SET)
+      zbGateway.sendAttributeRead(
+        _short_addr, _endpoint, SONOFF_CUSTOM_CLUSTER,
+        SONOFF_CUSTOM_CLUSTER_TP_NTC_TEMPERATURE_ID, false);
 
     if (_trv_commands_set == LUMI_CMD_SET) {
 

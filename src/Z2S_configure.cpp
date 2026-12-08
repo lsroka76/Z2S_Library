@@ -509,6 +509,34 @@ void Z2S_configureDeviceSpecificReporting(
     } break;
 
 
+    case Z2S_DEVICE_DESC_SONOFF_TP_WGZBA: {
+
+      // no reporting configured (z2m does none either), initial state only;
+      // 0xFC11 read without manufacturer code, as z2m
+      uint16_t thermostat_attributes[5] = {
+        ESP_ZB_ZCL_ATTR_THERMOSTAT_LOCAL_TEMPERATURE_ID,
+        ESP_ZB_ZCL_ATTR_THERMOSTAT_OCCUPIED_HEATING_SETPOINT_ID,
+        ESP_ZB_ZCL_ATTR_THERMOSTAT_LOCAL_TEMPERATURE_CALIBRATION_ID,
+        ESP_ZB_ZCL_ATTR_THERMOSTAT_SYSTEM_MODE_ID,
+        ESP_ZB_ZCL_ATTR_THERMOSTAT_THERMOSTAT_RUNNING_STATE_ID };
+
+      zbGateway.sendAttributesRead(
+        device, ESP_ZB_ZCL_CLUSTER_ID_THERMOSTAT, 5, 
+        &thermostat_attributes[0]);
+
+      zbGateway.sendAttributeRead(
+        device, SONOFF_CUSTOM_CLUSTER, SONOFF_CUSTOM_CLUSTER_CHILD_LOCK_ID,
+        false);
+
+      zbGateway.sendAttributeRead(
+        device, SONOFF_CUSTOM_CLUSTER, 
+        SONOFF_CUSTOM_CLUSTER_TP_NTC_TEMPERATURE_ID, false);
+
+      zbGateway.sendAttributeRead(
+        device, ESP_ZB_ZCL_CLUSTER_ID_OCCUPANCY_SENSING,
+        ESP_ZB_ZCL_ATTR_OCCUPANCY_SENSING_OCCUPANCY_ID, false);
+    } break;
+
     case Z2S_DEVICE_DESC_SONOFF_SIREN: {
 
       // initial state, same reads as z2m configure/onEvent
