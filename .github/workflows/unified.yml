@@ -184,6 +184,10 @@ jobs:
           fi
           cp ./core/HTTPUpdateServer.h ~/.arduino15/packages/esp32/hardware/esp32/3.3.6/libraries/HTTPUpdateServer/src/HTTPUpdateServer.h
 
+      - name: Check web assets
+        if: ${{ matrix.sketch == 'Z2S_Gateway' }}
+        run: python3 tools/gen_web_assets.py --check
+
       - name: Prepare C6_NCP Sources
         if: ${{ matrix.sketch == 'Z2S_C6_NCP' }}
         run: cp ./src/Zigbee* ./src/GeminiProtocol* ./examples/Z2S_C6_NCP/

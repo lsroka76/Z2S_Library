@@ -1,0 +1,1148 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Z2S Control Panel</title>
+<style>
+:root{--bg:#181b20;--card:#252a32;--card-hdr:#1f242b;--text:#f1f5f9;--muted:#cbd5e1;--accent:#3b82f6;--emerald:#10b981;--alizarin:#e74c3c;--border:#374151;--max-w:1020px}
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;background:var(--bg);color:var(--text);font-size:13px;line-height:1.45}
+header{background:#111317;border-bottom:1px solid var(--border);padding:10px 16px}
+.hdr-inner{max-width:var(--max-w);margin:0 auto;display:flex;justify-content:space-between;align-items:center}
+header h1{margin:0;font-size:16px;font-weight:700;letter-spacing:.5px;color:#fff}
+#ws-status{font-size:11px;padding:3px 10px;border-radius:12px;font-weight:600;background:#dc2626;color:#fff}
+#ws-status.online{background:#16a34a}
+.tabs-bar{background:#14171c;border-bottom:1px solid var(--border);padding:10px 16px 0}
+.tabs-nav{max-width:var(--max-w);margin:0 auto;display:flex;flex-wrap:wrap;gap:4px}
+.tab-btn{background:#1e2229;color:#94a3b8;border:1px solid var(--border);border-bottom:none;padding:8px 13px;font-size:12px;font-weight:600;cursor:pointer;border-radius:6px 6px 0 0;transition:all .15s}
+.tab-btn:hover{color:#fff;background:#282d37}
+.tab-btn.active{color:#fff;background:var(--card);border-color:var(--accent);border-bottom:2px solid var(--card);margin-bottom:-1px}
+.tab-pane{display:none;padding:14px 16px;max-width:var(--max-w);margin:0 auto}
+.tab-pane.active{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-start;justify-content:space-between}
+.separator{width:100%;border-bottom:1px solid var(--border);padding:8px 4px 4px;margin-top:4px;font-weight:700;font-size:13px;color:#60a5fa;text-transform:uppercase;letter-spacing:.6px}
+.panel{background:var(--card);border:1px solid var(--border);border-bottom:3px solid #111317;border-radius:6px;padding:12px 14px;width:calc(50% - 6px);display:flex;flex-wrap:wrap;justify-content:center;align-items:flex-end;align-content:flex-start;gap:0;box-shadow:0 3px 6px rgba(0,0,0,.25);text-align:center;transition:opacity .2s}
+.panel.wide{width:100%}
+.panel-col{width:calc(50% - 6px);display:flex;flex-direction:column;gap:12px}
+.panel-col>.panel{width:100%}
+.panel.panel-disabled{opacity:.45;background:#1c2026;border-color:#2d333b;border-bottom-color:#111317;pointer-events:none;filter:grayscale(30%)}
+@media(max-width:760px){.panel,.panel-col{width:100%}}
+.panel-hdr{width:100%;font-size:13px;font-weight:700;color:#fff;background:rgba(0,0,0,.22);padding:6px 10px;margin:-12px -14px 10px -14px;border-radius:5px 5px 0 0;border-bottom:1px solid var(--border);text-align:center}
+.ctrl-wrap{display:inline-flex;flex-direction:column;justify-content:flex-end;align-items:center;width:100%;max-width:100%;margin:0 0 8px 0;vertical-align:bottom;transition:opacity .15s;min-width:0}
+.panel:not(.panel-disabled) .ctrl-wrap.ctrl-disabled{opacity:.45;pointer-events:none}
+.ctrl-wrap.ctrl-btn-inline{width:auto;flex:0 1 auto;margin:4px}
+.ctrl-wrap.ctrl-btn-inline button.z2s-btn{width:auto;min-width:115px;padding:0 14px}
+.ctrl-wrap.ctrl-sw-inline{width:205px;flex:0 1 205px;margin:4px 6px}
+.ctrl-wrap.ctrl-sw-root{width:auto;flex:0 1 auto;margin:4px auto}
+.ctrl-wrap.ctrl-line-break{width:100%!important;height:0!important;min-height:0!important;margin:2px 0!important;padding:0!important;overflow:hidden}
+.ctrl-lbl{font-size:11.5px;color:var(--muted);margin-bottom:4px;line-height:1.3;text-align:center;width:100%;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer;padding:0 2px;user-select:none}
+.ctrl-lbl:hover{color:#fff}
+.ctrl-lbl.expanded{white-space:normal;overflow:visible;text-overflow:clip;word-break:break-word}
+.ctrl-lbl:not(.expanded) .lbl-br{display:inline}
+.ctrl-lbl.expanded .lbl-br{display:block;height:0}
+.z2s-label{display:block;width:100%;padding:6px 10px;border-radius:4px;background:rgba(0,0,0,.22);color:var(--text);font-size:12.5px;word-break:break-word;text-align:center}
+.z2s-label.z2s-label-clear{background:transparent!important;padding:2px 4px 6px!important;color:var(--muted);font-size:12px}
+.z2s-label:empty{display:none}
+input[type=text],input[type=password],input[type=number],select,textarea{background:#14171c!important;color:#fff!important;border:1px solid #4b5563!important;border-radius:4px!important;padding:6px 10px!important;font-size:12.5px!important;width:100%!important;height:34px;outline:none!important;margin:0!important}
+textarea{height:auto!important;padding:8px 10px!important;font-family:monospace}
+input:focus,select:focus,textarea:focus{border-color:var(--accent)!important;box-shadow:0 0 0 2px rgba(59,130,246,.25)!important}
+input:disabled,select:disabled,textarea:disabled,button:disabled{opacity:.6;cursor:not-allowed}
+button.z2s-btn{background:#3b4252;color:#fff;border:1px solid #4c566a;border-bottom:3px solid #2e3440;border-radius:4px;padding:0 12px;height:34px;width:100%;font-size:12px;font-weight:600;cursor:pointer;transition:all .12s;display:inline-flex;align-items:center;justify-content:center;white-space:nowrap}
+button.z2s-btn:hover{background:#434c5e;border-color:#60a5fa}
+button.z2s-btn:active{transform:translateY(1px)}
+button.z2s-btn.alizarin{background:#c0392b;border-color:#e74c3c;border-bottom-color:#922b21}
+button.z2s-btn.alizarin:hover{background:#e74c3c}
+button.z2s-btn.emerald{background:#059669;border-color:#10b981;border-bottom-color:#065f46}
+button.z2s-btn.emerald:hover{background:#10b981}
+.sw-box{display:inline-flex;flex-direction:column;align-items:center;justify-content:center;background:transparent;border:none;padding:2px 4px;width:100%;gap:4px}
+.switch{position:relative;display:inline-block;width:46px;height:24px;flex-shrink:0}
+.switch input{opacity:0;width:0;height:0}
+.slider{position:absolute;cursor:pointer;top:0;left:0;right:0;bottom:0;background:#4b5563;transition:.2s;border-radius:24px;border:1px solid #374151}
+.slider:before{position:absolute;content:"";height:18px;width:18px;left:2px;bottom:2px;background:#fff;transition:.2s;border-radius:50%}
+input:checked+.slider{background:var(--accent);border-color:#60a5fa}
+input:checked+.slider.alizarin{background:var(--alizarin);border-color:#f87171}
+input:checked+.slider:before{transform:translateX(22px)}
+.z2s-force-hidden{display:none!important}
+.subaction-helper-select:disabled{opacity:.5!important;pointer-events:none!important}
+#busy-bar{display:none;background:#b45309;color:#fff;font-size:12px;font-weight:600;padding:6px 16px;text-align:center}
+#busy-bar.on{display:block}
+#busy-bar.dropped{background:#b91c1c}
+#busy-restart{display:none;margin-left:10px;background:#7f1d1d;color:#fff;border:1px solid #fca5a5;border-radius:4px;padding:2px 10px;font-size:11px;font-weight:700;cursor:pointer}
+#busy-bar.stuck #busy-restart{display:inline-block}
+body.z2s-busy main{opacity:.55;pointer-events:none}
+</style>
+</head>
+<body>
+<header>
+  <div class="hdr-inner">
+    <h1 id="ui-title">ZIGBEE ⇄ SUPLA CONTROL PANEL</h1>
+    <span id="ws-status">Connecting...</span>
+  </div>
+</header>
+<div id="busy-bar"><span id="busy-text"></span><button id="busy-restart" type="button" onclick="restartGateway()">Restart gateway</button></div>
+<div class="tabs-bar"><nav class="tabs-nav" id="tabs-nav"></nav></div>
+<main id="tabs-content"></main>
+<script src="/z2s_backup.js"></script>
+<script>
+window.websock=null;
+window.__z2sUiReady=false;
+window.z2sIrOptions=[];
+window.z2sPoOptions=[];
+window.z2sTableQueues={};
+window.z2sActionEditActive=false;
+
+// Nothing is sent until the gateway's "hello" confirmed that this page's
+// layout belongs to the running boot (see handleHello).
+window.z2sBootId=null;
+window.z2sHelloOk=false;
+window.z2sHadHello=false;
+function sendWs(msg){
+  if(!window.z2sHelloOk)return;
+  if(window.websock&&window.websock.readyState===WebSocket.OPEN)window.websock.send(msg);
+}
+function redirect2ZigbeeOTA(){window.location.assign("/zigbee_ota");}
+
+window.onGatewayCommand=function(cmd,labelId){
+  if(cmd==="Z2S_GUI_CMD_START_BACKUP"){
+    const el=document.getElementById("id"+labelId)||document.getElementById("l"+labelId);
+    if(el)el.innerHTML="Downloading backup...";
+    window.Z2SBackup.backupPartitions(window.Z2SBackup.PARTITIONS,(name,pct)=>{
+      if(el)el.innerHTML=`Downloading ${name}... ${pct}%`;
+    }).then(r=>{
+      if(el)el.innerHTML=r.ok?"Backup complete!":"Backup failed: "+r.failed.join(", ");
+    });
+  }else if(cmd==="Z2S_GUI_CMD_UI_LOCKDOWN"){
+    document.body.style.pointerEvents="none";
+    document.body.style.opacity="0.5";
+  }else if(cmd==="CMD_UI_UNLOCK"){
+    document.body.style.pointerEvents="auto";
+    document.body.style.opacity="1";
+  }
+};
+
+window.buttonclick=function(id,isdown){
+  const btn=document.getElementById("btn"+id);
+  if(btn&&btn.disabled)return;
+  const txt=btn?btn.textContent.trim():"";
+  if(txt==="Gateway Update Center"){
+    if(!isdown)window.location.assign("/update");
+    return;
+  }
+  if(txt==="Upload Zigbee OTA file"){
+    if(!isdown)redirect2ZigbeeOTA();
+    return;
+  }
+  sendWs((isdown?"bdown:":"bup:")+id);
+};
+
+window.numberchange=function(id){
+  const el=document.getElementById("num"+id)||document.getElementById("text"+id);
+  if(el)sendWs("nvalue:"+id+":"+el.value);
+};
+
+function activateTab(tabId){
+  document.querySelectorAll(".tab-btn").forEach(b=>b.classList.toggle("active",b.dataset.tab==tabId));
+  document.querySelectorAll(".tab-pane").forEach(p=>p.classList.toggle("active",p.id==="tab"+tabId));
+  sendWs("tabvalue:"+tabId);
+}
+
+function setCtrlLabelHtml(lblEl,rawHtml){
+  if(!lblEl)return;
+  lblEl.innerHTML=String(rawHtml??"").replace(/<br\s*\/?>/gi,'<span class="lbl-br"> </span>');
+  lblEl.title=(lblEl.textContent||"").trim();
+}
+
+function syncLabelVisibility(wrap,el){
+  if(!wrap||!el||Number(wrap.dataset.ctrlType)!==2)return;
+  const isEmpty=!el.innerHTML||el.innerHTML.trim()==="";
+  const isRoot=wrap.dataset.isRoot==="1";
+  const isClear=el.classList.contains("z2s-label-clear");
+  if(isEmpty&&isRoot){
+    wrap.style.display="none";
+  }else if(isEmpty&&isClear){
+    wrap.classList.add("ctrl-line-break");
+    wrap.style.display="";
+  }else{
+    wrap.classList.remove("ctrl-line-break");
+    if(wrap.dataset.psHidden!=="1")wrap.style.display="";
+  }
+}
+
+function applyCleanStyles(wrap,el,esStr,psStr,enabled,isRootPanel,ctrlType,parentPanel){
+  const targetPanel=parentPanel||(isRootPanel?wrap.parentElement:null);
+  const canDisableWholePanel=isRootPanel&&ctrlType===2;
+
+  if(enabled!==undefined){
+    wrap.classList.toggle("ctrl-disabled",!enabled);
+    if(el)el.disabled=!enabled;
+    if(canDisableWholePanel&&targetPanel)targetPanel.classList.toggle("panel-disabled",!enabled);
+  }
+  if(psStr!==undefined&&psStr!==null){
+    if(psStr.includes("display: none")){
+      wrap.dataset.psHidden="1";
+      wrap.style.display="none";
+      if(isRootPanel&&targetPanel)targetPanel.style.display="none";
+    }else if(psStr.includes("#bbb")){
+      wrap.dataset.psHidden="0";
+      wrap.classList.add("ctrl-disabled");
+      if(canDisableWholePanel&&targetPanel)targetPanel.classList.add("panel-disabled");
+    }else if(psStr.length>0){
+      wrap.dataset.psHidden="0";
+      if(el&&!el.disabled)wrap.classList.remove("ctrl-disabled");
+      if(canDisableWholePanel&&targetPanel&&(!el||!el.disabled))targetPanel.classList.remove("panel-disabled");
+    }
+  }
+  if(esStr!==undefined&&esStr!==null){
+    const hasW=esStr.includes("width:");
+    if(esStr.length>0){
+      if(ctrlType===2){
+        if(esStr.includes("background-color: unset")||esStr.includes("background-color: transparent")){
+          if(el)el.classList.add("z2s-label-clear");
+        }
+        if(el){
+          el.style.cssText=esStr;
+          el.style.width="100%";
+          el.style.minWidth="0";
+          el.style.margin="0";
+          el.style.opacity="1";
+        }
+        wrap.style.cssText+=";"+esStr;
+      }else{
+        wrap.style.cssText+=";"+esStr;
+        if(el&&esStr.includes("resize:"))el.style.resize="none";
+      }
+    }
+    if(ctrlType===3){
+      wrap.classList.toggle("ctrl-btn-inline",!hasW);
+    }else if(ctrlType===4){
+      if(isRootPanel&&!hasW)wrap.classList.add("ctrl-sw-root");
+      else wrap.classList.toggle("ctrl-sw-inline",!hasW);
+    }
+  }
+  if(ctrlType===2)syncLabelVisibility(wrap,el);
+}
+
+function createControlDom(c,isRootPanel,parentPanel){
+  const wrap=document.createElement("div");
+  wrap.className="ctrl-wrap";
+  wrap.id="wrap"+c.id;
+  wrap.dataset.isRoot=isRootPanel?"1":"0";
+  wrap.dataset.ctrlType=c.t;
+
+  if(!isRootPanel&&c.l&&c.t!==3&&c.t!==4){
+    const lbl=document.createElement("div");
+    lbl.className="ctrl-lbl";
+    lbl.id="lbl"+c.id;
+    setCtrlLabelHtml(lbl,c.l);
+    lbl.onclick=()=>lbl.classList.toggle("expanded");
+    wrap.appendChild(lbl);
+  }
+  let el=null;
+  if(c.t===2){
+    el=document.createElement("div");
+    el.className="z2s-label";
+    el.id="id"+c.id;
+    el.innerHTML=c.v??"";
+    const lAlias=document.createElement("span");
+    lAlias.id="l"+c.id;
+    lAlias.style.display="none";
+    wrap.appendChild(lAlias);
+  }else if(c.t===3){
+    el=document.createElement("button");
+    el.type="button";
+    el.className="z2s-btn"+(c.c===6?" alizarin":(c.c===1?" emerald":""));
+    el.id="btn"+c.id;
+    el.innerHTML=c.v||c.l||"Button";
+    el.onmousedown=()=>window.buttonclick(c.id,true);
+    el.onmouseup=()=>window.buttonclick(c.id,false);
+  }else if(c.t===4){
+    const swBox=document.createElement("div");
+    swBox.className="sw-box";
+    if(!isRootPanel&&c.l){
+      const st=document.createElement("div");
+      st.className="ctrl-lbl";
+      st.style.marginBottom="2px";
+      st.id="lbl"+c.id;
+      setCtrlLabelHtml(st,c.l);
+      st.onclick=(e)=>{e.stopPropagation();st.classList.toggle("expanded");};
+      swBox.appendChild(st);
+    }
+    const sw=document.createElement("label");
+    sw.className="switch";
+    el=document.createElement("input");
+    el.type="checkbox";
+    el.id="s"+c.id;
+    el.checked=Number(c.v)>0;
+    el.onchange=()=>sendWs((el.checked?"sactive:":"sinactive:")+c.id);
+    const sp=document.createElement("span");
+    sp.className="slider"+(c.c===6?" alizarin":"");
+    sw.appendChild(el);
+    sw.appendChild(sp);
+    swBox.appendChild(sw);
+    wrap.appendChild(swBox);
+  }else if(c.t===5){
+    el=document.createElement("input");
+    el.type="number";
+    el.id="num"+c.id;
+    el.value=c.v??0;
+    el.onchange=()=>window.numberchange(c.id);
+  }else if(c.t===6){
+    if(c.f&1){
+      el=document.createElement("textarea");
+      el.rows=c.r||3;
+      el.cols=c.k||48;
+    }else{
+      el=document.createElement("input");
+      el.type=(c.f&2)?"password":"text";
+    }
+    el.id="text"+c.id;
+    el.value=c.v??"";
+    el.onchange=()=>sendWs("tvalue:"+c.id+":"+el.value);
+  }else if(c.t===7){
+    el=document.createElement("select");
+    el.id="select"+c.id;
+    el.dataset.initVal=String(c.v??-1);
+    el.onchange=()=>{
+      el.dataset.initVal=String(el.value);
+      updateActionThresholdsVisibility();
+      syncSubactionDropdown();
+      sendWs("slvalue:"+c.id+":"+el.value);
+    };
+  }
+  if(el&&c.t!==4)wrap.appendChild(el);
+  applyCleanStyles(wrap,el,c.es||"",c.ps||"",Boolean(c.e),isRootPanel,c.t,parentPanel);
+  return wrap;
+}
+
+function updateSelectOptions(targetSelects,optionsData,selectedValue=null,clearExisting=true){
+  const targets=Array.isArray(targetSelects)?targetSelects:[targetSelects];
+  let optionsList=[];
+  if(Array.isArray(optionsData)){
+    optionsList=optionsData.map(item=>Array.isArray(item)
+      ?{value:item[0],label:item[1],selected:Boolean(item[2])}
+      :{value:item.value??item.val??item.id,label:item.label??item.name??item.text,selected:Boolean(item.selected??item.isSelected)}
+    );
+  }else if(typeof optionsData==="object"&&optionsData!==null){
+    optionsList=Object.entries(optionsData).map(([value,label])=>({value,label,selected:false}));
+  }
+  const targetSelectedStr=(selectedValue!==null&&selectedValue!==undefined)?String(selectedValue):null;
+  targets.forEach(target=>{
+    const selectEl=(typeof target==="string")
+      ?(document.getElementById(target)||document.querySelector(`select[name="${target}"]`)||document.querySelector(target))
+      :(target instanceof HTMLElement?target:null);
+    if(!selectEl)return;
+    if(clearExisting){
+      selectEl.innerHTML="";
+      if(targetSelectedStr!==null)selectEl.dataset.initVal=targetSelectedStr;
+    }
+    const desiredVal=targetSelectedStr!==null?targetSelectedStr:(selectEl.dataset.initVal??null);
+    const fragment=document.createDocumentFragment();
+    optionsList.forEach(({value,label,selected})=>{
+      const opt=document.createElement("option");
+      opt.value=value;
+      opt.textContent=label;
+      if(desiredVal!==null&&String(value)===desiredVal)opt.selected=true;
+      else if(selected)opt.selected=true;
+      fragment.appendChild(opt);
+    });
+    selectEl.appendChild(fragment);
+    if(desiredVal!==null&&Array.from(selectEl.options).some(o=>String(o.value)===desiredVal)){
+      selectEl.value=desiredVal;
+    }
+  });
+  updateActionThresholdsVisibility();
+  syncSubactionDropdown();
+}
+
+function sendActionClickToESP32(actionIndex){
+  const hiddenInput=document.getElementById("num2");
+  if(hiddenInput){hiddenInput.value=actionIndex;window.numberchange(2);}
+}
+
+function formatActionTableCell(cellContent,colIdx,isIr,isPo){
+  const str=String(cellContent);
+  if(isIr||isPo)return str;
+  if(colIdx===0){
+    const lower=str.toLowerCase();
+    if(lower.endsWith(" (on)"))return `<span class="action-name-cell"><span class="action-btn-on">ON</span><span class="action-name-text">${str.slice(0,-5)}</span></span>`;
+    if(lower.endsWith(" (off)"))return `<span class="action-name-cell"><span class="action-btn-off">OFF</span><span class="action-name-text">${str.slice(0,-6)}</span></span>`;
+    return `<span class="action-name-cell"><span class="action-name-text">${str}</span></span>`;
+  }
+  if(colIdx===1||colIdx===3){
+    let metaIdx=str.indexOf(" (v:");
+    if(metaIdx===-1)metaIdx=str.indexOf(" (sid:");
+    if(metaIdx!==-1&&str.endsWith(")"))return `<span class="action-flat-btn">${str.slice(0,metaIdx)}</span><span class="action-btn-meta">${str.slice(metaIdx)}</span>`;
+    return `<span class="action-flat-btn">${str}</span>`;
+  }
+  if(colIdx===2||colIdx===4){
+    const safe=str.split('"').join("\x26quot;");
+    return `<span class="channel-cell-wrap"><span class="channel-chain-btn" data-channel="${safe}" title="Filter actions linked to this channel">🔗</span><span class="channel-cell-name">${str}</span></span>`;
+  }
+  return str;
+}
+
+function filterActionTable(targetId){
+  const targetLabel=document.getElementById(targetId);
+  if(!targetLabel)return;
+  const searchInput=targetLabel.querySelector(".table-search-input");
+  const clearBtn=targetLabel.querySelector(".table-search-clear");
+  const countBadge=targetLabel.querySelector(".table-search-count");
+  const tbody=targetLabel.querySelector("tbody");
+  if(!searchInput||!tbody)return;
+  const query=searchInput.value.trim().toLowerCase();
+  targetLabel.dataset.searchQuery=searchInput.value;
+  if(clearBtn)clearBtn.style.display=query.length>0?"inline-flex":"none";
+  const isIr=targetLabel.dataset.isIr==="1";
+  const isPo=targetLabel.dataset.isPo==="1";
+  const colSpan=(isIr||isPo)?3:5;
+  const searchCols=(isIr||isPo)?[1]:[0,2,4];
+  const rows=tbody.querySelectorAll("tr[data-action-idx]");
+  let visibleCount=0;
+  rows.forEach(row=>{
+    const cells=row.querySelectorAll("td");
+    let rowMatches=!query;
+    searchCols.forEach(colIdx=>{
+      const cell=cells[colIdx];
+      if(!cell)return;
+      let rawText=cell.getAttribute("title")||cell.textContent||"";
+      if(!isIr&&!isPo&&colIdx===0){
+        const lr=rawText.toLowerCase();
+        if(lr.endsWith(" (on)"))rawText=rawText.slice(0,-5);
+        else if(lr.endsWith(" (off)"))rawText=rawText.slice(0,-6);
+      }
+      const colHit=Boolean(query)&&rawText.toLowerCase().includes(query);
+      if(colHit)rowMatches=true;
+      if(!isIr&&!isPo&&(colIdx===2||colIdx===4)){
+        const wrap=cell.querySelector(".channel-cell-wrap");
+        if(wrap){
+          wrap.classList.toggle("chain-match-src",colHit&&colIdx===2);
+          wrap.classList.toggle("chain-match-dst",colHit&&colIdx===4);
+        }
+      }
+    });
+    row.style.display=rowMatches?"":"none";
+    if(rowMatches)visibleCount++;
+  });
+  let noMatchRow=tbody.querySelector("tr.no-search-match");
+  if(rows.length>0&&visibleCount===0){
+    if(!noMatchRow){
+      noMatchRow=document.createElement("tr");
+      noMatchRow.className="no-search-match";
+      noMatchRow.innerHTML=`<td colspan="${colSpan}" style="text-align:center;padding:16px;color:#94a3b8;font-style:italic;">No matching items found</td>`;
+      tbody.appendChild(noMatchRow);
+    }
+    noMatchRow.style.display="";
+  }else if(noMatchRow){
+    noMatchRow.style.display="none";
+  }
+  if(countBadge)countBadge.textContent=query?`${visibleCount} / ${rows.length}`:`${rows.length}`;
+}
+
+function updateActionTable(data){
+  if(!data||!data.target)return;
+  const targetLabel=document.getElementById(data.target);
+  if(targetLabel)renderActionTableImmediate(targetLabel,data);
+}
+
+function renderActionTableImmediate(targetLabel,data){
+  const isIr=Boolean(data.is_ir);
+  const isPo=Boolean(data.is_po);
+  const colSpan=(isIr||isPo)?3:5;
+  const emptyMsg=isIr?"No IR codes saved for this device":(isPo?"No Pushover messages available":"No actions available");
+  const searchPlaceholder=isIr?"Search IR command by name...":(isPo?"Search Pushover message by name...":"Search by action, source, or destination channel...");
+  targetLabel.dataset.isIr=isIr?"1":"0";
+  targetLabel.dataset.isPo=isPo?"1":"0";
+  const savedSearch=targetLabel.dataset.searchQuery||"";
+  const isExpanded=targetLabel.dataset.isExpanded==="1";
+  let rowsHtml="";
+  if(!data.d||data.d.length===0){
+    rowsHtml=`<tr><td colspan="${colSpan}" style="text-align:center;padding:16px;color:#94a3b8;font-style:italic;">${emptyMsg}</td></tr>`;
+  }else{
+    if(!data.append){
+      if(isIr)window.z2sIrOptions=[];
+      if(isPo)window.z2sPoOptions=[];
+    }
+    data.d.forEach((row,index)=>{
+      if((isIr||isPo)&&row.length>=2){
+        const slotId=parseInt(String(row[0]).replace("#",""),10);
+        if(!isNaN(slotId)){
+          const entry={id:slotId,label:`${row[0]} - ${row[1]}`};
+          if(isIr)window.z2sIrOptions.push(entry);
+          if(isPo)window.z2sPoOptions.push(entry);
+        }
+      }
+      const absoluteIndex=(data.start_idx!==undefined?data.start_idx:0)+index;
+      const style=(absoluteIndex===data.s)?"background-color:rgba(59,130,246,0.28);font-weight:bold;":"font-weight:normal;";
+      rowsHtml+=`<tr style="${style}" data-action-idx="${absoluteIndex}">`;
+      row.forEach((cell,colIdx)=>{
+        const cleanCell=String(cell).split('"').join("\x26quot;");
+        rowsHtml+=`<td style="padding:4px 6px;border-bottom:1px solid rgba(255,255,255,0.08);vertical-align:middle;" title="${cleanCell}">${formatActionTableCell(cell,colIdx,isIr,isPo)}</td>`;
+      });
+      rowsHtml+="</tr>";
+    });
+  }
+  if(data.append){
+    const tbody=targetLabel.querySelector("tbody");
+    if(tbody){tbody.insertAdjacentHTML("beforeend",rowsHtml);filterActionTable(data.target);}
+    return;
+  }
+  const T=`#${data.target}`;
+  let html=`<style>`+
+    `${T} tbody tr[data-action-idx]{cursor:pointer;transition:background .15s}`+
+    `${T} tbody tr[data-action-idx]:hover{background-color:rgba(59,130,246,.22)!important}`+
+    `${T} th{position:sticky;top:0;background:#1e2229;color:#e2e8f0;font-weight:600;border-bottom:2px solid #475569;z-index:10}`+
+    `${T} th,${T} td{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}`+
+    `${T} td{font-size:11px}`+
+    `${T} .table-search-bar{display:flex;align-items:center;gap:8px;margin-top:4px;padding:5px 10px;background:rgba(0,0,0,.25);border:1px solid rgba(128,128,128,.25);border-bottom:none;border-radius:6px 6px 0 0}`+
+    `${T} .table-search-input{flex:1;background:rgba(255,255,255,.08)!important;border:1px solid rgba(255,255,255,.2)!important;border-radius:4px!important;color:#f8fafc!important;padding:4px 8px!important;font-size:12px!important;outline:none!important;margin:0!important;height:26px!important}`+
+    `${T} .table-search-clear,${T} .table-expand-btn{display:inline-flex;align-items:center;justify-content:center;background:rgba(255,255,255,.12);border:1px solid rgba(255,255,255,.2);color:#cbd5e1;border-radius:4px;height:24px;font-size:11px;font-weight:600;cursor:pointer;user-select:none;flex-shrink:0}`+
+    `${T} .table-search-clear{display:none;padding:0 7px}`+
+    `${T} .table-expand-btn{width:24px;font-size:12px}`+
+    `${T} .table-search-count{font-size:11px;font-weight:600;color:#94a3b8;min-width:36px;text-align:right}`+
+    `${T} .action-name-cell{display:inline-flex;align-items:center;gap:6px;font-size:11px;max-width:100%}`+
+    `${T} .action-name-text,${T} .channel-cell-name{font-size:11px;overflow:hidden;text-overflow:ellipsis}`+
+    `${T} .action-btn-on,${T} .action-btn-off{display:inline-flex;align-items:center;justify-content:center;padding:2px 6px;font-size:10px;font-weight:700;border-radius:4px;flex-shrink:0}`+
+    `${T} .action-btn-on{background:#2ecc71;color:#fff;border:1px solid #27ae60}`+
+    `${T} .action-btn-off{background:#e74c3c;color:#fff;border:1px solid #c0392b}`+
+    `${T} .action-flat-btn{display:inline-block;padding:1px 6px;font-size:11px;font-weight:600;border-radius:4px;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.18);color:inherit}`+
+    `${T} .action-btn-meta{font-size:11px;opacity:.8;margin-left:3px}`+
+    `${T} .channel-cell-wrap{display:inline-flex;align-items:center;gap:5px;padding:1px 5px;border-radius:4px;max-width:100%}`+
+    `${T} .channel-chain-btn{display:inline-flex;align-items:center;justify-content:center;font-size:10px;padding:1px 4px;border-radius:3px;background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.2);cursor:pointer;opacity:.75;flex-shrink:0}`+
+    `${T} .chain-match-src{background:rgba(59,130,246,.22);border:1px solid rgba(96,165,250,.55);color:#93c5fd;font-weight:600}`+
+    `${T} .chain-match-dst{background:rgba(245,158,11,.22);border:1px solid rgba(251,191,36,.55);color:#fcd34d;font-weight:600}`+
+    `${T} div[tabindex]{height:210px;overflow:auto;overscroll-behavior:contain;border:1px solid rgba(128,128,128,.25);transition:height .25s ease}`+
+    `${T} div[tabindex].table-fullscreen{height:70vh!important}`+
+    `${T} .table-footer-hints{display:flex;flex-wrap:wrap;gap:14px;justify-content:center;align-items:center;background:rgba(0,0,0,.3);border:1px solid rgba(255,255,255,.15);border-top:none;border-radius:0 0 6px 6px;padding:5px 10px;font-size:10px;color:#cbd5e1}`+
+    `${T} .table-footer-hints kbd{background:#334155;border:1px solid #475569;border-radius:3px;color:#f8fafc;font-size:9px;font-weight:600;padding:2px 4px}`+
+    `${T} .table-disabled{pointer-events:none!important;overflow-y:hidden!important;opacity:.5!important;filter:grayscale(50%)}`+
+    `${T} .table-status-badge{display:inline-block;padding:2px 8px;border-radius:12px;font-size:.7rem;font-weight:600;text-transform:uppercase}`+
+    `${T} .badge-active{background:#065f46;color:#d1fae5;border:1px solid #10b981}`+
+    `${T} .badge-locked{background:#7f1d1d;color:#fee2e2;border:1px solid #ef4444}`+
+  `</style>`;
+  const headerHtml=isIr
+    ?"<th style='padding:5px 6px;width:80px;'>ID (sid)</th><th style='padding:5px 6px;width:220px;'>Command Name</th><th style='padding:5px 6px;width:420px;'>IR Code (Base64)</th>"
+    :isPo
+    ?"<th style='padding:5px 6px;width:80px;'>ID (sid)</th><th style='padding:5px 6px;width:220px;'>Message Name</th><th style='padding:5px 6px;width:420px;'>Message Text</th>"
+    :"<th style='padding:5px 6px;width:135px;'>Name (state)</th><th style='padding:5px 6px;width:135px;'>Supla event</th><th style='padding:5px 6px;width:180px;'>Source channel</th><th style='padding:5px 6px;width:120px;'>Supla action</th><th style='padding:5px 6px;width:180px;'>Destination channel</th>";
+  const safeSavedSearch=savedSearch.split('"').join("\x26quot;");
+  html+=`<div class="table-search-bar">`+
+    `<input type="text" class="table-search-input" placeholder="\uD83D\uDD0D ${searchPlaceholder}" value="${safeSavedSearch}" autocomplete="off">`+
+    `<span class="table-search-clear" title="Clear search">✕</span>`+
+    `<span class="table-search-count">0</span>`+
+    `<span class="table-expand-btn" title="Toggle table height">${isExpanded?"⤡":"⤢"}</span>`+
+  `</div>`+
+  `<div tabindex="0" class="${isExpanded?"table-fullscreen":""}">`+
+    `<table style="width:100%;min-width:750px;table-layout:fixed;border-collapse:collapse;text-align:left;">`+
+      `<thead><tr>${headerHtml}</tr></thead><tbody>${rowsHtml}</tbody>`+
+    `</table>`+
+  `</div>`+
+  `<div class="table-footer-hints">`+
+    `<span><span class="table-status-badge badge-active">Active</span></span>`+
+    `<span><kbd>↑</kbd><kbd>↓</kbd> Navigate</span>`+
+    `<span><kbd>PgUp</kbd><kbd>PgDn</kbd> ±5 Rows</span>`+
+    `<span><kbd>Home</kbd><kbd>End</kbd> First/Last</span>`+
+  `</div>`;
+  targetLabel.innerHTML=html;
+  targetLabel.style.display="block";
+  if(targetLabel.parentElement){
+    targetLabel.parentElement.classList.remove("ctrl-line-break");
+    targetLabel.parentElement.style.display="";
+  }
+  const searchInput=targetLabel.querySelector(".table-search-input");
+  const clearBtn=targetLabel.querySelector(".table-search-clear");
+  const expandBtn=targetLabel.querySelector(".table-expand-btn");
+  const container=targetLabel.querySelector("div[tabindex='0']");
+  const tbody=targetLabel.querySelector("tbody");
+  if(searchInput){
+    searchInput.addEventListener("input",()=>filterActionTable(data.target));
+    searchInput.addEventListener("keydown",(e)=>{
+      if(e.key==="Escape"){searchInput.value="";filterActionTable(data.target);}
+      else if(e.key==="ArrowDown"&&container){e.preventDefault();container.focus();}
+    });
+  }
+  if(clearBtn&&searchInput){
+    clearBtn.addEventListener("click",()=>{searchInput.value="";filterActionTable(data.target);searchInput.focus();});
+  }
+  if(expandBtn&&container){
+    expandBtn.addEventListener("click",()=>{
+      const isFull=container.classList.toggle("table-fullscreen");
+      targetLabel.dataset.isExpanded=isFull?"1":"0";
+      expandBtn.innerHTML=isFull?"⤡":"⤢";
+    });
+  }
+  filterActionTable(data.target);
+  if(tbody&&container){
+    const activateRow=(rowElement,shouldScroll=true)=>{
+      if(!rowElement)return;
+      const actionIndex=parseInt(rowElement.getAttribute("data-action-idx"),10);
+      if(isNaN(actionIndex))return;
+      highlightActionRow({target:data.target,s:actionIndex},shouldScroll);
+      const clickMask=isIr?0x4000:(isPo?0x2000:0);
+      sendActionClickToESP32(actionIndex|clickMask);
+    };
+    tbody.addEventListener("click",function(e){
+      const chainBtn=e.target.closest(".channel-chain-btn");
+      if(chainBtn&&searchInput){
+        e.stopPropagation();
+        const chName=chainBtn.getAttribute("data-channel")||"";
+        searchInput.value=(searchInput.value.trim().toLowerCase()===chName.trim().toLowerCase())?"":chName;
+        filterActionTable(data.target);
+        return;
+      }
+      const clickedRow=e.target.closest("tr[data-action-idx]");
+      if(!clickedRow)return;
+      container.focus();
+      activateRow(clickedRow,false);
+    });
+    container.addEventListener("keydown",function(e){
+      const navKeys=["ArrowUp","ArrowDown","Home","End","PageUp","PageDown","Enter"," "];
+      if(!navKeys.includes(e.key))return;
+      const visibleRows=Array.from(tbody.querySelectorAll("tr[data-action-idx]")).filter(r=>r.style.display!=="none");
+      if(!visibleRows.length)return;
+      let currentIndex=visibleRows.findIndex(r=>r.style.fontWeight==="bold");
+      if(currentIndex===-1)currentIndex=0;
+      if(e.key==="Enter"||e.key===" "){e.preventDefault();visibleRows[currentIndex].click();return;}
+      let nextIndex=currentIndex;
+      if(e.key==="ArrowUp")nextIndex=Math.max(0,currentIndex-1);
+      else if(e.key==="ArrowDown")nextIndex=Math.min(visibleRows.length-1,currentIndex+1);
+      else if(e.key==="PageUp")nextIndex=Math.max(0,currentIndex-5);
+      else if(e.key==="PageDown")nextIndex=Math.min(visibleRows.length-1,currentIndex+5);
+      else if(e.key==="Home")nextIndex=0;
+      else if(e.key==="End")nextIndex=visibleRows.length-1;
+      if(nextIndex!==currentIndex){e.preventDefault();activateRow(visibleRows[nextIndex],true);}
+    });
+  }
+}
+
+window.setTableDisabled=function(targetId,isDisabled){
+  const targetLabel=document.getElementById(targetId);
+  if(!targetLabel)return;
+  if(targetLabel.dataset.isIr!=="1"&&targetLabel.dataset.isPo!=="1")window.z2sActionEditActive=Boolean(isDisabled);
+  const container=targetLabel.querySelector("div[tabindex]");
+  const searchBar=targetLabel.querySelector(".table-search-bar");
+  const searchInput=targetLabel.querySelector(".table-search-input");
+  const badge=targetLabel.querySelector(".table-status-badge");
+  if(isDisabled){
+    if(container){container.classList.add("table-disabled");container.setAttribute("tabindex","-1");container.blur();}
+    if(searchBar)searchBar.classList.add("table-disabled");
+    if(searchInput)searchInput.disabled=true;
+    if(badge){badge.textContent="Locked";badge.className="table-status-badge badge-locked";}
+  }else{
+    if(container){container.classList.remove("table-disabled");container.setAttribute("tabindex","0");}
+    if(searchBar)searchBar.classList.remove("table-disabled");
+    if(searchInput)searchInput.disabled=false;
+    if(badge){badge.textContent="Active";badge.className="table-status-badge badge-active";}
+  }
+  setTimeout(()=>{updateActionThresholdsVisibility();syncSubactionDropdown();},50);
+};
+
+function highlightActionRow(data,shouldScroll=true){
+  const targetLabel=document.getElementById(data.target);
+  if(!targetLabel)return;
+  targetLabel.querySelectorAll("tbody tr[data-action-idx]").forEach(row=>{
+    const rowIdx=parseInt(row.getAttribute("data-action-idx"),10);
+    if(rowIdx===data.s){
+      row.style.backgroundColor="rgba(59, 130, 246, 0.28)";
+      row.style.fontWeight="bold";
+      if(shouldScroll&&row.style.display!=="none")row.scrollIntoView({behavior:"smooth",block:"nearest"});
+    }else{
+      row.style.backgroundColor="";
+      row.style.fontWeight="normal";
+    }
+  });
+}
+
+function editActionRow(data){
+  const targetLabel=document.getElementById(data.target);
+  if(!targetLabel)return;
+  const isIr=targetLabel.dataset.isIr==="1";
+  const isPo=targetLabel.dataset.isPo==="1";
+  const targetRow=targetLabel.querySelector(`tbody tr[data-action-idx="${data.idx}"]`)||
+                  targetLabel.querySelectorAll("tbody tr[data-action-idx]")[data.idx];
+  if(targetRow&&Array.isArray(data.d)){
+    const cells=targetRow.querySelectorAll("td");
+    data.d.forEach((newCellContent,i)=>{
+      if(cells[i]){
+        cells[i].innerHTML=formatActionTableCell(newCellContent,i,isIr,isPo);
+        cells[i].title=String(newCellContent);
+      }
+    });
+    if((isIr||isPo)&&data.d.length>=2){
+      const slotId=parseInt(String(data.d[0]).replace("#",""),10);
+      const newLabel=`${data.d[0]} - ${data.d[1]}`;
+      const targetList=isIr?window.z2sIrOptions:window.z2sPoOptions;
+      if(targetList&&!isNaN(slotId)){
+        const item=targetList.find(opt=>opt.id===slotId);
+        if(item)item.label=newLabel;
+        else targetList.push({id:slotId,label:newLabel});
+        syncSubactionDropdown();
+      }
+    }
+    filterActionTable(data.target);
+  }
+}
+
+function updateActionThresholdsVisibility(){
+  let eventSelect=null;
+  for(const sel of document.querySelectorAll("select")){
+    if(sel.options.length>0&&sel.options[0].text.includes("Select source event")){eventSelect=sel;break;}
+  }
+  if(!eventSelect)return;
+  const panel=eventSelect.closest(".panel")||eventSelect.parentElement.parentElement;
+  if(!panel)return;
+  let thresh1Wrap=null,thresh2Wrap=null;
+  panel.querySelectorAll("input[type='text']").forEach(inp=>{
+    const wrap=inp.parentElement;
+    if(!wrap)return;
+    const lt=wrap.textContent.toLowerCase();
+    if(lt.includes("main threshold"))thresh1Wrap=wrap;
+    else if(lt.includes("secondary threshold"))thresh2Wrap=wrap;
+  });
+  if(!thresh1Wrap||!thresh2Wrap)return;
+  const val=parseInt(eventSelect.value,10);
+  const selectedText=eventSelect.options[eventSelect.selectedIndex]?eventSelect.options[eventSelect.selectedIndex].text.toLowerCase():"";
+  const isCondition=!isNaN(val)&&val>=0xFFFF;
+  thresh1Wrap.style.display=isCondition?"":"none";
+  thresh2Wrap.style.display=(isCondition&&selectedText.includes("between"))?"":"none";
+}
+
+function syncSubactionDropdown(){
+  let subInput=null;
+  document.querySelectorAll("input").forEach(inp=>{
+    const wrap=inp.parentElement;
+    if(wrap&&wrap.textContent.includes("Subaction ID"))subInput=inp;
+  });
+  if(!subInput)return;
+  let actionSelect=null;
+  for(const sel of document.querySelectorAll("select")){
+    if(sel.options.length>0&&sel.options[0].text.includes("Select destination action")){actionSelect=sel;break;}
+  }
+  if(!actionSelect)return;
+  const isFormDisabled=!window.z2sActionEditActive||subInput.disabled||actionSelect.disabled;
+  const selectedActionText=(!isFormDisabled&&actionSelect.selectedIndex>=0&&actionSelect.options[actionSelect.selectedIndex])
+    ?actionSelect.options[actionSelect.selectedIndex].text.toUpperCase():"";
+  const isIrMode=selectedActionText.includes("SEND IR CODE");
+  const isPoMode=selectedActionText.includes("SEND PUSHOVER MESSAGE");
+  let helperSelect=subInput.parentElement.querySelector(".subaction-helper-select");
+  if(!helperSelect){
+    helperSelect=document.createElement("select");
+    helperSelect.className="subaction-helper-select z2s-force-hidden";
+    subInput.insertAdjacentElement("afterend",helperSelect);
+    helperSelect.addEventListener("change",function(){
+      subInput.value=this.value;
+      const numId=subInput.id.replace("num","").replace("text","");
+      if(numId)window.numberchange(numId);
+    });
+  }
+  if(isFormDisabled||(!isIrMode&&!isPoMode)){
+    helperSelect.value="0";
+    helperSelect.disabled=true;
+    helperSelect.classList.add("z2s-force-hidden");
+    subInput.classList.remove("z2s-force-hidden");
+    return;
+  }
+  const optionsData=isIrMode?(window.z2sIrOptions||[]):(window.z2sPoOptions||[]);
+  const placeholder=isIrMode?"Select IR code (sid)...":"Select Pushover message (sid)...";
+  const currentVal=String(subInput.value||"0");
+  let html=`<option value="0">${placeholder}</option>`;
+  if(optionsData.length===0){
+    html+=`<option value="${currentVal}" selected>No saved items (sid: ${currentVal})</option>`;
+  }else{
+    optionsData.forEach(opt=>{
+      const selected=String(opt.id)===currentVal?" selected":"";
+      html+=`<option value="${opt.id}"${selected}>${opt.label.split('"').join("\x26quot;")}</option>`;
+    });
+  }
+  helperSelect.innerHTML=html;
+  helperSelect.disabled=false;
+  subInput.classList.add("z2s-force-hidden");
+  helperSelect.classList.remove("z2s-force-hidden");
+}
+
+function applySingleControlUpdate(u){
+  const id=u.id;
+  if(id===undefined||id<0)return;
+  const wrap=document.getElementById("wrap"+id);
+  const el=document.getElementById("id"+id)||
+           document.getElementById("text"+id)||
+           document.getElementById("num"+id)||
+           document.getElementById("select"+id)||
+           document.getElementById("s"+id)||
+           document.getElementById("btn"+id);
+  const val=(u.v!==undefined)?u.v:(u.op==="val"?u.value:undefined);
+  if(val!==undefined&&el){
+    if(el.type==="checkbox")el.checked=Number(val)>0;
+    else if(el.tagName==="DIV"||el.tagName==="BUTTON"){
+      el.innerHTML=val;
+      if(el.tagName==="DIV")syncLabelVisibility(wrap,el);
+    }else if(el.tagName==="SELECT"){
+      el.dataset.initVal=String(val);
+      el.value=String(val);
+    }else el.value=val;
+  }
+  const en=(u.e!==undefined)?Boolean(u.e):(u.op==="en"?Boolean(u.enabled):undefined);
+  if(en!==undefined){
+    if(el)el.disabled=!en;
+    if(wrap){
+      wrap.classList.toggle("ctrl-disabled",!en);
+      if(wrap.dataset.isRoot==="1"&&Number(wrap.dataset.ctrlType)===2&&wrap.parentElement){
+        wrap.parentElement.classList.toggle("panel-disabled",!en);
+      }
+    }
+  }
+  const lblVal=(u.l!==undefined)?u.l:(u.op==="lbl"?u.label:undefined);
+  if(lblVal!==undefined){
+    const lbl=document.getElementById("lbl"+id);
+    if(lbl)setCtrlLabelHtml(lbl,lblVal);
+    else{
+      const hdr=document.getElementById("hdr"+id);
+      if(hdr)hdr.innerHTML=lblVal;
+    }
+  }
+  const psVal=(u.ps!==undefined)?u.ps:(u.op==="ps"?u.style:undefined);
+  if(psVal!==undefined&&wrap){
+    applyCleanStyles(wrap,el,undefined,psVal,undefined,wrap.dataset.isRoot==="1",Number(wrap.dataset.ctrlType||0),wrap.parentElement);
+  }
+  const esVal=(u.es!==undefined)?u.es:(u.op==="es"?u.style:undefined);
+  if(esVal!==undefined&&wrap){
+    applyCleanStyles(wrap,el,esVal,undefined,undefined,wrap.dataset.isRoot==="1",Number(wrap.dataset.ctrlType||0),wrap.parentElement);
+  }
+}
+
+async function loadUiLayout(){
+  const res=await fetch("/api/ui");
+  const data=await res.json();
+  window.z2sBootId=data.boot||null;
+  if(data.title)document.getElementById("ui-title").textContent=data.title;
+  const nav=document.getElementById("tabs-nav");
+  const main=document.getElementById("tabs-content");
+  nav.innerHTML="";
+  main.innerHTML="";
+  const panels={};
+  const tabs=[];
+  data.controls.forEach(c=>{
+    if(c.t===0){
+      const btn=document.createElement("button");
+      btn.className="tab-btn"+(tabs.length===0?" active":"");
+      btn.dataset.tab=c.id;
+      btn.innerHTML=c.v||c.l||("Tab "+c.id);
+      btn.onclick=()=>activateTab(c.id);
+      nav.appendChild(btn);
+      const pane=document.createElement("div");
+      pane.className="tab-pane"+(tabs.length===0?" active":"");
+      pane.id="tab"+c.id;
+      main.appendChild(pane);
+      tabs.push(c.id);
+    }
+  });
+  data.controls.forEach(c=>{
+    if(c.t===0)return;
+    if(c.t===8){
+      const sel=document.getElementById("select"+c.p);
+      if(sel){
+        const opt=document.createElement("option");
+        opt.value=c.v;
+        opt.textContent=c.l;
+        if(String(c.v)===sel.dataset.initVal)opt.selected=true;
+        sel.appendChild(opt);
+      }
+      return;
+    }
+    const parentTab=document.getElementById("tab"+c.p);
+    if(c.t===1){
+      if(parentTab){
+        const sep=document.createElement("div");
+        sep.className="separator";
+        sep.innerHTML=c.l||c.v||"";
+        parentTab.appendChild(sep);
+      }
+      return;
+    }
+    if(parentTab||c.p===65535){
+      const targetTab=parentTab||main.firstElementChild;
+      if(!targetTab)return;
+      const panel=document.createElement("div");
+      panel.className="panel"+(c.w?" wide":"");
+      panel.id="panel"+c.id;
+      if(c.ps&&c.ps.includes("display: none"))panel.style.display="none";
+      if(c.l){
+        const hdr=document.createElement("div");
+        hdr.className="panel-hdr";
+        hdr.id="hdr"+c.id;
+        hdr.innerHTML=c.l;
+        panel.appendChild(hdr);
+      }
+      panel.appendChild(createControlDom(c,true,panel));
+      const prevEl=targetTab.lastElementChild;
+      if(!c.w&&prevEl&&(c.l==="Installation code"||(c.ps&&c.ps.includes("stack-prev")))){
+        if(prevEl.classList.contains("panel")&&!prevEl.classList.contains("wide")){
+          const col=document.createElement("div");
+          col.className="panel-col";
+          targetTab.replaceChild(col,prevEl);
+          col.appendChild(prevEl);
+          col.appendChild(panel);
+        }else if(prevEl.classList.contains("panel-col")){
+          prevEl.appendChild(panel);
+        }else{
+          targetTab.appendChild(panel);
+        }
+      }else{
+        targetTab.appendChild(panel);
+      }
+      panels[c.id]=panel;
+    }else if(panels[c.p]){
+      panels[c.p].appendChild(createControlDom(c,false,panels[c.p]));
+    }
+  });
+  window.__z2sUiReady=true;
+  connectWebSocket();
+}
+
+// "Busy" state: the gateway queued our action but its main loop is busy
+// (pairing, a Zigbee query, Supla reconnect...). Any message other than
+// "busy" comes from the main loop, so it also ends the busy state.
+window.z2sBusy={on:false,since:0,dropped:false,restarting:false,timer:null};
+function setBusy(on,ms,dropped){
+  const b=window.z2sBusy;
+  if(on){
+    const since=Date.now()-(Number(ms)||0);
+    if(!b.on||since<b.since)b.since=since;
+    b.on=true;
+    if(dropped)b.dropped=true;
+    if(!b.timer)b.timer=setInterval(renderBusy,1000);
+  }else{
+    b.on=false;
+    b.dropped=false;
+    b.restarting=false;
+    if(b.timer){clearInterval(b.timer);b.timer=null;}
+  }
+  renderBusy();
+}
+function renderBusy(){
+  const b=window.z2sBusy,bar=document.getElementById("busy-bar");
+  if(!bar)return;
+  bar.classList.toggle("on",b.on);
+  bar.classList.toggle("dropped",b.on&&b.dropped);
+  document.body.classList.toggle("z2s-busy",b.on);
+  if(!b.on)return;
+  const s=Math.max(0,Math.round((Date.now()-b.since)/1000));
+  if(b.restarting){document.getElementById("busy-text").textContent="Restarting gateway... "+s+" s";bar.classList.remove("stuck");return;}
+  document.getElementById("busy-text").textContent=(b.dropped
+    ?"Gateway busy - an action could NOT be queued, repeat it when this bar disappears. "
+    :"Gateway busy - your action is queued and will run shortly. ")+s+" s";
+  bar.classList.toggle("stuck",s>=30);
+}
+function restartGateway(){
+  const s=Math.round((Date.now()-window.z2sBusy.since)/1000);
+  if(!confirm("The gateway has not processed GUI actions for "+s+" s.\n\n"+
+    "Restart it now? This is a hard reset: changes not saved yet may be lost."))return;
+  window.z2sBusy.restarting=true;
+  renderBusy();
+  fetch("/restart?force=1",{method:"POST"}).catch(()=>{});
+}
+
+// The gateway restarted since this page was built: control ids may now belong
+// to different controls, so rebuild the page. sessionStorage limits this to
+// 3 reloads a minute in case the ids never match.
+function reloadForNewBoot(){
+  window.z2sHelloOk=false;
+  let n=0;
+  try{
+    const r=JSON.parse(sessionStorage.getItem("z2sReload")||"{}");
+    n=(Date.now()-(r.t||0)<60000)?(r.n||0):0;
+    sessionStorage.setItem("z2sReload",JSON.stringify({n:n+1,t:Date.now()}));
+  }catch(e){}
+  const badge=document.getElementById("ws-status");
+  if(n>=3){
+    setBusy(false);
+    badge.textContent="Gateway restarted - reload this page";
+    badge.className="";
+    return;
+  }
+  badge.textContent="Gateway restarted - reloading...";
+  setTimeout(()=>location.reload(),Math.floor(Math.random()*1000));
+}
+// Same boot, connection was only interrupted: values may have changed while
+// we were away, so take them again from /api/ui (to this page only).
+async function refreshValues(){
+  try{
+    const res=await fetch("/api/ui",{cache:"no-store"});
+    const data=await res.json();
+    if(data.boot&&window.z2sBootId&&data.boot!==window.z2sBootId){reloadForNewBoot();return;}
+    const focused=document.activeElement;
+    (data.controls||[]).forEach(c=>{
+      if(c.t===0)return;
+      const u={id:c.id,l:c.l,e:c.e,ps:c.ps,es:c.es};
+      const el=document.getElementById("text"+c.id)||document.getElementById("num"+c.id);
+      if(!(el&&el===focused))u.v=c.v;  // don't overwrite a field being edited
+      applySingleControlUpdate(u);
+    });
+  }catch(e){console.warn("Z2S value refresh failed",e);}
+}
+function handleHello(boot){
+  if(window.z2sBootId&&boot&&boot!==window.z2sBootId){reloadForNewBoot();return;}
+  try{sessionStorage.removeItem("z2sReload");}catch(e){}
+  const reconnect=window.z2sHadHello;
+  window.z2sHadHello=true;
+  window.z2sHelloOk=true;
+  setBusy(false);
+  if(!window.__z2sUiReady)return;
+  if(reconnect)refreshValues();
+  setTimeout(()=>sendWs("uicc:1"),200);
+}
+
+// WebSocket link. A gateway that restarts or loses power closes nothing, so
+// a browser can keep a dead socket "open" for minutes (phones: until the
+// page is reloaded). So:
+//  - on a planned restart the gateway sends {"type":"restart"} first;
+//  - when nothing has arrived for a while the visible page sends "ping",
+//    which the gateway answers from its network task (a busy main loop
+//    still answers), and reconnects if no answer comes;
+//  - when the page comes back on screen it checks the link at once.
+const Z2S_PING_IDLE_MS=10000;  // quiet this long -> ping
+const Z2S_PONG_MS=8000;        // no answer this long -> reconnect
+const Z2S_PROBE_MS=4000;       // same, when the page comes back on screen
+const Z2S_CONNECT_MS=5000;     // a connect attempt may take this long
+window.z2sWs={gen:0,lastRx:0,pingAt:0,pingWait:Z2S_PONG_MS,connectAt:0,retry:null,fails:0};
+
+function wsScheduleConnect(ms){
+  const s=window.z2sWs;
+  if(s.retry)clearTimeout(s.retry);
+  s.retry=setTimeout(()=>{s.retry=null;connectWebSocket();},ms);
+}
+// Abandon the current socket (its late events are ignored) and connect again.
+function wsDrop(reason,retryMs){
+  const s=window.z2sWs,ws=window.websock;
+  s.gen++;
+  s.pingAt=0;
+  window.z2sHelloOk=false;
+  if(ws){
+    ws.onopen=ws.onmessage=ws.onclose=ws.onerror=null;
+    try{ws.close();}catch(e){}
+  }
+  window.websock=null;
+  const badge=document.getElementById("ws-status");
+  if(badge&&!window.z2sBusy.restarting){badge.textContent="Reconnecting...";badge.className="";}
+  console.info("Z2S link: "+reason);
+  s.fails++;
+  wsScheduleConnect(retryMs!==undefined?retryMs:(s.fails>10?5000:2000));
+}
+function wsPing(waitMs){
+  const s=window.z2sWs,ws=window.websock;
+  if(!ws||ws.readyState!==WebSocket.OPEN)return;
+  try{ws.send("ping");}catch(e){wsDrop("send failed",0);return;}
+  if(!s.pingAt){s.pingAt=Date.now();s.pingWait=waitMs;}
+}
+function wsCheck(){
+  const s=window.z2sWs,ws=window.websock,now=Date.now();
+  if(!ws)return;
+  if(ws.readyState===WebSocket.CONNECTING){
+    if(now-s.connectAt>Z2S_CONNECT_MS)wsDrop("connect timeout",0);
+    return;
+  }
+  if(ws.readyState!==WebSocket.OPEN)return;  // closing: onclose follows
+  if(s.pingAt&&now-s.pingAt>s.pingWait){wsDrop("no answer from gateway");return;}
+  // Hidden pages don't ping (battery, gateway load); wsProbe checks the
+  // link when the page is shown again.
+  if(!s.pingAt&&document.visibilityState!=="hidden"&&now-s.lastRx>=Z2S_PING_IDLE_MS)
+    wsPing(Z2S_PONG_MS);
+}
+// Page shown again (screen on, tab switched back, network back).
+function wsProbe(){
+  if(document.visibilityState==="hidden"||!window.__z2sUiReady)return;
+  const s=window.z2sWs,ws=window.websock;
+  if(!ws){if(!s.retry)wsScheduleConnect(0);return;}
+  if(ws.readyState===WebSocket.OPEN){
+    if(Date.now()-s.lastRx<2000)return;     // just heard from the gateway
+    if(s.pingAt&&Date.now()-s.pingAt>Z2S_PROBE_MS){wsDrop("no answer from gateway",0);return;}
+    if(!s.pingAt)wsPing(Z2S_PROBE_MS);
+    setTimeout(wsCheck,Z2S_PROBE_MS+100);
+  }
+  wsCheck();
+}
+setInterval(wsCheck,2000);
+document.addEventListener("visibilitychange",wsProbe);
+window.addEventListener("pageshow",wsProbe);
+window.addEventListener("online",wsProbe);
+window.addEventListener("focus",wsProbe);
+
+// The gateway is about to restart: wait for it, then hello reloads the page.
+function wsGatewayRestarting(){
+  setBusy(true,0,false);
+  window.z2sBusy.restarting=true;
+  renderBusy();
+  const badge=document.getElementById("ws-status");
+  if(badge){badge.textContent="Gateway restarting...";badge.className="";}
+  window.z2sWs.fails=0;
+  wsDrop("gateway restart",3000);
+}
+
+function connectWebSocket(){
+  const s=window.z2sWs;
+  if(s.retry){clearTimeout(s.retry);s.retry=null;}
+  const old=window.websock;
+  if(old){
+    old.onopen=old.onmessage=old.onclose=old.onerror=null;
+    try{old.close();}catch(e){}
+  }
+  const proto=location.protocol==="https:"?"wss://":"ws://";
+  const gen=++s.gen;
+  const ws=new WebSocket(proto+location.host+"/ws");
+  window.websock=ws;
+  s.connectAt=Date.now();
+  s.pingAt=0;
+  const badge=document.getElementById("ws-status");
+  ws.onopen=()=>{
+    if(gen!==s.gen)return;
+    s.lastRx=Date.now();
+    if(!window.z2sBusy.restarting){badge.textContent="Connected";badge.className="online";}
+    window.z2sHelloOk=false;  // wait for the gateway's hello (handleHello)
+  };
+  ws.onmessage=(evt)=>{
+    if(gen!==s.gen)return;
+    s.lastRx=Date.now();
+    s.pingAt=0;               // any message proves the link
+    try{
+      const msg=JSON.parse(evt.data);
+      if(!msg||typeof msg!=="object")return;
+      if(msg.type==="pong")return;
+      if(msg.type==="hello"){
+        s.fails=0;
+        badge.textContent="Connected";badge.className="online";
+        handleHello(msg.boot);return;
+      }
+      if(msg.type==="restart"){wsGatewayRestarting();return;}
+      if(!window.z2sHelloOk)return;
+      if(msg.type==="busy"){setBusy(Boolean(msg.on),msg.ms,Boolean(msg.dropped));return;}
+      if(window.z2sBusy.on)setBusy(false);
+      if(msg.type==="z2s_batch"&&Array.isArray(msg.u))msg.u.forEach(applySingleControlUpdate);
+      else if(msg.type==="z2s_upd")applySingleControlUpdate(msg);
+      else if(msg.type==="update_select")updateSelectOptions(msg.targets||msg.target,msg.options,msg.selected,msg.clear??true);
+      else if(msg.type==="update_action_table")updateActionTable(msg);
+      else if(msg.type==="highlight_action_row")highlightActionRow(msg);
+      else if(msg.type==="edit_action_row")editActionRow(msg);
+      else if(msg.type==="EXEC_JS"){try{(0,eval)(msg.code);}catch(err){console.error(err);}}
+      if(window.z2sActionEditActive){updateActionThresholdsVisibility();syncSubactionDropdown();}
+    }catch(e){console.error("WS parse error:",e);}
+  };
+  ws.onclose=()=>{
+    if(gen!==s.gen)return;
+    wsDrop("connection closed");
+  };
+}
+
+window.addEventListener("beforeunload",()=>{
+  if(window.websock&&window.websock.readyState===WebSocket.OPEN)window.websock.close();
+});
+function startUi(){
+  loadUiLayout().catch(e=>{
+    console.warn("Z2S layout load failed",e);
+    const badge=document.getElementById("ws-status");
+    if(badge)badge.textContent="Loading layout failed - retrying...";
+    setTimeout(startUi,3000);
+  });
+}
+window.addEventListener("DOMContentLoaded",startUi);
+</script>
+</body>
+</html>
