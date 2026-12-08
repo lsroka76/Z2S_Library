@@ -54,6 +54,7 @@
 #include "Z2S_sensor/Z2S_SHT4x.h"
 #include "Z2S_sensor/Z2S_HC_SR04_GPM.h"
 #include "Z2S_sensor/Z2S_DS18B20.h"
+#include "Z2S_sensor/Z2S_i2c_group_drivers.h"
 
 /*****************************************************************************/
 
@@ -1052,6 +1053,289 @@ class LocalMAX44009 : public GeneralPurposeMeasurement, public Z2S_Core {
   uint8_t address = 0x4A;
   double lastValue = NAN;
   int invalidCounter = 0;
+};
+
+/*****************************************************************************/
+/* Local sensor groups - multi-channel I2C sensors                          */
+/*                                                                           */
+/* One sensor = one local group = one Supla subdevice (local_group_id).     */
+/* sub_id 0 is the reading channel (T/H or thermometer); it owns the pins,  */
+/* address, altitude and interval (refresh) and reads the sensor. The other */
+/* channels (LocalI2CGroupGPM) take their value from it by sub_id.          */
+/*****************************************************************************/
+
+class LocalI2CGroupReader {
+
+ public:
+
+  explicit LocalI2CGroupReader(Z2S_Core *core) : _core(core) {}
+
+  // creates the driver for the channel's type; call when the channel data
+  // are loaded (onInit)
+  void setup() {
+
+    Z2S_I2CGroup::SensorKind kind;
+    switch (_core->getZ2SLocalChannelType()) {
+      case LOCAL_CHANNEL_TYPE_I2C_BME280:
+        kind = Z2S_I2CGroup::SensorKind::BME280; break;
+      case LOCAL_CHANNEL_TYPE_I2C_BMP280:
+        kind = Z2S_I2CGroup::SensorKind::BMP280; break;
+      case LOCAL_CHANNEL_TYPE_I2C_BME680:
+        kind = Z2S_I2CGroup::SensorKind::BME680; break;
+      case LOCAL_CHANNEL_TYPE_I2C_SCD4X:
+        kind = Z2S_I2CGroup::SensorKind::SCD4x; break;
+      default:
+        return;
+    }
+    _engine.setDriver(Z2S_I2CGroup::createDriver(kind));
+    configure();
+  }
+
+  // pins, address or altitude changed
+  void reinit() {
+
+    configure();
+    _engine.requestReinit();
+  }
+
+  // true when new values have just been read
+  bool iterate(uint32_t now) {
+
+    if (!_engine.isDue(now)) {
+      return false;
+    }
+    configure();   // refresh interval may have been changed in the GUI
+    bool bus_ok = ensureLocalI2C(_core->getLocalI2CGroupSdaPin(),
+                                 _core->getLocalI2CGroupSclPin());
+    return _engine.iterate(now, bus_ok);
+  }
+
+  bool isFresh(uint32_t now) const {
+    return _engine.isFresh(now);
+  }
+
+  double getTemperature(uint32_t now) const {
+    return isFresh(now) ? _engine.getValues().temperature : NAN;
+  }
+
+  double getHumidity(uint32_t now) const {
+    return isFresh(now) ? _engine.getValues().humidity : NAN;
+  }
+
+  // value of a group channel: sub_id 1 - pressure [hPa] (SCD4x: CO2 [ppm]),
+  // sub_id 2 - BME680 gas resistance [kOhm]
+  double getGroupValue(int8_t sub_id) const {
+
+    uint32_t now = millis();
+    if (!isFresh(now)) {
+      return NAN;
+    }
+    const Z2S_I2CGroup::Values &values = _engine.getValues();
+    uint8_t type = _core->getZ2SLocalChannelType();
+
+    switch (sub_id) {
+
+      case LOCAL_I2C_GROUP_SID_MAIN:
+        return values.temperature;
+
+      case LOCAL_I2C_GROUP_SID_PRESSURE:   // == LOCAL_I2C_GROUP_SID_CO2
+        if (type == LOCAL_CHANNEL_TYPE_I2C_SCD4X) {
+          return values.extra;
+        }
+        return isnan(values.pressure) ? NAN : values.pressure / 100.0;
+
+      case LOCAL_I2C_GROUP_SID_GAS:
+        if (type == LOCAL_CHANNEL_TYPE_I2C_BME680) {
+          return isnan(values.extra) ? NAN : values.extra / 1000.0;
+        }
+        return NAN;
+
+      default:
+        return NAN;
+    }
+  }
+
+ private:
+
+  void configure() {
+
+    auto *driver = _engine.getDriver();
+    if (!driver) {
+      return;
+    }
+    uint32_t interval_ms = _core->getRefreshMs();
+    if (interval_ms == 0) {
+      interval_ms = 30000;
+    }
+    _engine.configure(
+      driver->validAddress(
+        static_cast<uint8_t>(_core->getLocalI2CGroupAddress())),
+      _core->getLocalI2CGroupAltitude(), interval_ms,
+      _core->getZ2SLocalChannelType() != LOCAL_CHANNEL_TYPE_I2C_SCD4X);
+  }
+
+  Z2S_Core *_core;
+  Z2S_I2CGroup::Engine _engine;
+};
+
+/*****************************************************************************/
+
+// reading channel of BME280, BME680 and SCD4x: temperature and humidity
+class LocalI2CGroupTH : public ThermHygroMeter, public Z2S_Core {
+
+ public:
+
+  LocalI2CGroupTH() : Z2S_Core(this), _reader(this) {}
+
+  void onInit() override {
+
+    _reader.setup();
+    channel.setNewValue(TEMPERATURE_NOT_AVAILABLE, HUMIDITY_NOT_AVAILABLE);
+  }
+
+  void iterateAlways() override {
+
+    uint32_t now = millis();
+
+    if (_reader.iterate(now)) {
+      channel.setNewValue(getTemp(), getHumi());
+      _published_valid = true;
+    } else if (_published_valid && !_reader.isFresh(now)) {
+      channel.setNewValue(TEMPERATURE_NOT_AVAILABLE, HUMIDITY_NOT_AVAILABLE);
+      _published_valid = false;
+    }
+  }
+
+  double getTemp() override {
+
+    double value = _reader.getTemperature(millis());
+    return isnan(value) ? TEMPERATURE_NOT_AVAILABLE : value;
+  }
+
+  double getHumi() override {
+
+    double value = _reader.getHumidity(millis());
+    return isnan(value) ? HUMIDITY_NOT_AVAILABLE : value;
+  }
+
+  void reinitSensor() {
+    _reader.reinit();
+  }
+
+  const LocalI2CGroupReader &getReader() const {
+    return _reader;
+  }
+
+ private:
+
+  LocalI2CGroupReader _reader;
+  bool _published_valid = false;
+};
+
+/*****************************************************************************/
+
+// reading channel of BMP280: temperature only
+class LocalI2CGroupThermometer : public Thermometer, public Z2S_Core {
+
+ public:
+
+  LocalI2CGroupThermometer() : Z2S_Core(this), _reader(this) {}
+
+  void onInit() override {
+
+    _reader.setup();
+    channel.setNewValue(static_cast<double>(TEMPERATURE_NOT_AVAILABLE));
+  }
+
+  void iterateAlways() override {
+
+    uint32_t now = millis();
+
+    if (_reader.iterate(now)) {
+      channel.setNewValue(getValue());
+      _published_valid = true;
+    } else if (_published_valid && !_reader.isFresh(now)) {
+      channel.setNewValue(static_cast<double>(TEMPERATURE_NOT_AVAILABLE));
+      _published_valid = false;
+    }
+  }
+
+  double getValue() override {
+
+    double value = _reader.getTemperature(millis());
+    return isnan(value) ? TEMPERATURE_NOT_AVAILABLE : value;
+  }
+
+  void reinitSensor() {
+    _reader.reinit();
+  }
+
+  const LocalI2CGroupReader &getReader() const {
+    return _reader;
+  }
+
+ private:
+
+  LocalI2CGroupReader _reader;
+  bool _published_valid = false;
+};
+
+/*****************************************************************************/
+
+// read-only GPM channel of a local group (pressure, CO2, gas resistance);
+// takes its value from the group's reading channel (sub_id 0)
+class LocalI2CGroupGPM : public GeneralPurposeMeasurement, public Z2S_Core {
+
+ public:
+
+  LocalI2CGroupGPM()
+      : GeneralPurposeMeasurement(nullptr, false), Z2S_Core(this) {}
+
+  // unit and precision for this measurement; call after the channel data
+  // are set (sensor type and sub_id), before onLoadConfig
+  void applyDefaults() {
+
+    uint8_t type = getLocalI2CGroupSensorType();
+    int8_t sub_id = getChannelSubId();
+
+    if (sub_id == LOCAL_I2C_GROUP_SID_CO2 &&
+        type == LOCAL_CHANNEL_TYPE_I2C_SCD4X) {
+      setDefaultUnitAfterValue("ppm");
+      setDefaultValuePrecision(0);
+    } else if (sub_id == LOCAL_I2C_GROUP_SID_PRESSURE) {
+      setDefaultUnitAfterValue("hPa");
+      setDefaultValuePrecision(1);
+    } else if (sub_id == LOCAL_I2C_GROUP_SID_GAS) {
+      setDefaultUnitAfterValue("kΩ");
+      setDefaultValuePrecision(1);
+    }
+  }
+
+  double getValue() override {
+
+    Z2S_Core *main_core = Z2S_Core::getLocalGroupMainCore(getLocalGroupId());
+    if (!main_core || !main_core->getZ2SElementPtr()) {
+      return NAN;
+    }
+
+    switch (main_core->getZ2SLocalChannelType()) {
+
+      case LOCAL_CHANNEL_TYPE_I2C_BME280:
+      case LOCAL_CHANNEL_TYPE_I2C_BME680:
+      case LOCAL_CHANNEL_TYPE_I2C_SCD4X:
+        return static_cast<LocalI2CGroupTH *>(
+          main_core->getZ2SElementPtr())->getReader().getGroupValue(
+            getChannelSubId());
+
+      case LOCAL_CHANNEL_TYPE_I2C_BMP280:
+        return static_cast<LocalI2CGroupThermometer *>(
+          main_core->getZ2SElementPtr())->getReader().getGroupValue(
+            getChannelSubId());
+
+      default:
+        return NAN;
+    }
+  }
 };
 
 /*****************************************************************************/

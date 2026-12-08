@@ -19,7 +19,12 @@ struct LocalChannelDescriptor {
   void (*init_fn)(uint16_t idx, z2s_device_params_t* ch, Supla::Element* el);
   void (*add_fn)(uint8_t slot, const LocalChannelDescriptor& desc,
                  uint32_t func, uint8_t logic_op);
+  // channel table slots used by one "Add": more than 1 for a local sensor
+  // group (reading channel + GPM channels)
+  uint8_t channels_count = 1;
 };
+
+const LocalChannelDescriptor* findLocalChannelDescriptor(uint8_t type);
 
 /*****************************************************************************/
 
@@ -121,6 +126,77 @@ void defaultAddFn(uint8_t slot, const LocalChannelDescriptor& desc,
                   uint32_t func, uint8_t) {
   registerNewLocalChannel(new T(), slot, desc, func);
 }
+
+/*****************************************************************************/
+// local sensor group: the reading channel (sub_id 0) and its GPM channels,
+// all with the same local group id = Supla subdevice id
+
+struct LocalI2CGroupChannelDesc {
+  int8_t      sub_id;
+  const char* caption;
+};
+
+template <typename MainT, size_t N>
+void addLocalI2CGroup(
+    uint8_t slot, const LocalChannelDescriptor& desc, uint32_t func,
+    uint8_t default_address, const LocalI2CGroupChannelDesc (&gpms)[N]) {
+
+  // free slots and a free group id are checked by
+  // addZ2SDeviceLocalActionHandler() before anything is created
+  uint8_t group_id = Z2S_Core::findFreeLocalGroupId();
+  uint8_t sensor_type = desc.type;
+
+  auto* main_el = new MainT();
+  registerNewLocalChannel(main_el, slot, desc, func, nullptr,
+    [group_id, sensor_type, default_address](auto* m) {
+      m->setChannelSubId(LOCAL_I2C_GROUP_SID_MAIN);
+      m->setLocalGroupId(group_id);
+      m->setLocalI2CGroupSensorType(sensor_type);
+      m->setLocalI2CGroupSdaPin(0);
+      m->setLocalI2CGroupSclPin(0);
+      m->setLocalI2CGroupAddress(default_address);
+      m->setLocalI2CGroupAltitude(0);
+      m->setRefreshValue(30);
+    });
+  if (auto* ch = main_el->getChannel()) {
+    ch->setSubDeviceId(group_id);
+  }
+
+  const auto* gpm_desc = 
+    findLocalChannelDescriptor(LOCAL_CHANNEL_TYPE_I2C_GROUP_GPM);
+
+  for (const auto& gpm_ch : gpms) {
+
+    uint8_t gpm_slot = Z2S_findFirstFreeChannelsTableSlot();
+    if (gpm_slot == 0xFF || !gpm_desc) {
+      log_e("local group 0x%02X: no free slot for channel %d", group_id, 
+            gpm_ch.sub_id);
+      break;
+    }
+
+    auto* gpm = new Supla::Sensor::LocalI2CGroupGPM();
+    int8_t sub_id = gpm_ch.sub_id;
+    registerNewLocalChannel(gpm, gpm_slot, *gpm_desc, 0, gpm_ch.caption,
+      [group_id, sensor_type, sub_id](auto* g) {
+        g->setChannelSubId(sub_id);
+        g->setLocalGroupId(group_id);
+        g->setLocalI2CGroupSensorType(sensor_type);
+      });
+    if (auto* ch = gpm->getChannel()) {
+      ch->setSubDeviceId(group_id);
+    }
+  }
+}
+
+constexpr LocalI2CGroupChannelDesc BMX280_GROUP_GPMS[] = {
+  { LOCAL_I2C_GROUP_SID_PRESSURE, "PRESSURE" } };
+
+constexpr LocalI2CGroupChannelDesc BME680_GROUP_GPMS[] = {
+  { LOCAL_I2C_GROUP_SID_PRESSURE, "PRESSURE" },
+  { LOCAL_I2C_GROUP_SID_GAS, "GAS RESISTANCE" } };
+
+constexpr LocalI2CGroupChannelDesc SCD4X_GROUP_GPMS[] = {
+  { LOCAL_I2C_GROUP_SID_CO2, "CO2" } };
 
 /*****************************************************************************/
 
@@ -353,6 +429,71 @@ constexpr LocalChannelDescriptor LOCAL_CHANNEL_REGISTRY[] = {
         mx->setLocalMAX44009Address(0x4A);
       });
     }
+  },
+  {
+    LOCAL_CHANNEL_TYPE_I2C_BME280,
+    "Local BME280 (I2C)",
+    LOCAL_I2C_BME280_NAME,
+    SUPLA_CHANNELFNC_HUMIDITYANDTEMPERATURE,
+    true,
+    &defaultInitFn<Supla::Sensor::LocalI2CGroupTH>,
+    [](uint8_t slot, const LocalChannelDescriptor& d, uint32_t func, uint8_t) {
+      addLocalI2CGroup<Supla::Sensor::LocalI2CGroupTH>(
+        slot, d, func, 0x76, BMX280_GROUP_GPMS);
+    },
+    1 + 1
+  },
+  {
+    LOCAL_CHANNEL_TYPE_I2C_BMP280,
+    "Local BMP280 (I2C)",
+    LOCAL_I2C_BMP280_NAME,
+    SUPLA_CHANNELFNC_THERMOMETER,
+    true,
+    &defaultInitFn<Supla::Sensor::LocalI2CGroupThermometer>,
+    [](uint8_t slot, const LocalChannelDescriptor& d, uint32_t func, uint8_t) {
+      addLocalI2CGroup<Supla::Sensor::LocalI2CGroupThermometer>(
+        slot, d, func, 0x76, BMX280_GROUP_GPMS);
+    },
+    1 + 1
+  },
+  {
+    LOCAL_CHANNEL_TYPE_I2C_BME680,
+    "Local BME680 (I2C)",
+    LOCAL_I2C_BME680_NAME,
+    SUPLA_CHANNELFNC_HUMIDITYANDTEMPERATURE,
+    true,
+    &defaultInitFn<Supla::Sensor::LocalI2CGroupTH>,
+    [](uint8_t slot, const LocalChannelDescriptor& d, uint32_t func, uint8_t) {
+      addLocalI2CGroup<Supla::Sensor::LocalI2CGroupTH>(
+        slot, d, func, 0x77, BME680_GROUP_GPMS);
+    },
+    1 + 2
+  },
+  {
+    LOCAL_CHANNEL_TYPE_I2C_SCD4X,
+    "Local SCD4x (I2C)",
+    LOCAL_I2C_SCD4X_NAME,
+    SUPLA_CHANNELFNC_HUMIDITYANDTEMPERATURE,
+    true,
+    &defaultInitFn<Supla::Sensor::LocalI2CGroupTH>,
+    [](uint8_t slot, const LocalChannelDescriptor& d, uint32_t func, uint8_t) {
+      addLocalI2CGroup<Supla::Sensor::LocalI2CGroupTH>(
+        slot, d, func, 0x62, SCD4X_GROUP_GPMS);
+    },
+    1 + 1
+  },
+  {
+    LOCAL_CHANNEL_TYPE_I2C_GROUP_GPM,
+    "Local sensor group GPM (I2C)",
+    nullptr,
+    SUPLA_CHANNELFNC_GENERAL_PURPOSE_MEASUREMENT,
+    true,
+    [](uint16_t idx, z2s_device_params_t* ch, Supla::Element* el) {
+      auto* gpm = initOrCastLocalElement<Supla::Sensor::LocalI2CGroupGPM>(
+          idx, ch, el, true);
+      gpm->applyDefaults();
+    },
+    nullptr   // created only together with its group's reading channel
   },
   {
     LOCAL_CHANNEL_TYPE_GPIO_ADC,
@@ -644,6 +785,26 @@ int16_t addZ2SDeviceLocalActionHandler(
     return -1;
   }
 
+  if (desc->channels_count > 1) {
+
+    // a local sensor group is created completely or not at all
+    uint8_t free_slots = 0;
+    for (uint16_t i = 0; i < Z2S_CHANNELS_MAX_NUMBER; i++) {
+      if (!elementsStorage.checkPosition(i))
+        free_slots++;
+    }
+    if (free_slots < desc->channels_count) {
+      log_e("%s: %u free channel slots needed, %u available", 
+            desc->type_name, desc->channels_count, free_slots);
+      return -1;
+    }
+    if (Z2S_Core::findFreeLocalGroupId() == 0) {
+      log_e("%s: all %u local sensor groups are used", desc->type_name,
+            LOCAL_GROUP_IDS_NUMBER);
+      return -1;
+    }
+  }
+
   desc->add_fn(first_free_slot, *desc, local_channel_func, logic_operator);
 
   if (!Supla::Storage::IsStateStorageValid()) {
@@ -657,3 +818,50 @@ int16_t addZ2SDeviceLocalActionHandler(
 
   return first_free_slot;
 }
+
+/*****************************************************************************/
+
+bool Z2S_getNextLocalGroupSubdeviceDetails(
+    uint16_t& sent_mask, TDS_SubdeviceDetails& details) {
+
+  for (Z2S_Core* core : Z2S_Cores) {
+
+    if (!core || (core->getChannelSubId() != LOCAL_I2C_GROUP_SID_MAIN) ||
+        !core->isLocalI2CGroupType())
+      continue;
+
+    uint8_t group_id = core->getLocalGroupId();
+    if (!group_id)
+      continue;
+
+    uint16_t group_bit = 1 << (group_id - LOCAL_GROUP_ID_FIRST);
+    if (sent_mask & group_bit)
+      continue;
+
+    const char* product = "?";
+    switch (core->getZ2SLocalChannelType()) {
+      case LOCAL_CHANNEL_TYPE_I2C_BME280: product = "BME280"; break;
+      case LOCAL_CHANNEL_TYPE_I2C_BMP280: product = "BMP280"; break;
+      case LOCAL_CHANNEL_TYPE_I2C_BME680: product = "BME680"; break;
+      case LOCAL_CHANNEL_TYPE_I2C_SCD4X:  product = "SCD4x";  break;
+    }
+
+    details = {};
+    details.SubDeviceId = group_id;
+
+    snprintf(details.Name, SUPLA_DEVICE_NAME_MAXSIZE, "%s (Local::%s)",
+             core->getZ2SChannelName(), product);
+    snprintf(details.ProductCode, SUPLA_SUBDEVICE_PRODUCT_CODE_MAXSIZE, "%s",
+             product);
+    snprintf(details.SerialNumber, SUPLA_SUBDEVICE_SERIAL_NUMBER_MAXSIZE,
+             "LOCAL-I2C-SDA%u-SCL%u-0x%02X", core->getLocalI2CGroupSdaPin(),
+             core->getLocalI2CGroupSclPin(),
+             static_cast<uint8_t>(core->getLocalI2CGroupAddress()));
+
+    sent_mask |= group_bit;
+    return true;
+  }
+  return false;
+}
+
+/*****************************************************************************/

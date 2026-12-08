@@ -306,6 +306,17 @@ union {
       uint8_t         wire_pins_changed : 1;
     } local_max44009_data;
     struct {
+      // multi-channel I2C sensor group (BME280, BMP280, BME680, SCD4x)
+      // pins, address and altitude are used by the reading channel
+      // (sub_id 0) only; sensor_type is set on every channel of the group
+      uint8_t         sda_pin;
+      uint8_t         scl_pin;
+      int8_t          i2c_address;
+      uint8_t         wire_pins_changed : 1;
+      int16_t         altitude_m;      // 0 = no altitude correction
+      uint8_t         sensor_type;     // LOCAL_CHANNEL_TYPE_I2C_* of sub_id 0
+    } local_i2c_group_data;
+    struct {
       uint8_t         adc_pin;
       uint8_t         adc_attenuation;
     } local_adc_data;
@@ -375,7 +386,9 @@ union {
   };
 };
   uint8_t             Zb_device_id;
-  uint8_t             reserved_7;
+  uint8_t             local_group_id;   // was reserved_7 (always 0 before):
+                                        // 0 = none, 0xF0..0xFF = Supla
+                                        // subdevice id of a local sensor group
   uint8_t             reserved_8;
   uint8_t             reserved_9;
 } z2s_device_params_t;

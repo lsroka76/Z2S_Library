@@ -171,6 +171,9 @@ jobs:
           arduino-cli lib install --git-url https://github.com/lsroka76/ClosedCube_SHT31D_Arduino.git
           arduino-cli lib install --git-url https://github.com/claws/BH1750.git
           arduino-cli lib install --git-url https://github.com/RobTillaart/SHT4x.git
+          arduino-cli lib install --git-url https://github.com/boschsensortec/Bosch-BME68x-Library.git
+          arduino-cli lib install --git-url https://github.com/Sensirion/arduino-core.git
+          arduino-cli lib install --git-url https://github.com/Sensirion/arduino-i2c-scd4x.git
 
       - name: Copy boards.txt & partition schemes
         run: |

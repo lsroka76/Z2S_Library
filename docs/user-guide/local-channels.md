@@ -29,6 +29,7 @@ The label of each field tells you what it means for the selected channel. To del
 | `Add local hvac (GPIO)` | A thermostat that switches one of the board's pins. |
 | `Add local DS18B20 (GPIO)`, `Add local SHT3x (I2C)`, `Add local SHT4x (I2C)`, `Add local BH1750 (I2C)`, `Add local MAX44009 (I2C)`, `Add local HC-SR04 (GPIO)`, `Add local ADC (GPIO)` | Sensors wired to the board: temperature, temperature and humidity, light, ultrasonic distance, analog voltage. |
 | `Add local PWM (GPIO)` | A PWM output on one of the board's pins, shown in Supla as a dimmer. See [Local PWM](#local-pwm). |
+| `Add local BME280 (I2C)`, `Add local BMP280 (I2C)`, `Add local BME680 (I2C)`, `Add local SCD4x (I2C)` | Sensors that give several values: temperature, humidity, pressure, gas resistance, CO₂. One click adds all the sensor's channels. See [Multi-channel sensors](#multi-channel-sensors). |
 
 !!! warning "Pins"
     Use only free GPIO pins. Pins used for flash, PSRAM, USB or booting are not safe, and on an S3 host GPIO 19 and 20 carry the link to the C6 coprocessor.
@@ -166,3 +167,40 @@ Higher frequencies need fewer bits. If the gateway can't produce the combination
 - In local actions it accepts `TURN ON`, `TURN OFF`, `TOGGLE`, `BRIGHTEN WHITE` and `DIM WHITE` (10 % steps), and `BRIGHTEN WHITE WITH STEP` and `DIM WHITE WITH STEP` with a step of 0–100 in the subaction. Its own events (turn on, turn off, change) can drive other actions.
 - In Lua scripts on an S3 host, use `z2s.set_brightness(ch, percent)`.
 - As the destination of a [Calculated GPM](#calculated-gpm) controller, it follows the controller's output.
+
+## Multi-channel sensors
+
+BME280, BMP280, BME680 and SCD4x give several values from one reading. One click adds all of the sensor's channels:
+
+| Button | First channel | Other channels |
+| --- | --- | --- |
+| `Add local BME280 (I2C)` | Temperature and humidity | Pressure (GPM, hPa) |
+| `Add local BMP280 (I2C)` | Thermometer | Pressure (GPM, hPa) |
+| `Add local BME680 (I2C)` | Temperature and humidity | Pressure (GPM, hPa), gas resistance (GPM, kΩ) |
+| `Add local SCD4x (I2C)` | Temperature and humidity | CO₂ (GPM, ppm) |
+
+BME680 and BME688 use the same button. SCD4x covers SCD40 and SCD41.
+
+### Settings
+
+All settings are in the **first channel**; the other channels have none.
+
+| Field | Format | Meaning |
+| --- | --- | --- |
+| `PARAM(1)` | `SDApin,SCLpin`, for example `21,22` | I2C pins |
+| `PARAM(2)` | `0x76` or `0x77` | I2C address (BME/BMP: `0x76` or `0x77`; SCD4x always uses `0x62`) |
+| `PARAM(3)` | meters, for example `250` | Altitude. BME280, BMP280, BME680: pressure is converted to sea level; `0` shows the measured pressure. SCD4x: used for CO₂ compensation. |
+| `refresh` (timings panel) | seconds | How often the sensor is read; default 30, at least 5 |
+
+The SCD4x measures every 30 seconds in its low-power mode, so a shorter refresh doesn't give newer values. The BME680 heats its gas sensor for every reading, which warms the chip slightly; keep the refresh at 30 seconds or more for accurate temperature.
+
+Units, precision, multipliers and dividers of the GPM channels can be changed in Supla Cloud like for any GPM.
+
+### In Supla Cloud
+
+Each sensor is a separate subdevice of the gateway, named after its first channel, for example `LOCAL BME280 (I2C) (Local::BME280)`. Its serial number shows the pins and address, for example `LOCAL-I2C-SDA21-SCL22-0x76`. A name change in the gateway shows up in the Cloud after the next connection.
+
+Deleting any of the sensor's channels deletes the whole sensor, in Supla Cloud and in the gateway alike. Channels you don't need can be hidden in Supla Cloud instead. A gateway can have up to 16 such sensors.
+
+When a sensor stops answering, its channels show no value after three missed readings, and the gateway tries to reconnect every 10 seconds.
+

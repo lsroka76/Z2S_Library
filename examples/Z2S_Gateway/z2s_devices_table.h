@@ -645,6 +645,11 @@ void disableGatewayActions();
 void printSizeOfClasses();
 void printTaskInfo(bool toTelnet = false);
 
+// subdevice details of the next local sensor group not marked in sent_mask
+// (bit = group id - LOCAL_GROUP_ID_FIRST); false when all were sent
+bool Z2S_getNextLocalGroupSubdeviceDetails(
+  uint16_t &sent_mask, TDS_SubdeviceDetails &details);
+
 class ZbDevicesConfigurator : public Supla::Element {
 
 public:
@@ -659,6 +664,7 @@ public:
       device->clearDeviceUserDataFlags(
         ZBD_USER_DATA_FLAG_SUBDEVICE_REGISTERED, false);
     }
+    local_groups_sent_mask = 0;
   }
 
   bool iterateConnected() {
@@ -707,6 +713,18 @@ public:
       dataSend = true;
       break;
     }
+
+    if (!dataSend) {
+
+      TDS_SubdeviceDetails subdeviceDetails = {};
+
+      if (Z2S_getNextLocalGroupSubdeviceDetails(
+            local_groups_sent_mask, subdeviceDetails)) {
+        
+        srpc->sendSubdeviceDetails(&subdeviceDetails);
+        dataSend = true;
+      }
+    }
   
     return !dataSend;
   }
@@ -714,6 +732,8 @@ public:
 private:
 
   Supla::Protocol::SuplaSrpc *srpc = nullptr;
+
+  uint16_t local_groups_sent_mask = 0;
 
   uint32_t lastSendTime = 0;
 };

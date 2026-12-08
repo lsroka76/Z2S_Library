@@ -1384,6 +1384,70 @@ bool Z2S_Core::updateLocalMAX44009Params() {
 
 /*****************************************************************************/
 
+bool Z2S_Core::updateLocalI2CGroupParams() {
+
+  if (!_z2s_element)
+    return false;
+
+  switch (_z2s_channel.local_channel_type) {
+
+    case LOCAL_CHANNEL_TYPE_I2C_BME280:
+    case LOCAL_CHANNEL_TYPE_I2C_BME680:
+    case LOCAL_CHANNEL_TYPE_I2C_SCD4X:
+      static_cast<Supla::Sensor::LocalI2CGroupTH *>(
+        _z2s_element)->reinitSensor();
+      return true;
+
+    case LOCAL_CHANNEL_TYPE_I2C_BMP280:
+      static_cast<Supla::Sensor::LocalI2CGroupThermometer *>(
+        _z2s_element)->reinitSensor();
+      return true;
+
+    default:
+      return false;
+  }
+}
+
+/*****************************************************************************/
+
+Z2S_Core *Z2S_Core::getLocalGroupMainCore(uint8_t group_id) {
+
+  if (group_id < LOCAL_GROUP_ID_FIRST)
+    return nullptr;
+
+  for (Z2S_Core *core : Z2S_Cores) {
+
+    if (core && (core->getLocalGroupId() == group_id) &&
+        (core->getChannelSubId() == LOCAL_I2C_GROUP_SID_MAIN) &&
+        core->isLocalI2CGroupType())
+      return core;
+  }
+  return nullptr;
+}
+
+/*****************************************************************************/
+
+uint8_t Z2S_Core::findFreeLocalGroupId() {
+
+  uint16_t used_mask = 0;
+
+  for (Z2S_Core *core : Z2S_Cores) {
+
+    uint8_t group_id = core ? core->getLocalGroupId() : 0;
+    if (group_id)
+      used_mask |= (1 << (group_id - LOCAL_GROUP_ID_FIRST));
+  }
+
+  for (uint8_t i = 0; i < LOCAL_GROUP_IDS_NUMBER; i++) {
+
+    if (!(used_mask & (1 << i)))
+      return LOCAL_GROUP_ID_FIRST + i;
+  }
+  return 0;
+}
+
+/*****************************************************************************/
+
 bool Z2S_Core::updateCalculatedGpmParams() {
 
   if (_z2s_channel.local_channel_type == LOCAL_CHANNEL_TYPE_CALC_GPM &&

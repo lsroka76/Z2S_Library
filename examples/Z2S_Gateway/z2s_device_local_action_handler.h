@@ -48,6 +48,10 @@ inline constexpr char *LOCAL_GPIO_BH1750_NAME = "LOCAL BH1750 (I2C)";
 inline constexpr char *LOCAL_GPIO_MAX44009_NAME = "LOCAL MAX44009 (I2C)";
 inline constexpr char *LOCAL_GPIO_ADC_NAME = "LOCAL ADC (GPIO)";
 inline constexpr char *LOCAL_GPIO_PWM_NAME = "LOCAL PWM (GPIO)";
+inline constexpr char *LOCAL_I2C_BME280_NAME = "LOCAL BME280 (I2C)";
+inline constexpr char *LOCAL_I2C_BMP280_NAME = "LOCAL BMP280 (I2C)";
+inline constexpr char *LOCAL_I2C_BME680_NAME = "LOCAL BME680 (I2C)";
+inline constexpr char *LOCAL_I2C_SCD4X_NAME = "LOCAL SCD4X (I2C)";
 
 /*****************************************************************************/
 

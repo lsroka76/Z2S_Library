@@ -115,6 +115,23 @@
 #define LOCAL_CHANNEL_TYPE_GPIO_PWM                             0x6C
 #define LOCAL_CHANNEL_TYPE_GPIO_MAX44009                        0x6D
 
+// multi-channel I2C sensors: one Supla subdevice (local group) per sensor,
+// sub_id 0 = reading channel (T/H or thermometer), sub_id 1.. = GPM channels
+#define LOCAL_CHANNEL_TYPE_I2C_BME280                           0x70
+#define LOCAL_CHANNEL_TYPE_I2C_BMP280                           0x71
+#define LOCAL_CHANNEL_TYPE_I2C_BME680                           0x72
+#define LOCAL_CHANNEL_TYPE_I2C_SCD4X                            0x73
+#define LOCAL_CHANNEL_TYPE_I2C_GROUP_GPM                        0x74
+
+#define LOCAL_GROUP_ID_FIRST                                    0xF0
+#define LOCAL_GROUP_ID_LAST                                     0xFF
+#define LOCAL_GROUP_IDS_NUMBER                                  16
+
+#define LOCAL_I2C_GROUP_SID_MAIN                                0x00
+#define LOCAL_I2C_GROUP_SID_PRESSURE                            0x01
+#define LOCAL_I2C_GROUP_SID_CO2                                 0x01
+#define LOCAL_I2C_GROUP_SID_GAS                                 0x02
+
 
 #define LOCAL_CHANNEL_TYPE_GATEWAY_EVENTS                       0x80
 
@@ -1699,6 +1716,110 @@ public:
   }
 
   bool updateLocalMAX44009Params();
+
+/*****************************************************************************/
+// local sensor group (multi-channel I2C sensors)
+
+  // 0 = channel is not part of a local group, otherwise the Supla subdevice
+  // id of the group (LOCAL_GROUP_ID_FIRST..LOCAL_GROUP_ID_LAST)
+  uint8_t getLocalGroupId() {
+
+    uint8_t group_id = _z2s_channel.local_group_id;
+    return (group_id >= LOCAL_GROUP_ID_FIRST) ? group_id : 0;
+  }
+
+  void setLocalGroupId(uint8_t group_id, bool save = false) {
+
+    _z2s_channel.local_group_id = 
+      (group_id >= LOCAL_GROUP_ID_FIRST) ? group_id : 0;
+    if (save)
+      saveChannelData();
+  }
+
+  bool isLocalI2CGroupType() {
+
+    switch (_z2s_channel.local_channel_type) {
+      case LOCAL_CHANNEL_TYPE_I2C_BME280:
+      case LOCAL_CHANNEL_TYPE_I2C_BMP280:
+      case LOCAL_CHANNEL_TYPE_I2C_BME680:
+      case LOCAL_CHANNEL_TYPE_I2C_SCD4X:
+        return true;
+      default:
+        return false;
+    }
+  }
+
+  uint8_t getLocalI2CGroupSdaPin() {
+
+    return _z2s_channel.local_i2c_group_data.sda_pin;
+  }
+
+  void setLocalI2CGroupSdaPin(uint8_t pin, bool save = false) {
+
+    _z2s_channel.local_i2c_group_data.sda_pin = pin;
+    _z2s_channel.local_i2c_group_data.wire_pins_changed = true;
+    if (save)
+      saveChannelData();
+  }
+
+  uint8_t getLocalI2CGroupSclPin() {
+
+    return _z2s_channel.local_i2c_group_data.scl_pin;
+  }
+
+  void setLocalI2CGroupSclPin(uint8_t pin, bool save = false) {
+
+    _z2s_channel.local_i2c_group_data.scl_pin = pin;
+    _z2s_channel.local_i2c_group_data.wire_pins_changed = true;
+    if (save)
+      saveChannelData();
+  }
+
+  int8_t getLocalI2CGroupAddress() {
+
+    return _z2s_channel.local_i2c_group_data.i2c_address;
+  }
+
+  void setLocalI2CGroupAddress(int8_t addr, bool save = false) {
+
+    _z2s_channel.local_i2c_group_data.i2c_address = addr;
+    if (save)
+      saveChannelData();
+  }
+
+  int16_t getLocalI2CGroupAltitude() {
+
+    return _z2s_channel.local_i2c_group_data.altitude_m;
+  }
+
+  void setLocalI2CGroupAltitude(int16_t altitude_m, bool save = false) {
+
+    _z2s_channel.local_i2c_group_data.altitude_m = altitude_m;
+    if (save)
+      saveChannelData();
+  }
+
+  uint8_t getLocalI2CGroupSensorType() {
+
+    return _z2s_channel.local_i2c_group_data.sensor_type;
+  }
+
+  void setLocalI2CGroupSensorType(uint8_t sensor_type, bool save = false) {
+
+    _z2s_channel.local_i2c_group_data.sensor_type = sensor_type;
+    if (save)
+      saveChannelData();
+  }
+
+  // re-initializes the sensor of a reading channel (sub_id 0) after its
+  // pins, address or altitude changed
+  bool updateLocalI2CGroupParams();
+
+  // reading channel (sub_id 0) of a local group, nullptr if not present
+  static Z2S_Core *getLocalGroupMainCore(uint8_t group_id);
+
+  // lowest local group id not used by any channel, 0 if all are taken
+  static uint8_t findFreeLocalGroupId();
 
 /*****************************************************************************/
 

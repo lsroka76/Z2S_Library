@@ -1384,6 +1384,11 @@ void Z2S_initSuplaChannels() {
         
             if (z2s_device && z2s_device->getDeviceIndex() < 0xFF) 
               subdevice_id = z2s_device->getDeviceIndex() + 1;
+            else if ((z2s_channel_params.Supla_channel_type == 
+                        SUPLA_CHANNELTYPE_LOCALCHANNEL) &&
+                     (z2s_channel_params.local_group_id >= 
+                        LOCAL_GROUP_ID_FIRST))
+              subdevice_id = z2s_channel_params.local_group_id;
             
             log_i(
               "Registering Supla channel #%u to subdevice #%u", 
@@ -9850,13 +9855,15 @@ Supla::ActionHandler *getActionHandlerPtr(uint8_t Supla_channel_number) {
       case SUPLA_CHANNELTYPE_GENERAL_PURPOSE_MEASUREMENT:
         if (local_type == LOCAL_CHANNEL_TYPE_GPIO_HCSR04 ||
             local_type == LOCAL_CHANNEL_TYPE_GPIO_BH1750 ||
-            local_type == LOCAL_CHANNEL_TYPE_GPIO_MAX44009)
+            local_type == LOCAL_CHANNEL_TYPE_GPIO_MAX44009 ||
+            local_type == LOCAL_CHANNEL_TYPE_I2C_GROUP_GPM)
           return nullptr;
         return (static_cast<Supla::Sensor::VirtualGeneralPurposeMeasurement *>(
           Supla_element))->getRealClient();
 
       case SUPLA_CHANNELTYPE_THERMOMETER:
-        if (local_type == LOCAL_CHANNEL_TYPE_GPIO_DS18B20)
+        if (local_type == LOCAL_CHANNEL_TYPE_GPIO_DS18B20 ||
+            local_type == LOCAL_CHANNEL_TYPE_I2C_BMP280)
           return nullptr;
         return (static_cast<Supla::Sensor::VirtualThermometerWithActions *>(
           Supla_element))->getRealClient();
