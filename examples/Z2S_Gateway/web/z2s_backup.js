@@ -2,6 +2,15 @@
 (function(){
   const PARTITIONS = ["nvs", "spiffs", "zb_storage"];
 
+  // An S3 running without the C6 NCP has no zb_storage to back up:
+  // /ota/status reports zb = 0. Changed in place - pages keep the reference.
+  fetch("/ota/status", { cache: "no-store" }).then(r => r.json()).then(s => {
+    if (s && s.zb === 0) {
+      const i = PARTITIONS.indexOf("zb_storage");
+      if (i >= 0) PARTITIONS.splice(i, 1);
+    }
+  }).catch(() => {});
+
   function ensureModal(){
     let ov = document.getElementById("z2s-bk-overlay");
     if (ov) return ov;

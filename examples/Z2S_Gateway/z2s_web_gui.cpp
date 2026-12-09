@@ -1370,6 +1370,18 @@ void fillGatewayGeneralnformation(char *buf, uint16_t buf_max_len) {
 
 		gateway_info_channel = esp_zb_get_current_channel();
 
+		// Zigbee network lines - left out when the gateway runs without the NCP
+		char zigbee_info_buf[160] = {};
+
+#if defined(USE_GEMINI_PROTOCOL_HOST)
+		if (!_zigbee_ncp_disabled)
+#endif
+		snprintf(
+		  zigbee_info_buf, sizeof(zigbee_info_buf),
+		  "<b><i>Network extended PAN ID:</i></b> <i>%s</i><br>"
+		  "<b><i>Network current channel:</i></b> <i>%u</i><br><br>",
+		  extended_pan_id_str, gateway_info_channel);
+
 		snprintf_P(
 		  buf, buf_max_len,
 		  "<b><i>Flash chip real size:</b></i> %u B <b>| <i>Free Sketch Space:"
@@ -1380,15 +1392,14 @@ void fillGatewayGeneralnformation(char *buf, uint16_t buf_max_len) {
 #if defined(USE_GEMINI_PROTOCOL_HOST)
 			"<b><i>NCP module version:</i></b> <i>%s</i><br><br>"
 #endif
-		  "<b><i>Network extended PAN ID:</i></b> <i>%s</i><br>"
-		  "<b><i>Network current channel:</i></b> <i>%u</i><br><br>",
+		  "%s",
 		  ESP.getFlashChipSize(), ESP.getFreeSketchSpace(), ESP.getHeapSize(),
 		  suplaDeviceVersion, Supla_GUID_str, Z2S_VERSION, 
 #if defined(USE_GEMINI_PROTOCOL_HOST)
 			_zigbee_ncp_disabled ? "none - running without Zigbee" :
 			  GeminiBridge::getNcpVersion(),
 #endif			
-			extended_pan_id_str, gateway_info_channel);
+			zigbee_info_buf);
 
 		log_i("Device information %s", buf);
 	}
@@ -1824,7 +1835,10 @@ void buildGatewayTabGUI() {
 	  Control::Type::Button, empty_str, "Gateway Update Center",
 	  Control::Color::Dark, gatewaytab);
 
-	auto upload_zigbee_ota_file_button = ESPUI.addControl(
+#if defined(USE_GEMINI_PROTOCOL_HOST)
+	if (!_zigbee_ncp_disabled)
+#endif
+	ESPUI.addControl(
 	  Control::Type::Button, empty_str, "Upload Zigbee OTA file",
 	  Control::Color::Alizarin, web_ota_button);
 

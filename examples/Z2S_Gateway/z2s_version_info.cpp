@@ -1013,6 +1013,7 @@ size_t Z2S_otaStatusJson(char *buf, size_t buf_size) {
   int n = snprintf(
     buf, buf_size,
     "{\"ver\":\"%s\",\"variant\":\"%s\",\"hw\":%d,\"ncp_sup\":%d,"
+    "\"zb\":%d,"
     "\"cloud\":%d,\"busy\":%d,\"checked\":%d,\"check_ok\":%d,"
     "\"check_err\":\"%s\","
     "\"gw\":{\"latest\":\"%s\",\"newer\":%d},"
@@ -1020,7 +1021,13 @@ size_t Z2S_otaStatusJson(char *buf, size_t buf_size) {
     "\"job\":{\"t\":\"%s\",\"s\":\"%s\",\"cur\":%u,\"total\":%u,"
     "\"msg\":\"%s\"}}",
     Z2S_VERSION, Z2S_GW_ASSET_VARIANT, isHardwareCapableOfOta() ? 1 : 0,
-    Z2S_otaNcpSupported() ? 1 : 0, _enable_cloud_ota ? 1 : 0,
+    Z2S_otaNcpSupported() ? 1 : 0,
+#if defined(USE_GEMINI_PROTOCOL_HOST)
+    _zigbee_ncp_disabled ? 0 : 1,  // zb: Zigbee (and zb_storage) available
+#else
+    1,
+#endif
+    _enable_cloud_ota ? 1 : 0,
     Z2S_otaIsBusy() ? 1 : 0, st.checked ? 1 : 0, st.check_ok ? 1 : 0,
     check_err, st.gw_latest, st.gw_newer ? 1 : 0,
     ncp_cur, ncp_known ? 1 : 0, st.ncp_latest, st.ncp_newer ? 1 : 0,

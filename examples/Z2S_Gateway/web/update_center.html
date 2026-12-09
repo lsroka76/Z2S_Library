@@ -112,15 +112,15 @@ table.vt td:last-child{text-align:right;width:1%}
 
   <section class="panel" id="sec-bk">
     <div class="panel-hdr">
-      <span>4. Partition Backup</span>
-      <span class="badge">NVS / LittleFS / ZigBee</span>
+      <span id="bk-title">4. Partition Backup</span>
+      <span class="badge" id="bk-badge">NVS / LittleFS / ZigBee</span>
     </div>
-    <p class="desc">Download raw backups of gateway configuration and ZigBee coordinator storage directly to your computer.</p>
+    <p class="desc" id="bk-desc">Download raw backups of gateway configuration and ZigBee coordinator storage directly to your computer.</p>
     <div class="row">
-      <button class="btn primary" data-bk-btn onclick="runManualBackup(['nvs','spiffs','zb_storage'])">Backup All Partitions</button>
+      <button class="btn primary" data-bk-btn onclick="runManualBackup(window.Z2SBackup.PARTITIONS.slice())">Backup All Partitions</button>
       <button class="btn" data-bk-btn onclick="runManualBackup(['nvs'])">NVS</button>
       <button class="btn" data-bk-btn onclick="runManualBackup(['spiffs'])">LittleFS (spiffs)</button>
-      <button class="btn" data-bk-btn onclick="runManualBackup(['zb_storage'])">ZigBee (zb_storage)</button>
+      <button class="btn" data-bk-btn data-zb onclick="runManualBackup(['zb_storage'])">ZigBee (zb_storage)</button>
     </div>
     <div class="prog-wrap" id="bk-prog-wrap"><div class="prog-bar" id="bk-prog-bar">0%</div></div>
     <div class="status" id="bk-status"></div>
@@ -249,7 +249,25 @@ let ghTimer=null,ghRebooting=false;
 
 function ghSet(id,txt,cls){const e=document.getElementById(id);e.textContent=txt;e.className=cls||"";}
 
+/* ---------- No Zigbee (S3 running without the C6 NCP) ---------- */
+let zbApplied=false;
+
+function applyZigbee(zb){
+  if(zbApplied)return;
+  zbApplied=true;
+  if(zb)return;
+  document.getElementById("sec-zb").style.display="none";
+  document.querySelectorAll('#fw-type option[value="ncp"],#fw-type option[value="zb_storage"]').forEach(o=>o.remove());
+  document.querySelectorAll("[data-zb]").forEach(e=>e.style.display="none");
+  const p=window.Z2SBackup.PARTITIONS,i=p.indexOf("zb_storage");
+  if(i>=0)p.splice(i,1);
+  document.getElementById("bk-title").textContent="3. Partition Backup";
+  document.getElementById("bk-badge").textContent="NVS / LittleFS";
+  document.getElementById("bk-desc").textContent="Download raw backups of the gateway configuration directly to your computer.";
+}
+
 function ghRender(s){
+  applyZigbee(s.zb!==0);
   const running=s.busy||s.job.s==="running";
   document.getElementById("gh-variant").textContent="GitHub | "+s.variant;
   ghSet("gh-gw-cur",s.ver);
