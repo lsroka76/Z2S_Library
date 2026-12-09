@@ -25,6 +25,7 @@
 /*****************************************************************************/
 
 extern uint8_t _enable_cloud_ota;
+extern bool _zigbee_ncp_disabled;  // S3 host running without the C6 NCP
 
 void Z2S_rgbLedOverride(uint8_t r, uint8_t g, uint8_t b);
 void Z2S_rgbLedRelease();
@@ -235,7 +236,7 @@ bool isHardwareCapableOfOta() {
 
 bool Z2S_otaNcpSupported() {
 #if defined(USE_GEMINI_PROTOCOL_HOST)
-  return true;
+  return !_zigbee_ncp_disabled;
 #else
   return false;
 #endif
@@ -428,7 +429,10 @@ static void doCheck() {
   bool ncp_newer = false;
 
 #if defined(USE_GEMINI_PROTOCOL_HOST)
-  ncp_ok = fetchLatestNcpTag(ncp_tag, sizeof(ncp_tag), ncp_err, sizeof(ncp_err));
+  // no NCP: skip the second GitHub request
+  if (Z2S_otaNcpSupported())
+    ncp_ok = fetchLatestNcpTag(
+      ncp_tag, sizeof(ncp_tag), ncp_err, sizeof(ncp_err));
 
   if (ncp_ok) {
     // version unknown (C6 never reported - e.g. incompatible firmware):

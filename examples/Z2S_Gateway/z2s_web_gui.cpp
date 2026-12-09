@@ -58,6 +58,9 @@ extern uint8_t _rebuild_Supla_channels_on_start;
 extern uint8_t _use_new_at_model;
 extern uint8_t _enable_cloud_ota;
 extern uint32_t _auto_connection_reset_timeout;
+extern bool _zigbee_ncp_disabled;
+extern int32_t _status_led_pin;
+extern int8_t _status_led_type;
 
 extern uint8_t _z2s_security_level;
 
@@ -81,6 +84,10 @@ uint16_t gateway_mdns_name_text;
 uint16_t gateway_extra_host_text;
 uint16_t gateway_solar_location_text;
 uint16_t use_new_at_model_switcher;
+uint16_t zigbee_ncp_disabled_switcher;
+uint16_t status_led_type_selector;
+uint16_t status_led_pin_number;
+uint16_t status_led_info_label;
 
 uint16_t wifi_ssid_text;
 uint16_t wifi_pass_text;
@@ -524,6 +531,8 @@ volatile PushoverMessageGUIState previous_pushover_message_gui_state =
 #define GUI_CB_GUI_RESTART_FLAG 0x0107
 #define GUI_CB_SAVE_SOLAR_LOCATION_FLAG 0x010B
 #define GUI_CB_SAVE_EXTRA_HOST_FLAG 0x010C
+#define GUI_CB_ZIGBEE_NCP_MODE_FLAG 0x010D
+#define GUI_CB_SAVE_STATUS_LED_FLAG 0x010E
 
 /*****************************************************************************/
 // Host names the GUI accepts (request guard in Z2S_ESPUI.h). IP addresses,
@@ -1376,7 +1385,8 @@ void fillGatewayGeneralnformation(char *buf, uint16_t buf_max_len) {
 		  ESP.getFlashChipSize(), ESP.getFreeSketchSpace(), ESP.getHeapSize(),
 		  suplaDeviceVersion, Supla_GUID_str, Z2S_VERSION, 
 #if defined(USE_GEMINI_PROTOCOL_HOST)
-			GeminiBridge::getNcpVersion(),
+			_zigbee_ncp_disabled ? "none - running without Zigbee" :
+			  GeminiBridge::getNcpVersion(),
 #endif			
 			extended_pan_id_str, gateway_info_channel);
 
@@ -1517,6 +1527,24 @@ void updateLabel_P(Control::ControlId_t id, const char *value) {
 void updateLabel_C(Control::ControlId_t id, const char *value) {
 
 	ESPUI.updateLabel(id, value);
+}
+
+/*****************************************************************************/
+
+// "Status LED now: ..." plus an optional message in front
+static void fillStatusLedInfo(char *buf, size_t buf_size, const char *msg) {
+
+	static const char *const led_type_names[] = {
+	  "RGB (WS2812)", "plain, on = HIGH", "plain, on = LOW", "none" };
+
+	if (_status_led_pin < 0)
+		snprintf(buf, buf_size, "%s%sStatus LED now: off", msg ? msg : "",
+		         msg ? "<br>" : "");
+	else
+		snprintf(
+		  buf, buf_size, "%s%sStatus LED now: GPIO%ld, %s", msg ? msg : "",
+		  msg ? "<br>" : "", (long)_status_led_pin,
+		  led_type_names[_status_led_type & 0x03]);
 }
 
 /*****************************************************************************/
@@ -1671,6 +1699,83 @@ void buildGatewayTabGUI() {
 	  use_new_at_model_switcher,
 	  "width: calc(50% - 10px); min-width: 200px; margin: 4px 5px;");
 
+#if defined(USE_GEMINI_PROTOCOL_HOST)
+	zigbee_ncp_disabled_switcher = ESPUI.addControl(
+	  Control::Type::Switcher, "Run without Zigbee coprocessor (C6 NCP) - "
+	  "Supla device only, the NCP UART is not used. Requires restart.",
+	  (long int)0, Control::Color::Dark, gateway_settings_label,
+	  gatewayCallback, (void *)GUI_CB_ZIGBEE_NCP_MODE_FLAG);
+
+	ESPUI.setElementStyle(
+	  zigbee_ncp_disabled_switcher,
+	  "width: calc(100% - 10px); min-width: 200px; margin: 4px 5px;");
+#endif
+
+	{
+		int32_t led_pin  = Z2S_DEFAULT_STATUS_LED_PIN;
+		int8_t  led_type = Z2S_STATUS_LED_TYPE_RGB;
+
+		Supla::Storage::ConfigInstance()->getInt32(Z2S_STATUS_LED_PIN, &led_pin);
+		Supla::Storage::ConfigInstance()->getInt8(Z2S_STATUS_LED_TYPE, &led_type);
+
+		if ((led_type < Z2S_STATUS_LED_TYPE_RGB) ||
+		    (led_type > Z2S_STATUS_LED_TYPE_NONE))
+			led_type = Z2S_STATUS_LED_TYPE_RGB;
+
+		status_led_type_selector = ESPUI.addControl(
+		  Control::Type::Select, "Status LED type", (long int)led_type,
+		  Control::Color::Dark, gateway_settings_label, generalCallback);
+
+		ESPUI.addControl(
+		  Control::Type::Option, "RGB (WS2812)",
+		  (long int)Z2S_STATUS_LED_TYPE_RGB, Control::Color::None,
+		  status_led_type_selector);
+		ESPUI.addControl(
+		  Control::Type::Option, "Plain, on = HIGH",
+		  (long int)Z2S_STATUS_LED_TYPE_PLAIN_HIGH, Control::Color::None,
+		  status_led_type_selector);
+		ESPUI.addControl(
+		  Control::Type::Option, "Plain, on = LOW",
+		  (long int)Z2S_STATUS_LED_TYPE_PLAIN_LOW, Control::Color::None,
+		  status_led_type_selector);
+		ESPUI.addControl(
+		  Control::Type::Option, "None",
+		  (long int)Z2S_STATUS_LED_TYPE_NONE, Control::Color::None,
+		  status_led_type_selector);
+
+		status_led_pin_number = ESPUI.addControl(
+		  Control::Type::Number, "Status LED GPIO",
+		  (long int)((led_pin < 0) ? 0 : led_pin), Control::Color::Dark,
+		  gateway_settings_label, generalMinMaxCallback,
+		  (void *)(SOC_GPIO_PIN_COUNT - 1));
+
+		auto status_led_save_button = ESPUI.addControl(
+		  Control::Type::Button, empty_str, "Save", Control::Color::Dark,
+		  gateway_settings_label, gatewayCallback,
+		  (void *)GUI_CB_SAVE_STATUS_LED_FLAG);
+
+		ESPUI.setElementStyle(
+		  status_led_type_selector,
+		  "width: calc(24% - 10px); min-width: 140px; margin: 0 5px 10px 5px;");
+		ESPUI.setElementStyle(
+		  status_led_pin_number,
+		  "width: calc(13% - 10px); min-width: 80px; margin: 0 5px 10px 5px;");
+		ESPUI.setElementStyle(
+		  status_led_save_button,
+		  "width: calc(13% - 20px); min-width: 75px; margin: 0 15px 10px 5px;");
+
+		char led_info[160];
+		fillStatusLedInfo(led_info, sizeof(led_info), nullptr);
+
+		// addControl() keeps the value pointer - copy the text with updateLabel()
+		status_led_info_label = ESPUI.addControl(
+		  Control::Type::Label, empty_str, empty_str, Control::Color::Dark,
+		  gateway_settings_label);
+
+		ESPUI.setElementStyle(status_led_info_label, clearLabelStyle);
+		ESPUI.updateLabel(status_led_info_label, led_info);
+	}
+
 	ESPUI.setPanelWide(gateway_settings_label, true);
 
 	auto build_gateway_switcher = addClearLabel(
@@ -1736,6 +1841,14 @@ void buildGatewayTabGUI() {
 	
 	ESPUI.updateNumber(force_config_switcher, _force_config_on_start);
 	ESPUI.updateNumber(use_new_at_model_switcher, _use_new_at_model);
+
+#if defined(USE_GEMINI_PROTOCOL_HOST)
+	int8_t ncp_mode = Z2S_ZIGBEE_NCP_MODE_C6;
+	Supla::Storage::ConfigInstance()->getInt8(Z2S_ZIGBEE_NCP_MODE, &ncp_mode);
+	ESPUI.updateNumber(
+	  zigbee_ncp_disabled_switcher,
+	  (ncp_mode == Z2S_ZIGBEE_NCP_MODE_NONE) ? 1 : 0);
+#endif
 }
 
 /*****************************************************************************/
@@ -11883,6 +11996,65 @@ void gatewayCallback(BasicControl *sender, int type, void *param) {
 
 			if (type == B_UP) 
 				SuplaDevice.scheduleSoftRestart(500);			
+		} break;
+
+
+		case GUI_CB_ZIGBEE_NCP_MODE_FLAG: {
+
+			int8_t ncp_mode = ESPUI.getControl(
+				zigbee_ncp_disabled_switcher)->getValueInt() ?
+				  Z2S_ZIGBEE_NCP_MODE_NONE : Z2S_ZIGBEE_NCP_MODE_C6;
+
+			if (Supla::Storage::ConfigInstance()->setInt8(
+						Z2S_ZIGBEE_NCP_MODE, ncp_mode))
+				Supla::Storage::ConfigInstance()->commit();
+		} break;
+
+
+		case GUI_CB_SAVE_STATUS_LED_FLAG: {
+
+			if (type != B_UP) break;
+
+			int32_t led_type = ESPUI.getControl(
+				status_led_type_selector)->getValueInt();
+			int32_t led_pin = ESPUI.getControl(
+				status_led_pin_number)->getValueInt();
+
+			char msg[112];
+			char led_info[224];
+
+			if ((led_type < Z2S_STATUS_LED_TYPE_RGB) ||
+			    (led_type > Z2S_STATUS_LED_TYPE_NONE)) {
+
+				snprintf(msg, sizeof(msg), "Select the LED type - not saved");
+			}
+			else if ((led_type != Z2S_STATUS_LED_TYPE_NONE) &&
+			         !Z2S_isStatusLedPinUsable(led_pin)) {
+
+				snprintf(
+				  msg, sizeof(msg),
+				  "GPIO%ld can't be used (flash/PSRAM, console, button, NCP or a "
+				  "pin taken by a driver) - not saved", (long)led_pin);
+			}
+			else {
+
+				if (led_type == Z2S_STATUS_LED_TYPE_NONE)
+					led_pin = -1;
+
+				auto cfg = Supla::Storage::ConfigInstance();
+
+				if (cfg && cfg->setInt8(Z2S_STATUS_LED_TYPE, (int8_t)led_type) &&
+				    cfg->setInt32(Z2S_STATUS_LED_PIN, led_pin)) {
+
+					cfg->commit();
+					snprintf(msg, sizeof(msg), "Saved - restart the gateway to apply");
+				}
+				else
+					snprintf(msg, sizeof(msg), "Saving failed");
+			}
+
+			fillStatusLedInfo(led_info, sizeof(led_info), msg);
+			updateLabel_C(status_led_info_label, led_info);
 		} break;
 
 

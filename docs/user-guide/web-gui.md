@@ -8,7 +8,7 @@ The GUI starts on its own after the start delay set in [First setup](../getting-
 
 | Tab | What it's for |
 | --- | --- |
-| `Gateway` | Status and memory panel, the mDNS name, the location used for sunrise and sunset, which tabs to show, the Update Center and Zigbee OTA files |
+| `Gateway` | Status and memory panel, the mDNS name, the location used for sunrise and sunset, running without Zigbee (S3), the status LED, which tabs to show, the Update Center and Zigbee OTA files |
 | `WiFi & Supla credentials` | Wi-Fi network, Supla server and e-mail |
 | `ZigBee settings` | Pairing, radio power and channel, install codes, Zigbee factory reset |
 | `ZigBee devices` | Paired devices: names, signal (RSSI), firmware version, battery limits, removing devices, Zigbee OTA updates |
@@ -62,6 +62,31 @@ Every tab costs memory and makes the GUI slower to load, especially on phones, s
 | Supla GUI | Gateway, credentials, channels, local actions, Pushover |
 
 The list on the configuration page has a few more combinations of these tabs. No preset includes the `IR remote devices` tab; turn it on with its switch on the `Gateway` tab.
+
+## Running without Zigbee (S3)
+
+An S3 board without the C6 coprocessor can work as a Supla device without Zigbee: local channels, GPIO sensors, local actions, Pushover and Lua all work. Turn on `Run without Zigbee coprocessor (C6 NCP)` on the `Gateway` tab, or choose `NONE` under `ZIGBEE COPROCESSOR` on the configuration page, then restart the gateway.
+
+With the switch on, the gateway:
+
+- never opens the link to the C6, so GPIO19 and GPIO20 stay free. On boards such as the XIAO ESP32S3 these are the USB port's pins.
+- doesn't wait for the C6 at start-up and starts the GUI with your selected tabs as soon as Wi-Fi is connected. The `Supla GUI` start mode shows just the tabs a device without Zigbee needs.
+- leaves the C6 out of the Update Center.
+
+Zigbee controls that are still shown do nothing. Turn the switch off again to use a C6.
+
+## Status LED
+
+The gateway shows its Supla status on a status LED. By default this is the board's RGB LED (WS2812). For another LED, set its type and GPIO under `Gateway settings` on the `Gateway` tab and click `Save`, or set them on the configuration page. The change applies after a restart.
+
+| Type | For |
+| --- | --- |
+| RGB (WS2812) | Addressable RGB LEDs, as on most S3 and C6 boards |
+| Plain, on = HIGH | An ordinary LED that lights when the pin is high |
+| Plain, on = LOW | An ordinary LED that lights when the pin is low, such as the user LED of the XIAO ESP32S3 (GPIO21) and the XIAO ESP32C6 (GPIO15) |
+| None | No status LED |
+
+The gateway refuses pins it can't use: flash and PSRAM pins, the serial console, the BOOT button, the C6 link (GPIO19/20 while it's on) and pins already taken by a driver, such as a LocalPWM channel. Don't choose a pin that one of your local channels uses.
 
 ## Opening the GUI from more than one device
 

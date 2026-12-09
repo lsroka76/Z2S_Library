@@ -200,6 +200,38 @@ inline constexpr const char Z2S_ENABLE_CLOUD_OTA[] PROGMEM =
 inline constexpr const char Z2S_RESET_STATE_STORAGE[] PROGMEM =
   "Z2S_rst_state";
 
+// S3 host only (int8): 0 = C6 NCP connected (default), 1 = no Zigbee
+// coprocessor - the gateway runs as a Supla device without Zigbee and never
+// opens the NCP UART (GPIO19/20, the USB pins on many S3 boards).
+// Read at boot, takes effect after a restart.
+inline constexpr const char Z2S_ZIGBEE_NCP_MODE[] PROGMEM =
+  "Z2S_ncp_mode";
+
+#define Z2S_ZIGBEE_NCP_MODE_C6        0
+#define Z2S_ZIGBEE_NCP_MODE_NONE      1
+
+// Status LED (read at boot): GPIO as int32, -1 = no LED, missing = board
+// default; type as int8 (Z2S_STATUS_LED_TYPE_*), missing = RGB.
+inline constexpr const char Z2S_STATUS_LED_PIN[] PROGMEM =
+  "Z2S_led_pin";
+inline constexpr const char Z2S_STATUS_LED_TYPE[] PROGMEM =
+  "Z2S_led_type";
+
+#define Z2S_STATUS_LED_TYPE_RGB         0  // addressable (WS2812), rgbLedWrite
+#define Z2S_STATUS_LED_TYPE_PLAIN_HIGH  1  // plain LED, on = HIGH
+#define Z2S_STATUS_LED_TYPE_PLAIN_LOW   2  // plain LED, on = LOW (XIAO S3)
+#define Z2S_STATUS_LED_TYPE_NONE        3
+
+#ifdef PIN_RGB_LED
+  #define Z2S_DEFAULT_STATUS_LED_PIN    PIN_RGB_LED
+#else
+  #define Z2S_DEFAULT_STATUS_LED_PIN    (-1)
+#endif
+
+// true if the status LED may use this GPIO: a valid output that isn't
+// reserved for flash/PSRAM (and not the NCP UART while it is in use)
+bool Z2S_isStatusLedPinUsable(int32_t pin);
+
 // What happened to the saved channel states (Supla state storage) at boot.
 // supla-device skips the restore silently when validation fails, so the
 // gateway checks it itself and shows the result in the GUI and telnet.

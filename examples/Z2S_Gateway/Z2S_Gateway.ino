@@ -14,6 +14,8 @@
 #include <esp_heap_caps.h>
 
 #include <esp_littlefs.h>
+#include <driver/gpio.h>
+#include <esp_private/esp_gpio_reserve.h>
 
 #include <ZigbeeGateway.h>
 
@@ -143,6 +145,11 @@ uint8_t _rebuild_Supla_channels_on_start = 0;
 
 uint8_t _use_new_at_model = 1;
 uint8_t _enable_cloud_ota = 0;
+
+// read at boot - see Z2S_ZIGBEE_NCP_MODE and Z2S_STATUS_LED_* keys
+bool    _zigbee_ncp_disabled = false;  // S3 host: no C6 NCP, no Zigbee
+int32_t _status_led_pin      = -1;     // GPIO in use, -1 = no status LED
+int8_t  _status_led_type     = Z2S_STATUS_LED_TYPE_NONE;
 
 //1.4.81-06/03/26 - 
 int32_t _auto_connection_reset_timeout = 0; 
@@ -601,10 +608,28 @@ class Z2S_RgbStatusIo : public Supla::Io::Base {
     (void)mode;
   }
 
+  // Called in setup() before SuplaDevice.begin(). The pin StatusLed passes
+  // to customDigitalWrite() is ignored - the configured one is used.
+  void configure(int32_t pin, int8_t type) {
+    lock();
+    if ((type < Z2S_STATUS_LED_TYPE_RGB) || (type > Z2S_STATUS_LED_TYPE_NONE))
+      type = Z2S_STATUS_LED_TYPE_RGB;
+    if (pin < 0)
+      type = Z2S_STATUS_LED_TYPE_NONE;
+    _type = type;
+    _pin  = (pin < 0) ? 0 : (uint8_t)pin;
+    if ((_type == Z2S_STATUS_LED_TYPE_PLAIN_HIGH) ||
+        (_type == Z2S_STATUS_LED_TYPE_PLAIN_LOW)) {
+      pinMode(_pin, OUTPUT);
+    }
+    applySuplaStateLocked();
+    unlock();
+  }
+
   void customDigitalWrite(int channelNumber, uint8_t pin, uint8_t val) override {
     (void)channelNumber;
+    (void)pin;
     lock();
-    _supla_pin = pin;
     _supla_val = val;
     if (!_override_active) {
       applySuplaStateLocked();
@@ -644,7 +669,19 @@ class Z2S_RgbStatusIo : public Supla::Io::Base {
   }
 
   void writeRgbLocked(uint8_t r, uint8_t g, uint8_t b) {
-    rgbLedWrite(_supla_pin, r, g, b);
+    switch (_type) {
+      case Z2S_STATUS_LED_TYPE_PLAIN_HIGH:
+        digitalWrite(_pin, (r | g | b) ? HIGH : LOW);
+        return;
+      case Z2S_STATUS_LED_TYPE_PLAIN_LOW:
+        digitalWrite(_pin, (r | g | b) ? LOW : HIGH);
+        return;
+      case Z2S_STATUS_LED_TYPE_NONE:
+        return;
+      default:
+        break;
+    }
+    rgbLedWrite(_pin, r, g, b);
     // Optional: if supporting mixed v1.0 (GPIO48) & v1.1 (GPIO38) S3 boards
     // and neither pin is used by a LocalRelay/GPIO channel, replace the line
     // above on ESP32-S3 with:
@@ -654,7 +691,8 @@ class Z2S_RgbStatusIo : public Supla::Io::Base {
 
   SemaphoreHandle_t _mutex           = nullptr;
   StaticSemaphore_t _mutex_buf       = {};
-  uint8_t           _supla_pin       = RGB_BUILTIN;
+  uint8_t           _pin             = RGB_BUILTIN;
+  int8_t            _type            = Z2S_STATUS_LED_TYPE_RGB;
   uint8_t           _supla_val       = LOW;
   bool              _override_active = false;
 };
@@ -668,6 +706,31 @@ void Z2S_rgbLedOverride(uint8_t r, uint8_t g, uint8_t b) {
 
 void Z2S_rgbLedRelease() {
   rgbStatusIo.releaseOverride();
+}
+
+bool Z2S_isStatusLedPinUsable(int32_t pin) {
+
+  if ((pin < 0) || (pin >= SOC_GPIO_PIN_COUNT) ||
+      !GPIO_IS_VALID_OUTPUT_GPIO(pin))
+    return false;
+
+  // the config button
+  if ((pin == BUTTON_PIN) || (pin == CFG_BUTTON_PIN))
+    return false;
+
+  // flash and PSRAM pins (reserved at startup), console UART pins and pins
+  // taken by drivers (e.g. LocalPWM). The LED's own pin is reserved by the
+  // RMT driver once an RGB LED has been written, so it stays allowed.
+  if ((pin != _status_led_pin) && esp_gpio_is_reserved(BIT64(pin)))
+    return false;
+
+#if defined(USE_GEMINI_PROTOCOL_HOST)
+  if (!_zigbee_ncp_disabled &&
+      ((pin == GEMINI_PIN_TX) || (pin == GEMINI_PIN_RX)))
+    return false;
+#endif
+
+  return true;
 }
 
 /*****************************************************************************/
@@ -1169,6 +1232,53 @@ void setup() {
 		Supla::Storage::ConfigInstance()->commit();
   }
 
+#if defined(USE_GEMINI_PROTOCOL_HOST)
+  {
+    int8_t ncp_mode = Z2S_ZIGBEE_NCP_MODE_C6;
+    Supla::Storage::ConfigInstance()->getInt8(Z2S_ZIGBEE_NCP_MODE, &ncp_mode);
+
+    _zigbee_ncp_disabled = (ncp_mode == Z2S_ZIGBEE_NCP_MODE_NONE);
+
+    if (_zigbee_ncp_disabled) {
+      // Zigbee.begin() is never called: no NCP UART on GPIO19/20, no
+      // retries, GUI starts with the selected tabs once the network is up
+      _start_Zigbee = false;
+      log_i("Z2S_ZIGBEE_NCP_MODE = none - running without Zigbee");
+    }
+  }
+#endif
+
+  {
+    int32_t led_pin  = Z2S_DEFAULT_STATUS_LED_PIN;
+    int8_t  led_type = Z2S_STATUS_LED_TYPE_RGB;
+
+    Supla::Storage::ConfigInstance()->getInt32(Z2S_STATUS_LED_PIN, &led_pin);
+    Supla::Storage::ConfigInstance()->getInt8(Z2S_STATUS_LED_TYPE, &led_type);
+
+    if ((led_type < Z2S_STATUS_LED_TYPE_RGB) ||
+        (led_type > Z2S_STATUS_LED_TYPE_NONE))
+      led_type = Z2S_STATUS_LED_TYPE_RGB;
+
+    if (led_type == Z2S_STATUS_LED_TYPE_NONE)
+      led_pin = -1;
+
+    if ((led_pin >= 0) && !Z2S_isStatusLedPinUsable(led_pin)) {
+
+      log_w("Status LED: GPIO%ld can't be used - LED off", (long)led_pin);
+      led_pin = -1;
+    }
+
+    if (led_pin < 0)
+      led_type = Z2S_STATUS_LED_TYPE_NONE;
+
+    rgbStatusIo.configure(led_pin, led_type);
+
+    _status_led_pin  = led_pin;
+    _status_led_type = led_type;
+
+    log_i("Status LED: GPIO%ld, type %d", (long)led_pin, led_type);
+  }
+
   if (Supla::Storage::ConfigInstance()->
       getString(Z2S_GATEWAY_MDNS_LOCAL_NAME, GatewayMDNSLocalName, 12)) {
 
@@ -1271,6 +1381,31 @@ void setup() {
 
     auto inputGUIDelay = new Supla::Html::CustomParameter(
       Z2S_GUI_ON_START_DELAY_V2, " GUI START DELAY (S)", 30);
+
+#if defined(USE_GEMINI_PROTOCOL_HOST)
+    auto selectNcpMode = new Supla::Html::SelectInputParameter(
+      Z2S_ZIGBEE_NCP_MODE, "ZIGBEE COPROCESSOR");
+
+    selectNcpMode->setBaseTypeBitCount(8);
+    selectNcpMode->registerValue("C6 NCP", Z2S_ZIGBEE_NCP_MODE_C6);
+    selectNcpMode->registerValue(
+      "NONE - SUPLA DEVICE WITHOUT ZIGBEE", Z2S_ZIGBEE_NCP_MODE_NONE);
+#endif
+
+    auto selectLedType = new Supla::Html::SelectInputParameter(
+      Z2S_STATUS_LED_TYPE, "STATUS LED TYPE");
+
+    selectLedType->setBaseTypeBitCount(8);
+    selectLedType->registerValue("RGB (WS2812)", Z2S_STATUS_LED_TYPE_RGB);
+    selectLedType->registerValue(
+      "PLAIN, ON = HIGH", Z2S_STATUS_LED_TYPE_PLAIN_HIGH);
+    selectLedType->registerValue(
+      "PLAIN, ON = LOW", Z2S_STATUS_LED_TYPE_PLAIN_LOW);
+    selectLedType->registerValue("NONE", Z2S_STATUS_LED_TYPE_NONE);
+
+    new Supla::Html::CustomParameter(
+      Z2S_STATUS_LED_PIN, "STATUS LED GPIO (-1 = NONE)",
+      Z2S_DEFAULT_STATUS_LED_PIN, -1, SOC_GPIO_PIN_COUNT - 1);
 
 #ifdef USE_TELNET_CONSOLE
 
@@ -1428,6 +1563,10 @@ void loop() {
 #if defined(USE_GEMINI_PROTOCOL_HOST)
   bool degraded_gui_recovery = _zigbee_sync_pending && Supla::Network::IsReady();
   gui_can_start = gui_can_start || degraded_gui_recovery;
+
+  // no coprocessor: the selected tabs start as soon as the network is up
+  if (_zigbee_ncp_disabled)
+    gui_can_start = Supla::Network::IsReady();
 #endif
 
   if (_initial_gui_check && (!Z2S_isGUIStarted()) &&
