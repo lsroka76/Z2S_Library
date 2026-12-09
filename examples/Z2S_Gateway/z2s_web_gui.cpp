@@ -1442,7 +1442,12 @@ void fillMemoryUptimeInformation(char *buf, uint16_t buf_max_len) {
 		uint32_t Supla_uptime_m = (Supla_uptime_s % 3600) / 60;
 		uint32_t Supla_uptime_ss = Supla_uptime_s % 60;
 
+		// C6 NCP lines - left out when the gateway runs without the NCP
+		char ncp_status_buf[320] = {};
+
 #if defined(USE_GEMINI_PROTOCOL_HOST)
+		if (!_zigbee_ncp_disabled) {
+
 		uint32_t c6_uptime_s  = GeminiBridge::getC6Millis() / 1000;
 		uint32_t c6_uptime_d  = c6_uptime_s / 86400;
 		uint32_t c6_uptime_h  = (c6_uptime_s % 86400) / 3600;
@@ -1465,6 +1470,19 @@ void fillMemoryUptimeInformation(char *buf, uint16_t buf_max_len) {
 			  (unsigned)GeminiBridge::getNcpProtocolVersion(),
 			  (unsigned)GEMINI_PROTOCOL_VERSION);
 		}
+
+		snprintf(
+		  ncp_status_buf, sizeof(ncp_status_buf),
+		  "<br><b><i>C6 NCP uptime:</i></b> %lu dni %02lu:%02lu:%02lu (%lu seconds)"
+		  "<br><b><i>Gemini UART:</i></b> %s <b>|</b> "
+		  "drops: %lu <b>|</b> crc_err: %lu <b>|</b> rx_to: %lu <b>|</b> lost: %lu",
+		  c6_uptime_d, c6_uptime_h, c6_uptime_m, c6_uptime_ss, c6_uptime_s,
+		  ncp_proto_buf,
+		  (unsigned long)GeminiBridge::getQueueDropCount(),
+		  (unsigned long)GeminiBridge::getCrcErrorCount(),
+		  (unsigned long)GeminiBridge::getRxTimeoutCount(),
+		  (unsigned long)GeminiBridge::getLinkLostCount());
+		}
 #endif
 
 		log_i("\n\rcurrent time %s\n\r", current_time_buffer);
@@ -1478,26 +1496,14 @@ void fillMemoryUptimeInformation(char *buf, uint16_t buf_max_len) {
 		  "<b><i>Local time:</i></b> %s%s"
 		  "<br><b><i>Supla uptime:</i></b> "
 		  "%lu dni %02lu:%02lu:%02lu (%lu seconds)"
-#if defined(USE_GEMINI_PROTOCOL_HOST)
-		  "<br><b><i>C6 NCP uptime:</i></b> %lu dni %02lu:%02lu:%02lu (%lu seconds)"
-		  "<br><b><i>Gemini UART:</i></b> %s <b>|</b> "
-		  "drops: %lu <b>|</b> crc_err: %lu <b>|</b> rx_to: %lu <b>|</b> lost: %lu"
-#endif
+		  "%s"
 		  "<br><b><i>Saved channel states:</i></b> %s",
 		  ESP.getFreeHeap(), ESP.getMinFreeHeap(),
 		  ESP.getMaxAllocHeap(), GatewayTaskInfo.getCpuUsage(),
 		  ESP.getPsramSize(), ESP.getFreePsram(),
 		  current_time_buffer, solar_info_buffer,
 		  Supla_uptime_d, Supla_uptime_h, Supla_uptime_m, Supla_uptime_ss,
-		  Supla_uptime_s
-#if defined(USE_GEMINI_PROTOCOL_HOST)
-		  , c6_uptime_d, c6_uptime_h, c6_uptime_m, c6_uptime_ss, c6_uptime_s
-		  , ncp_proto_buf
-		  , (unsigned long)GeminiBridge::getQueueDropCount()
-		  , (unsigned long)GeminiBridge::getCrcErrorCount()
-		  , (unsigned long)GeminiBridge::getRxTimeoutCount()
-		  , (unsigned long)GeminiBridge::getLinkLostCount()
-#endif
+		  Supla_uptime_s, ncp_status_buf
 		  , Z2S_stateRestoreStatusText()
 		);
 	}

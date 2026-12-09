@@ -1680,90 +1680,97 @@ void loop() {
   // GitHub update jobs: LED, "update all" chaining, restart after NCP update
   Z2S_loopOta();
 
-  if (Zigbee.started() && 
-     (millis() - _time_cluster_last_refresh_ms > TIME_CLUSTER_REFRESH_MS)) {
+  // Every 60 s. The Zigbee time cluster and the Tuya / Salus clock sync
+  // need Zigbee; the GUI status panel and the gateway's own channels are
+  // refreshed always (also on an S3 running without the C6 NCP).
+  if (millis() - _time_cluster_last_refresh_ms > TIME_CLUSTER_REFRESH_MS) {
 
-    uint32_t new_utc_time = time(NULL) - 946684800;
-    uint32_t new_local_time = time(NULL) - 946684800;
-    uint8_t time_status = 0x02;
+    if (Zigbee.started()) {
+
+      uint32_t new_utc_time = time(NULL) - 946684800;
+      uint32_t new_local_time = time(NULL) - 946684800;
+      uint8_t time_status = 0x02;
         
-    log_i(
-      "New UTC time %lu, new local time %lu", new_utc_time, new_local_time);
+      log_i(
+        "New UTC time %lu, new local time %lu", new_utc_time, new_local_time);
     
-    //log_i("now attempting to check heap integrity #1");
-    //heap_caps_check_integrity_all(true);
+      //log_i("now attempting to check heap integrity #1");
+      //heap_caps_check_integrity_all(true);
 
-    esp_zb_lock_acquire(portMAX_DELAY);
+      esp_zb_lock_acquire(portMAX_DELAY);
 
-    esp_zb_zcl_set_attribute_val(
-      1, ESP_ZB_ZCL_CLUSTER_ID_TIME, ESP_ZB_ZCL_CLUSTER_SERVER_ROLE, 
-      ESP_ZB_ZCL_ATTR_TIME_TIME_ID, &new_utc_time, false);
+      esp_zb_zcl_set_attribute_val(
+        1, ESP_ZB_ZCL_CLUSTER_ID_TIME, ESP_ZB_ZCL_CLUSTER_SERVER_ROLE, 
+        ESP_ZB_ZCL_ATTR_TIME_TIME_ID, &new_utc_time, false);
 
-    esp_zb_zcl_set_attribute_val(
-      1, ESP_ZB_ZCL_CLUSTER_ID_TIME, ESP_ZB_ZCL_CLUSTER_SERVER_ROLE, 
-      ESP_ZB_ZCL_ATTR_TIME_TIME_STATUS_ID, &time_status, false);
+      esp_zb_zcl_set_attribute_val(
+        1, ESP_ZB_ZCL_CLUSTER_ID_TIME, ESP_ZB_ZCL_CLUSTER_SERVER_ROLE, 
+        ESP_ZB_ZCL_ATTR_TIME_TIME_STATUS_ID, &time_status, false);
 
-    esp_zb_zcl_set_attribute_val(
-      1, ESP_ZB_ZCL_CLUSTER_ID_TIME, ESP_ZB_ZCL_CLUSTER_SERVER_ROLE, 
-      ESP_ZB_ZCL_ATTR_TIME_LOCAL_TIME_ID, &new_local_time, false);
+      esp_zb_zcl_set_attribute_val(
+        1, ESP_ZB_ZCL_CLUSTER_ID_TIME, ESP_ZB_ZCL_CLUSTER_SERVER_ROLE, 
+        ESP_ZB_ZCL_ATTR_TIME_LOCAL_TIME_ID, &new_local_time, false);
     
-    uint32_t utc_time_attribute = (*(uint32_t *)esp_zb_zcl_get_attribute(
-      1, ESP_ZB_ZCL_CLUSTER_ID_TIME, ESP_ZB_ZCL_CLUSTER_SERVER_ROLE, 
-      ESP_ZB_ZCL_ATTR_TIME_TIME_ID)->data_p);
+      uint32_t utc_time_attribute = (*(uint32_t *)esp_zb_zcl_get_attribute(
+        1, ESP_ZB_ZCL_CLUSTER_ID_TIME, ESP_ZB_ZCL_CLUSTER_SERVER_ROLE, 
+        ESP_ZB_ZCL_ATTR_TIME_TIME_ID)->data_p);
 
-    uint32_t local_time_attribute = (*(uint32_t *)esp_zb_zcl_get_attribute(
-      1, ESP_ZB_ZCL_CLUSTER_ID_TIME, ESP_ZB_ZCL_CLUSTER_SERVER_ROLE, 
-      ESP_ZB_ZCL_ATTR_TIME_LOCAL_TIME_ID)->data_p);
+      uint32_t local_time_attribute = (*(uint32_t *)esp_zb_zcl_get_attribute(
+        1, ESP_ZB_ZCL_CLUSTER_ID_TIME, ESP_ZB_ZCL_CLUSTER_SERVER_ROLE, 
+        ESP_ZB_ZCL_ATTR_TIME_LOCAL_TIME_ID)->data_p);
 
-    uint8_t time_status_attribute = (*(uint8_t *)esp_zb_zcl_get_attribute(
-      1, ESP_ZB_ZCL_CLUSTER_ID_TIME, ESP_ZB_ZCL_CLUSTER_SERVER_ROLE, 
-      ESP_ZB_ZCL_ATTR_TIME_TIME_STATUS_ID)->data_p);
+      uint8_t time_status_attribute = (*(uint8_t *)esp_zb_zcl_get_attribute(
+        1, ESP_ZB_ZCL_CLUSTER_ID_TIME, ESP_ZB_ZCL_CLUSTER_SERVER_ROLE, 
+        ESP_ZB_ZCL_ATTR_TIME_TIME_STATUS_ID)->data_p);
 
-    esp_zb_lock_release();
+      esp_zb_lock_release();
 
-    log_i(
-      "\n\rLocal Time Cluster Time status attribute %u"
-      "\n\rUTC time attribute %lu\n\rlocal time attribute %lu", 
-      time_status_attribute, utc_time_attribute, local_time_attribute);
-
-    for (Z2S_Device *device : Z2S_Devices) {
-
-      if (device && (device->checkDeviceUserDataFlags(
-            ZBD_USER_DATA_FLAG_TUYA_FORCE_TIME_SYNC))) {
-
-        esp_zb_lock_acquire(portMAX_DELAY);
-
-        processTuyaCustomCluster(
-          1, device->getDeviceShortAddress(), 1, TUYA_MCU_SYNC_TIME, 0, 
-          nullptr);
-
-        esp_zb_lock_release();
-      }
-    }
-
-    static uint32_t s_salus_clock_sync_ms = 0;
-    if ((time(nullptr) > (time_t)SALUS_IT600_SECONDS_1970_TO_2000) &&
-        ((s_salus_clock_sync_ms == 0) ||
-         ((millis() - s_salus_clock_sync_ms) > (6UL * 3600UL * 1000UL)))) {
-
-      s_salus_clock_sync_ms = millis();
+      log_i(
+        "\n\rLocal Time Cluster Time status attribute %u"
+        "\n\rUTC time attribute %lu\n\rlocal time attribute %lu", 
+        time_status_attribute, utc_time_attribute, local_time_attribute);
 
       for (Z2S_Device *device : Z2S_Devices) {
-        if (device &&
-            ((device->getDeviceDescId() == Z2S_DEVICE_DESC_SALUS_SQ610NH) ||
-             (device->getDeviceDescId() == Z2S_DEVICE_DESC_SALUS_SQ610RFNH))) {
 
-          sendSalusIt600SyncResponse(
-            device->getDeviceShortAddress(), SALUS_IT600_THERMOSTAT_ENDPOINT);
+        if (device && (device->checkDeviceUserDataFlags(
+              ZBD_USER_DATA_FLAG_TUYA_FORCE_TIME_SYNC))) {
+
+          esp_zb_lock_acquire(portMAX_DELAY);
+
+          processTuyaCustomCluster(
+            1, device->getDeviceShortAddress(), 1, TUYA_MCU_SYNC_TIME, 0, 
+            nullptr);
+
+          esp_zb_lock_release();
+        }
+      }
+
+      static uint32_t s_salus_clock_sync_ms = 0;
+      if ((time(nullptr) > (time_t)SALUS_IT600_SECONDS_1970_TO_2000) &&
+          ((s_salus_clock_sync_ms == 0) ||
+           ((millis() - s_salus_clock_sync_ms) > (6UL * 3600UL * 1000UL)))) {
+
+        s_salus_clock_sync_ms = millis();
+
+        for (Z2S_Device *device : Z2S_Devices) {
+          if (device &&
+              ((device->getDeviceDescId() == Z2S_DEVICE_DESC_SALUS_SQ610NH) ||
+               (device->getDeviceDescId() == Z2S_DEVICE_DESC_SALUS_SQ610RFNH))) {
+
+            sendSalusIt600SyncResponse(
+              device->getDeviceShortAddress(), SALUS_IT600_THERMOSTAT_ENDPOINT);
+          }
         }
       }
     }
-    
+
     if (Z2S_isGUIStarted())
       Z2S_updateWebGUI();
 
-    memory_gpm->setValue(ESP.getMaxAllocHeap());
-    cpu_gpm->setValue(GatewayTaskInfo.getCpuUsage());
+    if (memory_gpm)
+      memory_gpm->setValue(ESP.getMaxAllocHeap());
+    if (cpu_gpm)
+      cpu_gpm->setValue(GatewayTaskInfo.getCpuUsage());
 
     _time_cluster_last_refresh_ms = millis();
 
