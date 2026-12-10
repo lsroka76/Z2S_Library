@@ -62,6 +62,9 @@ jobs:
           C6_4MB = "esp32:esp32:esp32c6:PartitionScheme=custom,ZigbeeMode=zczr,FlashSize=4M,CDCOnBoot=cdc"
           C6_8MB = "esp32:esp32:esp32c6:PartitionScheme=zigbee_zczr_8MB,ZigbeeMode=zczr,FlashSize=8M,CDCOnBoot=cdc"
           S3_8MB = "esp32:esp32:esp32s3:PartitionScheme=default_8MB,ZigbeeMode=zczr,FlashSize=8M,PSRAM=opi"
+          # S3 with 4 MB flash and quad (QSPI) PSRAM, e.g. FH4R2 / N4R2; also runs on
+          # N8R2. One 3 MB app slot (no OTA) + 896 KB LittleFS, like the C6 4 MB.
+          S3_4MB = "esp32:esp32:esp32s3:PartitionScheme=huge_app,ZigbeeMode=zczr,FlashSize=4M,PSRAM=enabled"
           NCP_4MB = "esp32:esp32:esp32c6:PartitionScheme=zigbee_zczr,ZigbeeMode=zczr,FlashSize=4M"
 
           # id: (sketch, chip, fqbn, extra cpp flags, update_only name, full_version name)
@@ -84,6 +87,12 @@ jobs:
             "S3_Host_8MB_no_logs": ("Z2S_Gateway", "esp32s3", S3_8MB, S3_FLAGS,
               "Z2S_Gateway.S3_Host.8MB.OTA.no_logs.update_only.bin",
               "Z2S_Gateway.S3_Host.8MB.OTA.no_logs.full_version.bin"),
+            "S3_Host_4MB_logs": ("Z2S_Gateway", "esp32s3", S3_4MB + ",DebugLevel=verbose", S3_FLAGS,
+              "Z2S_Gateway.S3_Host.4MB.no_OTA.logs.update_only.bin",
+              "Z2S_Gateway.S3_Host.4MB.no_OTA.logs.full_version.bin"),
+            "S3_Host_4MB_no_logs": ("Z2S_Gateway", "esp32s3", S3_4MB, S3_FLAGS,
+              "Z2S_Gateway.S3_Host.4MB.no_OTA.no_logs.update_only.bin",
+              "Z2S_Gateway.S3_Host.4MB.no_OTA.no_logs.full_version.bin"),
             "C6_NCP_4MB_logs": ("Z2S_C6_NCP", "esp32c6", NCP_4MB + ",DebugLevel=info", NCP_FLAGS,
               "Z2S_C6_NCP.4MB.logs.update_only.bin",
               "Z2S_C6_NCP.4MB.logs.full_version.bin"),
@@ -95,12 +104,14 @@ jobs:
           MODES = {
             "full_release": ["C6_Standalone_4MB_logs", "C6_Standalone_4MB_no_logs",
                              "C6_Standalone_8MB_logs", "C6_Standalone_8MB_no_logs",
-                             "S3_Host_8MB_logs", "S3_Host_8MB_no_logs"],
+                             "S3_Host_8MB_logs", "S3_Host_8MB_no_logs",
+                             "S3_Host_4MB_logs", "S3_Host_4MB_no_logs"],
             "devel_logs_only": ["C6_Standalone_4MB_logs", "C6_Standalone_8MB_logs",
-                                "S3_Host_8MB_logs"],
+                                "S3_Host_8MB_logs", "S3_Host_4MB_logs"],
             "fast_no_logs": ["C6_Standalone_4MB_no_logs", "C6_Standalone_8MB_no_logs",
-                             "S3_Host_8MB_no_logs"],
-            "devel_s3": ["S3_Host_8MB_logs", "S3_Host_8MB_no_logs"],
+                             "S3_Host_8MB_no_logs", "S3_Host_4MB_no_logs"],
+            "devel_s3": ["S3_Host_8MB_logs", "S3_Host_8MB_no_logs",
+                         "S3_Host_4MB_logs", "S3_Host_4MB_no_logs"],
             "ncp_only": ["C6_NCP_4MB_logs", "C6_NCP_4MB_no_logs"],
           }
 

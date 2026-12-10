@@ -12,20 +12,24 @@ Each release has several files. Their names tell you which board they are for:
 | --- | --- |
 | `Z2S_Gateway.4MB.no_OTA` | ESP32-C6 with 4 MB flash |
 | `Z2S_Gateway.8MB.OTA` | ESP32-C6 with 8 MB flash or more |
-| `Z2S_Gateway.S3_Host.8MB.OTA` | ESP32-S3 host (with a C6 coprocessor) |
+| `Z2S_Gateway.S3_Host.8MB.OTA` | ESP32-S3 with 8 MB flash or more and octal (OPI) PSRAM, such as N16R8 boards or the XIAO ESP32S3, with or without a C6 coprocessor |
+| `Z2S_Gateway.S3_Host.4MB.no_OTA` | ESP32-S3 with quad (QSPI) PSRAM, such as boards with an ESP32-S3FH4R2 chip (4 MB flash, 2 MB PSRAM) or N8R2 modules, with or without a C6 coprocessor. Updates over USB only. |
 | `Z2S_C6_NCP.4MB` | The C6 coprocessor for an S3 host |
 
 The rest of the name tells you what the file contains:
 
 - **`full_version`**: the complete image, including the bootloader and partition table. Write it at address `0x0`. It replaces everything on the board, including the gateway's settings, so use it for the first install.
-- **`update_only`**: only the gateway program. Upload it in the gateway's Update Center, or on 4 MB boards write it at address `0x10000`. Your settings, devices and channels stay.
+- **`update_only`**: only the gateway program. Your settings, devices and channels stay. On 8 MB boards, upload it in the gateway's Update Center. 4 MB (`no_OTA`) boards have only one program slot, so the Update Center can't install firmware on them, neither from GitHub nor from a file. Write the file over USB at address `0x10000` instead.
 
     !!! warning
         Don't write an `update_only` file at `0x10000` on an 8 MB board. These boards have two program slots, and after an online update the gateway may be running from the second one, so the board would keep starting the old version.
 - **`logs`** or **`no_logs`**: `logs` builds print detailed messages on the serial port, which helps with debugging. Use `no_logs` for everyday use.
 
-!!! info "4 MB gateways installed before 1.5.0"
-    The 4 MB files are named `WARNING_NEW_SIZE` because version 1.5.0 changed the partition layout of 4 MB boards. A gateway installed before 1.5.0 has to be moved to the new layout once; see [Moving a 4 MB gateway](../user-guide/4mb-migration.md).
+!!! tip "Which S3 file?"
+    The PSRAM type decides. Modules and chips marked R8 have octal PSRAM: use `S3_Host.8MB.OTA`. Those marked R2 have quad PSRAM: use `S3_Host.4MB.no_OTA`. With the wrong file the gateway runs without PSRAM, so Lua doesn't start.
+
+!!! info "4 MB C6 gateways installed before 1.5.0"
+    The 4 MB C6 files are named `WARNING_NEW_SIZE` because version 1.5.0 changed the partition layout of 4 MB boards. A gateway installed before 1.5.0 has to be moved to the new layout once; see [Moving a 4 MB gateway](../user-guide/4mb-migration.md).
 
 The coprocessor firmware for the S3 setup is published in its own release entries, named **C6 NCP**.
 

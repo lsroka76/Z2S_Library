@@ -9,7 +9,7 @@ All firmware is built by the **Build Z2S Gateway** workflow (`.github/workflows/
 | `full_release` | All gateway variants, with and without logs | Release |
 | `fast_no_logs` | All gateway variants, without logs | Release |
 | `devel_logs_only` | All gateway variants, with logs | Devel (pre-release) |
-| `devel_s3` | The S3 host, with and without logs | Devel (pre-release) |
+| `devel_s3` | The S3 host (8 MB and 4 MB), with and without logs | Devel (pre-release) |
 | `ncp_only` | The C6 coprocessor | C6 NCP |
 
 `Force Pre-Release` publishes any mode as a Devel pre-release. A release is published only if every build in it succeeded.

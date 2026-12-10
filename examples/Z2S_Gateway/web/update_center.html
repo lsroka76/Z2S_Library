@@ -77,7 +77,7 @@ table.vt td:last-child{text-align:right;width:1%}
       <span>2. Manual Firmware & Partition Update</span>
       <span class="badge">ESP32 OTA</span>
     </div>
-    <p class="desc">Select a target image (<b>.bin</b>) and click <b>Start Gateway Update</b>. You will be offered an optional partition backup before flashing.</p>
+    <p class="desc" id="fw-desc">Select a target image (<b>.bin</b>) and click <b>Start Gateway Update</b>. You will be offered an optional partition backup before flashing.</p>
     <div class="row">
       <select id="fw-type">
         <option value="firmware">Gateway Firmware (.bin)</option>
@@ -186,6 +186,11 @@ function uploadGateway(){
     return;
   }
   const type=document.getElementById("fw-type").value;
+  if(type==="firmware"&&document.querySelector('#fw-type option[value="firmware"]').disabled){
+    st.className="status err";
+    st.textContent="This board can't install firmware over the air - use USB at 0x10000.";
+    return;
+  }
   const partitions=(type==="ncp"||type==="zb_storage")?["zb_storage"]:window.Z2SBackup.PARTITIONS;
   const labels={
     firmware:"Gateway Firmware Update",
@@ -249,6 +254,25 @@ let ghTimer=null,ghRebooting=false;
 
 function ghSet(id,txt,cls){const e=document.getElementById(id);e.textContent=txt;e.className=cls||"";}
 
+/* ---------- No OTA (4 MB boards: one program slot) ---------- */
+let otaApplied=false;
+
+function applyOta(hw){
+  if(otaApplied)return;
+  otaApplied=true;
+  if(hw)return;
+  const sel=document.getElementById("fw-type");
+  const opt=sel.querySelector('option[value="firmware"]');
+  if(opt){
+    opt.disabled=true;
+    opt.textContent="Gateway Firmware (.bin) - USB only on this board";
+    opt.title="This hardware can't install updates over the air";
+    if(sel.value==="firmware")sel.value="filesystem";
+  }
+  document.getElementById("fw-desc").insertAdjacentHTML("beforeend",
+    " This board has a single program slot: write gateway firmware (<b>update_only</b>) over USB at address <b>0x10000</b>.");
+}
+
 /* ---------- No Zigbee (S3 running without the C6 NCP) ---------- */
 let zbApplied=false;
 
@@ -268,6 +292,7 @@ function applyZigbee(zb){
 
 function ghRender(s){
   applyZigbee(s.zb!==0);
+  applyOta(!!s.hw);
   const running=s.busy||s.job.s==="running";
   document.getElementById("gh-variant").textContent="GitHub | "+s.variant;
   ghSet("gh-gw-cur",s.ver);
