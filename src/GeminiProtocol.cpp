@@ -70,8 +70,11 @@ static int s_ncp_link_pin_tx = GEMINI_NCP_DEFAULT_PIN_TX;
 static int s_ncp_link_pin_rx = GEMINI_NCP_DEFAULT_PIN_RX;
 static uint8_t s_ncp_ota_last_error = 0;
 
-// S3 host: the C6 antenna sent after every G_EVT_STACK_STARTED
-static volatile uint8_t s_c6_antenna = GEMINI_C6_ANT_EXTERNAL;
+// S3 host: the C6 board settings sent after every G_EVT_STACK_STARTED
+static portMUX_TYPE     s_c6_board_lock = portMUX_INITIALIZER_UNLOCKED;
+static G_PktNcpBoardCfg s_c6_board      = {
+  GEMINI_C6_ANT_EXTERNAL, GEMINI_C6_LED_RGB, GEMINI_C6_LED_DEFAULT_PIN,
+  GEMINI_C6_LED_FLAG_TRAFFIC };
 
 #if defined(USE_GEMINI_PROTOCOL_NCP)
 #define GEMINI_STR_(x) #x
@@ -290,30 +293,46 @@ uint8_t GeminiBridge::getNcpOtaLastError() {
   return s_ncp_ota_last_error;
 }
 
-uint8_t GeminiBridge::hostSetC6Antenna(uint8_t mode) {
-  if (mode > GEMINI_C6_ANT_NONE) mode = GEMINI_C6_ANT_EXTERNAL;
-  s_c6_antenna = mode;
+uint8_t GeminiBridge::hostSetC6Board(const G_PktNcpBoardCfg &cfg_in) {
+  G_PktNcpBoardCfg cfg = cfg_in;
+  if (cfg.antenna > GEMINI_C6_ANT_NONE) cfg.antenna = GEMINI_C6_ANT_EXTERNAL;
+  if (cfg.led_type > GEMINI_C6_LED_NONE) cfg.led_type = GEMINI_C6_LED_NONE;
+  if ((cfg.led_pin < 0) || (cfg.led_pin >= GEMINI_C6_GPIO_COUNT))
+    cfg.led_type = GEMINI_C6_LED_NONE;
+  if (cfg.led_type == GEMINI_C6_LED_NONE) cfg.led_pin = -1;
+
+  portENTER_CRITICAL(&s_c6_board_lock);
+  s_c6_board = cfg;
+  portEXIT_CRITICAL(&s_c6_board_lock);
+
 #if defined(USE_GEMINI_PROTOCOL_HOST)
-  if (!_tx_mutex || !Zigbee.started()) return GEMINI_ANT_LINK_DOWN;
-  if (s_ncp_protocol_version < GEMINI_PROTOCOL_V_ANTENNA)
-    return GEMINI_ANT_NCP_TOO_OLD;
+  if (!_tx_mutex || !Zigbee.started()) return GEMINI_BOARD_LINK_DOWN;
+  if (s_ncp_protocol_version < GEMINI_PROTOCOL_V_BOARD)
+    return GEMINI_BOARD_NCP_TOO_OLD;
 
   uint8_t rsp[2] = {};
-  if (!sendCommandWaitReply(G_CMD_NCP_SET_ANTENNA, &mode, sizeof(mode),
+  if (!sendCommandWaitReply(G_CMD_NCP_SET_BOARD, &cfg, sizeof(cfg),
                             G_RSP_STATUS, rsp, sizeof(rsp), 500) ||
       (rsp[0] == 0)) {
-    log_w("C6 antenna %u: no confirmation from the C6", (unsigned)mode);
-    return GEMINI_ANT_NO_REPLY;
+    log_w("C6 board settings: no confirmation from the C6");
+    return GEMINI_BOARD_NO_REPLY;
   }
-  log_i("C6 antenna %u: applied by the C6", (unsigned)mode);
-  return GEMINI_ANT_APPLIED;
+  if ((cfg.led_type != GEMINI_C6_LED_NONE) && (rsp[1] == 0)) {
+    log_w("C6 board settings: the C6 refused GPIO%d for its LED", cfg.led_pin);
+    return GEMINI_BOARD_LED_REFUSED;
+  }
+  log_i("C6 board settings applied by the C6");
+  return GEMINI_BOARD_APPLIED;
 #else
-  return GEMINI_ANT_LINK_DOWN;
+  return GEMINI_BOARD_LINK_DOWN;
 #endif
 }
 
-uint8_t GeminiBridge::getC6Antenna() {
-  return s_c6_antenna;
+void GeminiBridge::getC6Board(G_PktNcpBoardCfg *cfg) {
+  if (!cfg) return;
+  portENTER_CRITICAL(&s_c6_board_lock);
+  *cfg = s_c6_board;
+  portEXIT_CRITICAL(&s_c6_board_lock);
 }
 
 #if defined(USE_GEMINI_PROTOCOL_NCP)
@@ -485,6 +504,10 @@ bool GeminiBridge::initUart() {
 bool GeminiBridge::sendFrame(uint8_t msg_type, const void *payload, uint16_t len, uint8_t seq) {
   if (!_tx_mutex || len > GEMINI_MAX_PAYLOAD) return false;
   if (len > 0 && payload == nullptr) return false;
+
+#if defined(USE_GEMINI_PROTOCOL_NCP)
+  ncpLedNoteTx(msg_type);  // Zigbee traffic, joins, device OTA for the C6 LED
+#endif
 
   const size_t total_len = sizeof(GeminiFrameHeader) + len + sizeof(uint16_t);
 
@@ -999,6 +1022,22 @@ size_t GeminiBridge::requestOtaChunkFromHost(uint8_t *dest, uint32_t offset, uin
   return 0;
 }
 
+#if defined(USE_GEMINI_PROTOCOL_HOST)
+// rxTask context: a G_CMD_NCP_HEARTBEAT every GEMINI_HEARTBEAT_MS while the
+// link is up, so the C6 can show a lost S3 on its LED. Runs here and not in
+// loop(): the RX task never blocks for long.
+static void hostHeartbeatTick() {
+  static uint32_t last_ms = 0;
+  if (!Zigbee.started() ||
+      (s_ncp_protocol_version < GEMINI_PROTOCOL_V_BOARD))
+    return;
+  const uint32_t now = millis();
+  if ((now - last_ms) < GEMINI_HEARTBEAT_MS) return;
+  last_ms = now;
+  GeminiBridge::sendFrame(G_CMD_NCP_HEARTBEAT, nullptr, 0);
+}
+#endif
+
 void GeminiBridge::rxTask(void *arg) {
   enum State { WAIT_S1, WAIT_S2, READ_HDR, READ_PAYLOAD, READ_CRC };
   State state = WAIT_S1;
@@ -1011,6 +1050,9 @@ void GeminiBridge::rxTask(void *arg) {
   uint8_t  rx_chunk[64];
 
   for (;;) {
+#if defined(USE_GEMINI_PROTOCOL_HOST)
+    hostHeartbeatTick();
+#endif
     int read_len = uart_read_bytes(GEMINI_UART_NUM, rx_chunk, 1, pdMS_TO_TICKS(20));
     if (read_len <= 0) {
       if (state != WAIT_S1) {
@@ -1085,6 +1127,11 @@ void GeminiBridge::rxTask(void *arg) {
 }
 
 void GeminiBridge::handleFrame(const GeminiFrameHeader &hdr, const uint8_t *payload) {
+#if defined(USE_GEMINI_PROTOCOL_NCP)
+  // every frame from the S3 counts as a sign of life for the C6 LED
+  ncpLedNoteHostFrame(hdr.msg_type);
+  if (hdr.msg_type == G_CMD_NCP_HEARTBEAT) return;  // nothing else to do
+#endif
   if (hdr.msg_type >= 0x80 && hdr.msg_type < 0xA0) {
     bool wake = false;
 
@@ -1352,11 +1399,12 @@ void GeminiBridge::cmdWorkerTask(void *arg) {
             s_ncp_link_pin_tx = GEMINI_NCP_DEFAULT_PIN_TX;
             s_ncp_link_pin_rx = GEMINI_NCP_DEFAULT_PIN_RX;
           }
-          // the C6 antenna: the NCP starts on the U.FL socket - send the
-          // gateway's choice after every (re)start, nothing kept on the C6
-          if (s_ncp_protocol_version >= GEMINI_PROTOCOL_V_ANTENNA) {
-            uint8_t ant = s_c6_antenna;
-            sendFrame(G_CMD_NCP_SET_ANTENNA, &ant, sizeof(ant));
+          // the C6 board settings (antenna, LED): send the gateway's
+          // choice after every (re)start - the C6 starts on the U.FL socket
+          if (s_ncp_protocol_version >= GEMINI_PROTOCOL_V_BOARD) {
+            G_PktNcpBoardCfg board;
+            GeminiBridge::getC6Board(&board);
+            sendFrame(G_CMD_NCP_SET_BOARD, &board, sizeof(board));
           }
         }
         Zigbee._started   = true;
@@ -1556,17 +1604,29 @@ void GeminiBridge::cmdWorkerTask(void *arg) {
         sendFrame(G_RSP_CHANNEL_STATUS, &rsp, sizeof(rsp), item.hdr.seq_num);
       } break;
 
-      case G_CMD_NCP_SET_ANTENNA: {
-        uint8_t mode = (item.hdr.payload_len >= 1) ? p[0] : GEMINI_C6_ANT_EXTERNAL;
-        const bool ok = (mode <= GEMINI_C6_ANT_NONE);
-        if (ok) {
-          geminiApplyC6Antenna(mode);
-          log_i("C6 antenna: %s", (mode == GEMINI_C6_ANT_BUILTIN) ? "built-in" :
-                (mode == GEMINI_C6_ANT_NONE) ? "GPIO3/14 released" : "U.FL");
+      case G_CMD_NCP_SET_BOARD: {
+        G_PktNcpBoardCfg cfg = {
+          GEMINI_C6_ANT_EXTERNAL, GEMINI_C6_LED_RGB, GEMINI_C6_LED_DEFAULT_PIN,
+          GEMINI_C6_LED_FLAG_TRAFFIC };
+        memcpy(&cfg, p, (item.hdr.payload_len < sizeof(cfg)) ?
+                        item.hdr.payload_len : sizeof(cfg));
+
+        const bool ant_ok = (cfg.antenna <= GEMINI_C6_ANT_NONE);
+        if (ant_ok) {
+          geminiApplyC6Antenna(cfg.antenna);
+          log_i("C6 antenna: %s",
+                (cfg.antenna == GEMINI_C6_ANT_BUILTIN) ? "built-in" :
+                (cfg.antenna == GEMINI_C6_ANT_NONE) ? "GPIO3/14 released" : "U.FL");
         }
+        // an unknown antenna value leaves GPIO3/14 as they are: keep them
+        // off limits for the LED
+        const bool led_ok = ncpLedSetConfig(
+          cfg.led_type, cfg.led_pin, cfg.led_flags,
+          ant_ok ? cfg.antenna : GEMINI_C6_ANT_EXTERNAL);
+
         // reply only to a waiting request - the link-up send is async
         if ((item.hdr.seq_num != 0) && (item.hdr.seq_num <= GEMINI_SEQ_SYNC_MAX)) {
-          uint8_t rsp[2] = { (uint8_t)(ok ? 1 : 0), mode };
+          uint8_t rsp[2] = { (uint8_t)(ant_ok ? 1 : 0), (uint8_t)(led_ok ? 1 : 0) };
           sendFrame(G_RSP_STATUS, rsp, sizeof(rsp), item.hdr.seq_num);
         }
       } break;

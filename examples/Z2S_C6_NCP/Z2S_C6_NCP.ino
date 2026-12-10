@@ -18,8 +18,10 @@ void setup() {
   Serial.begin(115200);
 
   // 1. C6 RF antenna switch (XIAO C6): start on the U.FL socket. The S3 sends
-  //    the gateway's choice (G_CMD_NCP_SET_ANTENNA) after the stack starts.
+  //    the gateway's choice (G_CMD_NCP_SET_BOARD) after the stack starts.
+  //    The status LED starts with the settings the C6 keeps in NVS.
   geminiApplyC6Antenna(GEMINI_C6_ANT_EXTERNAL);
+  ncpLedBegin();
 
   // 2. Configure Zigbee Gateway endpoint & attributes on the C6
   zbGateway.setManufacturerAndModel("Supla", "Z2SGateway");

@@ -229,6 +229,16 @@ inline constexpr const char Z2S_NCP_PIN_RX[] PROGMEM =
 inline constexpr const char Z2S_C6_ANTENNA[] PROGMEM =
   "Z2S_c6_ant";
 
+// S3 host only - the C6 NCP's status LED, sent to the C6 with the antenna
+// (G_CMD_NCP_SET_BOARD): type as int8 (GEMINI_C6_LED_*, missing = RGB), C6
+// GPIO as int32 (missing = 8), traffic flash as int8 (missing = 1 = on).
+inline constexpr const char Z2S_C6_LED_TYPE[] PROGMEM =
+  "Z2S_c6led_type";
+inline constexpr const char Z2S_C6_LED_PIN[] PROGMEM =
+  "Z2S_c6led_pin";
+inline constexpr const char Z2S_C6_LED_TRAFFIC[] PROGMEM =
+  "Z2S_c6led_trf";
+
 // Status LED (read at boot): GPIO as int32, -1 = no LED, missing = board
 // default; type as int8 (Z2S_STATUS_LED_TYPE_*), missing = RGB.
 inline constexpr const char Z2S_STATUS_LED_PIN[] PROGMEM =

@@ -151,6 +151,9 @@ int8_t  _status_led_type     = Z2S_STATUS_LED_TYPE_NONE;
 int32_t _ncp_pin_tx          = Z2S_DEFAULT_NCP_PIN_TX;  // S3 host: link to C6
 int32_t _ncp_pin_rx          = Z2S_DEFAULT_NCP_PIN_RX;
 int8_t  _c6_antenna          = GEMINI_C6_ANT_EXTERNAL;  // Z2S_C6_ANTENNA
+int8_t  _c6_led_type         = GEMINI_C6_LED_RGB;       // S3 host: Z2S_C6_LED_*
+int32_t _c6_led_pin          = GEMINI_C6_LED_DEFAULT_PIN;
+int8_t  _c6_led_traffic      = 1;
 
 //1.4.81-06/03/26 - 
 int32_t _auto_connection_reset_timeout = 0; 
@@ -1311,8 +1314,29 @@ void setup() {
     _c6_antenna = c6_ant;
 
 #if defined(USE_GEMINI_PROTOCOL_HOST)
-    // kept by the bridge and sent to the C6 NCP after every link-up
-    GeminiBridge::hostSetC6Antenna((uint8_t)c6_ant);
+    int8_t  led_type    = GEMINI_C6_LED_RGB;
+    int32_t led_pin     = GEMINI_C6_LED_DEFAULT_PIN;
+    int8_t  led_traffic = 1;
+
+    Supla::Storage::ConfigInstance()->getInt8(Z2S_C6_LED_TYPE, &led_type);
+    Supla::Storage::ConfigInstance()->getInt32(Z2S_C6_LED_PIN, &led_pin);
+    Supla::Storage::ConfigInstance()->getInt8(Z2S_C6_LED_TRAFFIC, &led_traffic);
+
+    if ((led_type < GEMINI_C6_LED_RGB) || (led_type > GEMINI_C6_LED_NONE))
+      led_type = GEMINI_C6_LED_RGB;
+    if ((led_pin < 0) || (led_pin >= GEMINI_C6_GPIO_COUNT))
+      led_type = GEMINI_C6_LED_NONE;
+
+    _c6_led_type    = led_type;
+    _c6_led_pin     = (led_type == GEMINI_C6_LED_NONE) ? -1 : led_pin;
+    _c6_led_traffic = led_traffic ? 1 : 0;
+
+    // kept by the bridge and sent to the C6 NCP after every link-up; the
+    // C6 checks the LED GPIO itself
+    G_PktNcpBoardCfg board = {
+      (uint8_t)c6_ant, (uint8_t)_c6_led_type, (int8_t)_c6_led_pin,
+      (uint8_t)(_c6_led_traffic ? GEMINI_C6_LED_FLAG_TRAFFIC : 0) };
+    GeminiBridge::hostSetC6Board(board);
 #else
     // before Wi-Fi / Zigbee start; "none" leaves GPIO3/14 untouched
     if (c6_ant != GEMINI_C6_ANT_NONE)

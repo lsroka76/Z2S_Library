@@ -64,6 +64,9 @@ extern int8_t _status_led_type;
 extern int32_t _ncp_pin_tx;
 extern int32_t _ncp_pin_rx;
 extern int8_t _c6_antenna;
+extern int8_t _c6_led_type;
+extern int32_t _c6_led_pin;
+extern int8_t _c6_led_traffic;
 
 extern uint8_t _z2s_security_level;
 
@@ -95,7 +98,10 @@ uint16_t ncp_pin_tx_number;
 uint16_t ncp_pin_rx_number;
 uint16_t ncp_pins_info_label;
 uint16_t c6_antenna_selector;
-uint16_t c6_antenna_info_label;
+uint16_t c6_led_type_selector;
+uint16_t c6_led_pin_number;
+uint16_t c6_led_traffic_switcher;
+uint16_t c6_board_info_label;
 
 uint16_t wifi_ssid_text;
 uint16_t wifi_pass_text;
@@ -542,7 +548,7 @@ volatile PushoverMessageGUIState previous_pushover_message_gui_state =
 #define GUI_CB_ZIGBEE_NCP_MODE_FLAG 0x010D
 #define GUI_CB_SAVE_STATUS_LED_FLAG 0x010E
 #define GUI_CB_SAVE_NCP_PINS_FLAG   0x010F
-#define GUI_CB_SAVE_C6_ANTENNA_FLAG 0x0110
+#define GUI_CB_SAVE_C6_BOARD_FLAG   0x0110
 
 /*****************************************************************************/
 // Host names the GUI accepts (request guard in Z2S_ESPUI.h). IP addresses,
@@ -1617,30 +1623,71 @@ static const char *c6AntennaName(int8_t mode) {
 	}
 }
 
-// "C6 antenna now: ..." plus an optional message in front
-static void fillC6AntennaInfo(char *buf, size_t buf_size, const char *msg) {
-
-	const char *prefix = "C6 antenna now: ";
-	const char *state  = "";
-
 #if defined(USE_GEMINI_PROTOCOL_HOST)
-	if (_zigbee_ncp_disabled) {
-		prefix = "C6 antenna setting: ";
-		state  = " (not used - running without Zigbee)";
+static const char *c6LedTypeName(int8_t type) {
+
+	switch (type) {
+		case GEMINI_C6_LED_RGB:        return "RGB (WS2812)";
+		case GEMINI_C6_LED_PLAIN_HIGH: return "plain, on = HIGH";
+		case GEMINI_C6_LED_PLAIN_LOW:  return "plain, on = LOW";
+		default:                       return "none";
 	}
-	else if (!Zigbee.started()) {
-		prefix = "C6 antenna setting: ";
-		state  = " - sent when the C6 link comes up";
-	}
-	else if (GeminiBridge::getNcpProtocolVersion() < GEMINI_PROTOCOL_V_ANTENNA) {
-		prefix = "C6 antenna setting: ";
-		state  = " - not applied, the C6 NCP needs 1.5.1 or newer "
-		         "(until then it uses U.FL)";
-	}
+}
+
+// A C6 GPIO the S3 lets the C6 LED use. The C6 checks again (flash pins,
+// pins its drivers hold) and refuses the rest.
+static bool c6LedPinOk(int32_t pin, int32_t antenna) {
+
+	if ((pin < 0) || (pin >= GEMINI_C6_GPIO_COUNT))
+		return false;
+	if ((pin == GEMINI_C6_USB_DM_PIN) || (pin == GEMINI_C6_USB_DP_PIN) ||
+	    (pin == GEMINI_C6_BOOT_PIN))
+		return false;
+	if ((antenna != GEMINI_C6_ANT_NONE) &&
+	    ((pin == GEMINI_C6_RF_SWITCH_PWR_PIN) || (pin == GEMINI_C6_ANT_SELECT_PIN)))
+		return false;
+	if ((pin == GeminiBridge::getNcpLinkPinTx()) ||
+	    (pin == GeminiBridge::getNcpLinkPinRx()))
+		return false;
+	return true;
+}
 #endif
 
-	snprintf(buf, buf_size, "%s%s%s%s%s", msg ? msg : "", msg ? "<br>" : "",
-	         prefix, c6AntennaName(_c6_antenna), state);
+// "C6 antenna now: ..." (S3: and the C6 LED) plus an optional message in front
+static void fillC6BoardInfo(char *buf, size_t buf_size, const char *msg) {
+
+#if defined(USE_GEMINI_PROTOCOL_HOST)
+	const char *state   = "";
+	bool        applied = false;
+
+	if (_zigbee_ncp_disabled)
+		state = "Not used - running without Zigbee";
+	else if (!Zigbee.started())
+		state = "Sent to the C6 when the link comes up";
+	else if (GeminiBridge::getNcpProtocolVersion() < GEMINI_PROTOCOL_V_BOARD)
+		state = "Not applied - the C6 NCP needs 1.5.1 or newer "
+		        "(until then: U.FL, LED unused)";
+	else
+		applied = true;
+
+	char led[80];
+
+	if (_c6_led_type == GEMINI_C6_LED_NONE)
+		snprintf(led, sizeof(led), "none");
+	else
+		snprintf(led, sizeof(led), "%s on GPIO%ld, traffic flash %s",
+		         c6LedTypeName(_c6_led_type), (long)_c6_led_pin,
+		         _c6_led_traffic ? "on" : "off");
+
+	snprintf(buf, buf_size, "%s%sC6 antenna %s: %s<br>C6 LED %s: %s%s%s",
+	         msg ? msg : "", msg ? "<br>" : "",
+	         applied ? "now" : "setting", c6AntennaName(_c6_antenna),
+	         applied ? "now" : "setting", led,
+	         *state ? "<br>" : "", state);
+#else
+	snprintf(buf, buf_size, "%s%sC6 antenna now: %s", msg ? msg : "",
+	         msg ? "<br>" : "", c6AntennaName(_c6_antenna));
+#endif
 }
 #endif
 
@@ -1872,28 +1919,71 @@ void buildGatewayTabGUI() {
 		  (long int)GEMINI_C6_ANT_NONE, Control::Color::None,
 		  c6_antenna_selector);
 
-		auto c6_antenna_save_button = ESPUI.addControl(
-		  Control::Type::Button, empty_str, "Save", Control::Color::Dark,
-		  gateway_settings_label, gatewayCallback,
-		  (void *)GUI_CB_SAVE_C6_ANTENNA_FLAG);
-
 		ESPUI.setElementStyle(
 		  c6_antenna_selector,
 		  "width: calc(37% - 10px); min-width: 200px; margin: 0 5px 10px 5px;");
+
+#if defined(USE_GEMINI_PROTOCOL_HOST)
+		c6_led_type_selector = ESPUI.addControl(
+		  Control::Type::Select, "C6 LED type", (long int)_c6_led_type,
+		  Control::Color::Dark, gateway_settings_label, generalCallback);
+
+		ESPUI.addControl(
+		  Control::Type::Option, "RGB (WS2812)",
+		  (long int)GEMINI_C6_LED_RGB, Control::Color::None, c6_led_type_selector);
+		ESPUI.addControl(
+		  Control::Type::Option, "Plain, on = HIGH",
+		  (long int)GEMINI_C6_LED_PLAIN_HIGH, Control::Color::None,
+		  c6_led_type_selector);
+		ESPUI.addControl(
+		  Control::Type::Option, "Plain, on = LOW",
+		  (long int)GEMINI_C6_LED_PLAIN_LOW, Control::Color::None,
+		  c6_led_type_selector);
+		ESPUI.addControl(
+		  Control::Type::Option, "None",
+		  (long int)GEMINI_C6_LED_NONE, Control::Color::None, c6_led_type_selector);
+
+		c6_led_pin_number = ESPUI.addControl(
+		  Control::Type::Number, "C6 LED GPIO",
+		  (long int)((_c6_led_pin < 0) ? GEMINI_C6_LED_DEFAULT_PIN : _c6_led_pin),
+		  Control::Color::Dark, gateway_settings_label, generalMinMaxCallback,
+		  (void *)(GEMINI_C6_GPIO_COUNT - 1));
+
+		c6_led_traffic_switcher = ESPUI.addControl(
+		  Control::Type::Switcher, "C6 LED: flash on Zigbee traffic",
+		  (long int)(_c6_led_traffic ? 1 : 0), Control::Color::Dark,
+		  gateway_settings_label, generalCallback);
+
 		ESPUI.setElementStyle(
-		  c6_antenna_save_button,
+		  c6_led_type_selector,
+		  "width: calc(24% - 10px); min-width: 140px; margin: 0 5px 10px 5px;");
+		ESPUI.setElementStyle(
+		  c6_led_pin_number,
+		  "width: calc(13% - 10px); min-width: 80px; margin: 0 5px 10px 5px;");
+		ESPUI.setElementStyle(
+		  c6_led_traffic_switcher,
+		  "width: calc(37% - 10px); min-width: 200px; margin: 0 5px 10px 5px;");
+#endif
+
+		auto c6_board_save_button = ESPUI.addControl(
+		  Control::Type::Button, empty_str, "Save", Control::Color::Dark,
+		  gateway_settings_label, gatewayCallback,
+		  (void *)GUI_CB_SAVE_C6_BOARD_FLAG);
+
+		ESPUI.setElementStyle(
+		  c6_board_save_button,
 		  "width: calc(13% - 20px); min-width: 75px; margin: 0 15px 10px 5px;");
 
-		char ant_info[256];
-		fillC6AntennaInfo(ant_info, sizeof(ant_info), nullptr);
+		char board_info[320];
+		fillC6BoardInfo(board_info, sizeof(board_info), nullptr);
 
 		// addControl() keeps the value pointer - copy the text with updateLabel()
-		c6_antenna_info_label = ESPUI.addControl(
+		c6_board_info_label = ESPUI.addControl(
 		  Control::Type::Label, empty_str, empty_str, Control::Color::Dark,
 		  gateway_settings_label);
 
-		ESPUI.setElementStyle(c6_antenna_info_label, clearLabelStyle);
-		ESPUI.updateLabel(c6_antenna_info_label, ant_info);
+		ESPUI.setElementStyle(c6_board_info_label, clearLabelStyle);
+		ESPUI.updateLabel(c6_board_info_label, board_info);
 	}
 #endif
 
@@ -12240,14 +12330,21 @@ void gatewayCallback(BasicControl *sender, int type, void *param) {
 
 
 #if defined(USE_GEMINI_PROTOCOL_HOST) || !CONFIG_IDF_TARGET_ESP32S3
-		case GUI_CB_SAVE_C6_ANTENNA_FLAG: {
+		case GUI_CB_SAVE_C6_BOARD_FLAG: {
 
 			if (type != B_UP) break;
 
 			int32_t mode = ESPUI.getControl(c6_antenna_selector)->getValueInt();
 
-			char msg[128];
-			char ant_info[384];
+#if defined(USE_GEMINI_PROTOCOL_HOST)
+			int32_t led_type = ESPUI.getControl(c6_led_type_selector)->getValueInt();
+			int32_t led_pin  = ESPUI.getControl(c6_led_pin_number)->getValueInt();
+			int32_t led_trf  =
+			  ESPUI.getControl(c6_led_traffic_switcher)->getValueInt() ? 1 : 0;
+#endif
+
+			char msg[160];
+			char board_info[480];
 
 			auto cfg = Supla::Storage::ConfigInstance();
 
@@ -12255,7 +12352,25 @@ void gatewayCallback(BasicControl *sender, int type, void *param) {
 
 				snprintf(msg, sizeof(msg), "Select the antenna - not saved");
 			}
+#if defined(USE_GEMINI_PROTOCOL_HOST)
+			else if ((led_type < GEMINI_C6_LED_RGB) || (led_type > GEMINI_C6_LED_NONE)) {
+
+				snprintf(msg, sizeof(msg), "Select the C6 LED type - not saved");
+			}
+			else if ((led_type != GEMINI_C6_LED_NONE) && !c6LedPinOk(led_pin, mode)) {
+
+				snprintf(
+				  msg, sizeof(msg),
+				  "C6 GPIO%ld can't be used for the LED (link, USB, BOOT, antenna "
+				  "switch or not a C6 GPIO) - not saved", (long)led_pin);
+			}
+			else if (!cfg || !cfg->setInt8(Z2S_C6_ANTENNA, (int8_t)mode) ||
+			         !cfg->setInt8(Z2S_C6_LED_TYPE, (int8_t)led_type) ||
+			         !cfg->setInt32(Z2S_C6_LED_PIN, led_pin) ||
+			         !cfg->setInt8(Z2S_C6_LED_TRAFFIC, (int8_t)led_trf)) {
+#else
 			else if (!cfg || !cfg->setInt8(Z2S_C6_ANTENNA, (int8_t)mode)) {
+#endif
 
 				snprintf(msg, sizeof(msg), "Saving failed");
 			}
@@ -12265,11 +12380,23 @@ void gatewayCallback(BasicControl *sender, int type, void *param) {
 				_c6_antenna = (int8_t)mode;
 
 #if defined(USE_GEMINI_PROTOCOL_HOST)
-				switch (GeminiBridge::hostSetC6Antenna((uint8_t)mode)) {
+				_c6_led_type    = (int8_t)led_type;
+				_c6_led_pin     = (led_type == GEMINI_C6_LED_NONE) ? -1 : led_pin;
+				_c6_led_traffic = (int8_t)led_trf;
 
-					case GEMINI_ANT_APPLIED:
+				G_PktNcpBoardCfg board = {
+				  (uint8_t)mode, (uint8_t)_c6_led_type, (int8_t)_c6_led_pin,
+				  (uint8_t)(led_trf ? GEMINI_C6_LED_FLAG_TRAFFIC : 0) };
+
+				switch (GeminiBridge::hostSetC6Board(board)) {
+
+					case GEMINI_BOARD_APPLIED:
 						snprintf(msg, sizeof(msg), "Saved and applied on the C6"); break;
-					case GEMINI_ANT_NO_REPLY:
+					case GEMINI_BOARD_LED_REFUSED:
+						snprintf(msg, sizeof(msg), "Saved - the C6 refused GPIO%ld for its "
+						         "LED (in use or reserved), the LED is off",
+						         (long)led_pin); break;
+					case GEMINI_BOARD_NO_REPLY:
 						snprintf(msg, sizeof(msg), "Saved - the C6 didn't confirm, "
 						         "it gets it again at the next link-up"); break;
 					default:
@@ -12281,8 +12408,8 @@ void gatewayCallback(BasicControl *sender, int type, void *param) {
 #endif
 			}
 
-			fillC6AntennaInfo(ant_info, sizeof(ant_info), msg);
-			updateLabel_C(c6_antenna_info_label, ant_info);
+			fillC6BoardInfo(board_info, sizeof(board_info), msg);
+			updateLabel_C(c6_board_info_label, board_info);
 		} break;
 #endif
 

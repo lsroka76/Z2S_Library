@@ -65,13 +65,19 @@
 #define GEMINI_OTA_ERR_LINK_PINS  0xF1
 
 #define GEMINI_PROTOCOL_VERSION 3  // 2: G_CMD_CHANNEL_CHANGE / G_RSP_CHANNEL_STATUS
-                                   // 3: G_CMD_NCP_SET_ANTENNA
-#define GEMINI_PROTOCOL_V_ANTENNA 3
+                                   // 3: G_CMD_NCP_SET_BOARD, G_CMD_NCP_HEARTBEAT
+#define GEMINI_PROTOCOL_V_BOARD 3
+
+// S3 -> C6 heartbeat while the link is up. The C6 shows "S3 lost" on its
+// LED after GEMINI_HOST_LOST_MS without any frame from the S3 - only once it
+// has seen a heartbeat, so an older S3 (no heartbeats) never trips it.
+#define GEMINI_HEARTBEAT_MS     30000
+#define GEMINI_HOST_LOST_MS     75000
 
 // C6 antenna (the XIAO ESP32C6 RF switch): GPIO3 LOW powers the switch,
 // GPIO14 picks the antenna - LOW the built-in ceramic one, HIGH the U.FL
 // socket. On other C6 boards these are plain GPIOs. Stored by the gateway
-// (Z2S_c6_ant), payload of G_CMD_NCP_SET_ANTENNA. Missing = external.
+// (Z2S_c6_ant), part of G_CMD_NCP_SET_BOARD. Missing = external.
 #define GEMINI_C6_ANT_EXTERNAL       0  // U.FL socket (the default)
 #define GEMINI_C6_ANT_BUILTIN        1  // built-in ceramic antenna
 #define GEMINI_C6_ANT_NONE           2  // not a XIAO C6: GPIO3/14 not driven
@@ -79,8 +85,8 @@
 #define GEMINI_C6_ANT_SELECT_PIN     14
 
 #if !CONFIG_IDF_TARGET_ESP32S3
-// Set the RF switch pins for an antenna mode. GPIO_NONE releases both pins
-// (input) - at boot don't call it for GEMINI_C6_ANT_NONE, so the pins stay untouched.
+// Set the RF switch pins for an antenna mode. GEMINI_C6_ANT_NONE releases
+// both pins (input) - at boot don't call it for NONE: the pins stay untouched.
 static inline void geminiApplyC6Antenna(uint8_t mode) {
   if (mode == GEMINI_C6_ANT_NONE) {
     pinMode(GEMINI_C6_RF_SWITCH_PWR_PIN, INPUT);
@@ -95,11 +101,25 @@ static inline void geminiApplyC6Antenna(uint8_t mode) {
 }
 #endif
 
-// GeminiBridge::hostSetC6Antenna() results
-#define GEMINI_ANT_APPLIED           0  // the C6 confirmed it
-#define GEMINI_ANT_LINK_DOWN         1  // stored, sent at the next link-up
-#define GEMINI_ANT_NCP_TOO_OLD       2  // stored, the NCP has no antenna command
-#define GEMINI_ANT_NO_REPLY          3  // stored, the C6 didn't confirm
+// C6 NCP status LED, set by the S3 (G_CMD_NCP_SET_BOARD) and kept in the
+// C6's NVS. Same type values as the gateway's Z2S_STATUS_LED_TYPE_*.
+#define GEMINI_C6_LED_RGB            0  // addressable (WS2812)
+#define GEMINI_C6_LED_PLAIN_HIGH     1  // plain LED, on = HIGH
+#define GEMINI_C6_LED_PLAIN_LOW      2  // plain LED, on = LOW (XIAO C6, GPIO15)
+#define GEMINI_C6_LED_NONE           3
+#define GEMINI_C6_LED_DEFAULT_PIN    8  // the RGB LED of the C6 DevKit / SuperMini
+#define GEMINI_C6_LED_FLAG_TRAFFIC   0x01  // short flash on Zigbee traffic
+#define GEMINI_C6_GPIO_COUNT         31    // ESP32-C6: GPIO0..GPIO30
+#define GEMINI_C6_BOOT_PIN           9
+#define GEMINI_C6_USB_DM_PIN         12
+#define GEMINI_C6_USB_DP_PIN         13
+
+// GeminiBridge::hostSetC6Board() results
+#define GEMINI_BOARD_APPLIED         0  // the C6 confirmed it
+#define GEMINI_BOARD_LINK_DOWN       1  // stored, sent at the next link-up
+#define GEMINI_BOARD_NCP_TOO_OLD     2  // stored, the NCP has no board command
+#define GEMINI_BOARD_NO_REPLY        3  // stored, the C6 didn't confirm
+#define GEMINI_BOARD_LED_REFUSED     4  // antenna set, the C6 refused the LED GPIO
 
 // Header seq_num usage (backward compatible with seq 0 = "async"):
 //   0x00        async frame from a legacy peer (not numbered)
@@ -162,7 +182,8 @@ enum GeminiMsgType : uint8_t {
   G_CMD_ZB_STORAGE_READ      = 0x57,
   G_CMD_NCP_RESTART          = 0x58,  // NCP replies G_RSP_STATUS, then esp_restart()
   G_CMD_NCP_OTA_ABORT        = 0x59,  // NCP drops a stale Update session (no activation)
-  G_CMD_NCP_SET_ANTENNA      = 0x5A,  // u8 GEMINI_C6_ANT_* -> G_RSP_STATUS {ok, mode} (v3)
+  G_CMD_NCP_SET_BOARD        = 0x5A,  // G_PktNcpBoardCfg -> G_RSP_STATUS {ok, led_ok} (v3)
+  G_CMD_NCP_HEARTBEAT        = 0x5B,  // no payload, every GEMINI_HEARTBEAT_MS (v3)
 
   // --- Synchronous Replies (0x80..0x9F) ---
   G_RSP_STATUS               = 0x80,
@@ -216,6 +237,14 @@ struct __attribute__((packed)) G_PktZbBegin {
   uint8_t  role;
   uint8_t  erase_nvs;
   uint8_t  open_network_sec;
+};
+
+// G_CMD_NCP_SET_BOARD: the C6 board settings, kept on the S3
+struct __attribute__((packed)) G_PktNcpBoardCfg {
+  uint8_t antenna;    // GEMINI_C6_ANT_*
+  uint8_t led_type;   // GEMINI_C6_LED_*
+  int8_t  led_pin;    // C6 GPIO, -1 = none
+  uint8_t led_flags;  // GEMINI_C6_LED_FLAG_*
 };
 
 struct __attribute__((packed)) G_PktEvtStackStarted {
@@ -526,11 +555,11 @@ public:
   // rsp[1] of the last G_CMD_NCP_OTA_END (GEMINI_OTA_ERR_LINK_PINS, Update error)
   static uint8_t getNcpOtaLastError();
 
-  // S3 host: the C6 antenna (GEMINI_C6_ANT_*). Stored here and sent to the
-  // C6 after every G_EVT_STACK_STARTED; with the link up it is also sent now
-  // and confirmed. Returns GEMINI_ANT_*.
-  static uint8_t hostSetC6Antenna(uint8_t mode);
-  static uint8_t getC6Antenna();
+  // S3 host: the C6 board settings (antenna, LED). Stored here and sent to
+  // the C6 after every G_EVT_STACK_STARTED; with the link up they are also
+  // sent now and confirmed. Returns GEMINI_BOARD_*.
+  static uint8_t hostSetC6Board(const G_PktNcpBoardCfg &cfg);
+  static void getC6Board(G_PktNcpBoardCfg *cfg);
   static bool sendFrame(uint8_t msg_type, const void *payload, uint16_t len, uint8_t seq = 0);
   static bool sendCommandWaitReply(
     uint8_t cmd_type, const void *cmd_payload, uint16_t cmd_len,
@@ -618,6 +647,15 @@ static uint8_t           _sync_rsp_buf[GEMINI_MAX_PAYLOAD];
 static volatile bool     _sync_rsp_ok;
 
 };
+#endif
+
+#if defined(USE_GEMINI_PROTOCOL_NCP)
+// C6 NCP status LED (GeminiProtocolNcpLed.cpp)
+void ncpLedBegin();                         // NVS settings, LED task
+// G_CMD_NCP_SET_BOARD: false = pin refused, the LED is off then
+bool ncpLedSetConfig(uint8_t type, int8_t pin, uint8_t flags, uint8_t antenna);
+void ncpLedNoteHostFrame(uint8_t msg_type); // rxTask: any frame from the S3
+void ncpLedNoteTx(uint8_t msg_type);        // sendFrame: frames to the S3
 #endif
 
 #if defined(USE_GEMINI_PROTOCOL_HOST)

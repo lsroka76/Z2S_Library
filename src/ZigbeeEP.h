@@ -219,8 +219,10 @@ public:
   virtual void zbDeviceUpdate(
     uint16_t short_addr, esp_zb_ieee_addr_t ieee_addr, uint8_t status) {};
 
+  // 0xFF = DEVICE_ANNCE_RESULT_UNKNOWN (ZigbeeCore.h): the caller does
+  // nothing. Not 0 - that is DEVICE_ANNCE_RESULT_JOIN.
   virtual uint8_t zbDeviceAnnce(
-    uint16_t short_addr, esp_zb_ieee_addr_t ieee_addr) {};
+    uint16_t short_addr, esp_zb_ieee_addr_t ieee_addr) { return 0xFF; };
 
   virtual void zbDeviceRejoin(
     uint16_t short_addr, esp_zb_ieee_addr_t ieee_addr) {};

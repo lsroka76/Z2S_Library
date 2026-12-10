@@ -97,7 +97,7 @@ Keep the wires short: the link runs at 2 Mbit/s. The gateway refuses the same ki
 
 The XIAO ESP32C6 has a built-in ceramic antenna and a U.FL socket for an external one. A switch on the board connects the radio to one of them, and the gateway sets that switch. By default it picks the U.FL socket, as earlier versions did. Without an antenna on that socket the C6 hears Zigbee devices badly, and a standalone XIAO C6 also has weak Wi-Fi.
 
-Choose the antenna under `Gateway settings` on the `Gateway` tab (`C6 antenna`, then `Save`), or on the configuration page:
+Choose the antenna under `Gateway settings` on the `Gateway` tab (`C6 antenna`, then the `Save` button after the C6 settings), or on the configuration page:
 
 | Choice | For |
 | --- | --- |
@@ -108,6 +108,33 @@ Choose the antenna under `Gateway settings` on the `Gateway` tab (`C6 antenna`, 
 On a standalone C6 the choice applies as soon as you save it. With an S3 and the C6 coprocessor, the S3 keeps the choice and sends it to the C6 whenever the link comes up, so it applies at once and again after every C6 restart or update. This needs C6 firmware 1.5.1 or newer; an older C6 stays on the U.FL socket, and the line under the setting says so.
 
 A wrong choice can't break the link between the S3 and the C6: the C6 only hears worse until you change it back.
+
+## C6 LED (S3 with the C6 coprocessor)
+
+The S3 shows the gateway's Supla status on its own LED (see [Status LED](#status-led)). The C6 coprocessor can show what happens on the Zigbee side on its LED. Set it under `Gateway settings` on the `Gateway` tab, next to the antenna: `C6 LED type`, `C6 LED GPIO` and `C6 LED: flash on Zigbee traffic`, then `Save`.
+
+| Board | Type | GPIO |
+| --- | --- | --- |
+| ESP32-C6 DevKit, C6 SuperMini | RGB (WS2812), the default | 8 |
+| XIAO ESP32C6 | Plain, on = LOW | 15 |
+
+What the LED shows, most important first:
+
+| State | RGB LED | Plain LED |
+| --- | --- | --- |
+| C6 firmware update | purple, fast blink | fast blink |
+| No contact with the S3 | red, double blink every 2 s | double blink every 2 s |
+| A new device joined | blue for a second | on for a second |
+| Network open for pairing | green, blinking once a second | blinking once a second |
+| A device's firmware update | cyan, blinking twice a second | blinking twice a second |
+| Zigbee traffic | short white flash | short flash |
+| Otherwise | off | off |
+
+"No contact with the S3" shows from the C6's start until the S3 talks to it, and again if the S3 goes quiet for more than 75 seconds: the S3 sends the C6 a sign of life every 30 seconds. Turn off `flash on Zigbee traffic` if the flashing bothers you.
+
+The settings work like the antenna: the S3 keeps them and sends them to the C6 whenever the link comes up, and the C6 remembers the last good ones, so the LED works from its start. This needs C6 firmware 1.5.1 or newer.
+
+Both the S3 and the C6 check the GPIO. They refuse the C6's link pins, its USB pins (GPIO12, GPIO13), the BOOT button (GPIO9), GPIO3 and GPIO14 unless `C6 antenna` is `Not a XIAO C6`, and on the C6 also flash pins and pins a driver holds. If the C6 refuses the pin, its LED stays off and the line under the settings says so. A wrong LED setting can't break the link.
 
 ## Status LED
 
