@@ -198,6 +198,29 @@ constexpr LocalI2CGroupChannelDesc BME680_GROUP_GPMS[] = {
 constexpr LocalI2CGroupChannelDesc SCD4X_GROUP_GPMS[] = {
   { LOCAL_I2C_GROUP_SID_CO2, "CO2" } };
 
+constexpr LocalI2CGroupChannelDesc AHT20_BMP280_GROUP_GPMS[] = {
+  { LOCAL_I2C_GROUP_SID_PRESSURE, "PRESSURE" } };
+
+/*****************************************************************************/
+// AHT10/AHT20/AHT21/AHT25 alone: one T/H channel, not a local group
+
+void addLocalAHTx0(uint8_t slot, const LocalChannelDescriptor& desc,
+                   uint32_t func) {
+
+  uint8_t sensor_type = desc.type;
+
+  registerNewLocalChannel(new Supla::Sensor::LocalI2CGroupTH(), slot, desc,
+    func, nullptr, [sensor_type](auto* m) {
+      m->setChannelSubId(LOCAL_I2C_GROUP_SID_MAIN);
+      m->setLocalI2CGroupSensorType(sensor_type);
+      m->setLocalI2CGroupSdaPin(0);
+      m->setLocalI2CGroupSclPin(0);
+      m->setLocalI2CGroupAddress(0x38);
+      m->setLocalI2CGroupAltitude(0);
+      m->setRefreshValue(30);
+    });
+}
+
 /*****************************************************************************/
 
 constexpr LocalChannelDescriptor LOCAL_CHANNEL_REGISTRY[] = {
@@ -479,6 +502,30 @@ constexpr LocalChannelDescriptor LOCAL_CHANNEL_REGISTRY[] = {
     [](uint8_t slot, const LocalChannelDescriptor& d, uint32_t func, uint8_t) {
       addLocalI2CGroup<Supla::Sensor::LocalI2CGroupTH>(
         slot, d, func, 0x62, SCD4X_GROUP_GPMS);
+    },
+    1 + 1
+  },
+  {
+    LOCAL_CHANNEL_TYPE_I2C_AHTX0,
+    "Local AHT10/AHT20 (I2C)",
+    LOCAL_I2C_AHTX0_NAME,
+    SUPLA_CHANNELFNC_HUMIDITYANDTEMPERATURE,
+    true,
+    &defaultInitFn<Supla::Sensor::LocalI2CGroupTH>,
+    [](uint8_t slot, const LocalChannelDescriptor& d, uint32_t func, uint8_t) {
+      addLocalAHTx0(slot, d, func);
+    }
+  },
+  {
+    LOCAL_CHANNEL_TYPE_I2C_AHT20_BMP280,
+    "Local AHT20+BMP280 (I2C)",
+    LOCAL_I2C_AHT20_BMP280_NAME,
+    SUPLA_CHANNELFNC_HUMIDITYANDTEMPERATURE,
+    true,
+    &defaultInitFn<Supla::Sensor::LocalI2CGroupTH>,
+    [](uint8_t slot, const LocalChannelDescriptor& d, uint32_t func, uint8_t) {
+      addLocalI2CGroup<Supla::Sensor::LocalI2CGroupTH>(
+        slot, d, func, 0x77, AHT20_BMP280_GROUP_GPMS);
     },
     1 + 1
   },
@@ -844,6 +891,8 @@ bool Z2S_getNextLocalGroupSubdeviceDetails(
       case LOCAL_CHANNEL_TYPE_I2C_BMP280: product = "BMP280"; break;
       case LOCAL_CHANNEL_TYPE_I2C_BME680: product = "BME680"; break;
       case LOCAL_CHANNEL_TYPE_I2C_SCD4X:  product = "SCD4x";  break;
+      case LOCAL_CHANNEL_TYPE_I2C_AHT20_BMP280:
+        product = "AHT20+BMP280"; break;
     }
 
     details = {};

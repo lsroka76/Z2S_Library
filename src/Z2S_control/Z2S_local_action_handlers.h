@@ -1084,6 +1084,10 @@ class LocalI2CGroupReader {
         kind = Z2S_I2CGroup::SensorKind::BME680; break;
       case LOCAL_CHANNEL_TYPE_I2C_SCD4X:
         kind = Z2S_I2CGroup::SensorKind::SCD4x; break;
+      case LOCAL_CHANNEL_TYPE_I2C_AHTX0:
+        kind = Z2S_I2CGroup::SensorKind::AHTx0; break;
+      case LOCAL_CHANNEL_TYPE_I2C_AHT20_BMP280:
+        kind = Z2S_I2CGroup::SensorKind::AHT20_BMP280; break;
       default:
         return;
     }
@@ -1180,7 +1184,8 @@ class LocalI2CGroupReader {
 
 /*****************************************************************************/
 
-// reading channel of BME280, BME680 and SCD4x: temperature and humidity
+// reading channel of BME280, BME680, SCD4x, AHT20+BMP280 (temperature and
+// humidity) and of a single AHTx0 (no group)
 class LocalI2CGroupTH : public ThermHygroMeter, public Z2S_Core {
 
  public:
@@ -1323,6 +1328,7 @@ class LocalI2CGroupGPM : public GeneralPurposeMeasurement, public Z2S_Core {
       case LOCAL_CHANNEL_TYPE_I2C_BME280:
       case LOCAL_CHANNEL_TYPE_I2C_BME680:
       case LOCAL_CHANNEL_TYPE_I2C_SCD4X:
+      case LOCAL_CHANNEL_TYPE_I2C_AHT20_BMP280:
         return static_cast<LocalI2CGroupTH *>(
           main_core->getZ2SElementPtr())->getReader().getGroupValue(
             getChannelSubId());

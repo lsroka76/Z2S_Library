@@ -1394,6 +1394,8 @@ bool Z2S_Core::updateLocalI2CGroupParams() {
     case LOCAL_CHANNEL_TYPE_I2C_BME280:
     case LOCAL_CHANNEL_TYPE_I2C_BME680:
     case LOCAL_CHANNEL_TYPE_I2C_SCD4X:
+    case LOCAL_CHANNEL_TYPE_I2C_AHTX0:
+    case LOCAL_CHANNEL_TYPE_I2C_AHT20_BMP280:
       static_cast<Supla::Sensor::LocalI2CGroupTH *>(
         _z2s_element)->reinitSensor();
       return true;

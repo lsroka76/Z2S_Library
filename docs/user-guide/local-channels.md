@@ -29,7 +29,8 @@ The label of each field tells you what it means for the selected channel. To del
 | `Add local hvac (GPIO)` | A thermostat that switches one of the board's pins. |
 | `Add local DS18B20 (GPIO)`, `Add local SHT3x (I2C)`, `Add local SHT4x (I2C)`, `Add local BH1750 (I2C)`, `Add local MAX44009 (I2C)`, `Add local HC-SR04 (GPIO)`, `Add local ADC (GPIO)` | Sensors wired to the board: temperature, temperature and humidity, light, ultrasonic distance, analog voltage. |
 | `Add local PWM (GPIO)` | A PWM output on one of the board's pins, shown in Supla as a dimmer. See [Local PWM](#local-pwm). |
-| `Add local BME280 (I2C)`, `Add local BMP280 (I2C)`, `Add local BME680 (I2C)`, `Add local SCD4x (I2C)` | Sensors that give several values: temperature, humidity, pressure, gas resistance, CO₂. One click adds all the sensor's channels. See [Multi-channel sensors](#multi-channel-sensors). |
+| `Add local BME280 (I2C)`, `Add local BMP280 (I2C)`, `Add local BME680 (I2C)`, `Add local SCD4x (I2C)`, `Add local AHT20+BMP280 (I2C)` | Sensors that give several values: temperature, humidity, pressure, gas resistance, CO₂. One click adds all the sensor's channels. See [Multi-channel sensors](#multi-channel-sensors). |
+| `Add local AHT10/AHT20 (I2C)` | An AHT10, AHT20, AHT21 or AHT25 temperature and humidity sensor: one channel. See [AHT10/AHT20](#aht10aht20). |
 
 !!! warning "Pins"
     Use only free GPIO pins. Pins used for flash, PSRAM, USB or booting are not safe, and on an S3 host GPIO 19 and 20 carry the link to the C6 coprocessor.
@@ -170,7 +171,7 @@ Higher frequencies need fewer bits. If the gateway can't produce the combination
 
 ## Multi-channel sensors
 
-BME280, BMP280, BME680 and SCD4x give several values from one reading. One click adds all of the sensor's channels:
+BME280, BMP280, BME680, SCD4x and the AHT20+BMP280 board give several values from one reading. One click adds all of the sensor's channels:
 
 | Button | First channel | Other channels |
 | --- | --- | --- |
@@ -178,8 +179,11 @@ BME280, BMP280, BME680 and SCD4x give several values from one reading. One click
 | `Add local BMP280 (I2C)` | Thermometer | Pressure (GPM, hPa) |
 | `Add local BME680 (I2C)` | Temperature and humidity | Pressure (GPM, hPa), gas resistance (GPM, kΩ) |
 | `Add local SCD4x (I2C)` | Temperature and humidity | CO₂ (GPM, ppm) |
+| `Add local AHT20+BMP280 (I2C)` | Temperature and humidity (from the AHT20) | Pressure (GPM, hPa, from the BMP280) |
 
 BME680 and BME688 use the same button. SCD4x covers SCD40 and SCD41.
+
+The AHT20+BMP280 is a small board with two chips on one I2C bus. Temperature comes from the AHT20; the BMP280's own temperature is used only to calculate the pressure. If one of the chips stops answering, its channel shows no value and the other one keeps working; the gateway tries to bring the missing chip back every 10 readings.
 
 ### Settings
 
@@ -188,8 +192,8 @@ All settings are in the **first channel**; the other channels have none.
 | Field | Format | Meaning |
 | --- | --- | --- |
 | `PARAM(1)` | `SDApin,SCLpin`, for example `21,22` | I2C pins |
-| `PARAM(2)` | `0x76` or `0x77` | I2C address (BME/BMP: `0x76` or `0x77`; SCD4x always uses `0x62`) |
-| `PARAM(3)` | meters, for example `250` | Altitude. BME280, BMP280, BME680: pressure is converted to sea level; `0` shows the measured pressure. SCD4x: used for CO₂ compensation. |
+| `PARAM(2)` | `0x76` or `0x77` | I2C address (BME/BMP: `0x76` or `0x77`; SCD4x always uses `0x62`). AHT20+BMP280: the BMP280's address, `0x77` on most boards; the AHT20 is always at `0x38`. |
+| `PARAM(3)` | meters, for example `250` | Altitude. BME280, BMP280, BME680, AHT20+BMP280: pressure is converted to sea level; `0` shows the measured pressure. SCD4x: used for CO₂ compensation. |
 | `refresh` (timings panel) | seconds | How often the sensor is read; default 30, at least 5 |
 
 The SCD4x measures every 30 seconds in its low-power mode, so a shorter refresh doesn't give newer values. The BME680 heats its gas sensor for every reading, which warms the chip slightly; keep the refresh at 30 seconds or more for accurate temperature.
@@ -203,4 +207,14 @@ Each sensor is a separate subdevice of the gateway, named after its first channe
 Deleting any of the sensor's channels deletes the whole sensor, in Supla Cloud and in the gateway alike. Channels you don't need can be hidden in Supla Cloud instead. A gateway can have up to 16 such sensors.
 
 When a sensor stops answering, its channels show no value after three missed readings, and the gateway tries to reconnect every 10 seconds.
+
+## AHT10/AHT20
+
+`Add local AHT10/AHT20 (I2C)` adds one temperature and humidity channel for an AHT10, AHT20, AHT21 or AHT25. The gateway recognizes which one it is by itself.
+
+Its only setting is `PARAM(1)`: the I2C pins as `SDApin,SCLpin`, for example `21,22`. The address is always `0x38`. How often it's read is set with `refresh` in the timings panel (default 30 seconds).
+
+Unlike the multi-channel sensors, it's an ordinary single channel: it isn't a separate subdevice in Supla Cloud.
+
+For the board with both an AHT20 and a BMP280, use `Add local AHT20+BMP280 (I2C)` instead (see [Multi-channel sensors](#multi-channel-sensors)): it gives one temperature channel and adds pressure.
 

@@ -52,6 +52,8 @@ inline constexpr char *LOCAL_I2C_BME280_NAME = "LOCAL BME280 (I2C)";
 inline constexpr char *LOCAL_I2C_BMP280_NAME = "LOCAL BMP280 (I2C)";
 inline constexpr char *LOCAL_I2C_BME680_NAME = "LOCAL BME680 (I2C)";
 inline constexpr char *LOCAL_I2C_SCD4X_NAME = "LOCAL SCD4X (I2C)";
+inline constexpr char *LOCAL_I2C_AHTX0_NAME = "LOCAL AHT20 (I2C)";
+inline constexpr char *LOCAL_I2C_AHT20_BMP280_NAME = "LOCAL AHT20+BMP280 (I2C)";
 
 /*****************************************************************************/
 

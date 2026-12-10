@@ -122,6 +122,10 @@
 #define LOCAL_CHANNEL_TYPE_I2C_BME680                           0x72
 #define LOCAL_CHANNEL_TYPE_I2C_SCD4X                            0x73
 #define LOCAL_CHANNEL_TYPE_I2C_GROUP_GPM                        0x74
+// AHT10/AHT20/AHT21/AHT25 alone: one T/H channel, no local group
+#define LOCAL_CHANNEL_TYPE_I2C_AHTX0                            0x75
+// AHT20 + BMP280 board: T/H (AHT20) + pressure GPM (BMP280), a local group
+#define LOCAL_CHANNEL_TYPE_I2C_AHT20_BMP280                     0x76
 
 #define LOCAL_GROUP_ID_FIRST                                    0xF0
 #define LOCAL_GROUP_ID_LAST                                     0xFF
@@ -1743,6 +1747,8 @@ public:
       case LOCAL_CHANNEL_TYPE_I2C_BMP280:
       case LOCAL_CHANNEL_TYPE_I2C_BME680:
       case LOCAL_CHANNEL_TYPE_I2C_SCD4X:
+      case LOCAL_CHANNEL_TYPE_I2C_AHTX0:
+      case LOCAL_CHANNEL_TYPE_I2C_AHT20_BMP280:
         return true;
       default:
         return false;

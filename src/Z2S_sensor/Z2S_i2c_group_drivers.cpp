@@ -434,6 +434,281 @@ int32_t SCD4xDriver::read(Values &values) {
 }
 
 /*****************************************************************************/
+/* AHT10 / AHT20 / AHT21 / AHT25                                             */
+/*****************************************************************************/
+
+namespace {
+
+constexpr uint8_t kAhtCmdSoftReset    = 0xBA;
+constexpr uint8_t kAhtCmdMeasure[]    = { 0xAC, 0x33, 0x00 };
+constexpr uint8_t kAhtCmdInitAHT20[]  = { 0xBE, 0x08, 0x00 };
+constexpr uint8_t kAhtCmdInitAHT10[]  = { 0xE1, 0x08, 0x00 };
+constexpr uint8_t kAhtStatusBusy       = 0x80;
+constexpr uint8_t kAhtStatusCalibrated = 0x08;
+constexpr int32_t kAhtMeasureMs       = 80;
+
+bool ahtWrite(uint8_t address, const uint8_t *data, uint8_t len) {
+
+  Wire.beginTransmission(address);
+  Wire.write(data, len);
+  return Wire.endTransmission() == 0;
+}
+
+bool ahtReadBytes(uint8_t address, uint8_t *buffer, uint8_t len) {
+
+  if (Wire.requestFrom(address, len) != len) {
+    return false;
+  }
+  for (uint8_t i = 0; i < len; i++) {
+    buffer[i] = Wire.read();
+  }
+  return true;
+}
+
+// CRC-8, polynomial 0x31, init 0xFF (AHT20 datasheet)
+uint8_t ahtCrc8(const uint8_t *data, uint8_t len) {
+
+  uint8_t crc = 0xFF;
+  for (uint8_t i = 0; i < len; i++) {
+    crc ^= data[i];
+    for (uint8_t bit = 0; bit < 8; bit++) {
+      crc = (crc & 0x80) ? static_cast<uint8_t>((crc << 1) ^ 0x31)
+                         : static_cast<uint8_t>(crc << 1);
+    }
+  }
+  return crc;
+}
+
+}  // namespace
+
+bool AHTxDriver::readStatus(uint8_t &status) {
+
+  return ahtReadBytes(_address, &status, 1);
+}
+
+int32_t AHTxDriver::init(uint8_t step, uint8_t address, int16_t altitude_m) {
+
+  (void)altitude_m;
+  uint8_t status = 0;
+
+  switch (step) {
+
+    case 0: {
+      _address = validAddress(address);
+      _crc_seen = false;
+      uint8_t cmd = kAhtCmdSoftReset;
+      if (!ahtWrite(_address, &cmd, 1)) {
+        return kFailed;
+      }
+      return 20;   // soft reset takes up to 20 ms
+    }
+
+    case 1:   // calibrated after power-on? AHT20 otherwise wants 0xBE
+      if (!readStatus(status)) {
+        return kFailed;
+      }
+      if (status & kAhtStatusCalibrated) {
+        return 0;
+      }
+      return ahtWrite(_address, kAhtCmdInitAHT20, 3) ? 10 : kFailed;
+
+    case 2:   // still not calibrated: AHT10 init command
+      if (!readStatus(status)) {
+        return kFailed;
+      }
+      if (status & kAhtStatusCalibrated) {
+        return 0;
+      }
+      return ahtWrite(_address, kAhtCmdInitAHT10, 3) ? 10 : kFailed;
+
+    default:
+      if (!readStatus(status)) {
+        return kFailed;
+      }
+      if (!(status & kAhtStatusCalibrated)) {
+        // some modules never set the bit but measure correctly
+        log_w("%s (0x%02X): calibration bit not set - continuing", name(),
+              _address);
+      }
+      return 0;
+  }
+}
+
+int32_t AHTxDriver::start() {
+
+  return ahtWrite(_address, kAhtCmdMeasure, 3) ? kAhtMeasureMs : kFailed;
+}
+
+int32_t AHTxDriver::read(Values &values) {
+
+  // status, humidity[20 bit], temperature[20 bit], CRC (not on AHT10)
+  uint8_t d[7];
+  if (!ahtReadBytes(_address, d, sizeof(d))) {
+    return kFailed;
+  }
+  if (d[0] & kAhtStatusBusy) {
+    return 10;
+  }
+
+  if (ahtCrc8(d, 6) == d[6]) {
+    _crc_seen = true;
+  } else if (_crc_seen) {
+    // this sensor sends a CRC, so the data are damaged
+    return kFailed;
+  }
+  // no valid CRC ever seen: AHT10, which sends only 6 bytes
+
+  uint32_t raw_h = (static_cast<uint32_t>(d[1]) << 12) |
+                   (static_cast<uint32_t>(d[2]) << 4) | (d[3] >> 4);
+  uint32_t raw_t = (static_cast<uint32_t>(d[3] & 0x0F) << 16) |
+                   (static_cast<uint32_t>(d[4]) << 8) | d[5];
+
+  values.humidity = raw_h * 100.0f / 1048576.0f;
+  values.temperature = raw_t * 200.0f / 1048576.0f - 50.0f;
+  values.pressure = NAN;
+  values.extra = NAN;
+  return 0;
+}
+
+/*****************************************************************************/
+/* AHT20 + BMP280 board                                                      */
+/*****************************************************************************/
+
+bool AHT20BMP280Driver::initNow(Driver &driver, uint8_t address) {
+
+  for (uint8_t step = 0; step < 25; step++) {
+    int32_t result = driver.init(step, address, 0);
+    if (result < 0) {
+      return false;
+    }
+    if (result == 0) {
+      return true;
+    }
+    delay(result);
+  }
+  return false;
+}
+
+int32_t AHT20BMP280Driver::init(uint8_t step, uint8_t address,
+                                int16_t altitude_m) {
+
+  (void)altitude_m;
+
+  if (step == 0) {
+    _bmp_address = validAddress(address);
+    _phase = 0;
+    _phase_step = 0;
+    _aht_ok = false;
+    _bmp_ok = false;
+    _cycles_since_fail = 0;
+  }
+
+  if (_phase == 0) {
+
+    int32_t result = _aht.init(_phase_step, kAhtAddress, 0);
+    if (result > 0) {
+      _phase_step++;
+      return result;
+    }
+    _aht_ok = (result == 0);
+    if (!_aht_ok) {
+      log_w("%s: AHT20 not found at 0x%02X", name(), kAhtAddress);
+    }
+    _phase = 1;
+    _phase_step = 0;
+  }
+
+  int32_t result = _bmp.init(_phase_step, _bmp_address, 0);
+  if (result > 0) {
+    _phase_step++;
+    return result;
+  }
+  _bmp_ok = (result == 0);
+  if (!_bmp_ok) {
+    log_w("%s: BMP280 not found at 0x%02X", name(), _bmp_address);
+  }
+
+  // one working chip is enough to go on
+  return (_aht_ok || _bmp_ok) ? 0 : kFailed;
+}
+
+int32_t AHT20BMP280Driver::start() {
+
+  // every few cycles try to bring back a chip that failed
+  if ((!_aht_ok || !_bmp_ok) && (++_cycles_since_fail >= kRetryEveryCycles)) {
+    _cycles_since_fail = 0;
+    if (!_aht_ok) {
+      _aht_ok = initNow(_aht, kAhtAddress);
+    }
+    if (!_bmp_ok) {
+      _bmp_ok = initNow(_bmp, _bmp_address);
+    }
+  }
+
+  int32_t wait_ms = -1;
+  _aht_pending = false;
+  _bmp_pending = false;
+
+  if (_aht_ok) {
+    int32_t result = _aht.start();
+    if (result < 0) {
+      _aht_ok = false;
+    } else {
+      _aht_pending = true;
+      wait_ms = result;
+    }
+  }
+  if (_bmp_ok) {
+    int32_t result = _bmp.start();
+    if (result < 0) {
+      _bmp_ok = false;
+    } else {
+      _bmp_pending = true;
+      wait_ms = (result > wait_ms) ? result : wait_ms;
+    }
+  }
+  return (wait_ms < 0) ? kFailed : wait_ms;
+}
+
+int32_t AHT20BMP280Driver::read(Values &values) {
+
+  Values aht_values;
+  Values bmp_values;
+
+  if (_aht_pending) {
+    int32_t result = _aht.read(aht_values);
+    if (result > 0) {
+      return result;   // AHT20 still measuring
+    }
+    if (result < 0) {
+      _aht_ok = false;
+    }
+  }
+  if (_bmp_pending) {
+    int32_t result = _bmp.read(bmp_values);
+    if (result > 0) {
+      return result;
+    }
+    if (result < 0) {
+      _bmp_ok = false;
+    }
+  }
+  _aht_pending = false;
+  _bmp_pending = false;
+
+  if (!_aht_ok && !_bmp_ok) {
+    return kFailed;
+  }
+
+  // a chip that failed gives no values (NAN), the other one still does
+  values.temperature = _aht_ok ? aht_values.temperature : NAN;
+  values.humidity = _aht_ok ? aht_values.humidity : NAN;
+  values.pressure = _bmp_ok ? bmp_values.pressure : NAN;
+  values.extra = NAN;
+  return 0;
+}
+
+/*****************************************************************************/
 
 Driver *createDriver(SensorKind kind) {
 
@@ -442,6 +717,8 @@ Driver *createDriver(SensorKind kind) {
     case SensorKind::BMP280: return new BMx280Driver(false);
     case SensorKind::BME680: return new BME68xDriver();
     case SensorKind::SCD4x:  return new SCD4xDriver();
+    case SensorKind::AHTx0:  return new AHTxDriver();
+    case SensorKind::AHT20_BMP280: return new AHT20BMP280Driver();
   }
   return nullptr;
 }

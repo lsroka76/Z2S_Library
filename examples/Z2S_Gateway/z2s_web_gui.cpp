@@ -2964,6 +2964,16 @@ void buildChannelsTabGUI() {
 	  (void *)gui_cmd_add_local_scd4x);
 
 	ESPUI.addControl(
+	  Control::Type::Button, empty_str, "Add local AHT10/AHT20 (I2C)",
+	  Control::Color::Dark, lah_panel, addLocalChannelCallback,
+	  (void *)gui_cmd_add_local_ahtx0);
+
+	ESPUI.addControl(
+	  Control::Type::Button, empty_str, "Add local AHT20+BMP280 (I2C)",
+	  Control::Color::Dark, lah_panel, addLocalChannelCallback,
+	  (void *)gui_cmd_add_local_aht20_bmp280);
+
+	ESPUI.addControl(
 	  Control::Type::Button, empty_str, "Add local ADC (GPIO)",
 	  Control::Color::Dark, lah_panel, addLocalChannelCallback,
 	  (void *)gui_cmd_add_local_adc);
@@ -7147,7 +7157,9 @@ void Z2S_loopWebGUI() {
 			case gui_cmd_add_local_bme280:
 			case gui_cmd_add_local_bmp280:
 			case gui_cmd_add_local_bme680:
-			case gui_cmd_add_local_scd4x: {
+			case gui_cmd_add_local_scd4x:
+			case gui_cmd_add_local_ahtx0:
+			case gui_cmd_add_local_aht20_bmp280: {
 
 				uint8_t local_type = LOCAL_CHANNEL_TYPE_I2C_BME280;
 				const char *sensor_name = "BME280";
@@ -7165,6 +7177,14 @@ void Z2S_loopWebGUI() {
 						local_type = LOCAL_CHANNEL_TYPE_I2C_SCD4X;
 						sensor_name = "SCD4x";
 						break;
+					case gui_cmd_add_local_ahtx0:
+						local_type = LOCAL_CHANNEL_TYPE_I2C_AHTX0;
+						sensor_name = "AHT10/AHT20";
+						break;
+					case gui_cmd_add_local_aht20_bmp280:
+						local_type = LOCAL_CHANNEL_TYPE_I2C_AHT20_BMP280;
+						sensor_name = "AHT20+BMP280";
+						break;
 					default: break;
 				}
 
@@ -7177,8 +7197,10 @@ void Z2S_loopWebGUI() {
 					
 					snprintf(
 					  status_buffer, sizeof(status_buffer), "The local %s sensor "
-					  "has been successfully added with all its channels. Set its "
-						"pins and address in the first channel.", sensor_name);
+					  "has been successfully added. Set its pins%s in the first "
+						"channel.", sensor_name,
+						(local_type == LOCAL_CHANNEL_TYPE_I2C_AHTX0) ? "" : 
+						" and address");
 					ESPUI.updateLabel(lah_status_label, status_buffer);
 					
 					addGUICommand(gui_cmd_sort_channels_selectors, new_channel_slot);
@@ -7186,8 +7208,9 @@ void Z2S_loopWebGUI() {
 
 					snprintf(
 					  status_buffer, sizeof(status_buffer), "The local %s sensor "
-					  "can't be added: not enough free channels or all 16 local "
-						"sensor groups are used.", sensor_name);
+					  "can't be added: no free channel%s", sensor_name,
+						(local_type == LOCAL_CHANNEL_TYPE_I2C_AHTX0) ? "." :
+						"s, or all 16 local sensor groups are used.");
 					ESPUI.updateLabel(lah_status_label, status_buffer);
 				}
 			} break;
@@ -9090,7 +9113,11 @@ void updateChannelInfoLabel(
 					enableChannelTimings(4);
 					ESPUI.updateNumber(refresh_number, z2s_core->getRefreshValue());
 
-					enableChannelParams(1 + 2 + 4);
+					// AHT10/AHT20 alone: fixed address, no pressure -> pins only
+					bool is_ahtx0 = 
+					  (z2s_channel.local_channel_type == LOCAL_CHANNEL_TYPE_I2C_AHTX0);
+
+					enableChannelParams(is_ahtx0 ? 1 : (1 + 2 + 4));
 
 					char *working_str_ptr =
 					  "Enter sensor I2C pins: use this format:<br>SDApin,SCLpin"
@@ -9106,6 +9133,10 @@ void updateChannelInfoLabel(
 					working_str_ptr = (char *)(
 						(z2s_channel.local_channel_type == LOCAL_CHANNEL_TYPE_I2C_SCD4X) ?
 						"Sensor I2C address (SCD4x: always 0x62)" :
+						(z2s_channel.local_channel_type == 
+						  LOCAL_CHANNEL_TYPE_I2C_AHT20_BMP280) ?
+						"Enter BMP280 I2C address (0x76 or 0x77; AHT20 is always "
+						"0x38)" :
 						"Enter sensor I2C address (0x76 or 0x77)");
 					ESPUI.updateControlLabel(param_2_text, working_str_ptr);
 					snprintf(
@@ -11254,7 +11285,9 @@ void editChannelMain(uint32_t update_channel_flag) {
 							case LOCAL_CHANNEL_TYPE_I2C_BME280:
 							case LOCAL_CHANNEL_TYPE_I2C_BMP280:
 							case LOCAL_CHANNEL_TYPE_I2C_BME680:
-							case LOCAL_CHANNEL_TYPE_I2C_SCD4X: {
+							case LOCAL_CHANNEL_TYPE_I2C_SCD4X:
+							case LOCAL_CHANNEL_TYPE_I2C_AHTX0:
+							case LOCAL_CHANNEL_TYPE_I2C_AHT20_BMP280: {
 									
 								long i2c_params[2];
 								size_t params_found = parseCsvNumbers(
@@ -11526,7 +11559,9 @@ void editChannelMain(uint32_t update_channel_flag) {
 							case LOCAL_CHANNEL_TYPE_I2C_BME280:
 							case LOCAL_CHANNEL_TYPE_I2C_BMP280:
 							case LOCAL_CHANNEL_TYPE_I2C_BME680:
-							case LOCAL_CHANNEL_TYPE_I2C_SCD4X: {
+							case LOCAL_CHANNEL_TYPE_I2C_SCD4X:
+							case LOCAL_CHANNEL_TYPE_I2C_AHTX0:
+							case LOCAL_CHANNEL_TYPE_I2C_AHT20_BMP280: {
 
 								z2s_core->setLocalI2CGroupAddress(getParam2Int(), true);
 								z2s_core->updateLocalI2CGroupParams();
@@ -11667,7 +11702,9 @@ void editChannelMain(uint32_t update_channel_flag) {
 							case LOCAL_CHANNEL_TYPE_I2C_BME280:
 							case LOCAL_CHANNEL_TYPE_I2C_BMP280:
 							case LOCAL_CHANNEL_TYPE_I2C_BME680:
-							case LOCAL_CHANNEL_TYPE_I2C_SCD4X: {
+							case LOCAL_CHANNEL_TYPE_I2C_SCD4X:
+							case LOCAL_CHANNEL_TYPE_I2C_AHTX0:
+							case LOCAL_CHANNEL_TYPE_I2C_AHT20_BMP280: {
 
 								int32_t altitude = 
 									ESPUI.getControl(param_3_number)->getValueInt();

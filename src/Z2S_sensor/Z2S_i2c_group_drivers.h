@@ -148,7 +148,71 @@ class SCD4xDriver : public Driver {
 
 /*****************************************************************************/
 
-enum class SensorKind : uint8_t { BME280, BMP280, BME680, SCD4x };
+// AHT10, AHT20, AHT21, AHT25 - temperature and humidity, own driver
+class AHTxDriver : public Driver {
+
+ public:
+
+  int32_t init(uint8_t step, uint8_t address, int16_t altitude_m) override;
+  int32_t start() override;
+  int32_t read(Values &values) override;
+  const char *name() const override { return "AHTx0"; }
+  uint8_t validAddress(uint8_t address) const override {
+    // AHT10 can also be at 0x39 (ADR pin high)
+    return (address == 0x38 || address == 0x39) ? address : 0x38;
+  }
+
+ private:
+
+  bool readStatus(uint8_t &status);
+
+  uint8_t _address = 0x38;
+  bool    _crc_seen = false;   // AHT20/21/25 send a CRC, AHT10 does not
+};
+
+/*****************************************************************************/
+
+// combined AHT20 + BMP280 board: temperature and humidity from the AHT20,
+// pressure from the BMP280 (its own temperature is used only internally).
+// If one chip fails, the other one keeps working.
+class AHT20BMP280Driver : public Driver {
+
+ public:
+
+  int32_t init(uint8_t step, uint8_t address, int16_t altitude_m) override;
+  int32_t start() override;
+  int32_t read(Values &values) override;
+  const char *name() const override { return "AHT20+BMP280"; }
+  // the address setting is the BMP280's; the AHT20 is always at 0x38
+  uint8_t validAddress(uint8_t address) const override {
+    return (address == 0x76 || address == 0x77) ? address : 0x77;
+  }
+
+ private:
+
+  static constexpr uint8_t kAhtAddress = 0x38;
+  static constexpr uint8_t kRetryEveryCycles = 10;
+
+  // blocking init of one chip (short delays only), used to bring back a
+  // chip that failed while the other one keeps working
+  static bool initNow(Driver &driver, uint8_t address);
+
+  AHTxDriver   _aht;
+  BMx280Driver _bmp{false};
+  uint8_t _bmp_address = 0x77;
+  uint8_t _phase = 0;          // init: 0 - AHT20, 1 - BMP280
+  uint8_t _phase_step = 0;
+  bool    _aht_ok = false;
+  bool    _bmp_ok = false;
+  bool    _aht_pending = false;
+  bool    _bmp_pending = false;
+  uint8_t _cycles_since_fail = 0;
+};
+
+/*****************************************************************************/
+
+enum class SensorKind : uint8_t {
+  BME280, BMP280, BME680, SCD4x, AHTx0, AHT20_BMP280 };
 
 Driver *createDriver(SensorKind kind);
 

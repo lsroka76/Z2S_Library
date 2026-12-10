@@ -105,6 +105,8 @@ enum gui_commands : uint8_t {
   gui_cmd_add_local_bmp280,
   gui_cmd_add_local_bme680,
   gui_cmd_add_local_scd4x,
+  gui_cmd_add_local_ahtx0,
+  gui_cmd_add_local_aht20_bmp280,
   gui_cmd_remove_zbdevice,
   gui_cmd_remove_local_channel,
   gui_cmd_edit_channel_data,
