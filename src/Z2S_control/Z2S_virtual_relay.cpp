@@ -851,6 +851,21 @@ void Supla::Control::Z2S_VirtualRelay::handleAction(int event, int action) {
   switch (action) {
 
 
+    // Power cycle: OFF now, back ON after 5 s by the Supla relay timer
+    // (also when the relay was OFF - same as LocalRelay). Only for plain
+    // switches and outlets: for sirens, valves, RF/IR and setting switches
+    // "back ON after 5 s" would start an alarm, open a valve or send a code.
+    case Z2S_SUPLA_ACTION_TURN_OFF_RELAY_5_SECONDS:
+
+      if ((_z2s_function == Z2S_VIRTUAL_RELAY_FNC_NONE) ||
+          (_z2s_function == Z2S_VIRTUAL_RELAY_FNC_TUYA_DP_RELAY))
+        turnOff(5000);
+      else
+        log_w("Relay[%d]: TURN OFF RELAY FOR 5 SECONDS ignored for "
+              "function 0x%02X", channel.getChannelNumber(), _z2s_function);
+    break;
+
+
     case Z2S_SUPLA_ACTION_RESEND_RELAY_STATE:
 
       if (state) 
@@ -1035,7 +1050,14 @@ void Supla::Control::Z2S_VirtualRelay::Z2S_setOnOff(bool on_off_state) {
 
     if (on_off_state) {
       
-      applyDuration(durationMs, true);
+      // Turned ON by the device itself (e.g. its button) while a timer was
+      // waiting to turn it back ON (TURN OFF RELAY FOR 5 SECONDS, turnOff
+      // with a duration): the timer is done - don't reuse its duration as an
+      // ON duration, or the relay would switch OFF again when it runs out.
+      if (durationMs && timerTargetOn)
+        applyDuration(0, true);
+      else
+        applyDuration(durationMs, true);
     } 
     else {
       
