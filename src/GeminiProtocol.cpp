@@ -12,6 +12,7 @@
 #if defined(USE_GEMINI_PROTOCOL_NCP)
 #include <Update.h>
 #include <esp_partition.h>
+#include <esp_ota_ops.h>
 
 #define ZB_STORAGE_SIZE_16K  0x4000UL  // 16,384 bytes (legacy backup)
 #define ZB_STORAGE_SIZE_64K  0x10000UL // 65,536 bytes (64 KB backup)
@@ -63,6 +64,21 @@ static uint8_t s_tx_frame_buf[sizeof(GeminiFrameHeader) + GEMINI_MAX_PAYLOAD + s
 // setHostPins() (gateway settings Z2S_ncp_tx / Z2S_ncp_rx) before initUart()
 static int s_pin_tx = GEMINI_PIN_TX;
 static int s_pin_rx = GEMINI_PIN_RX;
+
+// S3 host: the C6's link pins from G_EVT_STACK_STARTED
+static int s_ncp_link_pin_tx = GEMINI_NCP_DEFAULT_PIN_TX;
+static int s_ncp_link_pin_rx = GEMINI_NCP_DEFAULT_PIN_RX;
+static uint8_t s_ncp_ota_last_error = 0;
+
+#if defined(USE_GEMINI_PROTOCOL_NCP)
+#define GEMINI_STR_(x) #x
+#define GEMINI_STR(x)  GEMINI_STR_(x)
+// Read back from a new image by the NCP OTA check (ncpOtaImagePinsMatch):
+// an image built for other link pins is refused, as it would cut the link.
+// Referenced in initUart() so the linker keeps it.
+static const char s_link_pins_marker[] =
+  GEMINI_LINK_PINS_MARKER GEMINI_STR(GEMINI_PIN_TX) "," GEMINI_STR(GEMINI_PIN_RX) ";";
+#endif
 
 SemaphoreHandle_t GeminiBridge::_tx_mutex          = nullptr;
 SemaphoreHandle_t GeminiBridge::_sync_cmd_mutex    = nullptr;
@@ -259,8 +275,79 @@ int GeminiBridge::getPinRx() {
   return s_pin_rx;
 }
 
+int GeminiBridge::getNcpLinkPinTx() {
+  return s_ncp_link_pin_tx;
+}
+
+int GeminiBridge::getNcpLinkPinRx() {
+  return s_ncp_link_pin_rx;
+}
+
+uint8_t GeminiBridge::getNcpOtaLastError() {
+  return s_ncp_ota_last_error;
+}
+
+#if defined(USE_GEMINI_PROTOCOL_NCP)
+// Link pins of the image just written by Update (the next boot partition):
+// the first GEMINI_LINK_PINS_MARKER followed by "tx,rx;". Images without a
+// marker are older builds for the default pins.
+static bool ncpOtaImagePins(int *tx_pin, int *rx_pin) {
+
+  *tx_pin = GEMINI_NCP_DEFAULT_PIN_TX;
+  *rx_pin = GEMINI_NCP_DEFAULT_PIN_RX;
+
+  const esp_partition_t *part = esp_ota_get_boot_partition();
+  if ((part == nullptr) || (part == esp_ota_get_running_partition()))
+    return false;
+
+  static const char prefix[] = GEMINI_LINK_PINS_MARKER;
+  const size_t prefix_len = sizeof(prefix) - 1;
+  const size_t tail_len   = 16;  // room for "tx,rx;"
+  const size_t chunk      = 1024;
+
+  uint8_t *buf = (uint8_t *)malloc(chunk + prefix_len + tail_len);
+  if (buf == nullptr) return false;
+
+  bool found = false;
+  // step by chunk, read a little more so a marker across the border is seen
+  for (size_t off = 0; !found && (off < part->size); off += chunk) {
+
+    size_t len = chunk + prefix_len + tail_len;
+    if (off + len > part->size) len = part->size - off;
+    if (esp_partition_read(part, off, buf, len) != ESP_OK) break;
+
+    for (size_t i = 0; (i < chunk) && (i + prefix_len < len); i++) {
+      if ((buf[i] != (uint8_t)prefix[0]) ||
+          (memcmp(buf + i, prefix, prefix_len) != 0))
+        continue;
+
+      char tail[17] = {};
+      size_t n = len - (i + prefix_len);
+      if (n > tail_len) n = tail_len;
+      memcpy(tail, buf + i + prefix_len, n);
+
+      int tx = -1, rx = -1;
+      char end = 0;
+      // the search pattern itself is in the image too (followed by '\0')
+      if ((sscanf(tail, "%d,%d%c", &tx, &rx, &end) == 3) && (end == ';')) {
+        *tx_pin = tx;
+        *rx_pin = rx;
+        found = true;
+        break;
+      }
+    }
+  }
+
+  free(buf);
+  return found;
+}
+#endif
+
 bool GeminiBridge::initUart() {
   if (_tx_mutex != nullptr) return true; // Already initialized
+#if defined(USE_GEMINI_PROTOCOL_NCP)
+  (void)*(volatile const char *)s_link_pins_marker;  // keep the marker
+#endif
 
   _tx_mutex       = xSemaphoreCreateMutexStatic(&s_tx_mutex_buf);
   _sync_cmd_mutex = xSemaphoreCreateMutexStatic(&s_sync_cmd_mutex_buf);
@@ -496,6 +583,8 @@ void GeminiBridge::sendStackStartedEvt() {
   evt.c6_boot_id       = s_c6_boot_id;
   evt.c6_uptime_ms     = millis();
   evt.protocol_version = GEMINI_PROTOCOL_VERSION;
+  evt.link_tx_pin      = (uint8_t)GEMINI_PIN_TX;
+  evt.link_rx_pin      = (uint8_t)GEMINI_PIN_RX;
   sendFrame(G_EVT_STACK_STARTED, &evt, sizeof(evt));
 #endif
 }
@@ -668,9 +757,13 @@ bool GeminiBridge::hostNcpOtaWrite(const uint8_t *data, size_t len) {
 
 bool GeminiBridge::hostNcpOtaEnd() {
   uint8_t rsp[2] = {};
+  s_ncp_ota_last_error = 0;
   if (!sendCommandWaitReply(G_CMD_NCP_OTA_END, nullptr, 0, G_RSP_STATUS, rsp, sizeof(rsp), 5000)) {
     return false;
   }
+  s_ncp_ota_last_error = rsp[1];
+  if (rsp[1] == GEMINI_OTA_ERR_LINK_PINS)
+    log_e("C6 NCP OTA: the image is for other C6 link pins - refused by the C6");
   if (rsp[0] != 0) resetLinkCounter();   // C6 reboots into the new firmware
   return (rsp[0] != 0);
 }
@@ -680,6 +773,7 @@ extern "C" bool z2s_ncp_ota_begin() { return GeminiBridge::hostNcpOtaBegin(); }
 extern "C" bool z2s_ncp_ota_write(const uint8_t *data, size_t len) { return GeminiBridge::hostNcpOtaWrite(data, len); }
 extern "C" bool z2s_ncp_ota_end() { return GeminiBridge::hostNcpOtaEnd(); }
 extern "C" bool z2s_ncp_ota_abort() { return GeminiBridge::hostNcpOtaAbort(); }
+extern "C" uint8_t z2s_ncp_ota_last_error() { return GeminiBridge::getNcpOtaLastError(); }
 #endif
 
 bool GeminiBridge::hostZbStorageBegin() {
@@ -1211,7 +1305,7 @@ void GeminiBridge::cmdWorkerTask(void *arg) {
           } else {
             s_ncp_reset_detected = Z2S_syncRtcDeviceTable(0);
           }
-          if (item.hdr.payload_len >= sizeof(G_PktEvtStackStarted)) {
+          if (item.hdr.payload_len >= offsetof(G_PktEvtStackStarted, link_tx_pin)) {
             s_ncp_protocol_version = evt->protocol_version;
             if (s_ncp_protocol_version != GEMINI_PROTOCOL_VERSION) {
               log_w("GeminiBridge protocol mismatch: host=%u, ncp=%u",
@@ -1220,6 +1314,14 @@ void GeminiBridge::cmdWorkerTask(void *arg) {
             }
           } else {
             s_ncp_protocol_version = 0; // Legacy C6 NCP build
+          }
+          // the C6's link pins - older NCPs: the default pins
+          if (item.hdr.payload_len >= sizeof(G_PktEvtStackStarted)) {
+            s_ncp_link_pin_tx = evt->link_tx_pin;
+            s_ncp_link_pin_rx = evt->link_rx_pin;
+          } else {
+            s_ncp_link_pin_tx = GEMINI_NCP_DEFAULT_PIN_TX;
+            s_ncp_link_pin_rx = GEMINI_NCP_DEFAULT_PIN_RX;
           }
         }
         Zigbee._started   = true;
@@ -1755,8 +1857,25 @@ void GeminiBridge::cmdWorkerTask(void *arg) {
 
       case G_CMD_NCP_OTA_END: {
         bool ok = Update.end(true);
+        bool pins_refused = false;
+        if (ok) {
+          // An image for other link pins would cut the link to the S3: keep
+          // booting the running firmware (Update set the new one to boot).
+          int img_tx = 0, img_rx = 0;
+          ncpOtaImagePins(&img_tx, &img_rx);
+          if ((img_tx != GEMINI_PIN_TX) || (img_rx != GEMINI_PIN_RX)) {
+            log_e("C6 NCP OTA: image is for link pins TX%d/RX%d, this C6 uses "
+                  "TX%d/RX%d - refused", img_tx, img_rx,
+                  (int)GEMINI_PIN_TX, (int)GEMINI_PIN_RX);
+            esp_ota_set_boot_partition(esp_ota_get_running_partition());
+            ok = false;
+            pins_refused = true;
+          }
+        }
         log_i("C6 NCP OTA End: %s", ok ? "SUCCESS! Rebooting C6..." : "FAIL");
-        uint8_t rsp[2] = { (uint8_t)(ok ? 1 : 0), (uint8_t)Update.getError() };
+        uint8_t rsp[2] = { (uint8_t)(ok ? 1 : 0),
+                           pins_refused ? (uint8_t)GEMINI_OTA_ERR_LINK_PINS :
+                                          (uint8_t)Update.getError() };
         sendFrame(G_RSP_STATUS, rsp, sizeof(rsp), item.hdr.seq_num);
         if (ok) {
           uart_wait_tx_done(GEMINI_UART_NUM, pdMS_TO_TICKS(100));

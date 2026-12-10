@@ -58,6 +58,11 @@ jobs:
           GW_FLAGS = "-DESPASYNCHTTPUPDATESERVER_MODE=1"
           S3_FLAGS = GW_FLAGS + " -DUSE_GEMINI_PROTOCOL=1 -DCONFIG_ZB_ENABLED=1"
           NCP_FLAGS = "-DUSE_GEMINI_PROTOCOL=1 -DZ2S_C6_COPROCESSOR_FIRMWARE=1"
+          # C6 NCP linked to the S3 on GPIO16 (TX) / GPIO17 (RX) - XIAO C6 D6/D7 -
+          # instead of its USB pins. Those are UART0 (console) pins, so the
+          # console moves to USB CDC. The pins also go into the file name; the
+          # S3 picks the file by the pins the C6 reports.
+          NCP_PINS_16_17 = " -DGEMINI_PIN_TX=16 -DGEMINI_PIN_RX=17 -DGEMINI_PIN_RTS=-1 -DGEMINI_PIN_CTS=-1"
 
           C6_4MB = "esp32:esp32:esp32c6:PartitionScheme=custom,ZigbeeMode=zczr,FlashSize=4M,CDCOnBoot=cdc"
           C6_8MB = "esp32:esp32:esp32c6:PartitionScheme=zigbee_zczr_8MB,ZigbeeMode=zczr,FlashSize=8M,CDCOnBoot=cdc"
@@ -99,6 +104,14 @@ jobs:
             "C6_NCP_4MB_no_logs": ("Z2S_C6_NCP", "esp32c6", NCP_4MB, NCP_FLAGS,
               "Z2S_C6_NCP.4MB.no_logs.update_only.bin",
               "Z2S_C6_NCP.4MB.no_logs.full_version.bin"),
+            "C6_NCP_4MB_tx16_rx17_logs": ("Z2S_C6_NCP", "esp32c6",
+              NCP_4MB + ",CDCOnBoot=cdc,DebugLevel=info", NCP_FLAGS + NCP_PINS_16_17,
+              "Z2S_C6_NCP.4MB.tx16_rx17.logs.update_only.bin",
+              "Z2S_C6_NCP.4MB.tx16_rx17.logs.full_version.bin"),
+            "C6_NCP_4MB_tx16_rx17_no_logs": ("Z2S_C6_NCP", "esp32c6",
+              NCP_4MB + ",CDCOnBoot=cdc", NCP_FLAGS + NCP_PINS_16_17,
+              "Z2S_C6_NCP.4MB.tx16_rx17.no_logs.update_only.bin",
+              "Z2S_C6_NCP.4MB.tx16_rx17.no_logs.full_version.bin"),
           }
 
           MODES = {
@@ -112,7 +125,8 @@ jobs:
                              "S3_Host_8MB_no_logs", "S3_Host_4MB_no_logs"],
             "devel_s3": ["S3_Host_8MB_logs", "S3_Host_8MB_no_logs",
                          "S3_Host_4MB_logs", "S3_Host_4MB_no_logs"],
-            "ncp_only": ["C6_NCP_4MB_logs", "C6_NCP_4MB_no_logs"],
+            "ncp_only": ["C6_NCP_4MB_logs", "C6_NCP_4MB_no_logs",
+                         "C6_NCP_4MB_tx16_rx17_logs", "C6_NCP_4MB_tx16_rx17_no_logs"],
           }
 
           mode = os.environ["BUILD_MODE"]

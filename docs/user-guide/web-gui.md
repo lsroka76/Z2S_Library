@@ -79,13 +79,17 @@ Zigbee controls that are still shown do nothing. Turn the switch off again to us
 
 The S3 talks to the C6 coprocessor over a two-wire serial link. By default it uses GPIO19 and GPIO20, the S3's own USB pins, so the C6 can be connected with a USB cable. While the link runs, the S3's USB port doesn't work.
 
-To keep USB free, for example on an S3 SuperMini whose only USB port is on those pins, wire the C6 to two other S3 pins and set them under `Gateway settings` on the `Gateway` tab (`C6 link TX GPIO`, `C6 link RX GPIO`, then `Save`), or on the configuration page. Restart the gateway to apply. The C6 side doesn't change; it always uses its USB pins:
+To keep USB free, for example on an S3 SuperMini whose only USB port is on those pins, wire the C6 to two other S3 pins and set them under `Gateway settings` on the `Gateway` tab (`C6 link TX GPIO`, `C6 link RX GPIO`, then `Save`), or on the configuration page. Restart the gateway to apply.
 
-| S3 | C6 |
-| --- | --- |
-| `C6 link TX GPIO` | D− (GPIO12) |
-| `C6 link RX GPIO` | D+ (GPIO13) |
-| GND | GND |
+The C6's pins are fixed by its firmware. The usual C6 file (`Z2S_C6_NCP.4MB`) uses its USB pins. The `Z2S_C6_NCP.4MB.tx16_rx17` file uses GPIO16 and GPIO17 instead, which are the D6 and D7 pins of a XIAO ESP32C6, so no USB cable has to be cut:
+
+| S3 | C6, usual file | C6, `tx16_rx17` file |
+| --- | --- | --- |
+| `C6 link TX GPIO` | D− (GPIO12) | GPIO17 (XIAO D7) |
+| `C6 link RX GPIO` | D+ (GPIO13) | GPIO16 (XIAO D6) |
+| GND | GND | GND |
+
+With the `tx16_rx17` file the C6 writes its log to its own USB port. Write this file to the C6 over USB the first time. After that the Update Center installs the matching file by itself: the C6 tells the S3 which pins it uses, and General information shows them next to the NCP version. The C6 also refuses an update file made for other pins, so a wrong file in the Update Center can't cut the link.
 
 Keep the wires short: the link runs at 2 Mbit/s. The gateway refuses the same kind of pins as for the status LED (below), and the two link pins can't be the same. If the saved pins can't be used, it falls back to GPIO19 and GPIO20. With wrong wiring the gateway just doesn't find the C6 and starts a minimal GUI over Wi-Fi, where you can correct the pins.
 

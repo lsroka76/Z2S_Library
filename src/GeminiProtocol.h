@@ -43,6 +43,8 @@
     #define GEMINI_PIN_C6_BOOT -1
   #endif
 #elif defined(USE_GEMINI_PROTOCOL_NCP) // ESP32-C6 Native USB Port Pins
+  // A build for other pins (e.g. XIAO C6 D6/D7) passes all four:
+  // -DGEMINI_PIN_TX=16 -DGEMINI_PIN_RX=17 -DGEMINI_PIN_RTS=-1 -DGEMINI_PIN_CTS=-1
   #ifndef GEMINI_PIN_TX
     #define GEMINI_PIN_TX      13   // C6 USB D+ (TX -> S3 D+)
     #define GEMINI_PIN_RX      12   // C6 USB D- (RX <- S3 D-)
@@ -54,6 +56,14 @@
 #define GEMINI_SYNC_1           0x5A // 'Z'
 #define GEMINI_SYNC_2           0x32 // '2'
 #define GEMINI_MAX_PAYLOAD      320
+// The C6 NCP's default link pins (its USB D+ / D-). NCP images for other
+// pins are separate builds; every image carries GEMINI_LINK_PINS_MARKER.
+#define GEMINI_NCP_DEFAULT_PIN_TX 13
+#define GEMINI_NCP_DEFAULT_PIN_RX 12
+#define GEMINI_LINK_PINS_MARKER   "Z2S-NCP-LINK-PINS:"
+// G_CMD_NCP_OTA_END reply rsp[1] when the image is for other link pins
+#define GEMINI_OTA_ERR_LINK_PINS  0xF1
+
 #define GEMINI_PROTOCOL_VERSION 2  // 2: G_CMD_CHANNEL_CHANGE / G_RSP_CHANNEL_STATUS
 
 // Header seq_num usage (backward compatible with seq 0 = "async"):
@@ -182,6 +192,9 @@ struct __attribute__((packed)) G_PktEvtStackStarted {
   uint32_t c6_boot_id;
   uint32_t c6_uptime_ms;
   uint16_t protocol_version;
+  // appended later - older NCPs don't send them (= GEMINI_NCP_DEFAULT_PIN_*)
+  uint8_t  link_tx_pin;      // C6 GPIOs of its end of the link
+  uint8_t  link_rx_pin;
 };
 
 struct __attribute__((packed)) G_PktChannelStatus {
@@ -469,6 +482,13 @@ public:
   static void setHostPins(int tx_pin, int rx_pin);
   static int getPinTx();
   static int getPinRx();
+
+  // S3 host: the C6's own link pins as the NCP reported them (older NCPs:
+  // GEMINI_NCP_DEFAULT_PIN_TX/RX). They pick the NCP update file.
+  static int getNcpLinkPinTx();
+  static int getNcpLinkPinRx();
+  // rsp[1] of the last G_CMD_NCP_OTA_END (GEMINI_OTA_ERR_LINK_PINS, Update error)
+  static uint8_t getNcpOtaLastError();
   static bool sendFrame(uint8_t msg_type, const void *payload, uint16_t len, uint8_t seq = 0);
   static bool sendCommandWaitReply(
     uint8_t cmd_type, const void *cmd_payload, uint16_t cmd_len,

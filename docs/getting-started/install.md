@@ -14,7 +14,8 @@ Each release has several files. Their names tell you which board they are for:
 | `Z2S_Gateway.8MB.OTA` | ESP32-C6 with 8 MB flash or more |
 | `Z2S_Gateway.S3_Host.8MB.OTA` | ESP32-S3 with 8 MB flash or more and octal (OPI) PSRAM, such as N16R8 boards or the XIAO ESP32S3, with or without a C6 coprocessor |
 | `Z2S_Gateway.S3_Host.4MB.no_OTA` | ESP32-S3 with quad (QSPI) PSRAM, such as boards with an ESP32-S3FH4R2 chip (4 MB flash, 2 MB PSRAM) or N8R2 modules, with or without a C6 coprocessor. Updates over USB only. |
-| `Z2S_C6_NCP.4MB` | The C6 coprocessor for an S3 host |
+| `Z2S_C6_NCP.4MB` | The C6 coprocessor for an S3 host, linked through its USB pins |
+| `Z2S_C6_NCP.4MB.tx16_rx17` | The C6 coprocessor linked through GPIO16/GPIO17 (D6/D7 on a XIAO ESP32C6) instead; see [C6 link pins](../user-guide/web-gui.md#c6-link-pins-s3) |
 
 The rest of the name tells you what the file contains:
 
@@ -54,7 +55,7 @@ esptool.py --chip esp32c6 write_flash 0x0 Z2S_Gateway.8MB.OTA.no_logs.full_versi
 
 Flash both boards before you connect them:
 
-1. Write `Z2S_C6_NCP.4MB.no_logs.full_version.bin` to the C6.
+1. Write `Z2S_C6_NCP.4MB.no_logs.full_version.bin` to the C6, or the `tx16_rx17` file if the C6 is wired through its D6/D7 pins.
 2. Write `Z2S_Gateway.S3_Host.8MB.OTA.no_logs.full_version.bin` to the S3.
 3. Connect the boards as shown in [Choose your hardware](hardware.md#connecting-the-two-boards).
 

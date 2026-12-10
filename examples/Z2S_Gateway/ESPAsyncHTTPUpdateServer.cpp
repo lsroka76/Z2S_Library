@@ -13,6 +13,7 @@
     extern "C" bool z2s_ncp_ota_write(const uint8_t *data, size_t len) __attribute__((weak));
     extern "C" bool z2s_ncp_ota_end() __attribute__((weak));
     extern "C" bool z2s_ncp_ota_abort() __attribute__((weak));
+    extern "C" uint8_t z2s_ncp_ota_last_error() __attribute__((weak));
     extern "C" bool z2s_zb_storage_begin() __attribute__((weak));
     extern "C" bool z2s_zb_storage_write(const uint8_t *data, size_t len) __attribute__((weak));
     extern "C" bool z2s_zb_storage_end() __attribute__((weak));
@@ -189,7 +190,10 @@ void ESPAsyncHTTPUpdateServer::setup(AsyncWebServer *server, const String &path,
                         _updateResult = UpdateResult::UPDATE_OK;
                         if (onUpdateEnd) onUpdateEnd(_updateType, _updateResult);
                     } else {
-                        _updaterError = F("C6 NCP OTA end failed");
+                        _updaterError =
+                          (z2s_ncp_ota_last_error && (z2s_ncp_ota_last_error() == 0xF1))  // GEMINI_OTA_ERR_LINK_PINS
+                            ? F("the file is for other C6 link pins - not installed")
+                            : F("C6 NCP OTA end failed");
                         _updateResult = UpdateResult::UPDATE_ERROR;
                         if (onUpdateEnd) onUpdateEnd(_updateType, _updateResult);
                     }

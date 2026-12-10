@@ -1380,6 +1380,25 @@ void fillGatewayGeneralnformation(char *buf, uint16_t buf_max_len) {
 		char zigbee_info_buf[160] = {};
 
 #if defined(USE_GEMINI_PROTOCOL_HOST)
+		// NCP version, plus the C6's link pins when it isn't on its USB pins
+		char ncp_version_buf[64];
+
+		if (_zigbee_ncp_disabled)
+			snprintf(ncp_version_buf, sizeof(ncp_version_buf),
+			         "none - running without Zigbee");
+		else
+		if ((GeminiBridge::getNcpLinkPinTx() != GEMINI_NCP_DEFAULT_PIN_TX) ||
+		    (GeminiBridge::getNcpLinkPinRx() != GEMINI_NCP_DEFAULT_PIN_RX))
+			snprintf(ncp_version_buf, sizeof(ncp_version_buf),
+			         "%s (C6 link TX%d/RX%d)", GeminiBridge::getNcpVersion(),
+			         GeminiBridge::getNcpLinkPinTx(),
+			         GeminiBridge::getNcpLinkPinRx());
+		else
+			snprintf(ncp_version_buf, sizeof(ncp_version_buf), "%s",
+			         GeminiBridge::getNcpVersion());
+#endif
+
+#if defined(USE_GEMINI_PROTOCOL_HOST)
 		if (!_zigbee_ncp_disabled)
 #endif
 		snprintf(
@@ -1402,8 +1421,7 @@ void fillGatewayGeneralnformation(char *buf, uint16_t buf_max_len) {
 		  ESP.getFlashChipSize(), ESP.getFreeSketchSpace(), ESP.getHeapSize(),
 		  suplaDeviceVersion, Supla_GUID_str, Z2S_VERSION, 
 #if defined(USE_GEMINI_PROTOCOL_HOST)
-			_zigbee_ncp_disabled ? "none - running without Zigbee" :
-			  GeminiBridge::getNcpVersion(),
+			ncp_version_buf,
 #endif			
 			zigbee_info_buf);
 

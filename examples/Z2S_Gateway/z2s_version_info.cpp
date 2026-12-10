@@ -61,6 +61,9 @@ static constexpr const char GW_ASSET_FALLBACK[] =
 // C6 NCP images live in the rolling "ncp-latest" release (unified.yml,
 // ncp_only mode) - never in the gateway's "latest" release
 static constexpr const char NCP_RELEASE_TAG[] = "ncp-latest";
+// For a C6 on its default link pins (USB D+/D-). A C6 built for other pins
+// (it reports them in G_EVT_STACK_STARTED) gets ".txNN_rxMM." in the name -
+// see ncpAssetName(). The C6 also refuses an image for other pins itself.
 static constexpr const char NCP_ASSET[] =
   "Z2S_C6_NCP.4MB.no_logs.update_only.bin";
 static constexpr const char MANIFEST_ASSET[] = "z2s_manifest.json";
@@ -556,9 +559,19 @@ static void doNcpInstall() {
 
 #if defined(USE_GEMINI_PROTOCOL_HOST)
 
+  char asset[64];
+  int ncp_tx = GeminiBridge::getNcpLinkPinTx();
+  int ncp_rx = GeminiBridge::getNcpLinkPinRx();
+
+  if ((ncp_tx == GEMINI_NCP_DEFAULT_PIN_TX) && (ncp_rx == GEMINI_NCP_DEFAULT_PIN_RX))
+    snprintf(asset, sizeof(asset), "%s", NCP_ASSET);
+  else
+    snprintf(asset, sizeof(asset),
+             "Z2S_C6_NCP.4MB.tx%d_rx%d.no_logs.update_only.bin", ncp_tx, ncp_rx);
+
   char url[200];
   snprintf(url, sizeof(url), "%sdownload/%s/%s",
-           GITHUB_RELEASES_URL, NCP_RELEASE_TAG, NCP_ASSET);
+           GITHUB_RELEASES_URL, NCP_RELEASE_TAG, asset);
 
   log_i("C6 NCP OTA from %s", url);
 
@@ -653,6 +666,9 @@ static void doNcpInstall() {
       if (write_ok) {
         if (GeminiBridge::hostNcpOtaEnd()) {
           success = true;
+        } else if (GeminiBridge::getNcpOtaLastError() == GEMINI_OTA_ERR_LINK_PINS) {
+          snprintf(msg, sizeof(msg),
+                   "C6 NCP: image is for other C6 link pins - not installed");
         } else {
           snprintf(msg, sizeof(msg), "C6 NCP: image rejected by C6");
         }
