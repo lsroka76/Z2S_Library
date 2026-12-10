@@ -8426,6 +8426,16 @@ inline constexpr z2s_device_entity_t Z2S_DEVICES_LIST[] PROGMEM = {
     .z2s_device_desc_id = Z2S_DEVICE_DESC_TUYA_SOIL_SENSOR_3F_2,
     .z2s_device_endpoints_count = 1},
 
+  { .manufacturer_name = "AOYAN", .model_name = "AY-303Z",
+    .z2s_device_uid = 31910,
+    .z2s_device_desc_id = Z2S_DEVICE_DESC_TUYA_SOIL_SENSOR_3F_2,
+    .z2s_device_endpoints_count = 1},
+
+  { .manufacturer_name = "AOYAN  ", .model_name = "AY-303Z",
+    .z2s_device_uid = 31915,
+    .z2s_device_desc_id = Z2S_DEVICE_DESC_TUYA_SOIL_SENSOR_3F_2,
+    .z2s_device_endpoints_count = 1},
+
   { .manufacturer_name = "_TZE204_gkfbdvyx", .model_name = "TS0601",
     .z2s_device_uid = 32000,
     .z2s_device_desc_id = Z2S_DEVICE_DESC_TUYA_PRESENCE_SENSOR_ZYM10024GV3,
