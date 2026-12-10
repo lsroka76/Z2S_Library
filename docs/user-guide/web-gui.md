@@ -75,6 +75,20 @@ With the switch on, the gateway:
 
 Zigbee controls that are still shown do nothing. Turn the switch off again to use a C6.
 
+## C6 link pins (S3)
+
+The S3 talks to the C6 coprocessor over a two-wire serial link. By default it uses GPIO19 and GPIO20, the S3's own USB pins, so the C6 can be connected with a USB cable. While the link runs, the S3's USB port doesn't work.
+
+To keep USB free, for example on an S3 SuperMini whose only USB port is on those pins, wire the C6 to two other S3 pins and set them under `Gateway settings` on the `Gateway` tab (`C6 link TX GPIO`, `C6 link RX GPIO`, then `Save`), or on the configuration page. Restart the gateway to apply. The C6 side doesn't change; it always uses its USB pins:
+
+| S3 | C6 |
+| --- | --- |
+| `C6 link TX GPIO` | D− (GPIO12) |
+| `C6 link RX GPIO` | D+ (GPIO13) |
+| GND | GND |
+
+Keep the wires short: the link runs at 2 Mbit/s. The gateway refuses the same kind of pins as for the status LED (below), and the two link pins can't be the same. If the saved pins can't be used, it falls back to GPIO19 and GPIO20. With wrong wiring the gateway just doesn't find the C6 and starts a minimal GUI over Wi-Fi, where you can correct the pins.
+
 ## Status LED
 
 The gateway shows its Supla status on a status LED. By default this is the board's RGB LED (WS2812). For another LED, set its type and GPIO under `Gateway settings` on the `Gateway` tab and click `Save`, or set them on the configuration page. The change applies after a restart.
@@ -86,7 +100,7 @@ The gateway shows its Supla status on a status LED. By default this is the board
 | Plain, on = LOW | An ordinary LED that lights when the pin is low, such as the user LED of the XIAO ESP32S3 (GPIO21) and the XIAO ESP32C6 (GPIO15) |
 | None | No status LED |
 
-The gateway refuses pins it can't use: flash and PSRAM pins, the serial console, the BOOT button, the C6 link (GPIO19/20 while it's on) and pins already taken by a driver, such as a LocalPWM channel. Don't choose a pin that one of your local channels uses.
+The gateway refuses pins it can't use: flash and PSRAM pins, the serial console, the BOOT button, the C6 link pins (while the link is on) and pins already taken by a driver, such as a LocalPWM channel. Don't choose a pin that one of your local channels uses.
 
 ## Opening the GUI from more than one device
 

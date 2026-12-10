@@ -463,6 +463,12 @@ static inline uint16_t geminiCrc16(const uint8_t *data, size_t len, uint16_t crc
 class GeminiBridge {
 public:
   static bool initUart();
+
+  // S3 host: UART pins of the link to the C6 (default GEMINI_PIN_TX/RX).
+  // Takes effect only if called before initUart(); ignored on the NCP.
+  static void setHostPins(int tx_pin, int rx_pin);
+  static int getPinTx();
+  static int getPinRx();
   static bool sendFrame(uint8_t msg_type, const void *payload, uint16_t len, uint8_t seq = 0);
   static bool sendCommandWaitReply(
     uint8_t cmd_type, const void *cmd_payload, uint16_t cmd_len,

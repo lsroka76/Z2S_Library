@@ -210,6 +210,18 @@ inline constexpr const char Z2S_ZIGBEE_NCP_MODE[] PROGMEM =
 #define Z2S_ZIGBEE_NCP_MODE_C6        0
 #define Z2S_ZIGBEE_NCP_MODE_NONE      1
 
+// S3 host only (int32): S3 GPIOs of the UART link to the C6 NCP. Missing =
+// GPIO19 / GPIO20, the S3's USB pins (USB is then off while the link runs).
+// The C6 side stays on its USB pins: S3 TX -> C6 D- (GPIO12),
+// C6 D+ (GPIO13) -> S3 RX. Read at boot, takes effect after a restart.
+inline constexpr const char Z2S_NCP_PIN_TX[] PROGMEM =
+  "Z2S_ncp_tx";
+inline constexpr const char Z2S_NCP_PIN_RX[] PROGMEM =
+  "Z2S_ncp_rx";
+
+#define Z2S_DEFAULT_NCP_PIN_TX        19
+#define Z2S_DEFAULT_NCP_PIN_RX        20
+
 // Status LED (read at boot): GPIO as int32, -1 = no LED, missing = board
 // default; type as int8 (Z2S_STATUS_LED_TYPE_*), missing = RGB.
 inline constexpr const char Z2S_STATUS_LED_PIN[] PROGMEM =
@@ -231,6 +243,10 @@ inline constexpr const char Z2S_STATUS_LED_TYPE[] PROGMEM =
 // true if the status LED may use this GPIO: a valid output that isn't
 // reserved for flash/PSRAM (and not the NCP UART while it is in use)
 bool Z2S_isStatusLedPinUsable(int32_t pin);
+
+// true if the NCP link may use these GPIOs (S3 host): tx a valid output, rx a
+// valid input, different, not flash/PSRAM/console/button/status LED pins
+bool Z2S_isNcpLinkPinsUsable(int32_t tx_pin, int32_t rx_pin);
 
 // What happened to the saved channel states (Supla state storage) at boot.
 // supla-device skips the restore silently when validation fails, so the

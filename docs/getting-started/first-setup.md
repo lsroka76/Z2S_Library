@@ -23,6 +23,7 @@ Connect your phone or computer to it and open `http://192.168.4.1` in a browser.
 | `SELECT GUI START MODE` | Which tabs the web GUI shows. Pick **Standard GUI** to begin with; you can change this later. |
 | `GUI START DELAY (S)` | How many seconds after start-up the web GUI starts |
 | `ZIGBEE COPROCESSOR` | S3 only. `C6 NCP` for a gateway with the C6 coprocessor. `NONE` for an S3 board without one; see [Running without Zigbee](../user-guide/web-gui.md#running-without-zigbee-s3). |
+| `C6 LINK TX GPIO (TO C6 D-)` and `C6 LINK RX GPIO (FROM C6 D+)` | S3 only. The S3 pins of the link to the C6. Leave them at 19 and 20 unless you wired the C6 elsewhere; see [C6 link pins](../user-guide/web-gui.md#c6-link-pins-s3). |
 | `STATUS LED TYPE` and `STATUS LED GPIO (-1 = NONE)` | Your board's status LED; see [Status LED](../user-guide/web-gui.md#status-led). Leave them as they are for the usual boards. |
 | `NEW TELNET PASSWORD (or clear)` | Optional password for the [telnet console](../reference/telnet.md) |
 

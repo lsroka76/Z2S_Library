@@ -61,6 +61,8 @@ extern uint32_t _auto_connection_reset_timeout;
 extern bool _zigbee_ncp_disabled;
 extern int32_t _status_led_pin;
 extern int8_t _status_led_type;
+extern int32_t _ncp_pin_tx;
+extern int32_t _ncp_pin_rx;
 
 extern uint8_t _z2s_security_level;
 
@@ -88,6 +90,9 @@ uint16_t zigbee_ncp_disabled_switcher;
 uint16_t status_led_type_selector;
 uint16_t status_led_pin_number;
 uint16_t status_led_info_label;
+uint16_t ncp_pin_tx_number;
+uint16_t ncp_pin_rx_number;
+uint16_t ncp_pins_info_label;
 
 uint16_t wifi_ssid_text;
 uint16_t wifi_pass_text;
@@ -533,6 +538,7 @@ volatile PushoverMessageGUIState previous_pushover_message_gui_state =
 #define GUI_CB_SAVE_EXTRA_HOST_FLAG 0x010C
 #define GUI_CB_ZIGBEE_NCP_MODE_FLAG 0x010D
 #define GUI_CB_SAVE_STATUS_LED_FLAG 0x010E
+#define GUI_CB_SAVE_NCP_PINS_FLAG   0x010F
 
 /*****************************************************************************/
 // Host names the GUI accepts (request guard in Z2S_ESPUI.h). IP addresses,
@@ -1564,6 +1570,21 @@ static void fillStatusLedInfo(char *buf, size_t buf_size, const char *msg) {
 		  led_type_names[_status_led_type & 0x03]);
 }
 
+#if defined(USE_GEMINI_PROTOCOL_HOST)
+// "C6 link now: ..." plus an optional message in front
+static void fillNcpPinsInfo(char *buf, size_t buf_size, const char *msg) {
+
+	snprintf(
+	  buf, buf_size,
+	  "%s%sC6 link now: TX GPIO%ld, RX GPIO%ld%s", msg ? msg : "",
+	  msg ? "<br>" : "", (long)_ncp_pin_tx, (long)_ncp_pin_rx,
+	  _zigbee_ncp_disabled ? " (not used - running without Zigbee)" :
+	  ((_ncp_pin_tx == 19) || (_ncp_pin_tx == 20) || (_ncp_pin_rx == 19) ||
+	   (_ncp_pin_rx == 20)) ? " - the S3's USB pins, USB is off while the link runs" :
+	  "");
+}
+#endif
+
 /*****************************************************************************/
 
 void buildGatewayTabGUI() {
@@ -1726,6 +1747,50 @@ void buildGatewayTabGUI() {
 	ESPUI.setElementStyle(
 	  zigbee_ncp_disabled_switcher,
 	  "width: calc(100% - 10px); min-width: 200px; margin: 4px 5px;");
+
+	{
+		int32_t ncp_tx = Z2S_DEFAULT_NCP_PIN_TX;
+		int32_t ncp_rx = Z2S_DEFAULT_NCP_PIN_RX;
+
+		Supla::Storage::ConfigInstance()->getInt32(Z2S_NCP_PIN_TX, &ncp_tx);
+		Supla::Storage::ConfigInstance()->getInt32(Z2S_NCP_PIN_RX, &ncp_rx);
+
+		ncp_pin_tx_number = ESPUI.addControl(
+		  Control::Type::Number, "C6 link TX GPIO (to C6 D-)", (long int)ncp_tx,
+		  Control::Color::Dark, gateway_settings_label, generalMinMaxCallback,
+		  (void *)(SOC_GPIO_PIN_COUNT - 1));
+
+		ncp_pin_rx_number = ESPUI.addControl(
+		  Control::Type::Number, "C6 link RX GPIO (from C6 D+)", (long int)ncp_rx,
+		  Control::Color::Dark, gateway_settings_label, generalMinMaxCallback,
+		  (void *)(SOC_GPIO_PIN_COUNT - 1));
+
+		auto ncp_pins_save_button = ESPUI.addControl(
+		  Control::Type::Button, empty_str, "Save", Control::Color::Dark,
+		  gateway_settings_label, gatewayCallback,
+		  (void *)GUI_CB_SAVE_NCP_PINS_FLAG);
+
+		ESPUI.setElementStyle(
+		  ncp_pin_tx_number,
+		  "width: calc(18% - 10px); min-width: 90px; margin: 0 5px 10px 5px;");
+		ESPUI.setElementStyle(
+		  ncp_pin_rx_number,
+		  "width: calc(18% - 10px); min-width: 90px; margin: 0 5px 10px 5px;");
+		ESPUI.setElementStyle(
+		  ncp_pins_save_button,
+		  "width: calc(13% - 20px); min-width: 75px; margin: 0 15px 10px 5px;");
+
+		char ncp_info[192];
+		fillNcpPinsInfo(ncp_info, sizeof(ncp_info), nullptr);
+
+		// addControl() keeps the value pointer - copy the text with updateLabel()
+		ncp_pins_info_label = ESPUI.addControl(
+		  Control::Type::Label, empty_str, empty_str, Control::Color::Dark,
+		  gateway_settings_label);
+
+		ESPUI.setElementStyle(ncp_pins_info_label, clearLabelStyle);
+		ESPUI.updateLabel(ncp_pins_info_label, ncp_info);
+	}
 #endif
 
 	{
@@ -12029,6 +12094,45 @@ void gatewayCallback(BasicControl *sender, int type, void *param) {
 						Z2S_ZIGBEE_NCP_MODE, ncp_mode))
 				Supla::Storage::ConfigInstance()->commit();
 		} break;
+
+
+#if defined(USE_GEMINI_PROTOCOL_HOST)
+		case GUI_CB_SAVE_NCP_PINS_FLAG: {
+
+			if (type != B_UP) break;
+
+			int32_t ncp_tx = ESPUI.getControl(ncp_pin_tx_number)->getValueInt();
+			int32_t ncp_rx = ESPUI.getControl(ncp_pin_rx_number)->getValueInt();
+
+			char msg[160];
+			char ncp_info[352];
+
+			if (!Z2S_isNcpLinkPinsUsable(ncp_tx, ncp_rx)) {
+
+				snprintf(
+				  msg, sizeof(msg),
+				  "GPIO%ld / GPIO%ld can't be used (same pin, flash/PSRAM, console, "
+				  "button, status LED or a pin taken by a driver) - not saved",
+				  (long)ncp_tx, (long)ncp_rx);
+			}
+			else {
+
+				auto cfg = Supla::Storage::ConfigInstance();
+
+				if (cfg && cfg->setInt32(Z2S_NCP_PIN_TX, ncp_tx) &&
+				    cfg->setInt32(Z2S_NCP_PIN_RX, ncp_rx)) {
+
+					cfg->commit();
+					snprintf(msg, sizeof(msg), "Saved - restart the gateway to apply");
+				}
+				else
+					snprintf(msg, sizeof(msg), "Saving failed");
+			}
+
+			fillNcpPinsInfo(ncp_info, sizeof(ncp_info), msg);
+			updateLabel_C(ncp_pins_info_label, ncp_info);
+		} break;
+#endif
 
 
 		case GUI_CB_SAVE_STATUS_LED_FLAG: {

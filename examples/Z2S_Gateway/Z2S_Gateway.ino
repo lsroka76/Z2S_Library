@@ -150,6 +150,8 @@ uint8_t _enable_cloud_ota = 0;
 bool    _zigbee_ncp_disabled = false;  // S3 host: no C6 NCP, no Zigbee
 int32_t _status_led_pin      = -1;     // GPIO in use, -1 = no status LED
 int8_t  _status_led_type     = Z2S_STATUS_LED_TYPE_NONE;
+int32_t _ncp_pin_tx          = Z2S_DEFAULT_NCP_PIN_TX;  // S3 host: link to C6
+int32_t _ncp_pin_rx          = Z2S_DEFAULT_NCP_PIN_RX;
 
 //1.4.81-06/03/26 - 
 int32_t _auto_connection_reset_timeout = 0; 
@@ -726,9 +728,38 @@ bool Z2S_isStatusLedPinUsable(int32_t pin) {
 
 #if defined(USE_GEMINI_PROTOCOL_HOST)
   if (!_zigbee_ncp_disabled &&
-      ((pin == GEMINI_PIN_TX) || (pin == GEMINI_PIN_RX)))
+      ((pin == _ncp_pin_tx) || (pin == _ncp_pin_rx)))
     return false;
 #endif
+
+  return true;
+}
+
+bool Z2S_isNcpLinkPinsUsable(int32_t tx_pin, int32_t rx_pin) {
+
+  if ((tx_pin == rx_pin) ||
+      (tx_pin < 0) || (tx_pin >= SOC_GPIO_PIN_COUNT) ||
+      !GPIO_IS_VALID_OUTPUT_GPIO(tx_pin) ||
+      (rx_pin < 0) || (rx_pin >= SOC_GPIO_PIN_COUNT) ||
+      !GPIO_IS_VALID_GPIO(rx_pin))
+    return false;
+
+  const int32_t pins[2] = { tx_pin, rx_pin };
+
+  for (int32_t pin : pins) {
+
+    // the config button and the status LED
+    if ((pin == BUTTON_PIN) || (pin == CFG_BUTTON_PIN) ||
+        (pin == _status_led_pin))
+      return false;
+
+    // flash and PSRAM pins, console UART pins and pins taken by drivers.
+    // The UART driver reserves the link's own pins once the link runs, so
+    // the pins in use stay allowed.
+    if ((pin != _ncp_pin_tx) && (pin != _ncp_pin_rx) &&
+        esp_gpio_is_reserved(BIT64(pin)))
+      return false;
+  }
 
   return true;
 }
@@ -1245,6 +1276,25 @@ void setup() {
       _start_Zigbee = false;
       log_i("Z2S_ZIGBEE_NCP_MODE = none - running without Zigbee");
     }
+
+    int32_t ncp_tx = Z2S_DEFAULT_NCP_PIN_TX;
+    int32_t ncp_rx = Z2S_DEFAULT_NCP_PIN_RX;
+
+    Supla::Storage::ConfigInstance()->getInt32(Z2S_NCP_PIN_TX, &ncp_tx);
+    Supla::Storage::ConfigInstance()->getInt32(Z2S_NCP_PIN_RX, &ncp_rx);
+
+    if (!Z2S_isNcpLinkPinsUsable(ncp_tx, ncp_rx)) {
+
+      log_w("NCP link: GPIO%ld / GPIO%ld can't be used - using GPIO%d / GPIO%d",
+            (long)ncp_tx, (long)ncp_rx,
+            Z2S_DEFAULT_NCP_PIN_TX, Z2S_DEFAULT_NCP_PIN_RX);
+      ncp_tx = Z2S_DEFAULT_NCP_PIN_TX;
+      ncp_rx = Z2S_DEFAULT_NCP_PIN_RX;
+    }
+
+    _ncp_pin_tx = ncp_tx;
+    _ncp_pin_rx = ncp_rx;
+    GeminiBridge::setHostPins(ncp_tx, ncp_rx);
   }
 #endif
 
@@ -1390,6 +1440,14 @@ void setup() {
     selectNcpMode->registerValue("C6 NCP", Z2S_ZIGBEE_NCP_MODE_C6);
     selectNcpMode->registerValue(
       "NONE - SUPLA DEVICE WITHOUT ZIGBEE", Z2S_ZIGBEE_NCP_MODE_NONE);
+
+    new Supla::Html::CustomParameter(
+      Z2S_NCP_PIN_TX, "C6 LINK TX GPIO (TO C6 D-)",
+      Z2S_DEFAULT_NCP_PIN_TX, 0, SOC_GPIO_PIN_COUNT - 1);
+
+    new Supla::Html::CustomParameter(
+      Z2S_NCP_PIN_RX, "C6 LINK RX GPIO (FROM C6 D+)",
+      Z2S_DEFAULT_NCP_PIN_RX, 0, SOC_GPIO_PIN_COUNT - 1);
 #endif
 
     auto selectLedType = new Supla::Html::SelectInputParameter(

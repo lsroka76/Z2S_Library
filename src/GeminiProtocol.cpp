@@ -59,6 +59,11 @@ static StaticSemaphore_t s_sync_cmd_mutex_buf = {};
 static StaticSemaphore_t s_sync_rsp_sem_buf   = {};
 static uint8_t s_tx_frame_buf[sizeof(GeminiFrameHeader) + GEMINI_MAX_PAYLOAD + sizeof(uint16_t)] = {};
 
+// Link pins: the compile-time defaults, changed on the S3 host by
+// setHostPins() (gateway settings Z2S_ncp_tx / Z2S_ncp_rx) before initUart()
+static int s_pin_tx = GEMINI_PIN_TX;
+static int s_pin_rx = GEMINI_PIN_RX;
+
 SemaphoreHandle_t GeminiBridge::_tx_mutex          = nullptr;
 SemaphoreHandle_t GeminiBridge::_sync_cmd_mutex    = nullptr;
 SemaphoreHandle_t GeminiBridge::_sync_rsp_sem      = nullptr;
@@ -234,6 +239,26 @@ bool GeminiBridge::isProtocolVersionMatch() {
   return getNcpProtocolVersion() == GEMINI_PROTOCOL_VERSION;
 }
 
+void GeminiBridge::setHostPins(int tx_pin, int rx_pin) {
+#if defined(USE_GEMINI_PROTOCOL_HOST)
+  if (_tx_mutex != nullptr) return;  // link already running
+  if ((tx_pin < 0) || (rx_pin < 0) || (tx_pin == rx_pin)) return;
+  s_pin_tx = tx_pin;
+  s_pin_rx = rx_pin;
+#else
+  (void)tx_pin;
+  (void)rx_pin;
+#endif
+}
+
+int GeminiBridge::getPinTx() {
+  return s_pin_tx;
+}
+
+int GeminiBridge::getPinRx() {
+  return s_pin_rx;
+}
+
 bool GeminiBridge::initUart() {
   if (_tx_mutex != nullptr) return true; // Already initialized
 
@@ -259,13 +284,15 @@ bool GeminiBridge::initUart() {
     vTaskDelay(pdMS_TO_TICKS(200));
   }
 
-  // If using S3 Native USB port pins (GPIO19 D- / GPIO20 D+), disconnect internal USB PHY & pull-up
-  if (GEMINI_PIN_TX == 19 || GEMINI_PIN_RX == 20 || GEMINI_PIN_TX == 20 || GEMINI_PIN_RX == 19) {
+  // If using S3 Native USB port pins (GPIO19 D- / GPIO20 D+), disconnect internal USB PHY & pull-up.
+  // On any other pins the S3's USB port keeps working.
+  if (s_pin_tx == 19 || s_pin_rx == 20 || s_pin_tx == 20 || s_pin_rx == 19) {
     USB_SERIAL_JTAG.conf0.usb_pad_enable = 0;
     USB_SERIAL_JTAG.conf0.dp_pullup      = 0;
-    gpio_reset_pin((gpio_num_t)GEMINI_PIN_TX);
-    gpio_reset_pin((gpio_num_t)GEMINI_PIN_RX);
   }
+  gpio_reset_pin((gpio_num_t)s_pin_tx);
+  gpio_reset_pin((gpio_num_t)s_pin_rx);
+  log_i("Gemini link: TX GPIO%d, RX GPIO%d", s_pin_tx, s_pin_rx);
 #elif defined(USE_GEMINI_PROTOCOL_NCP)
   // If using C6 Native USB port pins (GPIO12 D- / GPIO13 D+), disconnect internal USB PHY & pull-up
   if (GEMINI_PIN_TX == 12 || GEMINI_PIN_RX == 13 || GEMINI_PIN_TX == 13 || GEMINI_PIN_RX == 12) {
@@ -304,7 +331,7 @@ bool GeminiBridge::initUart() {
 
   ESP_ERROR_CHECK(uart_driver_install(GEMINI_UART_NUM, 4096, GEMINI_UART_TX_BUF_SIZE, 0, NULL, 0));
   ESP_ERROR_CHECK(uart_param_config(GEMINI_UART_NUM, &uart_cfg));
-  ESP_ERROR_CHECK(uart_set_pin(GEMINI_UART_NUM, GEMINI_PIN_TX, GEMINI_PIN_RX, rts_pin, cts_pin));
+  ESP_ERROR_CHECK(uart_set_pin(GEMINI_UART_NUM, s_pin_tx, s_pin_rx, rts_pin, cts_pin));
   vTaskDelay(pdMS_TO_TICKS(20)); // Let TX idle HIGH so peer UART exits BREAK state after reboot
   uart_flush_input(GEMINI_UART_NUM);
 
