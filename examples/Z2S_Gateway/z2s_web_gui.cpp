@@ -63,6 +63,7 @@ extern int32_t _status_led_pin;
 extern int8_t _status_led_type;
 extern int32_t _ncp_pin_tx;
 extern int32_t _ncp_pin_rx;
+extern int8_t _c6_antenna;
 
 extern uint8_t _z2s_security_level;
 
@@ -93,6 +94,8 @@ uint16_t status_led_info_label;
 uint16_t ncp_pin_tx_number;
 uint16_t ncp_pin_rx_number;
 uint16_t ncp_pins_info_label;
+uint16_t c6_antenna_selector;
+uint16_t c6_antenna_info_label;
 
 uint16_t wifi_ssid_text;
 uint16_t wifi_pass_text;
@@ -539,6 +542,7 @@ volatile PushoverMessageGUIState previous_pushover_message_gui_state =
 #define GUI_CB_ZIGBEE_NCP_MODE_FLAG 0x010D
 #define GUI_CB_SAVE_STATUS_LED_FLAG 0x010E
 #define GUI_CB_SAVE_NCP_PINS_FLAG   0x010F
+#define GUI_CB_SAVE_C6_ANTENNA_FLAG 0x0110
 
 /*****************************************************************************/
 // Host names the GUI accepts (request guard in Z2S_ESPUI.h). IP addresses,
@@ -1603,6 +1607,43 @@ static void fillNcpPinsInfo(char *buf, size_t buf_size, const char *msg) {
 }
 #endif
 
+#if defined(USE_GEMINI_PROTOCOL_HOST) || !CONFIG_IDF_TARGET_ESP32S3
+static const char *c6AntennaName(int8_t mode) {
+
+	switch (mode) {
+		case GEMINI_C6_ANT_BUILTIN: return "built-in (ceramic)";
+		case GEMINI_C6_ANT_NONE:    return "not a XIAO C6 - GPIO3/14 not driven";
+		default:                    return "external (U.FL)";
+	}
+}
+
+// "C6 antenna now: ..." plus an optional message in front
+static void fillC6AntennaInfo(char *buf, size_t buf_size, const char *msg) {
+
+	const char *prefix = "C6 antenna now: ";
+	const char *state  = "";
+
+#if defined(USE_GEMINI_PROTOCOL_HOST)
+	if (_zigbee_ncp_disabled) {
+		prefix = "C6 antenna setting: ";
+		state  = " (not used - running without Zigbee)";
+	}
+	else if (!Zigbee.started()) {
+		prefix = "C6 antenna setting: ";
+		state  = " - sent when the C6 link comes up";
+	}
+	else if (GeminiBridge::getNcpProtocolVersion() < GEMINI_PROTOCOL_V_ANTENNA) {
+		prefix = "C6 antenna setting: ";
+		state  = " - not applied, the C6 NCP needs 1.5.1 or newer "
+		         "(until then it uses U.FL)";
+	}
+#endif
+
+	snprintf(buf, buf_size, "%s%s%s%s%s", msg ? msg : "", msg ? "<br>" : "",
+	         prefix, c6AntennaName(_c6_antenna), state);
+}
+#endif
+
 /*****************************************************************************/
 
 void buildGatewayTabGUI() {
@@ -1808,6 +1849,51 @@ void buildGatewayTabGUI() {
 
 		ESPUI.setElementStyle(ncp_pins_info_label, clearLabelStyle);
 		ESPUI.updateLabel(ncp_pins_info_label, ncp_info);
+	}
+#endif
+
+#if defined(USE_GEMINI_PROTOCOL_HOST) || !CONFIG_IDF_TARGET_ESP32S3
+	{
+		c6_antenna_selector = ESPUI.addControl(
+		  Control::Type::Select, "C6 antenna (XIAO C6 RF switch)",
+		  (long int)_c6_antenna, Control::Color::Dark, gateway_settings_label,
+		  generalCallback);
+
+		ESPUI.addControl(
+		  Control::Type::Option, "External (U.FL)",
+		  (long int)GEMINI_C6_ANT_EXTERNAL, Control::Color::None,
+		  c6_antenna_selector);
+		ESPUI.addControl(
+		  Control::Type::Option, "Built-in (ceramic)",
+		  (long int)GEMINI_C6_ANT_BUILTIN, Control::Color::None,
+		  c6_antenna_selector);
+		ESPUI.addControl(
+		  Control::Type::Option, "Not a XIAO C6 (GPIO3/14 free)",
+		  (long int)GEMINI_C6_ANT_NONE, Control::Color::None,
+		  c6_antenna_selector);
+
+		auto c6_antenna_save_button = ESPUI.addControl(
+		  Control::Type::Button, empty_str, "Save", Control::Color::Dark,
+		  gateway_settings_label, gatewayCallback,
+		  (void *)GUI_CB_SAVE_C6_ANTENNA_FLAG);
+
+		ESPUI.setElementStyle(
+		  c6_antenna_selector,
+		  "width: calc(37% - 10px); min-width: 200px; margin: 0 5px 10px 5px;");
+		ESPUI.setElementStyle(
+		  c6_antenna_save_button,
+		  "width: calc(13% - 20px); min-width: 75px; margin: 0 15px 10px 5px;");
+
+		char ant_info[256];
+		fillC6AntennaInfo(ant_info, sizeof(ant_info), nullptr);
+
+		// addControl() keeps the value pointer - copy the text with updateLabel()
+		c6_antenna_info_label = ESPUI.addControl(
+		  Control::Type::Label, empty_str, empty_str, Control::Color::Dark,
+		  gateway_settings_label);
+
+		ESPUI.setElementStyle(c6_antenna_info_label, clearLabelStyle);
+		ESPUI.updateLabel(c6_antenna_info_label, ant_info);
 	}
 #endif
 
@@ -12153,6 +12239,54 @@ void gatewayCallback(BasicControl *sender, int type, void *param) {
 #endif
 
 
+#if defined(USE_GEMINI_PROTOCOL_HOST) || !CONFIG_IDF_TARGET_ESP32S3
+		case GUI_CB_SAVE_C6_ANTENNA_FLAG: {
+
+			if (type != B_UP) break;
+
+			int32_t mode = ESPUI.getControl(c6_antenna_selector)->getValueInt();
+
+			char msg[128];
+			char ant_info[384];
+
+			auto cfg = Supla::Storage::ConfigInstance();
+
+			if ((mode < GEMINI_C6_ANT_EXTERNAL) || (mode > GEMINI_C6_ANT_NONE)) {
+
+				snprintf(msg, sizeof(msg), "Select the antenna - not saved");
+			}
+			else if (!cfg || !cfg->setInt8(Z2S_C6_ANTENNA, (int8_t)mode)) {
+
+				snprintf(msg, sizeof(msg), "Saving failed");
+			}
+			else {
+
+				cfg->commit();
+				_c6_antenna = (int8_t)mode;
+
+#if defined(USE_GEMINI_PROTOCOL_HOST)
+				switch (GeminiBridge::hostSetC6Antenna((uint8_t)mode)) {
+
+					case GEMINI_ANT_APPLIED:
+						snprintf(msg, sizeof(msg), "Saved and applied on the C6"); break;
+					case GEMINI_ANT_NO_REPLY:
+						snprintf(msg, sizeof(msg), "Saved - the C6 didn't confirm, "
+						         "it gets it again at the next link-up"); break;
+					default:
+						snprintf(msg, sizeof(msg), "Saved"); break;
+				}
+#else
+				geminiApplyC6Antenna((uint8_t)mode);
+				snprintf(msg, sizeof(msg), "Saved and applied");
+#endif
+			}
+
+			fillC6AntennaInfo(ant_info, sizeof(ant_info), msg);
+			updateLabel_C(c6_antenna_info_label, ant_info);
+		} break;
+#endif
+
+
 		case GUI_CB_SAVE_STATUS_LED_FLAG: {
 
 			if (type != B_UP) break;
@@ -12162,7 +12296,7 @@ void gatewayCallback(BasicControl *sender, int type, void *param) {
 			int32_t led_pin = ESPUI.getControl(
 				status_led_pin_number)->getValueInt();
 
-			char msg[112];
+			char msg[144];
 			char led_info[224];
 
 			if ((led_type < Z2S_STATUS_LED_TYPE_RGB) ||
@@ -12175,8 +12309,9 @@ void gatewayCallback(BasicControl *sender, int type, void *param) {
 
 				snprintf(
 				  msg, sizeof(msg),
-				  "GPIO%ld can't be used (flash/PSRAM, console, button, NCP or a "
-				  "pin taken by a driver) - not saved", (long)led_pin);
+				  "GPIO%ld can't be used (flash/PSRAM, console, button, NCP, C6 "
+				  "antenna switch or a pin taken by a driver) - not saved",
+				  (long)led_pin);
 			}
 			else {
 

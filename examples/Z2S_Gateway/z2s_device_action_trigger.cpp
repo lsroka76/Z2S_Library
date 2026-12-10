@@ -110,8 +110,23 @@ void addZ2SDeviceActionTrigger(
   
   Z2S_setChannelData(
       Supla_Z2S_ActionTrigger->getZ2SCorePtr(), device, free_slot,
-      Supla_Z2S_ActionTrigger->getChannelNumber(), 
+      Supla_Z2S_ActionTrigger->getChannelNumber(),
       SUPLA_CHANNELTYPE_ACTIONTRIGGER, sub_id, name, func);
+
+  Supla_Z2S_ActionTrigger->setDefaultStateRestore();
+
+  Supla_Z2S_ActionTrigger->getChannel()->setSubDeviceId(
+    device->zb_device_id + 1);
+  Supla_Z2S_ActionTrigger->getChannel()->setFlag(
+    SUPLA_CHANNEL_FLAG_ALWAYS_ALLOW_CHANNEL_DELETION);
+
+  Supla_Z2S_ActionTrigger->onLoadConfig(&SuplaDevice);
+  Supla_Z2S_ActionTrigger->onInit();
+
+  if (!Supla::Storage::IsStateStorageValid())
+    Supla::Storage::WriteStateStorage();
+
+  Supla::Storage::ConfigInstance()->commit();
 }
 
 /*****************************************************************************/

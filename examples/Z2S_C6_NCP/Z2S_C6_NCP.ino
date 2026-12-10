@@ -11,19 +11,15 @@
 #include "ZigbeeCore.h"
 #include "ZigbeeGateway.h"
 
-#define WIFI_ENABLE     3
-#define WIFI_ANT_CONFIG 14
-
-#define Z2S_NCP_VERSION "NCP-1.5.0-10/12/26"
+#define Z2S_NCP_VERSION "NCP-1.5.1-10/12/26"
 
 void setup() {
   esp_log_level_set("*", ESP_LOG_INFO);
   Serial.begin(115200);
 
-  // 1. Configure C6 RF antenna switch pins (same as standalone Z2S_Gateway)
-  pinMode(WIFI_ENABLE, OUTPUT);
-  pinMode(WIFI_ANT_CONFIG, OUTPUT);
-  digitalWrite(WIFI_ANT_CONFIG, HIGH);
+  // 1. C6 RF antenna switch (XIAO C6): start on the U.FL socket. The S3 sends
+  //    the gateway's choice (G_CMD_NCP_SET_ANTENNA) after the stack starts.
+  geminiApplyC6Antenna(GEMINI_C6_ANT_EXTERNAL);
 
   // 2. Configure Zigbee Gateway endpoint & attributes on the C6
   zbGateway.setManufacturerAndModel("Supla", "Z2SGateway");

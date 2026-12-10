@@ -92,8 +92,6 @@
 #else
   #define BUTTON_PIN                  9  // Boot button for C6/H2
   #define CFG_BUTTON_PIN              9  // Boot button for C6/H2
-  #define WIFI_ENABLE                 3
-  #define WIFI_ANT_CONFIG             14
 #endif
 
 #define REFRESH_PERIOD              30 * 60 * 1000 //miliseconds
@@ -152,6 +150,7 @@ int32_t _status_led_pin      = -1;     // GPIO in use, -1 = no status LED
 int8_t  _status_led_type     = Z2S_STATUS_LED_TYPE_NONE;
 int32_t _ncp_pin_tx          = Z2S_DEFAULT_NCP_PIN_TX;  // S3 host: link to C6
 int32_t _ncp_pin_rx          = Z2S_DEFAULT_NCP_PIN_RX;
+int8_t  _c6_antenna          = GEMINI_C6_ANT_EXTERNAL;  // Z2S_C6_ANTENNA
 
 //1.4.81-06/03/26 - 
 int32_t _auto_connection_reset_timeout = 0; 
@@ -730,6 +729,12 @@ bool Z2S_isStatusLedPinUsable(int32_t pin) {
   if (!_zigbee_ncp_disabled &&
       ((pin == _ncp_pin_tx) || (pin == _ncp_pin_rx)))
     return false;
+#elif !CONFIG_IDF_TARGET_ESP32S3
+  // the C6 antenna switch pins, unless set to "not a XIAO C6"
+  if ((_c6_antenna != GEMINI_C6_ANT_NONE) &&
+      ((pin == GEMINI_C6_RF_SWITCH_PWR_PIN) ||
+       (pin == GEMINI_C6_ANT_SELECT_PIN)))
+    return false;
 #endif
 
   return true;
@@ -928,11 +933,8 @@ void setup() {
 
   pinMode(BUTTON_PIN, INPUT);
 
-#if !CONFIG_IDF_TARGET_ESP32S3
-  pinMode(WIFI_ENABLE, OUTPUT);
-  pinMode(WIFI_ANT_CONFIG, OUTPUT);
-  digitalWrite(WIFI_ANT_CONFIG, HIGH);
-#endif
+  // C6 antenna switch (GPIO3/14): set from the gateway settings once the
+  // config is read - see Z2S_C6_ANTENNA below, before any radio starts
 
 #if CONFIG_IDF_TARGET_ESP32S3
   
@@ -1298,6 +1300,27 @@ void setup() {
   }
 #endif
 
+#if defined(USE_GEMINI_PROTOCOL_HOST) || !CONFIG_IDF_TARGET_ESP32S3
+  {
+    int8_t c6_ant = GEMINI_C6_ANT_EXTERNAL;
+    Supla::Storage::ConfigInstance()->getInt8(Z2S_C6_ANTENNA, &c6_ant);
+
+    if ((c6_ant < GEMINI_C6_ANT_EXTERNAL) || (c6_ant > GEMINI_C6_ANT_NONE))
+      c6_ant = GEMINI_C6_ANT_EXTERNAL;
+
+    _c6_antenna = c6_ant;
+
+#if defined(USE_GEMINI_PROTOCOL_HOST)
+    // kept by the bridge and sent to the C6 NCP after every link-up
+    GeminiBridge::hostSetC6Antenna((uint8_t)c6_ant);
+#else
+    // before Wi-Fi / Zigbee start; "none" leaves GPIO3/14 untouched
+    if (c6_ant != GEMINI_C6_ANT_NONE)
+      geminiApplyC6Antenna((uint8_t)c6_ant);
+#endif
+  }
+#endif
+
   {
     int32_t led_pin  = Z2S_DEFAULT_STATUS_LED_PIN;
     int8_t  led_type = Z2S_STATUS_LED_TYPE_RGB;
@@ -1448,6 +1471,18 @@ void setup() {
     new Supla::Html::CustomParameter(
       Z2S_NCP_PIN_RX, "C6 LINK RX GPIO (FROM C6 D+)",
       Z2S_DEFAULT_NCP_PIN_RX, 0, SOC_GPIO_PIN_COUNT - 1);
+#endif
+
+#if defined(USE_GEMINI_PROTOCOL_HOST) || !CONFIG_IDF_TARGET_ESP32S3
+    auto selectC6Antenna = new Supla::Html::SelectInputParameter(
+      Z2S_C6_ANTENNA, "C6 ANTENNA (XIAO C6 RF SWITCH)");
+
+    selectC6Antenna->setBaseTypeBitCount(8);
+    selectC6Antenna->registerValue("EXTERNAL (U.FL)", GEMINI_C6_ANT_EXTERNAL);
+    selectC6Antenna->registerValue(
+      "BUILT-IN (CERAMIC)", GEMINI_C6_ANT_BUILTIN);
+    selectC6Antenna->registerValue(
+      "NOT A XIAO C6 (GPIO3/14 FREE)", GEMINI_C6_ANT_NONE);
 #endif
 
     auto selectLedType = new Supla::Html::SelectInputParameter(

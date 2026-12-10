@@ -64,7 +64,42 @@
 // G_CMD_NCP_OTA_END reply rsp[1] when the image is for other link pins
 #define GEMINI_OTA_ERR_LINK_PINS  0xF1
 
-#define GEMINI_PROTOCOL_VERSION 2  // 2: G_CMD_CHANNEL_CHANGE / G_RSP_CHANNEL_STATUS
+#define GEMINI_PROTOCOL_VERSION 3  // 2: G_CMD_CHANNEL_CHANGE / G_RSP_CHANNEL_STATUS
+                                   // 3: G_CMD_NCP_SET_ANTENNA
+#define GEMINI_PROTOCOL_V_ANTENNA 3
+
+// C6 antenna (the XIAO ESP32C6 RF switch): GPIO3 LOW powers the switch,
+// GPIO14 picks the antenna - LOW the built-in ceramic one, HIGH the U.FL
+// socket. On other C6 boards these are plain GPIOs. Stored by the gateway
+// (Z2S_c6_ant), payload of G_CMD_NCP_SET_ANTENNA. Missing = external.
+#define GEMINI_C6_ANT_EXTERNAL       0  // U.FL socket (the default)
+#define GEMINI_C6_ANT_BUILTIN        1  // built-in ceramic antenna
+#define GEMINI_C6_ANT_NONE           2  // not a XIAO C6: GPIO3/14 not driven
+#define GEMINI_C6_RF_SWITCH_PWR_PIN  3
+#define GEMINI_C6_ANT_SELECT_PIN     14
+
+#if !CONFIG_IDF_TARGET_ESP32S3
+// Set the RF switch pins for an antenna mode. GPIO_NONE releases both pins
+// (input) - at boot don't call it for GEMINI_C6_ANT_NONE, so the pins stay untouched.
+static inline void geminiApplyC6Antenna(uint8_t mode) {
+  if (mode == GEMINI_C6_ANT_NONE) {
+    pinMode(GEMINI_C6_RF_SWITCH_PWR_PIN, INPUT);
+    pinMode(GEMINI_C6_ANT_SELECT_PIN, INPUT);
+    return;
+  }
+  pinMode(GEMINI_C6_RF_SWITCH_PWR_PIN, OUTPUT);
+  digitalWrite(GEMINI_C6_RF_SWITCH_PWR_PIN, LOW);
+  pinMode(GEMINI_C6_ANT_SELECT_PIN, OUTPUT);
+  digitalWrite(GEMINI_C6_ANT_SELECT_PIN,
+               (mode == GEMINI_C6_ANT_BUILTIN) ? LOW : HIGH);
+}
+#endif
+
+// GeminiBridge::hostSetC6Antenna() results
+#define GEMINI_ANT_APPLIED           0  // the C6 confirmed it
+#define GEMINI_ANT_LINK_DOWN         1  // stored, sent at the next link-up
+#define GEMINI_ANT_NCP_TOO_OLD       2  // stored, the NCP has no antenna command
+#define GEMINI_ANT_NO_REPLY          3  // stored, the C6 didn't confirm
 
 // Header seq_num usage (backward compatible with seq 0 = "async"):
 //   0x00        async frame from a legacy peer (not numbered)
@@ -127,6 +162,7 @@ enum GeminiMsgType : uint8_t {
   G_CMD_ZB_STORAGE_READ      = 0x57,
   G_CMD_NCP_RESTART          = 0x58,  // NCP replies G_RSP_STATUS, then esp_restart()
   G_CMD_NCP_OTA_ABORT        = 0x59,  // NCP drops a stale Update session (no activation)
+  G_CMD_NCP_SET_ANTENNA      = 0x5A,  // u8 GEMINI_C6_ANT_* -> G_RSP_STATUS {ok, mode} (v3)
 
   // --- Synchronous Replies (0x80..0x9F) ---
   G_RSP_STATUS               = 0x80,
@@ -489,6 +525,12 @@ public:
   static int getNcpLinkPinRx();
   // rsp[1] of the last G_CMD_NCP_OTA_END (GEMINI_OTA_ERR_LINK_PINS, Update error)
   static uint8_t getNcpOtaLastError();
+
+  // S3 host: the C6 antenna (GEMINI_C6_ANT_*). Stored here and sent to the
+  // C6 after every G_EVT_STACK_STARTED; with the link up it is also sent now
+  // and confirmed. Returns GEMINI_ANT_*.
+  static uint8_t hostSetC6Antenna(uint8_t mode);
+  static uint8_t getC6Antenna();
   static bool sendFrame(uint8_t msg_type, const void *payload, uint16_t len, uint8_t seq = 0);
   static bool sendCommandWaitReply(
     uint8_t cmd_type, const void *cmd_payload, uint16_t cmd_len,

@@ -70,6 +70,9 @@ static int s_ncp_link_pin_tx = GEMINI_NCP_DEFAULT_PIN_TX;
 static int s_ncp_link_pin_rx = GEMINI_NCP_DEFAULT_PIN_RX;
 static uint8_t s_ncp_ota_last_error = 0;
 
+// S3 host: the C6 antenna sent after every G_EVT_STACK_STARTED
+static volatile uint8_t s_c6_antenna = GEMINI_C6_ANT_EXTERNAL;
+
 #if defined(USE_GEMINI_PROTOCOL_NCP)
 #define GEMINI_STR_(x) #x
 #define GEMINI_STR(x)  GEMINI_STR_(x)
@@ -285,6 +288,32 @@ int GeminiBridge::getNcpLinkPinRx() {
 
 uint8_t GeminiBridge::getNcpOtaLastError() {
   return s_ncp_ota_last_error;
+}
+
+uint8_t GeminiBridge::hostSetC6Antenna(uint8_t mode) {
+  if (mode > GEMINI_C6_ANT_NONE) mode = GEMINI_C6_ANT_EXTERNAL;
+  s_c6_antenna = mode;
+#if defined(USE_GEMINI_PROTOCOL_HOST)
+  if (!_tx_mutex || !Zigbee.started()) return GEMINI_ANT_LINK_DOWN;
+  if (s_ncp_protocol_version < GEMINI_PROTOCOL_V_ANTENNA)
+    return GEMINI_ANT_NCP_TOO_OLD;
+
+  uint8_t rsp[2] = {};
+  if (!sendCommandWaitReply(G_CMD_NCP_SET_ANTENNA, &mode, sizeof(mode),
+                            G_RSP_STATUS, rsp, sizeof(rsp), 500) ||
+      (rsp[0] == 0)) {
+    log_w("C6 antenna %u: no confirmation from the C6", (unsigned)mode);
+    return GEMINI_ANT_NO_REPLY;
+  }
+  log_i("C6 antenna %u: applied by the C6", (unsigned)mode);
+  return GEMINI_ANT_APPLIED;
+#else
+  return GEMINI_ANT_LINK_DOWN;
+#endif
+}
+
+uint8_t GeminiBridge::getC6Antenna() {
+  return s_c6_antenna;
 }
 
 #if defined(USE_GEMINI_PROTOCOL_NCP)
@@ -1323,6 +1352,12 @@ void GeminiBridge::cmdWorkerTask(void *arg) {
             s_ncp_link_pin_tx = GEMINI_NCP_DEFAULT_PIN_TX;
             s_ncp_link_pin_rx = GEMINI_NCP_DEFAULT_PIN_RX;
           }
+          // the C6 antenna: the NCP starts on the U.FL socket - send the
+          // gateway's choice after every (re)start, nothing kept on the C6
+          if (s_ncp_protocol_version >= GEMINI_PROTOCOL_V_ANTENNA) {
+            uint8_t ant = s_c6_antenna;
+            sendFrame(G_CMD_NCP_SET_ANTENNA, &ant, sizeof(ant));
+          }
         }
         Zigbee._started   = true;
         Zigbee._connected = true;
@@ -1519,6 +1554,21 @@ void GeminiBridge::cmdWorkerTask(void *arg) {
         rsp.state = (uint8_t)Zigbee.getChannelChangeState(
           &rsp.current_channel, &rsp.target_channel);
         sendFrame(G_RSP_CHANNEL_STATUS, &rsp, sizeof(rsp), item.hdr.seq_num);
+      } break;
+
+      case G_CMD_NCP_SET_ANTENNA: {
+        uint8_t mode = (item.hdr.payload_len >= 1) ? p[0] : GEMINI_C6_ANT_EXTERNAL;
+        const bool ok = (mode <= GEMINI_C6_ANT_NONE);
+        if (ok) {
+          geminiApplyC6Antenna(mode);
+          log_i("C6 antenna: %s", (mode == GEMINI_C6_ANT_BUILTIN) ? "built-in" :
+                (mode == GEMINI_C6_ANT_NONE) ? "GPIO3/14 released" : "U.FL");
+        }
+        // reply only to a waiting request - the link-up send is async
+        if ((item.hdr.seq_num != 0) && (item.hdr.seq_num <= GEMINI_SEQ_SYNC_MAX)) {
+          uint8_t rsp[2] = { (uint8_t)(ok ? 1 : 0), mode };
+          sendFrame(G_RSP_STATUS, rsp, sizeof(rsp), item.hdr.seq_num);
+        }
       } break;
 
       case G_CMD_GET_TX_POWER: {

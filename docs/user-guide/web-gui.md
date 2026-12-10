@@ -93,6 +93,22 @@ With the `tx16_rx17` file the C6 writes its log to its own USB port. Write this 
 
 Keep the wires short: the link runs at 2 Mbit/s. The gateway refuses the same kind of pins as for the status LED (below), and the two link pins can't be the same. If the saved pins can't be used, it falls back to GPIO19 and GPIO20. With wrong wiring the gateway just doesn't find the C6 and starts a minimal GUI over Wi-Fi, where you can correct the pins.
 
+## C6 antenna (XIAO C6)
+
+The XIAO ESP32C6 has a built-in ceramic antenna and a U.FL socket for an external one. A switch on the board connects the radio to one of them, and the gateway sets that switch. By default it picks the U.FL socket, as earlier versions did. Without an antenna on that socket the C6 hears Zigbee devices badly, and a standalone XIAO C6 also has weak Wi-Fi.
+
+Choose the antenna under `Gateway settings` on the `Gateway` tab (`C6 antenna`, then `Save`), or on the configuration page:
+
+| Choice | For |
+| --- | --- |
+| External (U.FL) | A XIAO C6 with an antenna on its U.FL socket (the default) |
+| Built-in (ceramic) | A XIAO C6 without an external antenna |
+| Not a XIAO C6 (GPIO3/14 free) | Other C6 boards: the gateway leaves GPIO3 and GPIO14 alone |
+
+On a standalone C6 the choice applies as soon as you save it. With an S3 and the C6 coprocessor, the S3 keeps the choice and sends it to the C6 whenever the link comes up, so it applies at once and again after every C6 restart or update. This needs C6 firmware 1.5.1 or newer; an older C6 stays on the U.FL socket, and the line under the setting says so.
+
+A wrong choice can't break the link between the S3 and the C6: the C6 only hears worse until you change it back.
+
 ## Status LED
 
 The gateway shows its Supla status on a status LED. By default this is the board's RGB LED (WS2812). For another LED, set its type and GPIO under `Gateway settings` on the `Gateway` tab and click `Save`, or set them on the configuration page. The change applies after a restart.
@@ -104,7 +120,7 @@ The gateway shows its Supla status on a status LED. By default this is the board
 | Plain, on = LOW | An ordinary LED that lights when the pin is low, such as the user LED of the XIAO ESP32S3 (GPIO21) and the XIAO ESP32C6 (GPIO15) |
 | None | No status LED |
 
-The gateway refuses pins it can't use: flash and PSRAM pins, the serial console, the BOOT button, the C6 link pins (while the link is on) and pins already taken by a driver, such as a LocalPWM channel. Don't choose a pin that one of your local channels uses.
+The gateway refuses pins it can't use: flash and PSRAM pins, the serial console, the BOOT button, the C6 link pins (while the link is on), on a standalone C6 the antenna switch pins GPIO3 and GPIO14 (unless `C6 antenna` is `Not a XIAO C6`), and pins already taken by a driver, such as a LocalPWM channel. Don't choose a pin that one of your local channels uses.
 
 ## Opening the GUI from more than one device
 

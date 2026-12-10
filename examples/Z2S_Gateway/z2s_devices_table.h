@@ -212,8 +212,9 @@ inline constexpr const char Z2S_ZIGBEE_NCP_MODE[] PROGMEM =
 
 // S3 host only (int32): S3 GPIOs of the UART link to the C6 NCP. Missing =
 // GPIO19 / GPIO20, the S3's USB pins (USB is then off while the link runs).
-// The C6 side stays on its USB pins: S3 TX -> C6 D- (GPIO12),
-// C6 D+ (GPIO13) -> S3 RX. Read at boot, takes effect after a restart.
+// The C6 side is fixed by its NCP build - the usual one uses its USB pins:
+// S3 TX -> C6 D- (GPIO12), C6 D+ (GPIO13) -> S3 RX; a tx16_rx17 build uses
+// GPIO16 (TX) / GPIO17 (RX). Read at boot, takes effect after a restart.
 inline constexpr const char Z2S_NCP_PIN_TX[] PROGMEM =
   "Z2S_ncp_tx";
 inline constexpr const char Z2S_NCP_PIN_RX[] PROGMEM =
@@ -221,6 +222,12 @@ inline constexpr const char Z2S_NCP_PIN_RX[] PROGMEM =
 
 #define Z2S_DEFAULT_NCP_PIN_TX        19
 #define Z2S_DEFAULT_NCP_PIN_RX        20
+
+// C6 antenna (int8, GEMINI_C6_ANT_*), the XIAO C6 RF switch on GPIO3/14:
+// standalone C6 - applied at boot and when saved; S3 host - sent to the C6
+// NCP after every link-up and when saved. Missing = external (U.FL).
+inline constexpr const char Z2S_C6_ANTENNA[] PROGMEM =
+  "Z2S_c6_ant";
 
 // Status LED (read at boot): GPIO as int32, -1 = no LED, missing = board
 // default; type as int8 (Z2S_STATUS_LED_TYPE_*), missing = RGB.
