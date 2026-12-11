@@ -62,13 +62,6 @@ static constexpr int8_t  TOUCH_I2C_PORT   = 1;
   #define TFT_TOUCH_KEEP_ACTIVE 1
 #endif
 
-// Touch axis fix-up on top of the panel rotation: 0..3 rotate by 90° steps,
-// 4..7 the same mirrored. Change it if the debug ring (TFT_TOUCH_DEBUG_DOT)
-// does not sit under your finger.
-#ifndef TFT_TOUCH_OFFSET_ROTATION
-  #define TFT_TOUCH_OFFSET_ROTATION 0
-#endif
-
 // FT6336U touch threshold (reg 0x80, ID_G_THGROUP). 0 = keep the chip's
 // value. Lower = more sensitive (try 12..20 if light taps are missed;
 // too low gives ghost touches).
@@ -148,7 +141,7 @@ public:
       cfg.pin_int         = TFT_TOUCH_USE_INT ? TOUCH_PIN_INT : -1;
       cfg.pin_rst         = TOUCH_PIN_RST;
       cfg.bus_shared      = false;
-      cfg.offset_rotation = TFT_TOUCH_OFFSET_ROTATION;
+      cfg.offset_rotation = 0;
       cfg.i2c_port        = TOUCH_I2C_PORT;
       cfg.i2c_addr        = TOUCH_I2C_ADDR;
       cfg.pin_sda         = TOUCH_PIN_SDA;

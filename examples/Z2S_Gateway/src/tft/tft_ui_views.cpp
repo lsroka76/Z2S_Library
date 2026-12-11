@@ -448,18 +448,6 @@ void systemRefresh() {
   fmtUptime(up, sizeof(up), sy.uptime_s);
   lv_mem_monitor_t mon{};
   lv_mem_monitor(&mon);
-  // touch: taps seen / handed to LVGL, threshold, INT mode (1 = pulse)
-  TftTouchInfo ti;
-  tftDriverTouchInfo(ti);
-  char touch[48];
-  if (ti.chip_ok) {
-    snprintf(touch, sizeof(touch), "%lu/%lu g%lu th%u m%u",
-             (unsigned long)ti.presses, (unsigned long)ti.passed,
-             (unsigned long)ti.glitches, ti.threshold, ti.g_mode);
-  } else {
-    snprintf(touch, sizeof(touch), "NOT FOUND");
-  }
-
   char diag[400];
   snprintf(diag, sizeof(diag),
            "IP       %s\n"
@@ -468,8 +456,8 @@ void systemRefresh() {
            "Uptime   %s\n"
            "SRAM     %lu KB, min %lu\n"
            "Block    %lu KB\n"
-           "PSRAM    %lu KB, LVGL %u%%\n"
-           "Touch    %s\n"
+           "PSRAM    %lu KB free\n"
+           "LVGL     %u%% of %lu KB\n"
            "Zigbee   %s, %u/%u, %u ch\n"
            "Supla    %s (%d)",
            sy.ip[0] ? sy.ip : "-",
@@ -479,7 +467,7 @@ void systemRefresh() {
            (unsigned long)(sy.sram_free / 1024U), (unsigned long)(sy.sram_min / 1024U),
            (unsigned long)(sy.sram_largest / 1024U),
            (unsigned long)(sy.psram_free / 1024U),
-           static_cast<unsigned>(mon.used_pct), touch,
+           static_cast<unsigned>(mon.used_pct), (unsigned long)(mon.total_size / 1024U),
            sy.zb_ready ? "up" : "C6 DOWN",
            sy.dev_online, sy.dev_total, sy.channels,
            sy.supla_ready ? "registered" : "not ready", sy.supla_status);

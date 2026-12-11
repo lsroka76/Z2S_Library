@@ -607,60 +607,6 @@ void openBrowserChannels(int16_t device_index) {
 
 }  // namespace tftui
 
-// ---------------------------------------------------------------------------
-// Touch debug ring: shows where the UI thinks the finger is, with x,y.
-// Build with -DTFT_TOUCH_DEBUG_DOT=0 to hide it.
-// ---------------------------------------------------------------------------
-#ifndef TFT_TOUCH_DEBUG_DOT
-  #define TFT_TOUCH_DEBUG_DOT 1
-#endif
-
-#if TFT_TOUCH_DEBUG_DOT
-namespace {
-lv_obj_t* s_dbg_ring = nullptr;
-lv_obj_t* s_dbg_xy   = nullptr;
-uint8_t   s_dbg_hold = 0;      // 50 ms ticks left to show after release
-
-void touchDebugInit() {
-  s_dbg_ring = lv_obj_create(lv_layer_sys());
-  lv_obj_remove_style_all(s_dbg_ring);
-  lv_obj_set_size(s_dbg_ring, 28, 28);
-  lv_obj_set_style_radius(s_dbg_ring, LV_RADIUS_CIRCLE, 0);
-  lv_obj_set_style_border_width(s_dbg_ring, 3, 0);
-  lv_obj_set_style_border_color(s_dbg_ring, lv_color_hex(0xF472B6), 0);
-  lv_obj_remove_flag(s_dbg_ring, LV_OBJ_FLAG_CLICKABLE);
-  lv_obj_add_flag(s_dbg_ring, LV_OBJ_FLAG_HIDDEN);
-
-  s_dbg_xy = lv_label_create(lv_layer_sys());
-  lv_obj_set_style_text_font(s_dbg_xy, &z2s_font_14, 0);
-  lv_obj_set_style_text_color(s_dbg_xy, lv_color_hex(0xF472B6), 0);
-  lv_obj_set_style_bg_color(s_dbg_xy, lv_color_hex(0x000000), 0);
-  lv_obj_set_style_bg_opa(s_dbg_xy, LV_OPA_70, 0);
-  lv_obj_add_flag(s_dbg_xy, LV_OBJ_FLAG_HIDDEN);
-}
-
-void touchDebugTick() {
-  TftTouchInfo ti;
-  tftDriverTouchInfo(ti);
-  if (ti.down && ti.last_x >= 0) {
-    s_dbg_hold = 10;
-    lv_obj_set_pos(s_dbg_ring, ti.last_x - 14, ti.last_y - 14);
-    char buf[24];
-    snprintf(buf, sizeof(buf), "%d,%d", ti.last_x, ti.last_y);
-    lv_label_set_text(s_dbg_xy, buf);
-    const int32_t lx = ti.last_x > tftui::SCR_W - 70 ? ti.last_x - 70 : ti.last_x + 18;
-    const int32_t ly = ti.last_y < 30 ? ti.last_y + 18 : ti.last_y - 30;
-    lv_obj_set_pos(s_dbg_xy, lx, ly);
-    lv_obj_remove_flag(s_dbg_ring, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_remove_flag(s_dbg_xy, LV_OBJ_FLAG_HIDDEN);
-  } else if (s_dbg_hold && --s_dbg_hold == 0) {
-    lv_obj_add_flag(s_dbg_ring, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_add_flag(s_dbg_xy, LV_OBJ_FLAG_HIDDEN);
-  }
-}
-}  // namespace
-#endif
-
 // ============================================================================
 // Entry points (tft_ui.h)
 // ============================================================================
@@ -691,9 +637,6 @@ void tftUiInit(lv_display_t* disp) {
 
   topBarUpdate();
   goHome();
-#if TFT_TOUCH_DEBUG_DOT
-  touchDebugInit();
-#endif
 }
 
 void tftUiReloadLayout() {
@@ -715,9 +658,6 @@ void tftUiOnChannelDirty(uint8_t /*ch*/) {
 
 void tftUiTick50ms() {
   powerTick50ms();
-#if TFT_TOUCH_DEBUG_DOT
-  touchDebugTick();
-#endif
 
   if (s_toast && s_toast_until && static_cast<int32_t>(lv_tick_get() - s_toast_until) >= 0) {
     s_toast_until = 0;

@@ -13,10 +13,17 @@ that touch Supla / Z2S / ESPUI headers).
 
 ## Hardware
 
-Nettigo LCD-2322 (MSP3526), 3.5" ST7796 480x320, FT6336U touch, 5 V VCC.
+Nettigo LCD-2322 (MSP3526), 3.5" ST7796 480x320, FT6336U touch.
+
+**Power VCC from 3.3 V, not 5 V.** The module's touch lines (CTP_SDA, CTP_SCL,
+CTP_INT, CTP_RST) go through its on-board level shifter (Q1-Q3) with pull-ups to
+VCC. With VCC = 5 V the ESP32-S3 pins are pulled to 5 V (outside the S3's rating):
+I2C reads fail ("ack wait") and touch is flaky. With VCC = 3.3 V touch works
+reliably (confirmed on the first board, 11 Dec 2026).
 
 | Signal | GPIO | Signal | GPIO |
 |---|---|---|---|
+| VCC | 3.3 V | GND | GND |
 | SPI CS | 10 | Touch SDA | 4 |
 | SPI MOSI | 11 | Touch SCL | 5 |
 | SPI SCLK | 12 | Touch INT | 6 |
@@ -75,23 +82,14 @@ Touch options (build flags):
 * `TFT_SPI_WRITE_HZ` (default 40000000): display SPI clock. If touch reads fail
   while the screen redraws (SCK running next to SDA/SCL in a jumper bundle), try
   20000000.
-* `TFT_TOUCH_I2C_FREQ` (default 100000): touch I2C clock. 400 kHz gave sporadic
-  "ack wait" errors on the first board.
+* `TFT_TOUCH_I2C_FREQ` (default 100000): touch I2C clock.
 * `TFT_TOUCH_KEEP_ACTIVE` (default 1): writes FT6336U register 0x86 = 0, so the chip
   never drops into low-power monitor mode (which NACKs the first reads after it).
-* `TFT_TOUCH_OFFSET_ROTATION` (default 0): touch axis fix-up, 0..3 rotate by 90°,
-  4..7 mirrored. Use it when the debug ring is not under the finger.
-* `TFT_TOUCH_DEBUG_DOT` (default 1 for now): a pink ring with x,y where the UI
-  sees the finger. Set 0 once touch is confirmed.
 * `TFT_TOUCH_THRESHOLD` (default 0 = chip value): FT6336U register 0x80. Lower is
   more sensitive (12..20 for light taps; too low gives ghost touches).
 
-System screen, line "Touch": `presses/passed gN thN mN`: finger-down edges
-seen by the driver, how many reached the UI (the rest only woke the screen),
-glitches (one failed read inside a press, bridged so the tap still counts), the
-threshold register and the INT mode register (0 = held low, 1 = pulse). The boot
-log prints the chip registers (`[TFT] touch FT64 ...`), and a verbose build logs
-every touch-down with its coordinates.
+A single failed touch read inside a press is bridged (a press ends after two
+empty polls), so I2C hiccups do not cut taps.
 
 ## Moving an 8 MB S3 gateway to the 16 MB build
 

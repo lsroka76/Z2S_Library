@@ -57,26 +57,6 @@ void tftRequestLayoutReload();
 void tftSetBacklightPct(uint8_t pct);
 void tftRequestWake();               // alert / pairing: wake the backlight
 
-// Touch diagnostics (UI task): chip registers read at start-up and counters
-struct TftTouchInfo {
-  bool     chip_ok      = false;  // FT6336U answered on I2C
-  uint8_t  chip_id      = 0;      // reg 0xA3 (0x64 = FT6336U)
-  uint8_t  firmware     = 0;      // reg 0xA6
-  uint8_t  vendor_id    = 0;      // reg 0xA8
-  uint8_t  g_mode       = 0;      // reg 0xA4 (0 = INT held low, 1 = pulse)
-  uint8_t  threshold    = 0;      // reg 0x80
-  uint8_t  rate_active  = 0;      // reg 0x88 (report rate, Hz)
-  uint8_t  ctrl         = 0;      // reg 0x86 (0 = always active, 1 = auto monitor)
-  bool     use_int      = false;  // TFT_TOUCH_USE_INT
-  uint32_t presses      = 0;      // finger-down edges seen by the driver
-  uint32_t passed       = 0;      // of those, handed to LVGL (not swallowed)
-  uint32_t glitches     = 0;      // one-poll drop-outs during a press, bridged
-  bool     down         = false;  // finger on the glass right now
-  int16_t  last_x       = -1;
-  int16_t  last_y       = -1;
-};
-void tftDriverTouchInfo(TftTouchInfo& out);
-
 // UI task <-> loopTask static command queue (12 x 8 B)
 bool tftPushCommand(const TftUiCommand& cmd);
 bool tftPopCommand(TftUiCommand& out_cmd);
