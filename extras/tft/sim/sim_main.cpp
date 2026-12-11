@@ -237,6 +237,11 @@ void tftSetBacklightPct(uint8_t pct) { g_backlight = pct; }
 void tftRequestWake() { tftUiWake(); }
 bool tftPushCommand(const TftUiCommand& cmd) { tftBridgeExecute(cmd); return true; }
 bool tftPopCommand(TftUiCommand&) { return false; }
+void tftDriverTouchInfo(TftTouchInfo& t) {
+  t = TftTouchInfo();
+  t.chip_ok = true; t.chip_id = 0x64; t.g_mode = 1; t.threshold = 22;
+  t.presses = 14; t.passed = 13;
+}
 
 // ---------------------------------------------------------------------------
 // display, touch, clock

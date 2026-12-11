@@ -33,6 +33,22 @@ static constexpr uint8_t TOUCH_I2C_ADDR   = 0x38;
 // the second controller so the two never fight over pins or speed.
 static constexpr int8_t  TOUCH_I2C_PORT   = 1;
 
+// 0 (default): read the FT6336U over I2C on every LVGL input poll (20 ms).
+// 1: read only while CTP_INT is low. LovyanGFX asks the chip for
+//    "INT low while touched" (reg 0xA4 = 0), but many FT6336U ignore it and
+//    keep pulse mode: INT is low for a few ms per report, the 20 ms poll
+//    misses most of them and only about 1 tap in 10 gets through.
+#ifndef TFT_TOUCH_USE_INT
+  #define TFT_TOUCH_USE_INT 0
+#endif
+
+// FT6336U touch threshold (reg 0x80, ID_G_THGROUP). 0 = keep the chip's
+// value. Lower = more sensitive (try 12..20 if light taps are missed;
+// too low gives ghost touches).
+#ifndef TFT_TOUCH_THRESHOLD
+  #define TFT_TOUCH_THRESHOLD 0
+#endif
+
 // Every GPIO the display uses: reserved after init so the gateway's pin
 // checks (status LED, NCP link) refuse them
 static constexpr uint64_t TFT_GPIO_MASK =
@@ -102,7 +118,7 @@ public:
       cfg.x_max           = 319;
       cfg.y_min           = 0;
       cfg.y_max           = 479;
-      cfg.pin_int         = TOUCH_PIN_INT;
+      cfg.pin_int         = TFT_TOUCH_USE_INT ? TOUCH_PIN_INT : -1;
       cfg.pin_rst         = TOUCH_PIN_RST;
       cfg.bus_shared      = false;
       cfg.offset_rotation = 0; // Adjust 0..3 if touch axes don't track finger

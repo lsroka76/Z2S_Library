@@ -117,10 +117,59 @@ static void lvFlushCb(lv_display_t* disp, const lv_area_t* area, uint8_t* px_map
   lv_display_flush_ready(disp);
 }
 
+// ============================================================================
+// Touch diagnostics (UI task only)
+// ============================================================================
+static TftTouchInfo s_touch_info;
+static bool         s_touch_was_down = false;
+
+static void touchProbe() {
+  // The panel was reset in s_tft.init(); FT6336U needs ~300 ms to boot
+  vTaskDelay(pdMS_TO_TICKS(300));
+  TftTouchInfo& t = s_touch_info;
+  t.use_int = TFT_TOUCH_USE_INT;
+  auto rd = [](uint8_t reg, uint8_t& out) -> bool {
+    auto r = lgfx::i2c::readRegister8(TOUCH_I2C_PORT, TOUCH_I2C_ADDR, reg, 400000);
+    if (!r.has_value()) return false;
+    out = r.value();
+    return true;
+  };
+#if TFT_TOUCH_THRESHOLD > 0
+  lgfx::i2c::writeRegister8(TOUCH_I2C_PORT, TOUCH_I2C_ADDR, 0x80,
+                            TFT_TOUCH_THRESHOLD, 0, 400000);
+#endif
+  t.chip_ok = rd(0xA3, t.chip_id);
+  if (t.chip_ok) {
+    rd(0xA6, t.firmware);
+    rd(0xA8, t.vendor_id);
+    rd(0xA4, t.g_mode);
+    rd(0x80, t.threshold);
+    rd(0x88, t.rate_active);
+    log_i("[TFT] touch FT%02X fw 0x%02X vendor 0x%02X mode %u threshold %u rate %u Hz, %s",
+          t.chip_id, t.firmware, t.vendor_id, t.g_mode, t.threshold, t.rate_active,
+          t.use_int ? "INT gated" : "I2C polled");
+  } else {
+    log_e("[TFT] touch controller not found (I2C port %d, addr 0x%02X, SDA %d SCL %d)",
+          TOUCH_I2C_PORT, TOUCH_I2C_ADDR, TOUCH_PIN_SDA, TOUCH_PIN_SCL);
+  }
+}
+
+void tftDriverTouchInfo(TftTouchInfo& out) {
+  out = s_touch_info;
+}
+
 static void lvTouchReadCb(lv_indev_t* /*indev*/, lv_indev_data_t* data) {
   uint16_t tx = 0;
   uint16_t ty = 0;
   const bool raw_pressed = s_tft.getTouch(&tx, &ty);
+
+  if (raw_pressed) {
+    s_touch_info.last_x = static_cast<int16_t>(tx);
+    s_touch_info.last_y = static_cast<int16_t>(ty);
+  }
+  const bool down_edge = raw_pressed && !s_touch_was_down;
+  if (down_edge) s_touch_info.presses++;
+  s_touch_was_down = raw_pressed;
 
 #if TFT_BRINGUP_TEST_MODE
   s_dbg_down = raw_pressed;
@@ -133,6 +182,11 @@ static void lvTouchReadCb(lv_indev_t* /*indev*/, lv_indev_data_t* data) {
   // Power state machine: a tap that wakes the screen from SLEEP is swallowed
   const bool pass = tftUiFilterTouch(raw_pressed);
 #endif
+
+  if (down_edge) {
+    if (pass) s_touch_info.passed++;
+    log_d("[TFT] touch down x=%u y=%u %s", (unsigned)tx, (unsigned)ty, pass ? "" : "(wake only)");
+  }
 
   if (pass) {
     data->state   = LV_INDEV_STATE_PRESSED;
@@ -324,6 +378,7 @@ static void uiSyncTimerCb(lv_timer_t* /*timer*/) {
 // Dedicated LVGL Task (Pinned to Core 1)
 // ============================================================================
 static void tftUiTask(void* /*arg*/) {
+  touchProbe();
 #if TFT_BRINGUP_TEST_MODE
   buildBringupScreen();
 #else

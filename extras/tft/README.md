@@ -67,6 +67,20 @@ an 8 MB image. It is not in `full_release` yet.
 `TFT_BRINGUP_TEST_MODE=1` shows the Drop 1 hardware test screen instead of the
 dashboard.
 
+Touch options (build flags):
+
+* `TFT_TOUCH_USE_INT` (default 0): the FT6336U is read over I2C on every LVGL
+  input poll (20 ms). With 1, it is read only while CTP_INT is low; many FT6336U
+  stay in pulse-INT mode, and then most taps are missed.
+* `TFT_TOUCH_THRESHOLD` (default 0 = chip value): FT6336U register 0x80. Lower is
+  more sensitive (12..20 for light taps; too low gives ghost touches).
+
+System screen, line "Touch": `presses/passed thN mN poll|int`: finger-down edges
+seen by the driver, how many reached the UI (the rest only woke the screen), the
+threshold register and the INT mode register (0 = held low, 1 = pulse). The boot
+log prints the chip registers (`[TFT] touch FT64 ...`), and a verbose build logs
+every touch-down with its coordinates.
+
 ## Moving an 8 MB S3 gateway to the 16 MB build
 
 1. Back up `nvs` (0x9000) and `spiffs` (0x670000 on 8 MB) with the web backup or ESPConnect.
