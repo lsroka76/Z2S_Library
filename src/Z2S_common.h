@@ -2149,6 +2149,22 @@ uint16_t getRollerShutterPostCmdPingDelayS() {
 
 /*****************************************************************************/
 
+  bool getTuyaRFClonerSlotSaved() {
+
+    return _z2s_channel.tuya_rf_cloner_data.slot_saved;
+  }
+
+  bool setTuyaRFClonerSlotSaved(bool slot_saved, bool save = true) {
+
+    _z2s_channel.tuya_rf_cloner_data.slot_saved = slot_saved;
+    if (save)
+      return saveChannelData();
+    else
+      return true;
+  }
+
+/*****************************************************************************/
+
   uint8_t getSmartValveProgram() {
 
     return _z2s_channel.smart_valve_data.program;

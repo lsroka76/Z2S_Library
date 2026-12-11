@@ -253,6 +253,10 @@ union {
       int32_t         button_last_value;
     } virtual_button_data;
     struct {
+      uint32_t        reserved_32[3]; // user_data_1..3 free (GUI param 1)
+      uint8_t         slot_saved : 1; // Tuya RF cloner slot holds a code
+    } tuya_rf_cloner_data;
+    struct {
       char            mDNS_name[12];
       uint32_t        remote_ip_address;
     } remote_channel_data;

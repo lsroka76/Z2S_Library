@@ -30,7 +30,7 @@
 /*****************************************************************************/
 
 #define RF_FLAG_LEARNING_MODE   (1 << 0)
-#define RF_FLAG_SAVED           (1 << 1)
+// (1 << 1) was RF_FLAG_SAVED - now tuya_rf_cloner_data.slot_saved (flash)
 #define RF_FLAG_LEARN_PENDING   (1 << 2)
 
 #define RF_SLOT_BUTTON_DP(start_dp) \
@@ -1001,7 +1001,7 @@ void Supla::Control::Z2S_VirtualRelay::Z2S_setRFLearningMode(
     _rf_flags &= ~(RF_FLAG_LEARNING_MODE | RF_FLAG_LEARN_PENDING);
 
   // learning mode: channel shows if the slot holds a code; normal: momentary
-  Z2S_setOnOff(learning_mode && (_rf_flags & RF_FLAG_SAVED));
+  Z2S_setOnOff(learning_mode && getTuyaRFClonerSlotSaved());
 }
 
 /*****************************************************************************/
@@ -1011,14 +1011,20 @@ bool Supla::Control::Z2S_VirtualRelay::Z2S_updateRFSlotState(
 
   bool learn_done = false;
 
+  // slot state is kept in channel data (tuya_rf_cloner_data), so it survives
+  // a gateway restart - the device reports a slot only when it changes
   if (slot_state == TUYA_RF_CLONER_BUTTON_SAVED) {
 
-    _rf_flags |= RF_FLAG_SAVED;
+    if (!getTuyaRFClonerSlotSaved())
+      setTuyaRFClonerSlotSaved(true);
     learn_done = _rf_flags & RF_FLAG_LEARN_PENDING;
   } 
   else
-  if (slot_state == TUYA_RF_CLONER_BUTTON_DELETE)
-    _rf_flags &= ~RF_FLAG_SAVED;
+  if (slot_state == TUYA_RF_CLONER_BUTTON_DELETE) {
+
+    if (getTuyaRFClonerSlotSaved())
+      setTuyaRFClonerSlotSaved(false);
+  }
 
   if (slot_state != TUYA_RF_CLONER_BUTTON_LEARN) // 0 = learning in progress
     _rf_flags &= ~RF_FLAG_LEARN_PENDING;

@@ -167,7 +167,7 @@ public:
 
   bool _fresh_start = true;
 
-  uint8_t _rf_flags = 0; // Tuya RF cloner: learning mode, saved, learn pending
+  uint8_t _rf_flags = 0; // Tuya RF cloner: learning mode, learn pending
 
   uint32_t _timer_ms = 0;
   int32_t _action = -1;
