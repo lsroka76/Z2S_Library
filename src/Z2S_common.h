@@ -2727,6 +2727,14 @@ uint16_t getRollerShutterPostCmdPingDelayS() {
     saveChannelData();
   }
 
+  // raw milliseconds, whatever isInSeconds() says (Tuya LED controller send
+  // gap - an RGB channel otherwise counts its timings in seconds)
+  void setRefreshMs(uint32_t refresh_ms) {
+
+    _z2s_channel.refresh_ms = refresh_ms;
+    saveChannelData();
+  }
+
   uint32_t getResentMs() {
 
     return _z2s_channel.resent_ms;

@@ -805,7 +805,8 @@ static constexpr char *refresh_desc =
   "refresh(s) [ElectricityMeter] \u2022 autoset(s) [VirtualBinary] \u2022 "
   "repeat(s) [HttpBinary] \u2022 debounce(ms) [VirtualSceneSwitch] \u2022 "
   "thermometers timeout(s) [Remote Thermometer] \u2022 "
-  "read interval(s) [VirtualThermhygrometer]";
+  "read interval(s) [VirtualThermhygrometer] \u2022 "
+  "send gap(ms) [Tuya LED controller, 0 = 350]";
 
 static constexpr char *disabledstyle PROGMEM =
   "background-color: #bbb; border-bottom: #999 3px solid;";
@@ -9367,11 +9368,19 @@ void updateChannelInfoLabel(
 		case SUPLA_CHANNELTYPE_DIMMERANDRGBLED:
 			{
 
-				enableChannelTimings(3);  //timeout + keepalive
+				// Tuya LED controller (GL-SPI-206P): + refresh = send gap in ms
+				bool tuya_led = (z2s_channel.local_channel_type == 0) &&
+					(z2s_core->getChannelModelId() ==
+					 Z2S_DEVICE_DESC_TUYA_RGBWCT_LED_EF00);
+
+				enableChannelTimings(tuya_led ? 7 : 3);  //timeout + keepalive (+ refresh)
 
 				ESPUI.updateNumber(keepalive_number, z2s_core->getKeepAliveValue());
 
 				ESPUI.updateNumber(timeout_number, z2s_core->getTimeoutValue());
+
+				if (tuya_led)
+					ESPUI.updateNumber(refresh_number, z2s_core->getRefreshMs());
 
 				// flags 16 + params 1, colour temperature controls when supported
 				updateLightCTControls(z2s_core, 16, 1);
@@ -11807,8 +11816,16 @@ void editChannelMain(uint32_t update_channel_flag) {
 
 			case GUI_CB_UPDATE_REFRESH_FLAG: {
 
-				z2s_core->setRefreshValue(
-				  ESPUI.getControl(refresh_number)->getValueInt());
+				int32_t refresh_value =
+				  ESPUI.getControl(refresh_number)->getValueInt();
+
+				// Tuya LED controller: send gap, raw ms (the light clamps it)
+				if ((z2s_core->getZ2SLocalChannelType() == 0) &&
+				    (z2s_core->getChannelModelId() ==
+				     Z2S_DEVICE_DESC_TUYA_RGBWCT_LED_EF00))
+					z2s_core->setRefreshMs((refresh_value > 0) ? refresh_value : 0);
+				else
+					z2s_core->setRefreshValue(refresh_value);
 			} break;
 		}
 	}

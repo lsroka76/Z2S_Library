@@ -1018,7 +1018,9 @@ void Supla::Control::Z2S_RGBCCTInterface::handleDeviceMessage(
     channel.setStateOnline();
 
   // our own command coming back - values are already set
-  bool echo = (_last_send_ms != 0) && (millis() - _last_send_ms < 1500);
+  // (also while a change is held by the Tuya send gap - it is newer)
+  bool echo = _tuya_send_pending ||
+    ((_last_send_ms != 0) && (millis() - _last_send_ms < 1500));
 
   switch (msg) {
 
@@ -1388,6 +1390,29 @@ void Supla::Control::Z2S_RGBCCTInterface::sendOnOffCmd(bool state) {
 
 /*****************************************************************************/
 
+void Supla::Control::Z2S_RGBCCTInterface::requestDeviceSend() {
+
+  // Tuya LED controller (GL-SPI-206P): its MCU hangs when frames come too
+  // fast (e.g. the app sending white -> colour -> white within 0.4 s) - a
+  // change within the send gap after the last frame is held and goes out
+  // later as one frame with the newest state (iterateAlways)
+  if (isTuyaLEDController() && _tuya_last_tx_ms &&
+      (millis() - _tuya_last_tx_ms < getTuyaSendGapMs())) {
+
+    if (!_tuya_send_pending)
+      log_i("light %d: Tuya send held (gap %lu ms)", getChannelNumber(),
+            getTuyaSendGapMs());
+
+    _tuya_send_pending = true;
+    return;
+  }
+
+  sendValueToDevice(
+    _red, _green, _blue, _colorBrightness, _brightness, _whiteTemperature);
+}
+
+/*****************************************************************************/
+
 void Supla::Control::Z2S_RGBCCTInterface::sendValueToDevice(
   uint8_t red, uint8_t green, uint8_t blue, uint8_t colorBrightness,
   uint8_t brightness, uint8_t whiteTemperature) {
@@ -1402,6 +1427,9 @@ void Supla::Control::Z2S_RGBCCTInterface::sendValueToDevice(
   _last_send_ms = millis();
   if (_last_send_ms == 0)
     _last_send_ms = 1;
+
+  _tuya_send_pending = false;
+  noteTuyaTx();
 
   log_i(
     "layout %u, turnOnOff %u, func %lu", (uint8_t)_layout, turnOnOff,
@@ -1840,6 +1868,7 @@ void Supla::Control::Z2S_RGBCCTInterface::ping() {
     // MCU with all its DPs, so Supla follows what the controller really does
     // (e.g. off after a power cut). One frame per keepalive, no burst
     if (isTuyaLEDController()) {
+      noteTuyaTx();
       sendTuyaQueryCmd(_short_addr, _endpoint);
       return;
     }
@@ -2095,6 +2124,7 @@ void Supla::Control::Z2S_RGBCCTInterface::iterateAlways() {
 
     _tuya_query_due_ms = 0;
     log_i("light %d: Tuya status query (MCU power-up)", getChannelNumber());
+    noteTuyaTx();
     sendTuyaQueryCmd(_short_addr, _endpoint);
   }
 
@@ -2103,6 +2133,7 @@ void Supla::Control::Z2S_RGBCCTInterface::iterateAlways() {
 
     _tuya_status_queried = true;
     log_i("light %d: Tuya status query", getChannelNumber());
+    noteTuyaTx();
     sendTuyaQueryCmd(_short_addr, _endpoint);
   }
 
@@ -2112,7 +2143,9 @@ void Supla::Control::Z2S_RGBCCTInterface::iterateAlways() {
     storeDetectedCapabilities();
   }
 
-  if (_music_send_ms && (millis() - _music_send_ms > Z2S_MUSIC_DATA_DELAY_MS)) {
+  if (_music_send_ms && (millis() - _music_send_ms >
+      ((getTuyaSendGapMs() > Z2S_MUSIC_DATA_DELAY_MS) ?
+        getTuyaSendGapMs() : Z2S_MUSIC_DATA_DELAY_MS))) {
 
     _music_send_ms = 0;
 
@@ -2129,10 +2162,22 @@ void Supla::Control::Z2S_RGBCCTInterface::iterateAlways() {
         ((_brightness > 0) || (_layout == Z2S_LightLayout::LEGACY_CCT))) {
 
       _last_send_ms = millis() | 1;
+      noteTuyaTx();
       sendColorTemperatureToDevice(
         (_layout == Z2S_LightLayout::LEGACY_CCT) ? _brightness :
                                                    _whiteTemperature);
     }
+  }
+
+  // Tuya LED controller: the change held by the send gap - now the newest
+  // state (everything in between merged into one frame)
+  if (_tuya_send_pending &&
+      (millis() - _tuya_last_tx_ms >= getTuyaSendGapMs())) {
+
+    _tuya_send_pending = false;
+    log_i("light %d: held Tuya send", getChannelNumber());
+    sendValueToDevice(
+      _red, _green, _blue, _colorBrightness, _brightness, _whiteTemperature);
   }
 
   if ((_lastServerMsgReceivedMs != 0) &&
@@ -2152,8 +2197,7 @@ void Supla::Control::Z2S_RGBCCTInterface::iterateAlways() {
 
     Supla::Storage::ScheduleSave(5000, 2000);
 
-    sendValueToDevice(
-      _red, _green, _blue, _colorBrightness, _brightness, _whiteTemperature);
+    requestDeviceSend();
   }
 
   if ((_lastDeviceMsgReceivedMs != 0) &&
@@ -2856,9 +2900,11 @@ void Supla::Control::Z2S_RGBCCTInterface::handleAction(
 bool Supla::Control::Z2S_RGBCCTInterface::sendSceneById(
   uint8_t scene_id) {
 
-  // a scene leaves music mode (and cancels a pending programme)
+  // a scene leaves music mode (and cancels a pending programme) and
+  // replaces a change held by the send gap
   _music_active = false;
   _music_send_ms = 0;
+  _tuya_send_pending = false;
 
 
   const uint8_t *scene_data = nullptr;
@@ -2913,6 +2959,7 @@ bool Supla::Control::Z2S_RGBCCTInterface::sendSceneById(
 
   uint16_t total_len = 16 + scene_len;
 
+  noteTuyaTx();
   zbGateway.sendCustomClusterCmd(
     _short_addr, _endpoint, TUYA_PRIVATE_CLUSTER_EF00, TUYA_REQUEST_CMD, 
     ESP_ZB_ZCL_ATTR_TYPE_SET, total_len, test_buffer, false);
@@ -2943,6 +2990,9 @@ bool Supla::Control::Z2S_RGBCCTInterface::sendMusicPrepare() {
   test_buffer[10] = 0x01;
   test_buffer[11] = 0x03;
 
+  // replaces a change held by the send gap
+  _tuya_send_pending = false;
+  noteTuyaTx();
   zbGateway.sendCustomClusterCmd(
     _short_addr, _endpoint, TUYA_PRIVATE_CLUSTER_EF00, TUYA_REQUEST_CMD,
     ESP_ZB_ZCL_ATTR_TYPE_SET, sizeof(test_buffer), test_buffer, false);
@@ -3008,6 +3058,8 @@ bool Supla::Control::Z2S_RGBCCTInterface::sendMusicMode(
     dp52_payload[27] = c_val;
   }
 
+  _tuya_send_pending = false;
+  noteTuyaTx();
   zbGateway.sendCustomClusterCmd(
     _short_addr, _endpoint, TUYA_PRIVATE_CLUSTER_EF00, TUYA_REQUEST_CMD, 
     ESP_ZB_ZCL_ATTR_TYPE_SET, pos, test_buffer, false);

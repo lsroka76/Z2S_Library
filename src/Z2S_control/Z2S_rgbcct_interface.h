@@ -51,6 +51,12 @@
 
 // protocol constants and light profiles: Z2S_light_defs.h
 
+// Tuya LED controller (GL-SPI-206P) send gap, ms (channel "refresh" field;
+// 0 = default) - Z2M external converter for this MCU uses 350 ms
+#define Z2S_TUYA_SEND_GAP_DEFAULT_MS          350
+#define Z2S_TUYA_SEND_GAP_MIN_MS              100
+#define Z2S_TUYA_SEND_GAP_MAX_MS              5000
+
 #define RGBCCT_STATE_OFF                      0x00
 #define RGBCCT_STATE_ON                       0x01
 #define RGBCCT_STATE_UNKNOWN                  0xFF
@@ -203,6 +209,20 @@ public:
       _tuya_query_due_ms = (millis() + delay_ms) | 1;
   }
 
+  // Tuya LED controllers: minimum time between frames sent to the MCU - it
+  // hangs (until a power cycle) when frames come too fast. Channel "refresh"
+  // in ms; 0 = default
+  uint32_t getTuyaSendGapMs() {
+    uint32_t gap_ms = getRefreshMs();
+    if (gap_ms == 0)
+      return Z2S_TUYA_SEND_GAP_DEFAULT_MS;
+    if (gap_ms < Z2S_TUYA_SEND_GAP_MIN_MS)
+      return Z2S_TUYA_SEND_GAP_MIN_MS;
+    if (gap_ms > Z2S_TUYA_SEND_GAP_MAX_MS)
+      return Z2S_TUYA_SEND_GAP_MAX_MS;
+    return gap_ms;
+  }
+
   bool isLegacyCCT() const {
     return _layout == Z2S_LightLayout::LEGACY_CCT;
   }
@@ -352,6 +372,11 @@ protected:
   void sendTuyaGangBrightness(uint8_t brightness);
 
   bool sendSceneById(uint8_t scene_id);
+
+  // Tuya LED controller: a frame went out now (send gap reference)
+  void noteTuyaTx() { if (isTuyaLEDController()) _tuya_last_tx_ms = millis() | 1; }
+  // send the current state now, or hold it until the send gap has passed
+  void requestDeviceSend();
   // with_on_and_mode: DP 1 on + DP 2 music in the same frame (only when the
   // controller is already on in music mode does it apply the programme
   // from such a frame - otherwise send sendMusicPrepare() first)
@@ -391,6 +416,8 @@ protected:
   uint8_t  _music_pending_mode = 0;
   bool     _tuya_status_queried = false; // start-up status query sent
   uint32_t _tuya_query_due_ms = 0;       // scheduled status query (0 = none)
+  uint32_t _tuya_last_tx_ms = 0;         // last frame to a Tuya LED controller
+  bool     _tuya_send_pending = false;   // state change held by the send gap
 
   uint8_t _device_state = RGBCCT_STATE_UNKNOWN;
   uint8_t _device_color_mode = RGBCCT_COLOR_MODE_UNKNOWN;
