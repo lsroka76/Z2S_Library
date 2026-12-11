@@ -1,0 +1,603 @@
+// ============================================================================
+// Z2S TFT - zero-config built-in views: Home, Devices / Channels browser,
+// System & Pairing. UI task only.
+// ============================================================================
+
+#include "tft_config.h"
+
+#if defined(USE_TFT_DISPLAY)
+
+#include <stdio.h>
+#include <string.h>
+#include "tft_ui_internal.h"
+
+namespace tftui {
+
+namespace {
+
+// ===========================================================================
+// HOME
+// ===========================================================================
+struct HomeCard {
+  lv_obj_t* card  = nullptr;
+  lv_obj_t* icon  = nullptr;
+  lv_obj_t* name  = nullptr;
+  lv_obj_t* value = nullptr;
+  lv_obj_t* sub   = nullptr;
+  uint8_t   ch    = TFT_CH_NONE;
+  uint8_t   shortcut = 0;      // 0 = channel, 1 = pair zigbee, 2 = all channels
+  char      title[TFT_NAME_LEN] = {};
+};
+
+lv_obj_t* s_h_clock  = nullptr;
+lv_obj_t* s_h_ampm   = nullptr;
+lv_obj_t* s_h_date   = nullptr;
+lv_obj_t* s_h_dot[3] = {};
+lv_obj_t* s_h_txt[3] = {};
+lv_obj_t* s_h_summary = nullptr;
+HomeCard  s_h_cards[2];
+
+void homeCardCb(lv_event_t* e) {
+  HomeCard* c = static_cast<HomeCard*>(lv_event_get_user_data(e));
+  if (!c) return;
+  switch (c->shortcut) {
+    case 1: showView(VIEW_SYSTEM); return;
+    case 2: openBrowserChannels(-2); return;
+    default: channelTap(c->ch, c->title, TFT_TAP_AUTO); return;
+  }
+}
+
+void homeCardRefresh(HomeCard& c) {
+  if (c.shortcut == 1) {
+    const TftSysSnap& sy = sys();
+    char buf[24];
+    if (sy.zb_open) {
+      snprintf(buf, sizeof(buf), "%u:%02u", sy.zb_open_left / 60U, sy.zb_open_left % 60U);
+      setText(c.value, buf);
+      setTextColor(c.value, COL_ON);
+    } else {
+      setText(c.value, "Pair");
+      setTextColor(c.value, COL_TEXT);
+    }
+    return;
+  }
+  if (c.shortcut == 2) {
+    char buf[24];
+    snprintf(buf, sizeof(buf), "%u", sys().channels);
+    setText(c.value, buf);
+    return;
+  }
+
+  TftChSnap s;
+  if (!tftBridgeReadChannel(c.ch, s) || s.kind == TFT_CK_NONE) {
+    setText(c.value, "--");
+    setText(c.sub, "channel missing");
+    return;
+  }
+  char val[32], sub[48];
+  sub[0] = '\0';
+  fmtField(val, sizeof(val), s, TFT_FLD_DEFAULT, true);
+  const uint8_t f2 = defaultSecondaryField(s);
+  if (s.kind == TFT_CK_HVAC) {
+    char sp[16], st[16];
+    fmtField(sp, sizeof(sp), s, TFT_FLD_SECONDARY, false);
+    fmtState(st, sizeof(st), s, false);
+    snprintf(sub, sizeof(sub), LV_SYMBOL_RIGHT " %s\xC2\xB0  %s", sp, st);
+  } else if (f2 != TFT_FLD_NONE) {
+    fmtField(sub, sizeof(sub), s, f2, true);
+  }
+  if (!s.online) snprintf(sub, sizeof(sub), LV_SYMBOL_WARNING " offline");
+  setText(c.value, val);
+  setTextColor(c.value, s.online ? (s.on && s.kind == TFT_CK_RELAY ? COL_ON : COL_TEXT) : COL_DIM);
+  setText(c.sub, sub);
+  setText(c.icon, kindSymbol(s));
+}
+
+void homeCardBuild(lv_obj_t* parent, HomeCard& c, int32_t x, int32_t y, uint8_t ch,
+                   uint8_t fallback_shortcut) {
+  c = HomeCard();
+  c.ch = ch;
+  c.shortcut = (ch == TFT_CH_NONE) ? fallback_shortcut : 0;
+
+  c.card = mkPanel(parent, x, y, 200, 110, COL_PANEL);
+  lv_obj_set_style_bg_color(c.card, lv_color_hex(COL_PANEL_HI), LV_STATE_PRESSED);
+  lv_obj_add_flag(c.card, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_add_event_cb(c.card, homeCardCb, LV_EVENT_CLICKED, &c);
+
+  const char* icon = LV_SYMBOL_DUMMY;
+  if (c.shortcut == 1)      { snprintf(c.title, sizeof(c.title), "Pair Zigbee");  icon = LV_SYMBOL_PLUS; }
+  else if (c.shortcut == 2) { snprintf(c.title, sizeof(c.title), "All channels"); icon = LV_SYMBOL_LIST; }
+  else if (!tftBridgeChannelName(ch, c.title, sizeof(c.title)) || !c.title[0]) {
+    snprintf(c.title, sizeof(c.title), "Channel %u", ch);
+  }
+
+  c.icon = mkLabel(c.card, &z2s_font_16, COL_MUTED, icon);
+  lv_obj_set_pos(c.icon, 10, 8);
+  c.name = mkLabel(c.card, &z2s_font_14, COL_MUTED, c.title);
+  setOneLine(c.name, 150);
+  lv_obj_set_pos(c.name, 36, 9);
+  c.value = mkLabel(c.card, &z2s_font_28, COL_TEXT, "--");
+  lv_obj_align(c.value, LV_ALIGN_LEFT_MID, 10, 4);
+  c.sub = mkLabel(c.card, &z2s_font_14, COL_MUTED,
+                  c.shortcut == 1 ? "permit join 180 s" :
+                  (c.shortcut == 2 ? "browse and control" : ""));
+  setOneLine(c.sub, 180);
+  lv_obj_align(c.sub, LV_ALIGN_BOTTOM_LEFT, 10, -8);
+  homeCardRefresh(c);
+}
+
+void homeHealth() {
+  const TftSysSnap& sy = sys();
+  char buf[48];
+
+  char hhmm[12], ampm[4];
+  fmtClock(hhmm, sizeof(hhmm), ampm, sizeof(ampm), sy.now,
+           (layout().display.flags & TFT_DISP_FLAG_24H_CLOCK) != 0);
+  setText(s_h_clock, hhmm);
+  setText(s_h_ampm, ampm);
+  lv_obj_align_to(s_h_ampm, s_h_clock, LV_ALIGN_OUT_RIGHT_BOTTOM, 6, -12);
+  fmtDate(buf, sizeof(buf), sy.now);
+  setText(s_h_date, buf);
+
+  // C6 / Supla / Wi-Fi
+  setTextColor(s_h_dot[0], sy.zb_ready ? COL_ON : COL_ALERT);
+  setTextColor(s_h_dot[1], sy.supla_ready ? COL_ON : COL_WARN);
+  setTextColor(s_h_dot[2], sy.wifi_up ? COL_ON : COL_ALERT);
+  setText(s_h_txt[2], sy.ip[0] ? sy.ip : "no network");
+
+  snprintf(buf, sizeof(buf), "Zigbee %u/%u online  " "\xE2\x80\xA2" "  %u channels",
+           sy.dev_online, sy.dev_total, sy.channels);
+  setText(s_h_summary, buf);
+}
+
+// ===========================================================================
+// BROWSER
+// ===========================================================================
+constexpr uint8_t ROWS = 4;
+
+struct Row {
+  lv_obj_t* row   = nullptr;
+  lv_obj_t* icon  = nullptr;
+  lv_obj_t* name  = nullptr;
+  lv_obj_t* sub   = nullptr;
+  lv_obj_t* value = nullptr;
+  uint8_t   id    = 0xFF;   // device index or channel number
+  char      title[TFT_NAME_LEN] = {};
+};
+
+int16_t   s_b_filter = -1;   // -1 devices, -2 all channels, >= 0 one device's channels
+uint16_t  s_b_page   = 0;
+uint16_t  s_b_total  = 0;
+uint8_t   s_b_poll_div = 0;
+char      s_b_dev_name[TFT_NAME_LEN] = {};
+Row       s_rows[ROWS];
+lv_obj_t* s_b_pagelbl = nullptr;
+lv_obj_t* s_b_list    = nullptr;
+lv_obj_t* s_b_seg[2]  = {};
+
+void browserFill();
+
+// Rows and header buttons live inside the area browserFill() rebuilds: never
+// delete them from their own event, rebuild on the next timer pass instead
+void browserFillAsyncCb(void*) {
+  if (activeView() == VIEW_BROWSER) browserFill();   // user may have left already
+}
+void browserRefill() { lv_async_call(browserFillAsyncCb, nullptr); }
+
+void rowCb(lv_event_t* e) {
+  Row* r = static_cast<Row*>(lv_event_get_user_data(e));
+  if (!r || r->id == 0xFF) return;
+  if (s_b_filter == -1) {
+    snprintf(s_b_dev_name, sizeof(s_b_dev_name), "%s", r->title);
+    s_b_filter = r->id;
+    s_b_page = 0;
+    browserRefill();
+  } else {
+    channelTap(r->id, r->title, TFT_TAP_AUTO);
+  }
+}
+
+void pageCb(lv_event_t* e) {
+  const int32_t d = static_cast<int32_t>(reinterpret_cast<intptr_t>(lv_event_get_user_data(e)));
+  const uint16_t pages = (s_b_total + ROWS - 1) / ROWS;
+  if (pages == 0) return;
+  if (d < 0) s_b_page = (s_b_page == 0) ? pages - 1 : s_b_page - 1;
+  else       s_b_page = (s_b_page + 1 >= pages) ? 0 : s_b_page + 1;
+  browserRefill();
+}
+
+void segCb(lv_event_t* e) {
+  const int32_t which = static_cast<int32_t>(reinterpret_cast<intptr_t>(lv_event_get_user_data(e)));
+  if (which == 2) {                     // back from one device's channels
+    s_b_filter = -1;
+  } else {
+    s_b_filter = which ? -2 : -1;
+  }
+  s_b_page = 0;
+  browserRefill();
+}
+
+void rowRefreshChannel(Row& r) {
+  TftChSnap s;
+  if (!tftBridgeReadChannel(r.id, s) || s.kind == TFT_CK_NONE) {
+    setText(r.value, "--");
+    return;
+  }
+  char v[32];
+  fmtField(v, sizeof(v), s, TFT_FLD_DEFAULT, true);
+  setText(r.value, v);
+  uint32_t col = COL_TEXT;
+  if (!s.online) col = COL_DIM;
+  else if ((s.kind == TFT_CK_RELAY || s.kind == TFT_CK_VALVE) && s.on) col = COL_ON;
+  else if (s.kind == TFT_CK_HVAC && s.hvac_heating) col = COL_HEAT;
+  setTextColor(r.value, col);
+  setText(r.icon, kindSymbol(s));
+
+  char sub[48];
+  if (!s.online) {
+    snprintf(sub, sizeof(sub), LV_SYMBOL_WARNING " offline   #%u", r.id);
+  } else if (s.kind == TFT_CK_HVAC) {
+    char sp[16], st[16];
+    fmtField(sp, sizeof(sp), s, TFT_FLD_SECONDARY, false);
+    fmtState(st, sizeof(st), s, false);
+    snprintf(sub, sizeof(sub), LV_SYMBOL_RIGHT " %s\xC2\xB0  %s   #%u", sp, st, r.id);
+  } else {
+    char extra[24] = "";
+    const uint8_t f2 = defaultSecondaryField(s);
+    if (f2 != TFT_FLD_NONE) fmtField(extra, sizeof(extra), s, f2, true);
+    if (extra[0]) snprintf(sub, sizeof(sub), "%s   #%u", extra, r.id);
+    else          snprintf(sub, sizeof(sub), "#%u", r.id);
+  }
+  setText(r.sub, sub);
+}
+
+void rowRefreshDevice(Row& r, const TftDevSnap& d) {
+  char sub[48], val[24];
+  snprintf(sub, sizeof(sub), "%u channel%s", d.channels, d.channels == 1 ? "" : "s");
+  setText(r.sub, sub);
+  if (d.battery <= 100) snprintf(val, sizeof(val), LV_SYMBOL_BATTERY_2 " %u%%", d.battery);
+  else                  snprintf(val, sizeof(val), TFT_SYMBOL_PLUG " AC");
+  if (d.rssi != 0) {
+    const size_t l = strlen(val);
+    snprintf(val + l, sizeof(val) - l, "  %d", d.rssi);
+  }
+  setText(r.value, val);
+  setTextColor(r.value, d.online ? COL_TEXT : COL_DIM);
+  setTextColor(r.icon, d.online ? COL_ON : COL_ALERT);
+}
+
+void browserHeader(lv_obj_t* parent) {
+  if (s_b_filter >= 0) {
+    mkButton(parent, 8, 4, 84, 34, LV_SYMBOL_LEFT " Back", &z2s_font_14, COL_PANEL,
+             segCb, reinterpret_cast<void*>(static_cast<intptr_t>(2)));
+    lv_obj_t* l = mkLabel(parent, &z2s_font_16, COL_TEXT, s_b_dev_name);
+    setOneLine(l, 210);
+    lv_obj_set_pos(l, 102, 12);
+  } else {
+    for (uint8_t i = 0; i < 2; ++i) {
+      const bool on = (i == 0) ? (s_b_filter == -1) : (s_b_filter == -2);
+      s_b_seg[i] = mkButton(parent, 8 + i * 104, 4, 100, 34, i ? "Channels" : "Devices",
+                            &z2s_font_14, on ? COL_ACCENT : COL_PANEL, segCb,
+                            reinterpret_cast<void*>(static_cast<intptr_t>(i)));
+      if (on) setTextColor(lv_obj_get_child(s_b_seg[i], 0), COL_BG);
+    }
+  }
+  s_b_pagelbl = mkLabel(parent, &z2s_font_14, COL_MUTED, "");
+  lv_obj_set_width(s_b_pagelbl, 52);
+  lv_obj_set_style_text_align(s_b_pagelbl, LV_TEXT_ALIGN_CENTER, 0);
+  lv_obj_set_pos(s_b_pagelbl, 316, 13);
+  mkButton(parent, 372, 4, 48, 34, LV_SYMBOL_LEFT, &z2s_font_16, COL_PANEL, pageCb,
+           reinterpret_cast<void*>(static_cast<intptr_t>(-1)));
+  mkButton(parent, 424, 4, 48, 34, LV_SYMBOL_RIGHT, &z2s_font_16, COL_PANEL, pageCb,
+           reinterpret_cast<void*>(static_cast<intptr_t>(1)));
+}
+
+void browserFill() {
+  lv_obj_t* parent = lv_obj_get_parent(s_b_list);
+  lv_obj_clean(parent);
+
+  const bool devices = (s_b_filter == -1);
+  s_b_total = devices ? tftBridgeDeviceCount() : tftBridgeChannelCount(s_b_filter == -2 ? -1 : s_b_filter);
+  const uint16_t pages = (s_b_total + ROWS - 1) / ROWS;
+  if (s_b_page >= pages) s_b_page = pages ? pages - 1 : 0;
+
+  topBarSetTitle(devices ? "Devices" : (s_b_filter == -2 ? "All channels" : "Channels"));
+  browserHeader(parent);
+
+  char buf[16];
+  snprintf(buf, sizeof(buf), "%u/%u", pages ? s_b_page + 1 : 0, pages);
+  setText(s_b_pagelbl, buf);
+
+  s_b_list = lv_obj_create(parent);
+  lv_obj_remove_style_all(s_b_list);
+  lv_obj_set_pos(s_b_list, 0, 42);
+  lv_obj_set_size(s_b_list, SCR_W, CONTENT_H - 42);
+  lv_obj_remove_flag(s_b_list, LV_OBJ_FLAG_SCROLLABLE);
+
+  TftDevSnap devs[ROWS];
+  uint8_t ids[ROWS];
+  uint8_t n = 0;
+  if (devices) {
+    n = tftBridgeListDevices(s_b_page * ROWS, devs, ROWS);
+  } else {
+    n = tftBridgeListChannels(s_b_filter == -2 ? -1 : s_b_filter, s_b_page * ROWS, ids, ROWS);
+  }
+
+  if (n == 0) {
+    lv_obj_t* l = mkLabel(s_b_list, &z2s_font_16, COL_MUTED,
+                          devices ? "No Zigbee devices yet.\nUse System " LV_SYMBOL_RIGHT " Permit Join."
+                                  : "No channels.");
+    lv_obj_center(l);
+    lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
+  }
+
+  for (uint8_t i = 0; i < ROWS; ++i) {
+    Row& r = s_rows[i];
+    r = Row();
+    if (i >= n) continue;
+
+    r.row = mkPanel(s_b_list, 8, 2 + i * 50, 464, 46, COL_PANEL);
+    lv_obj_set_style_bg_color(r.row, lv_color_hex(COL_PANEL_HI), LV_STATE_PRESSED);
+    lv_obj_add_flag(r.row, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(r.row, rowCb, LV_EVENT_CLICKED, &r);
+
+    r.icon = mkLabel(r.row, &z2s_font_16, COL_MUTED, devices ? "\xE2\x80\xA2" : LV_SYMBOL_DUMMY);
+    lv_obj_align(r.icon, LV_ALIGN_LEFT_MID, 12, 0);
+
+    if (devices) {
+      r.id = devs[i].index;
+      snprintf(r.title, sizeof(r.title), "%s", devs[i].name);
+    } else {
+      r.id = ids[i];
+      if (!tftBridgeChannelName(r.id, r.title, sizeof(r.title)) || !r.title[0]) {
+        snprintf(r.title, sizeof(r.title), "Channel %u", r.id);
+      }
+    }
+
+    r.name = mkLabel(r.row, &z2s_font_16, COL_TEXT, r.title);
+    setOneLine(r.name, 270);
+    lv_obj_set_pos(r.name, 40, 3);
+    r.sub = mkLabel(r.row, &z2s_font_14, COL_MUTED, "");
+    setOneLine(r.sub, 270);
+    lv_obj_set_pos(r.sub, 40, 24);
+    r.value = mkLabel(r.row, devices ? &z2s_font_14 : &z2s_font_16, COL_TEXT, "");
+    lv_obj_align(r.value, LV_ALIGN_RIGHT_MID, -12, 0);
+
+    if (devices) {
+      rowRefreshDevice(r, devs[i]);
+      lv_obj_t* chev = mkLabel(r.row, &z2s_font_14, COL_DIM, LV_SYMBOL_RIGHT);
+      lv_obj_align(chev, LV_ALIGN_RIGHT_MID, -2, 0);
+      lv_obj_align(r.value, LV_ALIGN_RIGHT_MID, -20, 0);
+    } else {
+      rowRefreshChannel(r);
+    }
+  }
+}
+
+// ===========================================================================
+// SYSTEM
+// ===========================================================================
+lv_obj_t* s_s_pair_btn  = nullptr;
+lv_obj_t* s_s_pair_lbl  = nullptr;
+lv_obj_t* s_s_pair_bar  = nullptr;
+lv_obj_t* s_s_pair_info = nullptr;
+lv_obj_t* s_s_reboot    = nullptr;
+lv_obj_t* s_s_diag      = nullptr;
+uint32_t  s_s_reboot_armed = 0;
+uint16_t  s_s_open_total = 180;
+
+void pairCb(lv_event_t*) {
+  const bool open = sys().zb_open;
+  if (!sys().zb_ready && !open) {
+    toast("Zigbee is not ready (C6 offline?)");
+    return;
+  }
+  sendCmd(0xFF, TFT_ACT_PERMIT_JOIN, open ? 0 : 180);
+  s_s_open_total = 180;
+  toast(open ? "Closing Zigbee network" : "Zigbee pairing open for 180 s");
+}
+
+void rebootCb(lv_event_t*) {
+  const uint32_t now = lv_tick_get();
+  if (s_s_reboot_armed && static_cast<int32_t>(s_s_reboot_armed - now) > 0) {
+    s_s_reboot_armed = 0;
+    setText(lv_obj_get_child(s_s_reboot, 0), "Rebooting...");
+    sendCmd(0xFF, TFT_ACT_REBOOT, 0);
+    return;
+  }
+  s_s_reboot_armed = now + 4000;
+  if (!s_s_reboot_armed) s_s_reboot_armed = 1;
+  lv_obj_set_style_bg_color(s_s_reboot, lv_color_hex(COL_ALERT), 0);
+  setText(lv_obj_get_child(s_s_reboot, 0), "Tap again to reboot");
+}
+
+void systemRefresh() {
+  const TftSysSnap& sy = sys();
+  char buf[64];
+
+  // pairing
+  if (sy.zb_open) {
+    snprintf(buf, sizeof(buf), LV_SYMBOL_STOP "  Stop pairing  %u:%02u",
+             sy.zb_open_left / 60U, sy.zb_open_left % 60U);
+    lv_obj_set_style_bg_color(s_s_pair_btn, lv_color_hex(0x14532D), 0);
+    if (sy.zb_open_left > s_s_open_total) s_s_open_total = sy.zb_open_left;
+    const int32_t pct = s_s_open_total ? (sy.zb_open_left * 100) / s_s_open_total : 0;
+    if (lv_bar_get_value(s_s_pair_bar) != pct) lv_bar_set_value(s_s_pair_bar, pct, LV_ANIM_OFF);
+    setHidden(s_s_pair_bar, false);
+  } else {
+    snprintf(buf, sizeof(buf), LV_SYMBOL_PLUS "  Permit Join (180 s)");
+    lv_obj_set_style_bg_color(s_s_pair_btn, lv_color_hex(COL_PANEL_HI), 0);
+    setHidden(s_s_pair_bar, true);
+  }
+  setText(s_s_pair_lbl, buf);
+
+  if (sy.last_joined[0]) snprintf(buf, sizeof(buf), "Last joined: %s", sy.last_joined);
+  else if (!sy.zb_ready) snprintf(buf, sizeof(buf), LV_SYMBOL_WARNING " Zigbee not ready");
+  else                   snprintf(buf, sizeof(buf), "Put the device in pairing mode");
+  setText(s_s_pair_info, buf);
+
+  // reboot arm timeout
+  if (s_s_reboot_armed && static_cast<int32_t>(s_s_reboot_armed - lv_tick_get()) <= 0) {
+    s_s_reboot_armed = 0;
+    lv_obj_set_style_bg_color(s_s_reboot, lv_color_hex(COL_PANEL_HI), 0);
+    setText(lv_obj_get_child(s_s_reboot, 0), LV_SYMBOL_REFRESH "  Reboot Gateway");
+  }
+
+  // diagnostics
+  char up[24];
+  fmtUptime(up, sizeof(up), sy.uptime_s);
+  lv_mem_monitor_t mon{};
+  lv_mem_monitor(&mon);
+  char diag[400];
+  snprintf(diag, sizeof(diag),
+           "IP       %s\n"
+           "Wi-Fi    %s %d dBm\n"
+           "FW       %s\n"
+           "Uptime   %s\n"
+           "SRAM     %lu KB, min %lu\n"
+           "Block    %lu KB\n"
+           "PSRAM    %lu KB free\n"
+           "LVGL     %u%% of %lu KB\n"
+           "Zigbee   %s, %u/%u, %u ch\n"
+           "Supla    %s (%d)",
+           sy.ip[0] ? sy.ip : "-",
+           sy.wifi_up ? "up" : "down", sy.wifi_rssi,
+           sy.fw,
+           up,
+           (unsigned long)(sy.sram_free / 1024U), (unsigned long)(sy.sram_min / 1024U),
+           (unsigned long)(sy.sram_largest / 1024U),
+           (unsigned long)(sy.psram_free / 1024U),
+           static_cast<unsigned>(mon.used_pct), (unsigned long)(mon.total_size / 1024U),
+           sy.zb_ready ? "up" : "C6 DOWN",
+           sy.dev_online, sy.dev_total, sy.channels,
+           sy.supla_ready ? "registered" : "not ready", sy.supla_status);
+  setText(s_s_diag, diag);
+}
+
+}  // namespace
+
+// ============================================================================
+// Public (tft_ui_internal.h)
+// ============================================================================
+void homeBuild(lv_obj_t* parent) {
+  s_h_clock = mkLabel(parent, &z2s_font_72, COL_TEXT, "--:--");
+  lv_obj_set_pos(s_h_clock, 14, 6);
+  s_h_ampm = mkLabel(parent, &z2s_font_16, COL_MUTED, "");
+  s_h_date = mkLabel(parent, &z2s_font_22, COL_MUTED, "");
+  lv_obj_set_pos(s_h_date, 18, 92);
+
+  static const char* const NAMES[3] = { "C6", "Supla", "" };
+  int32_t x = 18;
+  for (uint8_t i = 0; i < 3; ++i) {
+    s_h_dot[i] = mkLabel(parent, &z2s_font_16, COL_DIM, "\xE2\x80\xA2");
+    lv_obj_set_pos(s_h_dot[i], x, 134);
+    s_h_txt[i] = mkLabel(parent, &z2s_font_14, COL_TEXT, NAMES[i]);
+    lv_obj_set_pos(s_h_txt[i], x + 12, 136);
+    x += (i == 0) ? 52 : 76;
+  }
+
+  s_h_summary = mkLabel(parent, &z2s_font_14, COL_MUTED, "");
+  lv_obj_set_pos(s_h_summary, 18, 166);
+
+  lv_obj_t* hint = mkLabel(parent, &z2s_font_14, COL_DIM,
+                           "Add pages: web GUI " LV_SYMBOL_RIGHT " TFT Display");
+  setOneLine(hint, 236);
+  lv_obj_set_pos(hint, 18, 210);
+  if (enabledPageCount() > 0) setHidden(hint, true);
+
+  const TftDisplaySettings& d = layout().display;
+  homeCardBuild(parent, s_h_cards[0], 272, 8,   d.home_ch[0], 1);
+  homeCardBuild(parent, s_h_cards[1], 272, 126, d.home_ch[1], 2);
+  homeHealth();
+}
+
+void homePoll() {
+  for (HomeCard& c : s_h_cards) {
+    if (c.card && c.shortcut == 0) homeCardRefresh(c);
+  }
+}
+
+void homeTick1s() {
+  homeHealth();
+  for (HomeCard& c : s_h_cards) {
+    if (c.card && c.shortcut != 0) homeCardRefresh(c);
+  }
+}
+
+void browserSetFilter(int16_t device_index) {
+  if (device_index >= 0) {
+    // name for the header
+    TftDevSnap d;
+    const uint16_t n = tftBridgeDeviceCount();
+    s_b_dev_name[0] = '\0';
+    for (uint16_t i = 0; i < n; ++i) {
+      if (tftBridgeListDevices(i, &d, 1) == 1 && d.index == device_index) {
+        snprintf(s_b_dev_name, sizeof(s_b_dev_name), "%s", d.name);
+        break;
+      }
+    }
+  }
+  s_b_filter = device_index;
+  s_b_page = 0;
+}
+
+void browserBuild(lv_obj_t* parent) {
+  s_b_list = lv_obj_create(parent);   // placeholder, browserFill() cleans the parent
+  browserFill();
+}
+
+void browserPoll() {
+  if (s_b_filter == -1) {
+    if (++s_b_poll_div < 4) return;   // device list: once a second
+    s_b_poll_div = 0;
+    TftDevSnap devs[ROWS];
+    const uint8_t n = tftBridgeListDevices(s_b_page * ROWS, devs, ROWS);
+    for (uint8_t i = 0; i < ROWS && i < n; ++i) {
+      if (s_rows[i].row && s_rows[i].id == devs[i].index) rowRefreshDevice(s_rows[i], devs[i]);
+    }
+    return;
+  }
+  for (Row& r : s_rows) {
+    if (r.row) rowRefreshChannel(r);
+  }
+}
+
+void systemBuild(lv_obj_t* parent) {
+  lv_obj_t* left = mkPanel(parent, 8, 8, 222, 228, COL_PANEL);
+
+  s_s_pair_btn = mkButton(left, 10, 10, 200, 64, nullptr, &z2s_font_16, COL_PANEL_HI,
+                          pairCb, nullptr);
+  s_s_pair_lbl = mkLabel(s_s_pair_btn, &z2s_font_16, COL_TEXT, "");
+  lv_obj_center(s_s_pair_lbl);
+
+  s_s_pair_bar = lv_bar_create(left);
+  lv_obj_set_size(s_s_pair_bar, 200, 6);
+  lv_obj_set_pos(s_s_pair_bar, 10, 82);
+  lv_bar_set_range(s_s_pair_bar, 0, 100);
+  lv_obj_set_style_bg_color(s_s_pair_bar, lv_color_hex(COL_BORDER), LV_PART_MAIN);
+  lv_obj_set_style_bg_color(s_s_pair_bar, lv_color_hex(COL_ON), LV_PART_INDICATOR);
+
+  s_s_pair_info = mkLabel(left, &z2s_font_14, COL_MUTED, "");
+  lv_label_set_long_mode(s_s_pair_info, LV_LABEL_LONG_WRAP);
+  lv_obj_set_width(s_s_pair_info, 200);
+  lv_obj_set_pos(s_s_pair_info, 10, 96);
+
+  s_s_reboot = mkButton(left, 10, 164, 200, 52, LV_SYMBOL_REFRESH "  Reboot Gateway",
+                        &z2s_font_16, COL_PANEL_HI, rebootCb, nullptr);
+  s_s_reboot_armed = 0;
+
+  lv_obj_t* right = mkPanel(parent, 238, 8, 234, 228, COL_PANEL);
+  s_s_diag = mkLabel(right, &z2s_font_14, COL_TEXT, "");
+  lv_obj_set_pos(s_s_diag, 10, 8);
+  lv_obj_set_style_text_line_space(s_s_diag, 2, 0);
+
+  systemRefresh();
+}
+
+void systemTick1s() {
+  systemRefresh();
+}
+
+}  // namespace tftui
+
+#endif  // USE_TFT_DISPLAY

@@ -38,6 +38,10 @@
 #include "z2s_web_assets.h"
 
 #include "z2s_lua_web_gui.h"
+
+#if defined(USE_TFT_DISPLAY)
+#include "src/tft/tft_web.h"   // TFT: "TFT Display" tab + /tft editor routes
+#endif
 #if Z2S_ENABLE_LUA
   #include "z2s_lua_engine.h"
 #endif
@@ -6028,6 +6032,10 @@ void Z2S_buildWebGUI(gui_modes_t mode, uint32_t gui_custom_flags) {
 	Z2S_buildLuaWebGUI();
 #endif
 
+#if defined(USE_TFT_DISPLAY)
+	tftWebBuildTab();
+#endif
+
 	//buildAllChannelSelectors();
 
 	log_i(" ...GUI building FINISHED");
@@ -6067,6 +6075,10 @@ void Z2S_startWebGUI() {
 
 #if Z2S_ENABLE_LUA
   Z2S_registerLuaHttpEndpoints();
+#endif
+
+#if defined(USE_TFT_DISPLAY)
+  tftWebRegisterRoutes();
 #endif
 
 	GUIstarted = true;

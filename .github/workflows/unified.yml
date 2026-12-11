@@ -12,6 +12,7 @@ on:
           - 'devel_logs_only'
           - 'fast_no_logs'
           - 'devel_s3'
+          - 'devel_tft'
           - 'ncp_only'
       force_prerelease:
         description: 'Force Pre-Release (even for full_release / fast_no_logs / ncp_only)?'
@@ -70,6 +71,10 @@ jobs:
           # S3 with 4 MB flash and quad (QSPI) PSRAM, e.g. FH4R2 / N4R2; also runs on
           # N8R2. One 3 MB app slot (no OTA) + 896 KB LittleFS, like the C6 4 MB.
           S3_4MB = "esp32:esp32:esp32s3:PartitionScheme=huge_app,ZigbeeMode=zczr,FlashSize=4M,PSRAM=enabled"
+          # S3 N16R8 (16 MB flash, OPI PSRAM) with the 3.5" TFT: partitions/z2s_s3_16MB.csv
+          # (2 x 6 MB OTA app slots, 3.9 MB LittleFS). USE_TFT_DISPLAY builds the TFT UI.
+          S3_16MB = "esp32:esp32:esp32s3:PartitionScheme=z2s_s3_16MB,ZigbeeMode=zczr,FlashSize=16M,PSRAM=opi"
+          S3_TFT_FLAGS = S3_FLAGS + " -DUSE_TFT_DISPLAY=1"
           NCP_4MB = "esp32:esp32:esp32c6:PartitionScheme=zigbee_zczr,ZigbeeMode=zczr,FlashSize=4M"
 
           # id: (sketch, chip, fqbn, extra cpp flags, update_only name, full_version name)
@@ -92,6 +97,12 @@ jobs:
             "S3_Host_8MB_no_logs": ("Z2S_Gateway", "esp32s3", S3_8MB, S3_FLAGS,
               "Z2S_Gateway.S3_Host.8MB.OTA.no_logs.update_only.bin",
               "Z2S_Gateway.S3_Host.8MB.OTA.no_logs.full_version.bin"),
+            "S3_Host_16MB_logs": ("Z2S_Gateway", "esp32s3", S3_16MB + ",DebugLevel=verbose", S3_TFT_FLAGS,
+              "Z2S_Gateway.S3_Host.16MB.OTA.logs.update_only.bin",
+              "Z2S_Gateway.S3_Host.16MB.OTA.logs.full_version.bin"),
+            "S3_Host_16MB_no_logs": ("Z2S_Gateway", "esp32s3", S3_16MB, S3_TFT_FLAGS,
+              "Z2S_Gateway.S3_Host.16MB.OTA.no_logs.update_only.bin",
+              "Z2S_Gateway.S3_Host.16MB.OTA.no_logs.full_version.bin"),
             "S3_Host_4MB_logs": ("Z2S_Gateway", "esp32s3", S3_4MB + ",DebugLevel=verbose", S3_FLAGS,
               "Z2S_Gateway.S3_Host.4MB.no_OTA.logs.update_only.bin",
               "Z2S_Gateway.S3_Host.4MB.no_OTA.logs.full_version.bin"),
@@ -125,6 +136,8 @@ jobs:
                              "S3_Host_8MB_no_logs", "S3_Host_4MB_no_logs"],
             "devel_s3": ["S3_Host_8MB_logs", "S3_Host_8MB_no_logs",
                          "S3_Host_4MB_logs", "S3_Host_4MB_no_logs"],
+            # 16 MB TFT build only, until it joins the other modes
+            "devel_tft": ["S3_Host_16MB_logs", "S3_Host_16MB_no_logs"],
             "ncp_only": ["C6_NCP_4MB_logs", "C6_NCP_4MB_no_logs",
                          "C6_NCP_4MB_tx16_rx17_logs", "C6_NCP_4MB_tx16_rx17_no_logs"],
           }
@@ -138,6 +151,7 @@ jobs:
               sketch, chip, fqbn, flags, bin_name, merged_name = VARIANTS[vid]
               include.append({"id": vid, "sketch": sketch, "chip": chip,
                               "fqbn": fqbn, "flags": flags,
+                              "tft": "USE_TFT_DISPLAY" in flags,
                               "bin_name": bin_name, "merged_name": merged_name})
 
           matrix = json.dumps({"include": include})
@@ -200,10 +214,21 @@ jobs:
           arduino-cli lib install --git-url https://github.com/Sensirion/arduino-core.git
           arduino-cli lib install --git-url https://github.com/Sensirion/arduino-i2c-scd4x.git
 
+      - name: Install TFT Libraries
+        if: ${{ matrix.tft }}
+        run: |
+          arduino-cli lib install "lvgl@9.3.0"
+          arduino-cli lib install --git-url https://github.com/lovyan03/LovyanGFX.git#1.2.36
+          # LVGL looks for lv_conf.h next to its own folder
+          LIBDIR="$(arduino-cli config get directories.user)/libraries"
+          cp ./extras/tft/lv_conf.h "$LIBDIR/lv_conf.h"
+          ls -l "$LIBDIR"
+
       - name: Copy boards.txt & partition schemes
         run: |
           cp ./partitions/boards336.txt ~/.arduino15/packages/esp32/hardware/esp32/3.3.6/boards.txt
           cp ./partitions/custom_zigbee_zczr.csv ~/.arduino15/packages/esp32/hardware/esp32/3.3.6/tools/partitions/custom_zigbee_zczr.csv
+          cp ./partitions/z2s_s3_16MB.csv ~/.arduino15/packages/esp32/hardware/esp32/3.3.6/tools/partitions/z2s_s3_16MB.csv
           if [ -f ./partitions/ncp_zigbee_zczr.csv ]; then
             cp ./partitions/ncp_zigbee_zczr.csv ~/.arduino15/packages/esp32/hardware/esp32/3.3.6/tools/partitions/zigbee_zczr.csv
           fi

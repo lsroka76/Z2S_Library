@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Z2S TFT layout</title>
+<style>
+:root{--bg:#0f172a;--card:#1e293b;--line:#334155;--txt:#e2e8f0;--mut:#94a3b8;--acc:#38bdf8;--ok:#22c55e;--err:#ef4444}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--txt);font:14px/1.4 system-ui,Segoe UI,Roboto,sans-serif}
+header{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:10px 14px;background:var(--card);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5}
+header h1{font-size:16px;margin:0 12px 0 0}
+main{max-width:1100px;margin:0 auto;padding:12px}
+section{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:12px;margin-bottom:12px}
+h2{font-size:15px;margin:0 0 10px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:8px 14px}
+label{display:flex;flex-direction:column;gap:3px;color:var(--mut);font-size:12px}
+label.ck{flex-direction:row;align-items:center;gap:6px;color:var(--txt);font-size:13px}
+input,select{background:#0b1220;color:var(--txt);border:1px solid var(--line);border-radius:5px;padding:5px 6px;font:inherit}
+input[type=checkbox]{width:16px;height:16px}
+button{background:#334155;color:var(--txt);border:0;border-radius:5px;padding:6px 12px;font:inherit;cursor:pointer}
+button.pri{background:#0284c7}button.ok{background:#15803d}
+button:disabled{opacity:.5;cursor:default}
+#st{margin-left:auto;font-size:13px;color:var(--mut)}
+.tabs{display:flex;gap:4px;flex-wrap:wrap;margin-bottom:10px}
+.tabs button.on{background:var(--acc);color:#000}
+.tabs button.off{opacity:.55}
+.page-top{display:flex;gap:16px;flex-wrap:wrap;align-items:flex-start}
+.prev{position:relative;width:480px;height:244px;background:#000;border:1px solid var(--line);border-radius:4px;flex:none;transform-origin:0 0}
+.prev div{position:absolute;background:#1e293b;border:1px solid #475569;border-radius:6px;font-size:11px;padding:4px;overflow:hidden;cursor:pointer;color:var(--mut)}
+.prev div b{display:block;color:var(--txt);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.prev div.sel{outline:2px solid var(--acc)}
+.slot{border:1px solid var(--line);border-radius:6px;padding:10px;margin-top:10px}
+.slot.sel{border-color:var(--acc)}
+.slot h3{margin:0 0 8px;font-size:13px}
+.muted{color:var(--mut);font-size:12px}
+@media(max-width:560px){.prev{transform:scale(.66);margin-bottom:-80px}}
+</style>
+</head>
+<body>
+<header>
+<h1>TFT layout</h1>
+<button id="bLoad">Reload</button>
+<button id="bSave" class="ok" disabled>Save to gateway</button>
+<button id="bExp">Export</button>
+<button id="bImp">Import</button>
+<input id="fImp" type="file" accept=".bin" hidden>
+<span id="st">Loading...</span>
+</header>
+<main>
+<section>
+<h2>Display</h2>
+<div class="grid" id="disp"></div>
+</section>
+<section>
+<h2>Custom pages</h2>
+<div class="tabs" id="tabs"></div>
+<div id="page"></div>
+</section>
+<p class="muted">Changes take effect on the display right after saving. Channel numbers are Supla channel numbers; a deleted channel shows as "missing" here and as an empty tile on the display.</p>
+</main>
+<script>
+"use strict";
+const SZ=1296,MAGIC=0x54465431,VER=1,NP=6,NS=6,PG=24,PGS=212,SL=20,SLS=32;
+const TPL=["Disabled","Grid 2x2","Grid 3x2","Hero + 2","List (4 rows)"],TPLN=[0,4,6,3,4];
+const TILE=["Auto","Switch","Sensor","Thermostat","Slider","Binary","Clock","Gateway action"];
+const TAP=["Auto","Toggle","Open control","Ignore","Gateway action"];
+const FLD={0:"Main value",1:"2nd value",2:"3rd value",3:"4th value",4:"Battery",5:"RSSI",15:"Nothing"};
+const COL=["Auto","Blue","Green","Amber","Red","Violet","Pink","Teal","White"];
+const SYS={5:"Permit join (180 s)",6:"Reboot gateway"};
+const KIND=["?","Relay","Valve","Binary","Thermometer","Temp+Humidity","Pressure","Measurement","Dimmer","RGB","Dimmer+RGB","Roller shutter","Thermostat","Energy meter","Logic gate","Other"];
+const SF=[[1,1],[1<<1,"Show 2nd line"],[1<<2,"Confirm tap"],[1<<3,"Invert active"],[1<<4,"Hide icon"]];
+SF[0][1]="Show unit";
+const DF=[[1,"24 h clock"],[2,"Night clock"],[4,"Back to Home on wake"],[8,"Wake on pairing / alert"],[16,"Tap while asleep also acts"]];
+// slot rectangles in the 480x244 content area (same as tft_ui_pages.cpp)
+const GEO={1:[[8,8,228,110],[244,8,228,110],[8,126,228,110],[244,126,228,110]],
+2:[[7,8,149,110],[164,8,149,110],[321,8,149,110],[7,126,149,110],[164,126,149,110],[321,126,149,110]],
+3:[[8,8,228,228],[244,8,228,110],[244,126,228,110]],
+4:[[8,8,464,51],[8,65,464,51],[8,122,464,51],[8,179,464,51]]};
+let buf=null,dv=null,chans=[],chMap={},curPage=0,curSlot=0,dirty=false;
+const $=i=>document.getElementById(i),te=new TextEncoder(),td=new TextDecoder();
+function st(t,c){const s=$("st");s.textContent=t;s.style.color=c||""}
+function mark(){dirty=true;$("bSave").disabled=false;st("Not saved","#f59e0b")}
+function u8(o){return dv.getUint8(o)}function w8(o,v){dv.setUint8(o,v&255)}
+function u16(o){return dv.getUint16(o,true)}function w16(o,v){dv.setUint16(o,v&65535,true)}
+function rstr(o,n){const a=new Uint8Array(buf,o,n);let e=a.indexOf(0);if(e<0)e=n;return td.decode(a.subarray(0,e))}
+function wstr(o,n,s){let b=te.encode(s);if(b.length>n-1){let k=n-1;while(k>0&&(b[k]&0xC0)==0x80)k--;b=b.subarray(0,k)}
+ const a=new Uint8Array(buf,o,n);a.fill(0);a.set(b)}
+function so(p,s){return PG+p*PGS+SL+s*SLS}
+function el(t,a,...k){const e=document.createElement(t);if(a)for(const x in a){if(x=="on")for(const v in a.on)e.addEventListener(v,a.on[v]);else if(x in e&&x!="list")e[x]=a[x];else e.setAttribute(x,a[x])}
+ for(const c of k)if(c!=null)e.append(c);return e}
+function sel(opts,val,cb){const s=el("select");for(const [v,t] of opts)s.append(el("option",{value:v,textContent:t}));s.value=String(val);
+ if(!opts.some(o=>String(o[0])==String(val)))s.append(el("option",{value:val,textContent:"? "+val,selected:true}));
+ s.onchange=()=>{cb(+s.value);mark()};return s}
+function num(v,min,max,cb){const i=el("input",{type:"number",min:min,max:max,value:v});i.onchange=()=>{let n=Math.round(+i.value);n=Math.min(max,Math.max(min,isNaN(n)?min:n));i.value=n;cb(n);mark()};return i}
+function txt(v,n,cb){const i=el("input",{type:"text",value:v,placeholder:"(channel name)"});i.oninput=()=>{cb(i.value);mark();if(i.dataset.p)drawPreview()};
+ i.onchange=()=>{let b=te.encode(i.value);if(b.length>n-1){st("Text cut to "+(n-1)+" bytes","#f59e0b")}};return i}
+function ck(t,on,cb){const c=el("input",{type:"checkbox",checked:on});c.onchange=()=>{cb(c.checked);mark()};return el("label",{className:"ck"},c,t)}
+function chOpts(none){const o=[[255,none||"(none)"]];for(const c of chans)o.push([c.ch,"#"+c.ch+" "+c.name+(c.dev?" - "+c.dev:"")+" ["+(KIND[c.kind]||"?")+"]"]);return o}
+function chName(ch){if(ch==255)return"";const c=chMap[ch];return c?c.name:"#"+ch+" missing"}
+
+function drawDisplay(){const D=8,d=$("disp");d.innerHTML="";
+ const f=[["Dim after (s, 0 = never)",num(u16(D),0,3600,v=>w16(D,v))],
+ ["Sleep after (s, 0 = never)",num(u16(D+2),0,36000,v=>w16(D+2,v))],
+ ["Active brightness %",num(u8(D+4),10,100,v=>w8(D+4,v))],
+ ["Dimmed brightness %",num(u8(D+5),0,50,v=>w8(D+5,v))],
+ ["Night clock brightness % (0 = off)",num(u8(D+12),0,30,v=>w8(D+12,v))],
+ ["Rotation",sel([[1,"Landscape"],[3,"Landscape, flipped"]],u8(D+6),v=>w8(D+6,v))],
+ ["Start page",sel([[0,"Home"],...[1,2,3,4,5,6].map(i=>[i,"Page "+i])],u8(D+8),v=>w8(D+8,v))],
+ ["Home card 1",sel(chOpts(),u8(D+10),v=>w8(D+10,v))],
+ ["Home card 2",sel(chOpts(),u8(D+11),v=>w8(D+11,v))]];
+ for(const [t,i] of f)d.append(el("label",null,t,i));
+ for(const [b,t] of DF)d.append(ck(t,!!(u8(D+9)&b),on=>w8(D+9,on?u8(D+9)|b:u8(D+9)&~b)));}
+
+function drawTabs(){const t=$("tabs");t.innerHTML="";for(let p=0;p<NP;p++){const tp=u8(PG+p*PGS),ti=rstr(PG+p*PGS+4,16);
+ t.append(el("button",{className:(p==curPage?"on":"")+(tp?"":" off"),textContent:(p+1)+": "+(ti||(tp?TPL[tp]:"off")),on:{click:()=>{curPage=p;curSlot=0;drawTabs();drawPage()}}}))}}
+
+function drawPreview(){const pv=$("prev");if(!pv)return;pv.innerHTML="";const o=PG+curPage*PGS,tp=u8(o);
+ if(!tp){pv.append(el("div",{style:"left:120px;top:100px;width:240px;height:40px;text-align:center",textContent:"Page disabled"}));return}
+ GEO[tp].forEach((g,s)=>{const b=so(curPage,s),ch=u8(b),kind=u8(b+2),lab=rstr(b+12,20);
+  let n=lab||chName(ch);if(kind==6)n=n||"Clock";if(kind==7)n=n||SYS[u8(b+9)]||"Action";
+  const d=el("div",{className:s==curSlot?"sel":"",style:`left:${g[0]}px;top:${g[1]}px;width:${g[2]}px;height:${g[3]}px`,on:{click:()=>{curSlot=s;drawPage()}}},
+   el("b",{textContent:n||"(empty)"}),ch!=255?"#"+ch+" "+(KIND[(chMap[ch]||{}).kind]||""):"");
+  const c=u8(b+6);if(c)d.style.borderColor=["","#38bdf8","#22c55e","#f59e0b","#ef4444","#a78bfa","#f472b6","#2dd4bf","#e2e8f0"][c];
+  pv.append(d)})}
+
+function drawSlot(s){const b=so(curPage,s),kind=u8(b+2),fs=u8(b+7);
+ const g=el("div",{className:"grid"});
+ const add=(t,i)=>g.append(el("label",null,t,i));
+ add("Channel",sel(chOpts("(empty)"),u8(b),v=>{w8(b,v);drawPreview()}));
+ add("Tile",sel(TILE.map((t,i)=>[i,t]),kind,v=>{w8(b+2,v);drawPage()}));
+ if(kind==7){add("Action",sel(Object.entries(SYS).map(([k,v])=>[+k,v]),u8(b+9),v=>{w8(b+9,v);w8(b+3,4);drawPreview()}))}
+ else if(kind!=6){
+  add("Value",sel(Object.entries(FLD).filter(e=>e[0]!=15).map(([k,v])=>[+k,v]),fs&15,v=>w8(b+7,(u8(b+7)&0xF0)|v)));
+  add("2nd line value",sel(Object.entries(FLD).map(([k,v])=>[+k,v]),fs>>4,v=>w8(b+7,(u8(b+7)&15)|(v<<4))));
+  add("2nd line channel",sel(chOpts("(same channel)"),u8(b+1),v=>w8(b+1,v)));
+  add("Tap",sel(TAP.slice(0,4).map((t,i)=>[i,t]),u8(b+3),v=>w8(b+3,v)));
+  add("Long press",sel(TAP.slice(0,4).map((t,i)=>[i,t]),u8(b+4),v=>w8(b+4,v)));
+ }
+ add("Colour",sel(COL.map((t,i)=>[i,t]),u8(b+6),v=>{w8(b+6,v);drawPreview()}));
+ const lt=txt(rstr(b+12,20),20,v=>wstr(b+12,20,v));lt.dataset.p=1;add("Label (max 19 bytes)",lt);
+ for(const [m,t] of SF)g.append(ck(t,!!(u8(b+8)&m),on=>w8(b+8,on?u8(b+8)|m:u8(b+8)&~m)));
+ const clr=el("button",{textContent:"Clear slot",on:{click:()=>{const a=new Uint8Array(buf,b,SLS);a.fill(0);a[0]=255;a[1]=255;a[7]=0x10;a[8]=3;mark();drawPage()}}});
+ return el("div",{className:"slot sel"},el("h3",null,"Slot "+(s+1)+" ",clr),g)}
+
+function drawPage(){const o=PG+curPage*PGS,tp=u8(o),p=$("page");p.innerHTML="";
+ const top=el("div",{className:"page-top"});
+ const f=el("div",{className:"grid",style:"flex:1;min-width:220px"});
+ f.append(el("label",null,"Layout",sel(TPL.map((t,i)=>[i,t]),tp,v=>{w8(o,v);curSlot=0;drawTabs();drawPage()})));
+ const ti=txt(rstr(o+4,16),16,v=>{wstr(o+4,16,v);drawTabs()});ti.placeholder="Page "+(curPage+1);
+ f.append(el("label",null,"Title (max 15 bytes)",ti));
+ top.append(el("div",{className:"prev",id:"prev"}),f);p.append(top);drawPreview();
+ if(tp){if(curSlot>=TPLN[tp])curSlot=0;p.append(drawSlot(curSlot))}}
+
+function drawAll(){drawDisplay();drawTabs();drawPage()}
+function setBuf(ab){if(ab.byteLength!=SZ)throw"size "+ab.byteLength;const v=new DataView(ab);
+ if(v.getUint32(0,true)!=MAGIC||v.getUint16(4,true)!=VER)throw"not a TFT layout v1";buf=ab;dv=v}
+async function load(){st("Loading...");try{
+ const [c,l]=await Promise.all([fetch("/api/tft/channels",{cache:"no-store"}),fetch("/api/tft/config",{cache:"no-store"})]);
+ if(!c.ok||!l.ok)throw"HTTP "+(c.ok?l.status:c.status);
+ chans=(await c.json()).channels||[];chMap={};for(const x of chans)chMap[x.ch]=x;
+ setBuf(await l.arrayBuffer());dirty=false;$("bSave").disabled=true;drawAll();st("Loaded ("+chans.length+" channels)","#22c55e")}
+ catch(e){st("Load failed: "+e,"#ef4444")}}
+async function save(){$("bSave").disabled=true;st("Saving...");try{
+ const r=await fetch("/api/tft/config",{method:"POST",headers:{"Content-Type":"application/octet-stream"},body:buf});
+ const t=await r.text();if(!r.ok)throw t||("HTTP "+r.status);dirty=false;st(t||"Saved","#22c55e")}
+ catch(e){$("bSave").disabled=false;st("Save failed: "+e,"#ef4444")}}
+$("bLoad").onclick=()=>{if(!dirty||confirm("Drop unsaved changes?"))load()};
+$("bSave").onclick=save;
+$("bExp").onclick=()=>{if(!buf)return;const a=el("a",{href:URL.createObjectURL(new Blob([buf])),download:"tft_layout_v1.bin"});a.click()};
+$("bImp").onclick=()=>$("fImp").click();
+$("fImp").onchange=async e=>{const f=e.target.files[0];if(!f)return;try{setBuf(await f.arrayBuffer());mark();drawAll()}catch(x){st("Import failed: "+x,"#ef4444")}e.target.value=""};
+window.addEventListener("beforeunload",e=>{if(dirty){e.preventDefault();e.returnValue=""}});
+load();
+</script>
+</body>
+</html>

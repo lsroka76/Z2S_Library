@@ -1,0 +1,624 @@
+// ============================================================================
+// Z2S TFT - gateway bridge (ESP32-S3 + PSRAM builds with USE_TFT_DISPLAY)
+//
+// Reads run on the UI task (core 1) and copy plain values into snapshots.
+// Writes (tftBridgeExecute) run on loopTask, the same task as
+// SuplaDevice.iterate(), the Web GUI callbacks and Lua drainCommands(), and
+// use the same element calls as the Lua bridge (z2s_lua_bindings.cpp).
+//
+// Locking rules (never nested, never held while calling into LVGL):
+//   - Z2S_Cores / Supla elements: SuplaDevice TimerAccessMutex
+//   - Z2S_Devices:                Z2S_DevicesLock with a short timeout
+// ============================================================================
+
+#include "tft_config.h"
+
+#if defined(USE_TFT_DISPLAY) && !defined(TFT_HOST_SIM)
+
+#include <Arduino.h>
+#include <WiFi.h>
+#include <esp_heap_caps.h>
+#include <cmath>
+#include <cstring>
+#include <ctime>
+
+#include <ZigbeeGateway.h>
+#include <SuplaDevice.h>
+#include <supla/auto_lock.h>
+#include <supla/control/hvac_base.h>
+#include <supla/control/roller_shutter_interface.h>
+#include <supla/sensor/electricity_meter.h>
+#include <supla/sensor/general_purpose_channel_base.h>
+
+#include <Z2S_common.h>
+#include <Z2S_control/Z2S_local_action_handlers.h>
+#include <Z2S_control/Z2S_rgbcct_interface.h>
+
+#include "../../z2s_devices_table.h"
+#include "../../z2s_version_info.h"
+
+#include "tft_z2s_bridge.h"
+
+static constexpr time_t     TFT_MIN_VALID_TIME = 1704067200;  // 2024-01-01
+static constexpr TickType_t TFT_DEV_LOCK_WAIT  = pdMS_TO_TICKS(20);
+
+// Permit-join bookkeeping (written on loopTask, read on the UI task)
+static volatile uint32_t s_open_deadline_ms = 0;          // 0 = closed
+static volatile uint32_t s_open_mask_lo     = 0;          // devices present at open
+static volatile uint32_t s_open_mask_hi     = 0;
+static volatile bool     s_open_mask_valid  = false;
+
+// ----------------------------------------------------------------------------
+// helpers
+// ----------------------------------------------------------------------------
+
+static void copyName(char* dst, size_t dst_size, const char* src) {
+  if (!dst || dst_size == 0) return;
+  dst[0] = '\0';
+  if (!src) return;
+  size_t n = strnlen(src, dst_size - 1);
+  // never cut a UTF-8 sequence in half
+  while (n > 0 && (static_cast<uint8_t>(src[n]) & 0xC0) == 0x80) n--;
+  memcpy(dst, src, n);
+  dst[n] = '\0';
+}
+
+static inline void setV(TftChSnap& s, uint8_t i, double v) {
+  if (std::isnan(v) || std::isinf(v)) return;
+  s.v[i] = static_cast<float>(v);
+  s.v_valid |= (1U << i);
+}
+
+static uint8_t styleFromFunction(uint32_t fnc) {
+  switch (fnc) {
+    case SUPLA_CHANNELFNC_LIGHTSWITCH:
+    case SUPLA_CHANNELFNC_STAIRCASETIMER:
+      return TFT_STYLE_LIGHT;
+    case SUPLA_CHANNELFNC_POWERSWITCH:
+      return TFT_STYLE_POWER;
+    case SUPLA_CHANNELFNC_OPENINGSENSOR_GATEWAY:
+    case SUPLA_CHANNELFNC_OPENINGSENSOR_GATE:
+    case SUPLA_CHANNELFNC_OPENINGSENSOR_GARAGEDOOR:
+    case SUPLA_CHANNELFNC_OPENINGSENSOR_DOOR:
+    case SUPLA_CHANNELFNC_OPENINGSENSOR_ROLLERSHUTTER:
+    case SUPLA_CHANNELFNC_OPENINGSENSOR_ROOFWINDOW:
+    case SUPLA_CHANNELFNC_OPENINGSENSOR_WINDOW:
+      return TFT_STYLE_OPENING;
+    case SUPLA_CHANNELFNC_FLOOD_SENSOR:
+      return TFT_STYLE_FLOOD;
+    case SUPLA_CHANNELFNC_MOTION_SENSOR:
+      return TFT_STYLE_MOTION;
+    default:
+      return TFT_STYLE_GENERIC;
+  }
+}
+
+// ----------------------------------------------------------------------------
+// channel snapshot (caller holds the TimerAccessMutex)
+// ----------------------------------------------------------------------------
+
+static bool readChannelLocked(uint8_t ch_num, TftChSnap& s) {
+  s = TftChSnap();
+  s.ch = ch_num;
+
+  Supla::Element* el   = Z2S_Core::getSuplaElementByChannelNumber(ch_num);
+  Z2S_Core*       core = Z2S_Core::getZ2SCoreByChannelNumber(ch_num);
+  if (!el && !core) return false;
+
+  if (core) {
+    uint8_t bat = core->getZbDeviceLastBatteryLevelPercentage();
+    s.battery   = (bat <= 100) ? bat : 0xFF;
+    s.rssi      = core->getZbDeviceLastRSSI();
+  }
+
+  Supla::Channel* ch = el ? el->getChannel() : nullptr;
+
+  // Logic gate: local element without a Supla channel
+  if (!ch) {
+    if (core && core->getZ2SLocalChannelType() == LOCAL_CHANNEL_TYPE_ACTION_HANDLER) {
+      s.kind     = TFT_CK_LOGIC;
+      s.online   = true;
+      s.readonly = true;
+      uint8_t res = core->getLastLogicResult();
+      s.on = (res == 1);
+      return true;
+    }
+    s.kind = TFT_CK_OTHER;
+    return true;
+  }
+
+  s.online = ch->isStateOnline();
+  s.style  = styleFromFunction(ch->getDefaultFunction());
+  if (s.battery == 0xFF) {
+    uint8_t b = ch->getBatteryLevel();
+    if (b <= 100) s.battery = b;
+  }
+
+  const uint8_t local_type = core ? core->getZ2SLocalChannelType() : 0;
+
+  switch (ch->getChannelType()) {
+    case SUPLA_CHANNELTYPE_RELAY:
+      if (ch->isRollerShutterRelayType()) {
+        s.kind = TFT_CK_SHUTTER;
+        auto* rs = static_cast<Supla::Control::RollerShutterInterface*>(el);
+        int pos = rs->getCurrentPosition();
+        if (pos >= 0 && pos <= 100) {
+          setV(s, 0, pos);
+          s.on = pos < 100;   // "on" = not fully closed
+        }
+      } else {
+        s.kind = TFT_CK_RELAY;
+        s.on   = ch->getValueBool();
+      }
+      break;
+
+    case SUPLA_CHANNELTYPE_VALVE_OPENCLOSE:
+      s.kind = TFT_CK_VALVE;
+      s.on   = !ch->getValueBool();   // byte 0: 0 = open
+      break;
+
+    case SUPLA_CHANNELTYPE_BINARYSENSOR:
+      s.kind     = TFT_CK_BINARY;
+      s.readonly = true;
+      s.on       = ch->getValueBool();
+      break;
+
+    case SUPLA_CHANNELTYPE_THERMOMETER: {
+      s.kind     = TFT_CK_THERMOMETER;
+      s.readonly = true;
+      double t = ch->getValueDouble();
+      if (t > -272.0) setV(s, 0, t);
+    } break;
+
+    case SUPLA_CHANNELTYPE_HUMIDITYANDTEMPSENSOR: {
+      s.kind     = TFT_CK_TEMP_HUMI;
+      s.readonly = true;
+      double t = ch->getValueDoubleFirst();
+      double h = ch->getValueDoubleSecond();
+      if (t > -272.0) setV(s, 0, t);
+      if (h >= 0.0)   setV(s, 1, h);
+    } break;
+
+    case SUPLA_CHANNELTYPE_PRESSURESENSOR: {
+      s.kind     = TFT_CK_PRESSURE;
+      s.readonly = true;
+      double p = ch->getValueDouble();
+      if (p >= 0.0) setV(s, 0, p);
+    } break;
+
+    case SUPLA_CHANNELTYPE_GENERAL_PURPOSE_MEASUREMENT:
+    case SUPLA_CHANNELTYPE_GENERAL_PURPOSE_METER: {
+      s.kind     = TFT_CK_GPM;
+      s.readonly = true;
+      auto* gpm = static_cast<Supla::Sensor::GeneralPurposeChannelBase*>(el);
+      setV(s, 0, gpm->getCalculatedValue());
+      s.precision = gpm->getValuePrecision();
+      char unit[SUPLA_GENERAL_PURPOSE_UNIT_SIZE] = {};
+      gpm->getUnitBeforeValue(unit);
+      copyName(s.unit_before, sizeof(s.unit_before), unit);
+      memset(unit, 0, sizeof(unit));
+      gpm->getUnitAfterValue(unit);
+      copyName(s.unit_after, sizeof(s.unit_after), unit);
+    } break;
+
+    case SUPLA_CHANNELTYPE_DIMMER:
+      s.kind = TFT_CK_DIMMER;
+      if (local_type == LOCAL_CHANNEL_TYPE_GPIO_PWM) {
+        setV(s, 0, static_cast<Supla::Control::LocalPWM*>(el)->getPWM());
+      } else {
+        setV(s, 0, ch->getValueBrightness());
+      }
+      s.on = s.v[0] > 0.0f;
+      break;
+
+    case SUPLA_CHANNELTYPE_RGBLEDCONTROLLER:
+      s.kind = TFT_CK_RGB;
+      setV(s, 0, ch->getValueColorBrightness());
+      s.on = s.v[0] > 0.0f;
+      break;
+
+    case SUPLA_CHANNELTYPE_DIMMERANDRGBLED:
+      s.kind = TFT_CK_DIMMER_RGB;
+      setV(s, 0, ch->getValueBrightness());
+      setV(s, 1, ch->getValueColorBrightness());
+      s.on = (s.v[0] > 0.0f) || (s.v[1] > 0.0f);
+      break;
+
+    case SUPLA_CHANNELTYPE_HVAC: {
+      s.kind = TFT_CK_HVAC;
+      auto* hvac = static_cast<Supla::Control::HvacBase*>(el);
+      int16_t room = hvac->getPrimaryTemp();
+      if (room > -27300 && room != INT16_MIN) setV(s, 0, room * 0.01);
+      int heat = hvac->getTemperatureSetpointHeat();
+      int cool = hvac->getTemperatureSetpointCool();
+      if (heat != INT16_MIN) setV(s, 1, heat * 0.01);
+      if (cool != INT16_MIN) setV(s, 2, cool * 0.01);
+      s.hvac_mode     = static_cast<uint8_t>(hvac->getMode());
+      s.on            = s.hvac_mode != SUPLA_HVAC_MODE_OFF &&
+                        s.hvac_mode != SUPLA_HVAC_MODE_NOT_SET;
+      s.hvac_heating  = ch->isHvacFlagHeating();
+      s.hvac_cooling  = ch->isHvacFlagCooling();
+      s.hvac_schedule = ch->isHvacFlagWeeklySchedule();
+      s.readonly      = hvac->isMasterThermostatSet();
+      int16_t mn = hvac->getTemperatureRoomMin();
+      int16_t mx = hvac->getTemperatureRoomMax();
+      if (mn != INT16_MIN && mx != INT16_MIN && mx > mn) {
+        s.hvac_min = mn;
+        s.hvac_max = mx;
+      }
+    } break;
+
+    case SUPLA_CHANNELTYPE_ELECTRICITY_METER: {
+      s.kind     = TFT_CK_EM;
+      s.readonly = true;
+      auto* em = static_cast<Supla::Sensor::ElectricityMeter*>(el);
+      int64_t p = static_cast<int64_t>(em->getPowerActive(0)) +
+                  em->getPowerActive(1) + em->getPowerActive(2);
+      setV(s, 0, static_cast<double>(p) * 0.00001);
+      setV(s, 1, em->getCurrent(0) * 0.001);
+      setV(s, 2, em->getVoltage(0) * 0.01);
+      uint64_t e = em->getFwdActEnergy(0) + em->getFwdActEnergy(1) +
+                   em->getFwdActEnergy(2);
+      setV(s, 3, static_cast<double>(e) * 0.00001);
+    } break;
+
+    default:
+      s.kind     = TFT_CK_OTHER;
+      s.readonly = true;
+      break;
+  }
+  return true;
+}
+
+// ----------------------------------------------------------------------------
+// UI task: reads
+// ----------------------------------------------------------------------------
+
+bool tftBridgeReadChannel(uint8_t ch, TftChSnap& out) {
+  if (ch == TFT_CH_NONE) {
+    out = TftChSnap();
+    return false;
+  }
+  Supla::AutoLock lock(SuplaDevice.getTimerAccessMutex());
+  return readChannelLocked(ch, out);
+}
+
+bool tftBridgeChannelName(uint8_t ch, char* buf, size_t buf_size) {
+  if (!buf || buf_size == 0) return false;
+  buf[0] = '\0';
+  if (ch == TFT_CH_NONE) return false;
+  Supla::AutoLock lock(SuplaDevice.getTimerAccessMutex());
+  const char* name = Z2S_Core::getZ2SChannelNameByChannelNumber(ch);
+  copyName(buf, buf_size, name);
+  return buf[0] != '\0';
+}
+
+static inline void maskSet(uint64_t& m, int16_t idx) {
+  if (idx >= 0 && idx < 64) m |= (1ULL << idx);
+}
+
+void tftBridgeReadSys(TftSysSnap& s, bool with_counts) {
+  TftSysSnap prev_names;   // keep last_joined between calls without counts
+  copyName(prev_names.last_joined, sizeof(prev_names.last_joined), s.last_joined);
+  s = TftSysSnap();
+
+  // --- network -------------------------------------------------------------
+  s.wifi_up = (WiFi.status() == WL_CONNECTED);
+  if (s.wifi_up) {
+    s.wifi_rssi = static_cast<int8_t>(WiFi.RSSI());
+    IPAddress ip = WiFi.localIP();
+    snprintf(s.ip, sizeof(s.ip), "%u.%u.%u.%u", ip[0], ip[1], ip[2], ip[3]);
+  }
+  s.supla_status = static_cast<int8_t>(SuplaDevice.getCurrentStatus());
+  s.supla_ready  = (SuplaDevice.getCurrentStatus() == STATUS_REGISTERED_AND_READY);
+
+  // --- Zigbee --------------------------------------------------------------
+  s.zb_ready = Zigbee.started();
+  const uint32_t deadline = s_open_deadline_ms;
+  if (deadline) {
+    int32_t left = static_cast<int32_t>(deadline - millis());
+    if (left > 0) {
+      s.zb_open      = true;
+      s.zb_open_left = static_cast<uint16_t>((left + 999) / 1000);
+    }
+  }
+
+  // --- memory / time / firmware -------------------------------------------
+  s.uptime_s     = SuplaDevice.uptime.getUptime();
+  s.sram_free    = heap_caps_get_free_size(MALLOC_CAP_INTERNAL);
+  s.sram_min     = heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL);
+  s.sram_largest = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL);
+  s.psram_free   = heap_caps_get_free_size(MALLOC_CAP_SPIRAM);
+  time_t now = time(nullptr);
+  s.now = (now >= TFT_MIN_VALID_TIME) ? now : 0;
+  copyName(s.fw, sizeof(s.fw), Z2S_VERSION);
+  copyName(s.last_joined, sizeof(s.last_joined), prev_names.last_joined);
+
+  if (!with_counts) return;
+
+  // --- devices (Z2S_DevicesLock) -------------------------------------------
+  uint64_t present = 0;
+  uint64_t online  = 0;
+  int16_t  newest  = -1;
+  char     newest_name[TFT_NAME_LEN] = {};
+  {
+    Z2S_DevicesLock lock(TFT_DEV_LOCK_WAIT);
+    if (lock.isLocked()) {
+      const uint64_t open_mask =
+          (static_cast<uint64_t>(s_open_mask_hi) << 32) | s_open_mask_lo;
+      for (Z2S_Device* d : Z2S_Devices) {
+        if (!d) continue;
+        int16_t idx = d->getDeviceIndex();
+        if (idx < 0) continue;
+        s.dev_total++;
+        maskSet(present, idx);
+        if (s_open_mask_valid && idx < 64 && !(open_mask & (1ULL << idx)) &&
+            idx > newest) {
+          newest = idx;
+          copyName(newest_name, sizeof(newest_name), d->getDeviceLocalName());
+        }
+      }
+    }
+  }
+  if (newest >= 0) {
+    copyName(s.last_joined, sizeof(s.last_joined),
+             newest_name[0] ? newest_name : "new device");
+  }
+
+  // --- channels (TimerAccessMutex): a device is online when any of its
+  //     channels is online --------------------------------------------------
+  {
+    Supla::AutoLock lock(SuplaDevice.getTimerAccessMutex());
+    for (Z2S_Core* c : Z2S_Cores) {
+      if (!c) continue;
+      Supla::Element* el = c->getZ2SElementPtr();
+      if (!el) continue;
+      s.channels++;
+      uint8_t dev = c->getZbDeviceId();
+      if (dev < 64 && (present & (1ULL << dev)) && el->getChannel() &&
+          el->getChannel()->isStateOnline()) {
+        online |= (1ULL << dev);
+      }
+    }
+  }
+  s.dev_online = static_cast<uint16_t>(__builtin_popcountll(online));
+}
+
+uint16_t tftBridgeDeviceCount() {
+  Z2S_DevicesLock lock(TFT_DEV_LOCK_WAIT);
+  if (!lock.isLocked()) return 0;
+  uint16_t n = 0;
+  for (Z2S_Device* d : Z2S_Devices) {
+    if (d && d->getDeviceIndex() >= 0) n++;
+  }
+  return n;
+}
+
+uint8_t tftBridgeListDevices(uint16_t first, TftDevSnap* out, uint8_t max) {
+  if (!out || max == 0) return 0;
+  uint8_t n = 0;
+  {
+    Z2S_DevicesLock lock(TFT_DEV_LOCK_WAIT);
+    if (!lock.isLocked()) return 0;
+    uint16_t pos = 0;
+    for (Z2S_Device* d : Z2S_Devices) {
+      if (!d || d->getDeviceIndex() < 0) continue;
+      if (pos++ < first) continue;
+      TftDevSnap& o = out[n];
+      o = TftDevSnap();
+      o.index   = static_cast<uint8_t>(d->getDeviceIndex());
+      uint8_t b = d->getBatteryPercentage();
+      o.battery = (b <= 100) ? b : 0xFF;
+      o.rssi    = d->getRssi();
+      copyName(o.name, sizeof(o.name), d->getDeviceLocalName());
+      if (++n >= max) break;
+    }
+  }
+  // channel count + online state, without the devices lock
+  {
+    Supla::AutoLock lock(SuplaDevice.getTimerAccessMutex());
+    for (Z2S_Core* c : Z2S_Cores) {
+      if (!c) continue;
+      const uint8_t dev = c->getZbDeviceId();
+      for (uint8_t i = 0; i < n; i++) {
+        if (out[i].index != dev) continue;
+        out[i].channels++;
+        Supla::Element* el = c->getZ2SElementPtr();
+        if (el && el->getChannel() && el->getChannel()->isStateOnline()) {
+          out[i].online = true;
+        }
+      }
+    }
+  }
+  return n;
+}
+
+static bool coreMatches(Z2S_Core* c, int16_t device_index) {
+  if (!c || !c->getZ2SElementPtr()) return false;
+  if (device_index < 0) return true;
+  // local channels carry Zb_device_id 0xFF and never match a device
+  return c->getZbDeviceId() == static_cast<uint8_t>(device_index);
+}
+
+uint16_t tftBridgeChannelCount(int16_t device_index) {
+  Supla::AutoLock lock(SuplaDevice.getTimerAccessMutex());
+  uint16_t n = 0;
+  for (Z2S_Core* c : Z2S_Cores) {
+    if (coreMatches(c, device_index)) n++;
+  }
+  return n;
+}
+
+uint8_t tftBridgeListChannels(int16_t device_index, uint16_t first,
+                              uint8_t* out, uint8_t max) {
+  if (!out || max == 0) return 0;
+  Supla::AutoLock lock(SuplaDevice.getTimerAccessMutex());
+  uint16_t pos = 0;
+  uint8_t  n   = 0;
+  for (Z2S_Core* c : Z2S_Cores) {
+    if (!coreMatches(c, device_index)) continue;
+    if (pos++ < first) continue;
+    int ch = c->getZ2SElementPtr()->getChannelNumber();
+    if (ch < 0 || ch >= TFT_CH_NONE) {
+      // logic gates have no Supla channel: use the Z2S channel number
+      ch = c->getZ2SChannel()->Supla_channel;
+    }
+    out[n] = static_cast<uint8_t>(ch);
+    if (++n >= max) break;
+  }
+  return n;
+}
+
+// ----------------------------------------------------------------------------
+// loopTask: writes
+// ----------------------------------------------------------------------------
+
+static void execToggle(uint8_t ch) {
+  Supla::Element* el = Z2S_Core::getSuplaElementByChannelNumber(ch);
+  Supla::ActionHandler* handler = getActionHandlerPtr(ch);
+  if (!el || !handler) {
+    log_w("[TFT] toggle ignored: ch %u has no action handler", ch);
+    return;
+  }
+  Supla::Channel* sch = el->getChannel();
+  if (sch && sch->getChannelType() == SUPLA_CHANNELTYPE_VALVE_OPENCLOSE) {
+    const bool open = !sch->getValueBool();
+    handler->handleAction(0, open ? Supla::CLOSE : Supla::OPEN);
+    return;
+  }
+  if (sch && sch->getChannelType() == SUPLA_CHANNELTYPE_HVAC) {
+    auto* hvac = static_cast<Supla::Control::HvacBase*>(el);
+    if (hvac->isMasterThermostatSet()) return;
+    if (hvac->getMode() == SUPLA_HVAC_MODE_OFF) {
+      hvac->applyNewRuntimeSettings(SUPLA_HVAC_MODE_CMD_TURN_ON);
+    } else {
+      hvac->applyNewRuntimeSettings(SUPLA_HVAC_MODE_OFF);
+    }
+    return;
+  }
+  handler->handleAction(0, Supla::TOGGLE);
+}
+
+static void execSetValue(uint8_t ch, int32_t value, int16_t param) {
+  uint8_t pct = static_cast<uint8_t>(value < 0 ? 0 : (value > 100 ? 100 : value));
+
+  Supla::Element* el   = Z2S_Core::getSuplaElementByChannelNumber(ch);
+  Z2S_Core*       core = Z2S_Core::getZ2SCoreByChannelNumber(ch);
+  if (!el || !el->getChannel()) return;
+  Supla::Channel* sch = el->getChannel();
+
+  if (sch->getChannelType() == SUPLA_CHANNELTYPE_RELAY &&
+      sch->isRollerShutterRelayType()) {
+    static_cast<Supla::Control::RollerShutterInterface*>(el)->setTargetPosition(pct);
+    return;
+  }
+
+  if (core && core->getZ2SLocalChannelType() == LOCAL_CHANNEL_TYPE_GPIO_PWM) {
+    static_cast<Supla::Control::LocalPWM*>(el)->setBrightness(pct);
+    return;
+  }
+
+  // Zigbee lights are Z2S_RGBCCTInterface (local channel type 0 only)
+  if (!core || core->getZ2SLocalChannelType() != 0) return;
+  auto* light = static_cast<Supla::Control::Z2S_RGBCCTInterface*>(el);
+
+  switch (sch->getChannelType()) {
+    case SUPLA_CHANNELTYPE_DIMMER:
+      light->setDimmerBrightness(pct);
+      break;
+    case SUPLA_CHANNELTYPE_RGBLEDCONTROLLER:
+      light->setColorBrightness(pct);
+      break;
+    case SUPLA_CHANNELTYPE_DIMMERANDRGBLED:
+      if (param == 1) light->setColorBrightness(pct);
+      else            light->setDimmerBrightness(pct);
+      break;
+    default:
+      break;
+  }
+}
+
+static void execHvacTemp(uint8_t ch, int32_t value) {
+  Supla::Element* el = Z2S_Core::getSuplaElementByChannelNumber(ch);
+  if (!el || !el->getChannel() ||
+      el->getChannel()->getChannelType() != SUPLA_CHANNELTYPE_HVAC) return;
+  auto* hvac = static_cast<Supla::Control::HvacBase*>(el);
+  if (hvac->isMasterThermostatSet()) {
+    log_w("[TFT] setpoint ignored: ch %u follows a master thermostat", ch);
+    return;
+  }
+  const int16_t heat = static_cast<int16_t>(value);
+  // Same path as the Supla app and z2s.set_temperature()
+  if (!hvac->applyNewRuntimeSettings(SUPLA_HVAC_MODE_NOT_SET, heat, INT16_MIN, 0)) {
+    log_w("[TFT] setpoint %d rejected by ch %u", heat, ch);
+  }
+}
+
+static void execHvacMode(uint8_t ch, int32_t mode) {
+  Supla::Element* el = Z2S_Core::getSuplaElementByChannelNumber(ch);
+  if (!el || !el->getChannel() ||
+      el->getChannel()->getChannelType() != SUPLA_CHANNELTYPE_HVAC) return;
+  auto* hvac = static_cast<Supla::Control::HvacBase*>(el);
+  if (hvac->isMasterThermostatSet()) return;
+  switch (mode) {
+    case SUPLA_HVAC_MODE_OFF:
+    case SUPLA_HVAC_MODE_CMD_TURN_ON:
+    case SUPLA_HVAC_MODE_CMD_WEEKLY_SCHEDULE:
+    case SUPLA_HVAC_MODE_CMD_SWITCH_TO_MANUAL:
+      hvac->applyNewRuntimeSettings(mode);
+      break;
+    default:
+      log_w("[TFT] HVAC mode %ld not allowed from the display", (long)mode);
+      break;
+  }
+}
+
+void tftBridgeExecute(const TftUiCommand& cmd) {
+  switch (cmd.action) {
+    case TFT_ACT_TOGGLE:        execToggle(cmd.channel_id); break;
+    case TFT_ACT_SET_VALUE:     execSetValue(cmd.channel_id, cmd.value, cmd.param); break;
+    case TFT_ACT_SET_HVAC_TEMP: execHvacTemp(cmd.channel_id, cmd.value); break;
+    case TFT_ACT_SET_HVAC_MODE: execHvacMode(cmd.channel_id, cmd.value); break;
+
+    case TFT_ACT_PERMIT_JOIN:
+      if (!Zigbee.started()) {
+        log_w("[TFT] permit join ignored: Zigbee not started");
+        break;
+      }
+      // Z2S_onOpenNetwork() follows through the gateway callback
+      Zigbee.openNetwork(cmd.value > 0 ? (cmd.value > 254 ? 254 : cmd.value) : 0);
+      break;
+
+    case TFT_ACT_REBOOT:
+      log_i("[TFT] reboot requested from the display");
+      SuplaDevice.softRestart();
+      break;
+
+    default:
+      break;
+  }
+  if (cmd.channel_id != TFT_CH_NONE) tftMarkChannelDirty(cmd.channel_id);
+}
+
+void tftBridgeOnNetworkOpen(uint8_t permit_duration_s) {
+  if (permit_duration_s == 0) {
+    s_open_deadline_ms = 0;
+    return;
+  }
+  uint64_t mask = 0;
+  {
+    Z2S_DevicesLock lock(pdMS_TO_TICKS(100));
+    if (lock.isLocked()) {
+      for (Z2S_Device* d : Z2S_Devices) {
+        if (d) maskSet(mask, d->getDeviceIndex());
+      }
+    }
+  }
+  s_open_mask_lo     = static_cast<uint32_t>(mask);
+  s_open_mask_hi     = static_cast<uint32_t>(mask >> 32);
+  s_open_mask_valid  = true;
+  uint32_t dl = millis() + permit_duration_s * 1000UL;
+  s_open_deadline_ms = dl ? dl : 1;
+}
+
+#endif  // USE_TFT_DISPLAY && !TFT_HOST_SIM

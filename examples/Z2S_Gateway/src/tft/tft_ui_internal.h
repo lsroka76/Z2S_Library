@@ -1,0 +1,147 @@
+#pragma once
+
+// ============================================================================
+// Z2S TFT - shared pieces of the UI files (UI task only, never included by
+// gateway code)
+// ============================================================================
+
+#include "tft_config.h"
+
+#if defined(USE_TFT_DISPLAY)
+
+#include <lvgl.h>
+#include "tft_driver.h"
+#include "tft_fonts.h"
+#include "tft_z2s_bridge.h"
+
+namespace tftui {
+
+// ---------------------------------------------------------------------------
+// Geometry (480 x 320 landscape)
+// ---------------------------------------------------------------------------
+constexpr int32_t SCR_W      = 480;
+constexpr int32_t SCR_H      = 320;
+constexpr int32_t TOP_H      = 32;
+constexpr int32_t NAV_H      = 44;
+constexpr int32_t CONTENT_Y  = TOP_H;
+constexpr int32_t CONTENT_H  = SCR_H - TOP_H - NAV_H;   // 244
+
+// ---------------------------------------------------------------------------
+// Dark palette
+// ---------------------------------------------------------------------------
+constexpr uint32_t COL_BG      = 0x0B0F14;
+constexpr uint32_t COL_BAR     = 0x10161E;
+constexpr uint32_t COL_PANEL   = 0x161D26;
+constexpr uint32_t COL_PANEL_HI= 0x1E2733;
+constexpr uint32_t COL_BORDER  = 0x283342;
+constexpr uint32_t COL_TEXT    = 0xE6EDF3;
+constexpr uint32_t COL_MUTED   = 0x8B98A9;
+constexpr uint32_t COL_DIM     = 0x4B5868;
+constexpr uint32_t COL_ACCENT  = 0x38BDF8;
+constexpr uint32_t COL_ON      = 0x22C55E;
+constexpr uint32_t COL_WARN    = 0xF59E0B;
+constexpr uint32_t COL_ALERT   = 0xEF4444;
+constexpr uint32_t COL_HEAT    = 0xF97316;
+constexpr uint32_t COL_COOL    = 0x60A5FA;
+
+// Accent palette selectable per slot (color_id 1..8, 0 = auto)
+uint32_t accentColor(uint8_t color_id, uint32_t fallback);
+
+// ---------------------------------------------------------------------------
+// Views
+// ---------------------------------------------------------------------------
+enum View : uint8_t { VIEW_HOME = 0, VIEW_PAGE, VIEW_BROWSER, VIEW_SYSTEM };
+
+void showView(View v, uint8_t page = 0);   // rebuilds the content area
+View activeView();
+void goHome();                             // default page from the layout
+void openBrowserChannels(int16_t device_index);
+const TftConfigFile& layout();             // UI task copy of the layout
+const TftSysSnap&    sys();                // refreshed every second
+
+// ---------------------------------------------------------------------------
+// Widgets / helpers
+// ---------------------------------------------------------------------------
+lv_obj_t* mkPanel(lv_obj_t* parent, int32_t x, int32_t y, int32_t w, int32_t h,
+                  uint32_t bg = COL_PANEL);
+lv_obj_t* mkLabel(lv_obj_t* parent, const lv_font_t* font, uint32_t color,
+                  const char* text);
+lv_obj_t* mkButton(lv_obj_t* parent, int32_t x, int32_t y, int32_t w, int32_t h,
+                   const char* text, const lv_font_t* font, uint32_t bg,
+                   lv_event_cb_t cb, void* user_data);
+void setText(lv_obj_t* label, const char* text);   // no redraw if unchanged
+void setTextColor(lv_obj_t* obj, uint32_t color);  // no redraw if unchanged
+// single line, cut with "..." at width w (LONG_DOT alone still wraps)
+void setOneLine(lv_obj_t* label, int32_t w);
+void setHidden(lv_obj_t* obj, bool hidden);
+void toast(const char* text);
+bool isDigitsOnly(const char* s);                  // fits z2s_font_48 / 72
+
+// Value formatting ---------------------------------------------------------
+// field: TftSubField. Returns false when the value is unknown ("--").
+bool fmtField(char* buf, size_t n, const TftChSnap& s, uint8_t field,
+              bool with_unit);
+void fmtState(char* buf, size_t n, const TftChSnap& s, bool invert);
+const char* kindSymbol(const TftChSnap& s);
+uint8_t defaultTileKind(const TftChSnap& s);
+uint8_t defaultSecondaryField(const TftChSnap& s);
+void fmtClock(char* hhmm, size_t n, char* ampm, size_t an, time_t now, bool h24);
+void fmtDate(char* buf, size_t n, time_t now);
+void fmtUptime(char* buf, size_t n, uint32_t s);
+
+// Commands (queued to loopTask) ----------------------------------------------
+bool sendCmd(uint8_t ch, uint8_t action, int32_t value, int16_t param = 0);
+
+// ---------------------------------------------------------------------------
+// Frame (tft_ui.cpp)
+// ---------------------------------------------------------------------------
+void topBarSetTitle(const char* title);
+
+// ---------------------------------------------------------------------------
+// Custom pages (tft_ui_pages.cpp)
+// ---------------------------------------------------------------------------
+void pageBuild(lv_obj_t* parent, uint8_t page_index);
+void pagePoll();
+void pageTick1s();
+uint8_t enabledPageCount();
+int8_t  nextEnabledPage(int8_t after);       // -1 = none
+
+// ---------------------------------------------------------------------------
+// Modals (tft_ui_modals.cpp) - one shared thermostat and one slider overlay
+// ---------------------------------------------------------------------------
+void modalsInit();
+void modalOpenHvac(uint8_t ch, const char* title);
+void modalOpenSlider(uint8_t ch, const char* title);
+void modalClose();
+bool modalIsOpen();
+void modalPoll();
+
+// Opens the right modal or toggles, by channel kind (browser rows, tiles)
+void channelTap(uint8_t ch, const char* title, uint8_t tap_action);
+
+// ---------------------------------------------------------------------------
+// Built-in views (tft_ui_views.cpp)
+// ---------------------------------------------------------------------------
+void homeBuild(lv_obj_t* parent);
+void homePoll();
+void homeTick1s();
+void browserBuild(lv_obj_t* parent);
+void browserPoll();
+void browserSetFilter(int16_t device_index);   // -1 = device list
+void systemBuild(lv_obj_t* parent);
+void systemTick1s();
+
+// ---------------------------------------------------------------------------
+// Power / night clock (tft_power.cpp)
+// ---------------------------------------------------------------------------
+void powerInit(lv_display_t* disp);
+void powerApplySettings();
+void powerTick50ms();
+bool powerFilterTouch(bool raw_pressed);
+bool powerIsAsleep();
+void powerWake();
+void powerNoteActivity();
+
+}  // namespace tftui
+
+#endif  // USE_TFT_DISPLAY

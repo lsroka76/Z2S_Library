@@ -1,0 +1,418 @@
+// ============================================================================
+// Z2S TFT host simulator
+//
+// Runs the real UI code (tft_ui*.cpp, tft_power.cpp, tft_config.cpp) on a PC
+// with a fake gateway, drives it with scripted taps and writes a screenshot
+// (binary PPM, 480x320) after each step. Build: see Makefile.
+// ============================================================================
+
+#include <cstdio>
+#include <cstring>
+#include <cstdlib>
+#include <ctime>
+#include <string>
+#include <vector>
+
+#include <lvgl.h>
+
+#include "tft_config.h"
+#include "tft_driver.h"
+#include "tft_ui.h"
+#include "tft_z2s_bridge.h"
+
+// ---------------------------------------------------------------------------
+// fake gateway
+// ---------------------------------------------------------------------------
+struct FakeCh {
+  TftChSnap   s;
+  const char* name;
+  uint8_t     dev;
+};
+
+struct FakeDev {
+  uint8_t     index;
+  const char* name;
+  uint8_t     battery;
+  int8_t      rssi;
+};
+
+static std::vector<FakeCh>  g_ch;
+static std::vector<FakeDev> g_dev;
+static bool     g_zb_open = false;
+static uint32_t g_zb_open_until = 0;
+static uint8_t  g_backlight = 0;
+static std::vector<std::string> g_log;
+
+static void addCh(uint8_t ch, uint8_t kind, const char* name, uint8_t dev,
+                  bool on = false, uint8_t style = TFT_STYLE_GENERIC) {
+  FakeCh c;
+  c.s.ch = ch;
+  c.s.kind = kind;
+  c.s.style = style;
+  c.s.online = true;
+  c.s.on = on;
+  c.s.readonly = (kind == TFT_CK_BINARY || kind == TFT_CK_THERMOMETER ||
+                  kind == TFT_CK_TEMP_HUMI || kind == TFT_CK_PRESSURE ||
+                  kind == TFT_CK_GPM || kind == TFT_CK_EM || kind == TFT_CK_LOGIC);
+  c.s.battery = 0xFF;
+  c.s.rssi = -62;
+  c.name = name;
+  c.dev = dev;
+  g_ch.push_back(c);
+}
+
+static void setV(uint8_t ch, uint8_t i, float v) {
+  for (auto& c : g_ch) {
+    if (c.s.ch == ch) { c.s.v[i] = v; c.s.v_valid |= (1U << i); }
+  }
+}
+
+static FakeCh* findCh(uint8_t ch) {
+  for (auto& c : g_ch) if (c.s.ch == ch) return &c;
+  return nullptr;
+}
+
+static void buildFakeGateway() {
+  g_dev = {
+    {0, "Salon - gniazdko", 0xFF, -58},
+    {1, "Sypialnia czujnik T/H", 87, -71},
+    {2, "Głowica łazienka", 64, -77},
+    {3, "Żarówka kuchnia", 0xFF, -55},
+    {4, "Roleta taras", 0xFF, -66},
+    {5, "Drzwi wejściowe", 92, -80},
+  };
+  addCh(0, TFT_CK_RELAY, "Gniazdko TV", 0, true, TFT_STYLE_POWER);
+  addCh(1, TFT_CK_EM, "Gniazdko TV energia", 0);
+  setV(1, 0, 86.4f); setV(1, 1, 0.41f); setV(1, 2, 231.2f); setV(1, 3, 152.37f);
+  addCh(2, TFT_CK_TEMP_HUMI, "Sypialnia", 1);
+  setV(2, 0, 21.4f); setV(2, 1, 48.0f);
+  findCh(2)->s.battery = 87;
+  addCh(3, TFT_CK_HVAC, "Łazienka termostat", 2, true);
+  setV(3, 0, 22.1f); setV(3, 1, 23.0f);
+  findCh(3)->s.hvac_mode = 2;  // SUPLA_HVAC_MODE_HEAT
+  findCh(3)->s.hvac_heating = true;
+  findCh(3)->s.battery = 64;
+  addCh(4, TFT_CK_DIMMER, "Kuchnia światło", 3, true, TFT_STYLE_LIGHT);
+  setV(4, 0, 70);
+  addCh(5, TFT_CK_SHUTTER, "Roleta taras", 4, true);
+  setV(5, 0, 35);
+  addCh(6, TFT_CK_BINARY, "Drzwi wejściowe", 5, true, TFT_STYLE_OPENING);
+  findCh(6)->s.battery = 92;
+  addCh(7, TFT_CK_GPM, "CO2 salon", 0xFF);
+  setV(7, 0, 612);
+  findCh(7)->s.precision = 0;
+  strcpy(findCh(7)->s.unit_after, "ppm");
+  addCh(8, TFT_CK_RELAY, "Lampka biurko", 0xFF, false, TFT_STYLE_LIGHT);
+  addCh(9, TFT_CK_BINARY, "Zalanie pralnia", 0xFF, false, TFT_STYLE_FLOOD);
+  addCh(10, TFT_CK_THERMOMETER, "Na zewnątrz", 0xFF);
+  setV(10, 0, -3.6f);
+  addCh(11, TFT_CK_DIMMER_RGB, "Pasek LED", 0xFF, false);
+  setV(11, 0, 0); setV(11, 1, 0);
+}
+
+static uint32_t simMs();
+
+bool tftBridgeReadChannel(uint8_t ch, TftChSnap& out) {
+  FakeCh* c = findCh(ch);
+  if (!c) { out = TftChSnap(); out.ch = ch; return false; }
+  out = c->s;
+  return true;
+}
+
+bool tftBridgeChannelName(uint8_t ch, char* buf, size_t n) {
+  FakeCh* c = findCh(ch);
+  if (!c || !n) return false;
+  snprintf(buf, n, "%s", c->name);
+  return true;
+}
+
+void tftBridgeReadSys(TftSysSnap& s, bool) {
+  s = TftSysSnap();
+  s.wifi_up = true;
+  s.wifi_rssi = -61;
+  strcpy(s.ip, "192.168.1.47");
+  s.supla_ready = true;
+  s.supla_status = 17;
+  s.zb_ready = true;
+  if (g_zb_open && static_cast<int32_t>(g_zb_open_until - simMs()) > 0) {
+    s.zb_open = true;
+    s.zb_open_left = static_cast<uint16_t>((g_zb_open_until - simMs()) / 1000);
+  } else {
+    g_zb_open = false;
+  }
+  s.dev_total = g_dev.size();
+  s.dev_online = g_dev.size() - 1;
+  s.channels = g_ch.size();
+  s.uptime_s = 93784 + simMs() / 1000;
+  s.sram_free = 112340; s.sram_min = 80112; s.sram_largest = 61428;
+  s.psram_free = 6123456;
+  s.now = time(nullptr);   // the night clock reads time() too
+  strcpy(s.fw, "Z2S-1.8.13-10/12/26");
+  strcpy(s.last_joined, "Drzwi wejściowe");
+}
+
+uint16_t tftBridgeDeviceCount() { return g_dev.size(); }
+
+uint8_t tftBridgeListDevices(uint16_t first, TftDevSnap* out, uint8_t max) {
+  uint8_t n = 0;
+  for (size_t i = first; i < g_dev.size() && n < max; i++, n++) {
+    TftDevSnap& d = out[n];
+    d = TftDevSnap();
+    d.index = g_dev[i].index;
+    d.battery = g_dev[i].battery;
+    d.rssi = g_dev[i].rssi;
+    d.online = (i != 4);
+    snprintf(d.name, sizeof(d.name), "%s", g_dev[i].name);
+    for (auto& c : g_ch) if (c.dev == d.index) d.channels++;
+  }
+  return n;
+}
+
+uint16_t tftBridgeChannelCount(int16_t dev) {
+  uint16_t n = 0;
+  for (auto& c : g_ch) if (dev < 0 || c.dev == dev) n++;
+  return n;
+}
+
+uint8_t tftBridgeListChannels(int16_t dev, uint16_t first, uint8_t* out, uint8_t max) {
+  uint16_t pos = 0;
+  uint8_t n = 0;
+  for (auto& c : g_ch) {
+    if (dev >= 0 && c.dev != dev) continue;
+    if (pos++ < first) continue;
+    out[n++] = c.s.ch;
+    if (n >= max) break;
+  }
+  return n;
+}
+
+// The real gateway runs these on loopTask; the simulator applies them at once
+void tftBridgeExecute(const TftUiCommand& cmd) {
+  char line[96];
+  snprintf(line, sizeof(line), "cmd ch=%u action=%u param=%d value=%ld",
+           cmd.channel_id, cmd.action, cmd.param, (long)cmd.value);
+  g_log.push_back(line);
+  FakeCh* c = findCh(cmd.channel_id);
+  switch (cmd.action) {
+    case TFT_ACT_TOGGLE:
+      if (c) c->s.on = !c->s.on;
+      if (c && c->s.kind == TFT_CK_DIMMER) setV(c->s.ch, 0, c->s.on ? 100 : 0);
+      break;
+    case TFT_ACT_SET_VALUE:
+      if (c) {
+        setV(c->s.ch, cmd.param == 1 ? 1 : 0, cmd.value);
+        c->s.on = cmd.value > 0 || c->s.kind == TFT_CK_SHUTTER;
+      }
+      break;
+    case TFT_ACT_SET_HVAC_TEMP:
+      if (c) setV(c->s.ch, 1, cmd.value / 100.0f);
+      break;
+    case TFT_ACT_SET_HVAC_MODE:
+      if (c) { c->s.hvac_mode = cmd.value == 1 ? 1 : 2; c->s.on = cmd.value != 1;
+               c->s.hvac_schedule = cmd.value == 9; }
+      break;
+    case TFT_ACT_PERMIT_JOIN:
+      g_zb_open = cmd.value > 0;
+      g_zb_open_until = simMs() + cmd.value * 1000;
+      break;
+    default:
+      break;
+  }
+}
+
+void tftBridgeOnNetworkOpen(uint8_t) {}
+
+// ---------------------------------------------------------------------------
+// fake driver (tft_driver.h)
+// ---------------------------------------------------------------------------
+static bool s_reload = false;
+
+bool tftDriverBegin(uint8_t, uint8_t) { return true; }
+bool tftDriverIsRunning() { return true; }
+void tftDriverApplyBacklightPct(uint8_t pct) { g_backlight = pct; }
+void tftDriverSetRotation(uint8_t) {}
+void tftMarkChannelDirty(uint8_t) {}
+void tftRequestLayoutReload() { s_reload = true; }
+void tftSetBacklightPct(uint8_t pct) { g_backlight = pct; }
+void tftRequestWake() { tftUiWake(); }
+bool tftPushCommand(const TftUiCommand& cmd) { tftBridgeExecute(cmd); return true; }
+bool tftPopCommand(TftUiCommand&) { return false; }
+
+// ---------------------------------------------------------------------------
+// display, touch, clock
+// ---------------------------------------------------------------------------
+static constexpr int W = 480, H = 320;
+static uint16_t s_fb[W * H];
+static uint8_t  s_draw_buf[W * 40 * 2];
+static uint32_t s_ms = 0;
+static bool     s_touch = false;
+static int32_t  s_tx = 0, s_ty = 0;
+
+static uint32_t simMs() { return s_ms; }
+static uint32_t tickCb() { return s_ms; }
+
+static void flushCb(lv_display_t* d, const lv_area_t* a, uint8_t* px) {
+  const uint16_t* src = reinterpret_cast<const uint16_t*>(px);
+  for (int32_t y = a->y1; y <= a->y2; y++) {
+    for (int32_t x = a->x1; x <= a->x2; x++) s_fb[y * W + x] = *src++;
+  }
+  lv_display_flush_ready(d);
+}
+
+static void touchCb(lv_indev_t*, lv_indev_data_t* data) {
+  const bool pressed = tftUiFilterTouch(s_touch);
+  data->point.x = s_tx;
+  data->point.y = s_ty;
+  data->state = pressed ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
+}
+
+static void run(uint32_t ms) {
+  for (uint32_t t = 0; t < ms; t += 10) {
+    s_ms += 10;
+    if (s_ms % 50 == 0) {
+      if (s_reload) { s_reload = false; tftUiReloadLayout(); }
+      tftUiTick50ms();
+    }
+    lv_timer_handler();
+  }
+}
+
+static void tap(int x, int y, uint32_t hold_ms = 80) {
+  s_tx = x; s_ty = y; s_touch = true;
+  run(hold_ms);
+  s_touch = false;
+  run(400);
+}
+
+static int s_shot = 0;
+static void shot(const char* dir, const char* name) {
+  lv_refr_now(nullptr);
+  char path[256];
+  snprintf(path, sizeof(path), "%s/%02d_%s.ppm", dir, ++s_shot, name);
+  FILE* f = fopen(path, "wb");
+  if (!f) { perror(path); return; }
+  fprintf(f, "P6\n%d %d\n255\n", W, H);
+  // dim the image like the real backlight, so DIMMED / night clock look right
+  const unsigned bl = g_backlight > 100 ? 100 : g_backlight;
+  const unsigned k = 40 + bl * 215 / 100;
+  for (int i = 0; i < W * H; i++) {
+    uint16_t c = s_fb[i];
+    uint8_t rgb[3] = { (uint8_t)(((c >> 11) & 0x1F) * 255 / 31 * k / 255),
+                       (uint8_t)(((c >> 5) & 0x3F) * 255 / 63 * k / 255),
+                       (uint8_t)((c & 0x1F) * 255 / 31 * k / 255) };
+    fwrite(rgb, 1, 3, f);
+  }
+  fclose(f);
+  printf("%s (backlight %u%%)\n", path, g_backlight);
+}
+
+// ---------------------------------------------------------------------------
+// a demo layout, as the web editor would store it
+// ---------------------------------------------------------------------------
+static void slot(TftConfigFile& c, int p, int s, uint8_t ch, uint8_t kind = TFT_TILE_AUTO,
+                 const char* label = nullptr, uint8_t color = 0) {
+  TftSlotConfig& x = c.pages[p].slots[s];
+  x.primary_ch = ch;
+  x.tile_kind = kind;
+  x.color_id = color;
+  if (label) snprintf(x.label, sizeof(x.label), "%s", label);
+}
+
+static void demoLayout() {
+  TftConfigFile c;
+  tftConfigSetDefaults(c);
+  c.display.home_ch[0] = 2;
+  c.display.home_ch[1] = 10;
+  c.display.flags |= TFT_DISP_FLAG_WAKE_ON_ALERT;
+
+  c.pages[0].template_id = TFT_TPL_GRID_2X2;
+  strcpy(c.pages[0].title, "Salon");
+  slot(c, 0, 0, 0);
+  slot(c, 0, 1, 4);
+  slot(c, 0, 2, 3);
+  slot(c, 0, 3, 1);
+
+  c.pages[1].template_id = TFT_TPL_GRID_3X2;
+  strcpy(c.pages[1].title, "Czujniki");
+  slot(c, 1, 0, 2);
+  slot(c, 1, 1, 10);
+  slot(c, 1, 2, 7, TFT_TILE_AUTO, nullptr, 3);
+  slot(c, 1, 3, 6);
+  slot(c, 1, 4, 9);
+  slot(c, 1, 5, 8);
+  c.pages[1].slots[0].field_sel = tftPackFields(TFT_FLD_DEFAULT, TFT_FLD_SECONDARY);
+
+  c.pages[2].template_id = TFT_TPL_SPLIT_1_2;
+  strcpy(c.pages[2].title, "Łazienka");
+  slot(c, 2, 0, 3, TFT_TILE_THERMOSTAT);
+  slot(c, 2, 1, 5);
+  slot(c, 2, 2, 0xFF, TFT_TILE_SYS_ACTION, "Parowanie");
+  c.pages[2].slots[2].param = TFT_ACT_PERMIT_JOIN;
+  c.pages[2].slots[2].tap_action = TFT_TAP_SYS_CMD;
+
+  c.pages[3].template_id = TFT_TPL_LIST_4;
+  strcpy(c.pages[3].title, "Lista");
+  slot(c, 3, 0, 0);
+  slot(c, 3, 1, 5);
+  slot(c, 3, 2, 11);
+  slot(c, 3, 3, 0xFF, TFT_TILE_CLOCK);
+
+  if (!tftConfigCommit(c)) printf("commit failed\n");
+}
+
+// nav buttons (bottom bar, 4 x 120 px)
+static void nav(int i) { tap(60 + i * 120, 298); }
+
+int main(int argc, char** argv) {
+  const char* dir = argc > 1 ? argv[1] : ".";
+  buildFakeGateway();
+
+  lv_init();
+  lv_tick_set_cb(tickCb);
+  lv_display_t* disp = lv_display_create(W, H);
+  lv_display_set_color_format(disp, LV_COLOR_FORMAT_RGB565);
+  lv_display_set_buffers(disp, s_draw_buf, nullptr, sizeof(s_draw_buf),
+                         LV_DISPLAY_RENDER_MODE_PARTIAL);
+  lv_display_set_flush_cb(disp, flushCb);
+  lv_indev_t* ind = lv_indev_create();
+  lv_indev_set_type(ind, LV_INDEV_TYPE_POINTER);
+  lv_indev_set_read_cb(ind, touchCb);
+
+  tftConfigLoad();
+  tftUiInit(disp);
+  run(1200);
+  shot(dir, "home_defaults");
+
+  demoLayout();
+  run(600);
+  shot(dir, "home_pinned");
+
+  nav(1);  shot(dir, "page1_grid2x2");
+  tap(124, 32 + 63);  run(300);  shot(dir, "page1_relay_toggled");
+  tap(124, 32 + 181); run(300);  shot(dir, "hvac_modal");
+  tap(398, 115); tap(398, 115);  // "+" twice: one debounced send
+  run(1200); shot(dir, "hvac_modal_set");
+  tap(431, 50); run(300);        // close (X, top right of the card)
+  tap(360, 32 + 63); run(300);
+  tap(240, 232); run(300);       // "50%"
+  shot(dir, "dimmer_modal");
+  tap(431, 50); run(300);
+
+  nav(1);  shot(dir, "page2_grid3x2");
+  nav(1);  shot(dir, "page3_hero");
+  tap(358, 32 + 181); run(300); shot(dir, "page3_permit_join");
+  nav(1);  shot(dir, "page4_list");
+
+  nav(2);  shot(dir, "devices");
+  tap(240, 100); run(300); shot(dir, "device_channels");
+  nav(3);  shot(dir, "system");
+  nav(0);  shot(dir, "home_after");
+
+  run(61000); shot(dir, "dimmed");
+  run(250000); shot(dir, "night_clock");
+  tap(240, 160); run(500); shot(dir, "woken");
+
+  printf("\ncommands sent by the UI:\n");
+  for (auto& l : g_log) printf("  %s\n", l.c_str());
+  return 0;
+}

@@ -41,7 +41,10 @@ static constexpr const char GITHUB_RELEASES_URL[] =
 // gateway image: same board and the same variant (logs / no_logs) as the
 // running build; releases built in "fast_no_logs" mode have no logs image,
 // so a missing logs image falls back to no_logs
-#if CONFIG_IDF_TARGET_ESP32S3
+#if CONFIG_IDF_TARGET_ESP32S3 && defined(ARDUINO_PARTITION_z2s_s3_16MB)
+// S3 N16R8 TFT build (partitions/z2s_s3_16MB.csv) - its own release images
+#define Z2S_GW_ASSET_PREFIX "Z2S_Gateway.S3_Host.16MB.OTA."
+#elif CONFIG_IDF_TARGET_ESP32S3
 #define Z2S_GW_ASSET_PREFIX "Z2S_Gateway.S3_Host.8MB.OTA."
 #else
 #define Z2S_GW_ASSET_PREFIX "Z2S_Gateway.8MB.OTA."

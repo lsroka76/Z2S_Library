@@ -1,0 +1,247 @@
+// ============================================================================
+// Z2S TFT - backlight state machine and night clock. UI task only.
+//
+//   ACTIVE --dim_timeout--> DIMMED --sleep_timeout--> SLEEP
+//     ^                        |                        |
+//     +------ any touch -------+-- touch (swallowed) ---+
+//
+// Fading down follows the quadratic gamma of tftDriverApplyBacklightPct();
+// waking snaps straight back up. In SLEEP the night clock lives on
+// lv_layer_sys() and changes once a minute (with a small drift against
+// image retention); the main screen is not polled, so between minute ticks
+// the panel receives no SPI traffic at all.
+// ============================================================================
+
+#include "tft_config.h"
+
+#if defined(USE_TFT_DISPLAY)
+
+#include <stdio.h>
+#include <string.h>
+#include <time.h>
+#include "tft_ui_internal.h"
+
+namespace tftui {
+
+namespace {
+
+enum PState : uint8_t { P_ACTIVE = 0, P_DIMMED, P_SLEEP };
+
+PState             s_state = P_ACTIVE;
+lv_display_t*      s_disp = nullptr;
+TftDisplaySettings s_d{};
+uint32_t           s_last_activity = 0;
+uint8_t            s_bl_cur = 0xFF;
+uint8_t            s_bl_target = 85;
+bool               s_swallow = false;      // a wake-up tap is held down
+volatile bool      s_wake_pending = false; // set from the touch read callback
+
+lv_obj_t* s_night       = nullptr;
+lv_obj_t* s_n_box       = nullptr;
+lv_obj_t* s_n_clock     = nullptr;
+lv_obj_t* s_n_ampm      = nullptr;
+lv_obj_t* s_n_date      = nullptr;
+lv_obj_t* s_n_val[2]    = {};
+int32_t   s_n_last_min  = -1;
+uint8_t   s_n_drift     = 0;
+
+constexpr uint32_t NIGHT_CLOCK_COL = 0x5B6776;
+constexpr uint32_t NIGHT_TEXT_COL  = 0x3C4652;
+
+void applyBacklight(uint8_t pct) {
+  if (pct == s_bl_cur) return;
+  s_bl_cur = pct;
+  tftDriverApplyBacklightPct(pct);
+}
+
+void buildNight() {
+  s_night = lv_obj_create(lv_layer_sys());
+  lv_obj_remove_style_all(s_night);
+  lv_obj_set_size(s_night, SCR_W, SCR_H);
+  lv_obj_set_style_bg_color(s_night, lv_color_hex(0x000000), 0);
+  lv_obj_set_style_bg_opa(s_night, LV_OPA_COVER, 0);
+  lv_obj_remove_flag(s_night, LV_OBJ_FLAG_SCROLLABLE);
+  lv_obj_remove_flag(s_night, LV_OBJ_FLAG_CLICKABLE);
+
+  s_n_box = lv_obj_create(s_night);
+  lv_obj_remove_style_all(s_n_box);
+  lv_obj_set_size(s_n_box, 360, 220);
+  lv_obj_remove_flag(s_n_box, LV_OBJ_FLAG_SCROLLABLE);
+  lv_obj_remove_flag(s_n_box, LV_OBJ_FLAG_CLICKABLE);
+
+  s_n_clock = mkLabel(s_n_box, &z2s_font_72, NIGHT_CLOCK_COL, "--:--");
+  lv_obj_align(s_n_clock, LV_ALIGN_TOP_MID, 0, 10);
+  s_n_ampm = mkLabel(s_n_box, &z2s_font_16, NIGHT_TEXT_COL, "");
+  s_n_date = mkLabel(s_n_box, &z2s_font_22, NIGHT_TEXT_COL, "");
+  lv_obj_align(s_n_date, LV_ALIGN_TOP_MID, 0, 100);
+  for (uint8_t i = 0; i < 2; ++i) {
+    s_n_val[i] = mkLabel(s_n_box, &z2s_font_22, NIGHT_TEXT_COL, "");
+    lv_obj_align(s_n_val[i], LV_ALIGN_TOP_MID, 0, 140 + i * 32);
+  }
+  lv_obj_add_flag(s_night, LV_OBJ_FLAG_HIDDEN);
+}
+
+void nightUpdate(bool force) {
+  // sys() is not refreshed while asleep: read the clock directly
+  time_t now = time(nullptr);
+  if (now < 1704067200) now = 0;   // not synced yet (before 2024-01-01)
+  struct tm t{};
+  if (now) localtime_r(&now, &t);
+  const int32_t minute = now ? (t.tm_hour * 60 + t.tm_min) : -2;
+  if (!force && minute == s_n_last_min) return;
+  s_n_last_min = minute;
+
+  // drift against image retention: 8 positions around the centre
+  static const int8_t DX[8] = { 0, 12, 12, 0, -12, -12, 0, 6 };
+  static const int8_t DY[8] = { 0, 0, 10, 10, 10, 0, -10, -6 };
+  s_n_drift = (s_n_drift + 1) & 7;
+  lv_obj_align(s_n_box, LV_ALIGN_CENTER, DX[s_n_drift], DY[s_n_drift]);
+
+  char hhmm[12], ampm[4], date[32];
+  fmtClock(hhmm, sizeof(hhmm), ampm, sizeof(ampm), now,
+           (s_d.flags & TFT_DISP_FLAG_24H_CLOCK) != 0);
+  setText(s_n_clock, hhmm);
+  setText(s_n_ampm, ampm);
+  lv_obj_align_to(s_n_ampm, s_n_clock, LV_ALIGN_OUT_RIGHT_BOTTOM, 4, -12);
+  fmtDate(date, sizeof(date), now);
+  setText(s_n_date, date);
+
+  for (uint8_t i = 0; i < 2; ++i) {
+    char line[64] = "";
+    const uint8_t ch = s_d.home_ch[i];
+    TftChSnap s;
+    if (ch != TFT_CH_NONE && tftBridgeReadChannel(ch, s) && s.kind != TFT_CK_NONE) {
+      char name[24], v[24];
+      if (!tftBridgeChannelName(ch, name, sizeof(name)) || !name[0]) {
+        snprintf(name, sizeof(name), "#%u", ch);
+      }
+      fmtField(v, sizeof(v), s, TFT_FLD_DEFAULT, true);
+      snprintf(line, sizeof(line), "%s  %s", name, v);
+    }
+    setText(s_n_val[i], line);
+  }
+}
+
+void enterSleep() {
+  modalClose();
+  s_state = P_SLEEP;
+  if ((s_d.flags & TFT_DISP_FLAG_NIGHT_CLOCK) && s_d.night_brightness > 0) {
+    setHidden(s_night, false);
+    nightUpdate(true);
+    s_bl_target = s_d.night_brightness;
+  } else {
+    // full blackout: black layer (nothing to burn in) and backlight off
+    setHidden(s_night, false);
+    setHidden(s_n_box, true);
+    s_bl_target = 0;
+  }
+}
+
+void wakeUp() {
+  const bool was_asleep = (s_state == P_SLEEP);
+  s_state = P_ACTIVE;
+  s_last_activity = lv_tick_get();
+  s_bl_target = s_d.active_brightness;
+  applyBacklight(s_bl_target);                 // snap up, no fade
+  if (was_asleep) {
+    setHidden(s_night, true);
+    setHidden(s_n_box, false);
+    if (s_d.flags & TFT_DISP_FLAG_AUTO_HOME) goHome();
+  }
+}
+
+}  // namespace
+
+// ============================================================================
+// Public (tft_ui_internal.h)
+// ============================================================================
+void powerInit(lv_display_t* disp) {
+  s_disp = disp;
+  s_last_activity = lv_tick_get();
+  buildNight();
+}
+
+void powerApplySettings() {
+  tftConfigCopyDisplayOut(s_d);
+  switch (s_state) {
+    case P_ACTIVE: s_bl_target = s_d.active_brightness; break;
+    case P_DIMMED: s_bl_target = s_d.idle_brightness;   break;
+    case P_SLEEP:  wakeUp();                             break;
+  }
+  if (s_bl_cur == 0xFF) applyBacklight(s_bl_target);
+}
+
+void powerNoteActivity() {
+  s_last_activity = lv_tick_get();
+}
+
+bool powerIsAsleep() {
+  return s_state == P_SLEEP;
+}
+
+void powerWake() {
+  if (s_state != P_ACTIVE) wakeUp();
+  s_last_activity = lv_tick_get();
+}
+
+// Called from the LVGL touch read callback (UI task): no object changes here
+bool powerFilterTouch(bool raw_pressed) {
+  if (!raw_pressed) {
+    s_swallow = false;
+    return false;
+  }
+  s_last_activity = lv_tick_get();
+  if (s_state == P_SLEEP) {
+    s_wake_pending = true;
+    tftDriverApplyBacklightPct(s_d.active_brightness);   // instant feedback
+    s_bl_cur = s_d.active_brightness;
+    // tapping a dark screen must not switch something blindly
+    s_swallow = !(s_d.flags & TFT_DISP_FLAG_WAKE_TAP_PASS);
+  } else if (s_state == P_DIMMED) {
+    s_wake_pending = true;     // dimmed: wake and let the tap act (1-tap control)
+  }
+  return !s_swallow;
+}
+
+void powerTick50ms() {
+  if (s_wake_pending) {
+    s_wake_pending = false;
+    wakeUp();
+  }
+
+  const uint32_t idle_ms = lv_tick_get() - s_last_activity;
+  const uint32_t dim_ms   = static_cast<uint32_t>(s_d.dim_timeout_s) * 1000U;
+  const uint32_t sleep_ms = static_cast<uint32_t>(s_d.sleep_timeout_s) * 1000U;
+
+  switch (s_state) {
+    case P_ACTIVE:
+      if (sleep_ms && idle_ms >= sleep_ms) {
+        enterSleep();
+      } else if (dim_ms && idle_ms >= dim_ms) {
+        s_state = P_DIMMED;
+        s_bl_target = s_d.idle_brightness;
+      }
+      break;
+    case P_DIMMED:
+      if (sleep_ms && idle_ms >= sleep_ms) enterSleep();
+      break;
+    case P_SLEEP:
+      if (!lv_obj_has_flag(s_n_box, LV_OBJ_FLAG_HIDDEN)) nightUpdate(false);
+      break;
+  }
+
+  // smooth fade down (about 0.6 s), instant up
+  if (s_bl_cur != s_bl_target) {
+    if (s_bl_cur == 0xFF || s_bl_target > s_bl_cur) {
+      applyBacklight(s_bl_target);
+    } else {
+      uint8_t step = static_cast<uint8_t>((s_bl_cur - s_bl_target) / 4U);
+      if (step < 1) step = 1;
+      applyBacklight(static_cast<uint8_t>(s_bl_cur - step));
+    }
+  }
+}
+
+}  // namespace tftui
+
+#endif  // USE_TFT_DISPLAY

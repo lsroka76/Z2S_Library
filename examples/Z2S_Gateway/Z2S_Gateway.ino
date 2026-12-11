@@ -79,6 +79,10 @@
 #include "SalusIt600.h"
 #include "task_info.h"
 
+#if defined(USE_TFT_DISPLAY)
+  #include "src/tft/tft_gateway.h"   // TFT: display, touch UI, /tft editor
+#endif
+
 #ifdef USE_TELNET_CONSOLE
 
   #include "z2s_telnet_parser.h"
@@ -432,6 +436,11 @@ void supla_callback_bridge(int event, int action) {
 /*****************************************************************************/
 
 void Z2S_onOpenNetwork(uint8_t permit_duration) {
+
+#if defined(USE_TFT_DISPLAY)
+  tftGatewayOnNetworkOpen(permit_duration);
+#endif
+
   if (permit_duration) {
     
     log_i("Network open for %u s", permit_duration);
@@ -1597,6 +1606,12 @@ void setup() {
   }
 #endif
 
+#if defined(USE_TFT_DISPLAY)
+  if (!_forced_config) {
+    tftGatewaySetup();
+  }
+#endif
+
   
   refresh_time = millis();
 
@@ -1715,6 +1730,10 @@ void loop() {
 
 #if Z2S_ENABLE_LUA
   Z2S_LuaBridge::instance().drainCommands();
+#endif
+
+#if defined(USE_TFT_DISPLAY)
+  tftGatewayLoop();
 #endif
   
   vTaskDelay(pdMS_TO_TICKS(10));
