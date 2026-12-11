@@ -71,6 +71,7 @@ struct TftTouchInfo {
   uint32_t presses      = 0;      // finger-down edges seen by the driver
   uint32_t passed       = 0;      // of those, handed to LVGL (not swallowed)
   uint32_t glitches     = 0;      // one-poll drop-outs during a press, bridged
+  bool     down         = false;  // finger on the glass right now
   int16_t  last_x       = -1;
   int16_t  last_y       = -1;
 };

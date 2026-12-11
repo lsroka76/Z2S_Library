@@ -226,6 +226,8 @@ void tftBridgeOnNetworkOpen(uint8_t) {}
 // fake driver (tft_driver.h)
 // ---------------------------------------------------------------------------
 static bool s_reload = false;
+static bool s_touch_dbg = false;
+static int16_t s_tx_dbg = -1, s_ty_dbg = -1;
 
 bool tftDriverBegin(uint8_t, uint8_t) { return true; }
 bool tftDriverIsRunning() { return true; }
@@ -241,6 +243,7 @@ void tftDriverTouchInfo(TftTouchInfo& t) {
   t = TftTouchInfo();
   t.chip_ok = true; t.chip_id = 0x64; t.g_mode = 1; t.threshold = 22;
   t.presses = 14; t.passed = 13;
+  t.down = s_touch_dbg; t.last_x = s_tx_dbg; t.last_y = s_ty_dbg;
 }
 
 // ---------------------------------------------------------------------------
@@ -266,6 +269,8 @@ static void flushCb(lv_display_t* d, const lv_area_t* a, uint8_t* px) {
 
 static void touchCb(lv_indev_t*, lv_indev_data_t* data) {
   const bool pressed = tftUiFilterTouch(s_touch);
+  s_touch_dbg = s_touch;
+  if (s_touch) { s_tx_dbg = s_tx; s_ty_dbg = s_ty; }
   data->point.x = s_tx;
   data->point.y = s_ty;
   data->state = pressed ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
@@ -408,6 +413,8 @@ int main(int argc, char** argv) {
   tap(358, 32 + 181); run(300); shot(dir, "page3_permit_join");
   nav(1);  shot(dir, "page4_list");
 
+  s_tx = 300; s_ty = 140; s_touch = true; run(120); shot(dir, "touch_debug_ring");
+  s_touch = false; run(600);
   nav(2);  shot(dir, "devices");
   tap(240, 100); run(300); shot(dir, "device_channels");
   nav(3);  shot(dir, "system");

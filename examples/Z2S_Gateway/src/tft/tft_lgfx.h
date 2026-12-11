@@ -42,6 +42,12 @@ static constexpr int8_t  TOUCH_I2C_PORT   = 1;
   #define TFT_TOUCH_USE_INT 0
 #endif
 
+// Display SPI clock. 40 MHz runs next to the touch I2C wires in a jumper
+// bundle; if touch reads fail while the screen redraws, try 20000000.
+#ifndef TFT_SPI_WRITE_HZ
+  #define TFT_SPI_WRITE_HZ 40000000
+#endif
+
 // Touch I2C clock. 100 kHz: the panel's long flex lines and weak pull-ups
 // gave sporadic "ack wait" errors at 400 kHz. A full touch read at 100 kHz
 // takes ~3 ms, an idle poll ~0.4 ms.
@@ -54,6 +60,13 @@ static constexpr int8_t  TOUCH_I2C_PORT   = 1;
 // reads after that NACK.
 #ifndef TFT_TOUCH_KEEP_ACTIVE
   #define TFT_TOUCH_KEEP_ACTIVE 1
+#endif
+
+// Touch axis fix-up on top of the panel rotation: 0..3 rotate by 90° steps,
+// 4..7 the same mirrored. Change it if the debug ring (TFT_TOUCH_DEBUG_DOT)
+// does not sit under your finger.
+#ifndef TFT_TOUCH_OFFSET_ROTATION
+  #define TFT_TOUCH_OFFSET_ROTATION 0
 #endif
 
 // FT6336U touch threshold (reg 0x80, ID_G_THGROUP). 0 = keep the chip's
@@ -83,7 +96,7 @@ public:
       auto cfg = _bus.config();
       cfg.spi_host    = SPI2_HOST;
       cfg.spi_mode    = 0;
-      cfg.freq_write  = 40000000; // 40 MHz safe on Dupont wires (60-80 MHz on PCB)
+      cfg.freq_write  = TFT_SPI_WRITE_HZ;
       cfg.freq_read   = 16000000;
       cfg.spi_3wire   = false;
       cfg.use_lock    = true;
@@ -135,7 +148,7 @@ public:
       cfg.pin_int         = TFT_TOUCH_USE_INT ? TOUCH_PIN_INT : -1;
       cfg.pin_rst         = TOUCH_PIN_RST;
       cfg.bus_shared      = false;
-      cfg.offset_rotation = 0; // Adjust 0..3 if touch axes don't track finger
+      cfg.offset_rotation = TFT_TOUCH_OFFSET_ROTATION;
       cfg.i2c_port        = TOUCH_I2C_PORT;
       cfg.i2c_addr        = TOUCH_I2C_ADDR;
       cfg.pin_sda         = TOUCH_PIN_SDA;

@@ -151,7 +151,7 @@ static void touchProbe() {
     rd(0x88, t.rate_active);
     rd(0x86, t.ctrl);
     log_i("[TFT] touch FT%02X fw 0x%02X vendor 0x%02X mode %u ctrl %u threshold %u "
-          "rate %u Hz, %s, %lu Hz",
+          "period %u, %s, I2C %lu Hz",
           t.chip_id, t.firmware, t.vendor_id, t.g_mode, t.ctrl, t.threshold,
           t.rate_active, t.use_int ? "INT gated" : "I2C polled",
           (unsigned long)TFT_TOUCH_I2C_FREQ);
@@ -193,6 +193,7 @@ static void lvTouchReadCb(lv_indev_t* /*indev*/, lv_indev_data_t* data) {
     s_touch_info.last_x = static_cast<int16_t>(tx);
     s_touch_info.last_y = static_cast<int16_t>(ty);
   }
+  s_touch_info.down = raw_pressed;
   const bool down_edge = raw_pressed && !s_touch_was_down;
   if (down_edge) s_touch_info.presses++;
   s_touch_was_down = raw_pressed;
