@@ -28,7 +28,8 @@ static lv_obj_t* s_top_wifi   = nullptr;
 static lv_obj_t* s_top_clock  = nullptr;
 static lv_obj_t* s_content    = nullptr;
 static lv_obj_t* s_nav        = nullptr;
-static lv_obj_t* s_nav_btn[4] = {};
+static lv_obj_t* s_nav_btn[NAV_COUNT] = {};
+static lv_obj_t* s_nav_badge[NAV_COUNT] = {};
 static lv_obj_t* s_toast      = nullptr;
 static uint32_t  s_toast_until = 0;
 
@@ -395,8 +396,11 @@ static void topBarUpdate() {
     setHidden(s_top_pair, true);
   }
 
-  // zigbee online / total
-  if (sy.zb_ready) {
+  // zigbee online / total (hidden in no-Zigbee mode)
+  setHidden(s_top_zb, sy.zb_disabled);
+  if (sy.zb_disabled) {
+    buf[0] = '\0';
+  } else if (sy.zb_ready) {
     snprintf(buf, sizeof(buf), "ZB %u/%u", sy.dev_online, sy.dev_total);
     setTextColor(s_top_zb, (sy.dev_online < sy.dev_total) ? COL_WARN : COL_MUTED);
   } else {
@@ -461,10 +465,9 @@ static void buildTopBar() {
 // ---------------------------------------------------------------------------
 // Bottom navigation
 // ---------------------------------------------------------------------------
-enum NavId : uint8_t { NAV_HOME = 0, NAV_PAGES, NAV_DEVICES, NAV_SYSTEM };
 
 static void navMark(uint8_t active) {
-  for (uint8_t i = 0; i < 4; ++i) {
+  for (uint8_t i = 0; i < NAV_COUNT; ++i) {
     lv_obj_t* lbl = lv_obj_get_child(s_nav_btn[i], 0);
     setTextColor(lbl, (i == active) ? COL_ACCENT : COL_MUTED);
     lv_obj_set_style_border_width(s_nav_btn[i], (i == active) ? 3 : 0, 0);
@@ -491,13 +494,41 @@ static void navClickCb(lv_event_t* e) {
       }
     } break;
     case NAV_DEVICES:
-      browserSetFilter(-1);
+      // no Zigbee devices without the C6: open straight on the channel list
+      browserSetFilter(tftBridgeZigbeeDisabled() ? -2 : -1);
       showView(VIEW_BROWSER);
       break;
     case NAV_SYSTEM:
       showView(VIEW_SYSTEM);
       break;
+    case NAV_LUA:
+      showView(VIEW_LUA);
+      break;
   }
+}
+
+void navBadge(uint8_t nav_id, uint8_t count, uint32_t color) {
+  if (nav_id >= NAV_COUNT || !s_nav_btn[nav_id]) return;
+  lv_obj_t*& b = s_nav_badge[nav_id];
+  if (!count) { setHidden(b, true); return; }
+  if (!b) {
+    b = mkLabel(s_nav_btn[nav_id], &z2s_font_14, COL_BG, "");
+    lv_obj_set_style_bg_opa(b, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(b, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_pad_hor(b, 5, 0);
+    lv_obj_set_style_min_width(b, 18, 0);
+    lv_obj_set_style_text_align(b, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_align(b, LV_ALIGN_TOP_RIGHT, -6, 3);
+  }
+  char buf[8];
+  if (count > 9) snprintf(buf, sizeof(buf), "9+");
+  else           snprintf(buf, sizeof(buf), "%u", count);
+  setText(b, buf);
+  lv_color_t c = lv_color_hex(color);
+  if (!lv_color_eq(lv_obj_get_style_bg_color(b, LV_PART_MAIN), c)) {
+    lv_obj_set_style_bg_color(b, c, 0);
+  }
+  setHidden(b, false);
 }
 
 static void buildNav() {
@@ -505,15 +536,15 @@ static void buildNav() {
   lv_obj_set_style_radius(s_nav, 0, 0);
   lv_obj_set_style_border_width(s_nav, 0, 0);
 
-  static const char* const TXT[4] = {
-    LV_SYMBOL_HOME "  Home", TFT_SYMBOL_GRID "  Pages",
-    LV_SYMBOL_LIST "  Devices", LV_SYMBOL_SETTINGS "  System"
+  static const char* const TXT[NAV_COUNT] = {
+    LV_SYMBOL_HOME " Home", TFT_SYMBOL_GRID " Pages",
+    LV_SYMBOL_LIST " Devices", LV_SYMBOL_SETTINGS " System", LV_SYMBOL_BELL " Lua"
   };
-  for (uint8_t i = 0; i < 4; ++i) {
+  for (uint8_t i = 0; i < NAV_COUNT; ++i) {
     lv_obj_t* b = lv_button_create(s_nav);
     lv_obj_remove_style_all(b);
-    lv_obj_set_pos(b, i * (SCR_W / 4), 0);
-    lv_obj_set_size(b, SCR_W / 4, NAV_H);
+    lv_obj_set_pos(b, i * (SCR_W / NAV_COUNT), 0);
+    lv_obj_set_size(b, SCR_W / NAV_COUNT, NAV_H);
     lv_obj_set_style_bg_color(b, lv_color_hex(COL_PANEL_HI), LV_STATE_PRESSED);
     lv_obj_set_style_bg_opa(b, LV_OPA_COVER, LV_STATE_PRESSED);
     lv_obj_set_style_border_side(b, LV_BORDER_SIDE_TOP, 0);
@@ -586,6 +617,11 @@ static void applyView(View v, uint8_t page) {
       topBarSetTitle("System");
       systemBuild(s_content);
       navMark(NAV_SYSTEM);
+      break;
+    case VIEW_LUA:
+      topBarSetTitle("Lua");
+      luaBuild(s_content);
+      navMark(NAV_LUA);
       break;
   }
 }
@@ -674,8 +710,10 @@ void tftUiTick50ms() {
       case VIEW_HOME:    homePoll();    break;
       case VIEW_PAGE:    pagePoll();    break;
       case VIEW_BROWSER: browserPoll(); break;
+      case VIEW_LUA:     luaPoll();     break;
       default: break;
     }
+    luaGlobalPoll();
     if (modalIsOpen()) modalPoll();
   }
   if (s_tick >= 20U) {                  // 1 s
@@ -686,8 +724,10 @@ void tftUiTick50ms() {
       case VIEW_HOME:   homeTick1s();   break;
       case VIEW_PAGE:   pageTick1s();   break;
       case VIEW_SYSTEM: systemTick1s(); break;
+      case VIEW_LUA:    luaTick1s();    break;
       default: break;
     }
+    luaBadgeRefresh();
   }
 }
 

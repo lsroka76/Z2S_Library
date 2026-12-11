@@ -1,15 +1,13 @@
-# Z2S TFT display (S3 host + C6 NCP, ESP32-S3 N16R8)
+# Z2S TFT display (S3 host + C6 NCP, ESP32-S3 N16R8 or N8R2)
 
 Initial sketch of the touch display for the Gemini gateway. Everything lives in
 `examples/Z2S_Gateway/src/tft/` and is compiled only with `-DUSE_TFT_DISPLAY=1`.
 Every other build (C6 standalone, S3 8 MB) gets empty translation units and
 needs neither LVGL nor LovyanGFX.
 
-Status: compiles and runs in the host simulator (`sim/`). The ESP32-S3 target
-build has **not** been compiled yet: the Arduino download hosts are blocked in
-the environment this was written in. First target build will likely need small
-fixes in `tft_z2s_bridge.cpp`, `tft_gateway.cpp` and `tft_web.cpp` (the files
-that touch Supla / Z2S / ESPUI headers).
+Status: the 16 MB build compiles in CI (devel_tft) and runs on a real N16R8
+board with the display and touch (11 Dec 2026). The N8R2 no-OTA build and the
+no-Zigbee display changes were checked in the host simulator (`sim/`) only.
 
 ## Hardware
 
@@ -71,6 +69,38 @@ CI: `unified.yml`, build mode **devel_tft** builds `S3_Host_16MB_logs` and
 its own online-update asset prefix (`z2s_version_info.cpp`), so it never pulls
 an 8 MB image. It is not in `full_release` yet.
 
+### ESP32-S3 N8R2 (8 MB flash, 2 MB quad PSRAM): no-OTA build
+
+The TFT + Lua image (about 3.3 MB with logs) does not fit two OTA slots in 8 MB,
+so N8R2 gets a single 5 MB app slot: board menu entry `z2s_s3_8MB_noota`,
+table `partitions/z2s_s3_8MB_noota.csv`:
+
+| Name | Type | Offset | Size |
+|---|---|---|---|
+| nvs | data/nvs | 0x9000 | 20 KB |
+| otadata | data/ota | 0xE000 | 8 KB |
+| app0 | app/ota_0 | 0x10000 | 5 MB |
+| spiffs (LittleFS) | data/spiffs | 0x510000 | 2.9 MB |
+| coredump | data/coredump | 0x7F0000 | 64 KB |
+
+```
+esp32:esp32:esp32s3:PartitionScheme=z2s_s3_8MB_noota,ZigbeeMode=zczr,FlashSize=8M,PSRAM=enabled
+-DESPASYNCHTTPUPDATESERVER_MODE=1 -DUSE_GEMINI_PROTOCOL=1 -DCONFIG_ZB_ENABLED=1 -DUSE_TFT_DISPLAY=1
+```
+
+* `PSRAM=enabled` (QSPI), not `opi`: N8R2 has quad PSRAM. With `opi` it does not boot.
+* Same wiring and same 3.3 V VCC as above (quad PSRAM leaves GPIO 33-37 free too).
+* Updates over USB only. There is no second app partition, so the gateway reports
+  "Hardware not capable of OTA" and the web panel hides cloud/online update
+  (same runtime check as the S3 4 MB build); `/update` uploads will fail too.
+* PSRAM budget: 2 MB. LVGL takes its fixed 256 KB pool; the display is skipped
+  (gateway runs without it) if less than 300 KB PSRAM is free at start.
+* CI: build mode **devel_tft** also builds `S3_Host_8MB_TFT_noOTA_logs` /
+  `_no_logs` (`Z2S_Gateway.S3_Host.8MB_TFT.no_OTA.*`).
+* Moving an existing 8 MB gateway: back up nvs (0x9000) and spiffs (0x670000 on
+  default_8MB), flash the `full_version` image over USB, write nvs back at 0x9000
+  and spiffs at **0x510000** (LittleFS grows to 2.9 MB on first mount).
+
 `TFT_BRINGUP_TEST_MODE=1` shows the Drop 1 hardware test screen instead of the
 dashboard.
 
@@ -108,6 +138,7 @@ empty polls), so I2C hiccups do not cut taps.
 | `tft_config.h/.cpp` | `TftConfigFile` (1296 B), sanitize, load / commit with CRC + .bak | any (copy in / out) |
 | `tft_driver.h/.cpp`, `tft_lgfx.h` | LovyanGFX panel + touch, LVGL display, UI task, queues | UI task (core 1) |
 | `tft_ui*.cpp`, `tft_power.cpp` | LVGL screens, modals, backlight, night clock | UI task |
+| `tft_lua.h/.cpp` | Lua page data: `z2s.tft_msg()` ring (PSRAM), script status, print() console | writes: Lua task, reads: UI |
 | `tft_web.h/.cpp`, `tft_web_assets.h` | `/tft` editor, `/api/tft/*`, ESPUI tab | async_tcp |
 | `tft_font_*.cpp`, `tft_fonts.h` | Montserrat + Font Awesome subsets with Polish letters | - |
 
@@ -115,6 +146,10 @@ Rules the code follows:
 
 * The UI never includes Supla or Z2S headers. It reads plain snapshots from the bridge
   and sends 8-byte `TftUiCommand`s through a 12-slot queue.
+* Text from Lua goes the other way through `tft_lua.cpp`: a 32 x 96 B ring in PSRAM
+  (about 3.5 KB, allocated on the first message) under a spinlock, plus a change
+  counter the UI reads every 250 ms. The Lua task never touches LVGL, and a script
+  that posts in a loop only overwrites the oldest entries.
 * `tftGatewayLoop()` runs the commands on loopTask, next to `SuplaDevice.iterate()`
   and the Lua commands, with the same element calls as the Lua bridge
   (toggle, `setDimmerBrightness`, `setTargetPosition`, `applyNewRuntimeSettings`, ...).
@@ -134,6 +169,12 @@ Rules the code follows:
 * `setup()`: `tftGatewaySetup()` after the Lua engine start, skipped in forced config mode
 * `loop()`: `tftGatewayLoop()` after `Z2S_LuaBridge::instance().drainCommands()`
 
+`z2s_lua_bindings.cpp`
+
+* `z2s.tft_msg()` / `z2s.tft_clear()` are registered in every build. Only the call
+  into `src/tft/tft_lua.h` is inside `#if defined(USE_TFT_DISPLAY)`, so without a
+  display they do nothing and a script runs unchanged.
+
 `z2s_web_gui.cpp`
 
 * include `src/tft/tft_web.h` (after `z2s_lua_web_gui.h`)
@@ -141,6 +182,12 @@ Rules the code follows:
 * `Z2S_startWebGUI()`: `tftWebRegisterRoutes()` after `Z2S_registerLuaHttpEndpoints()`
 
 ## Screens
+
+No-Zigbee mode (web GUI: Zigbee coprocessor mode "none"): the top bar has no ZB
+counter, Home has no C6 dot and offers "System" instead of "Pair Zigbee",
+Devices opens on the Channels list (all local, virtual, GPIO, I2C channels and
+gates), Permit Join (System view and page tiles) shows "Zigbee off" and sends
+nothing. Simulator: `z2s_tft_sim <dir> nozb`.
 
 * **Top bar**: page title, PAIR countdown, Zigbee online/total, Wi-Fi RSSI, clock.
 * **Home**: big clock, date, C6 / Supla / IP status, two pinned channels
@@ -151,6 +198,15 @@ Rules the code follows:
 * **Devices**: paged device list (battery, RSSI), channels of a device, all channels.
   Tapping a channel row controls it like a tile.
 * **System**: permit join with countdown and last joined device, two-tap reboot, diagnostics.
+* **Lua**: two tabs.
+  *Messages* lists what scripts post with `z2s.tft_msg()`, newest first, 4 per page.
+  A tap on a row shows the whole text. *Console* shows the script state, Lua memory,
+  events, the last error and the newest `print()` lines (the same 1 KB buffer as the
+  web console). *Clear* empties the tab you are on.
+  An `"alert"` message wakes the display (if "wake on alert" is set) and shows a red
+  banner on every other view. A tap on the banner opens the page, and it hides after 20 s.
+  Messages you have not seen yet show as a counter on the Lua button, coloured by
+  the highest level.
 * **Modals**: thermostat (arc, -/+ debounced 0.7 s, OFF / ON / AUTO) and slider
   (dimmer %, RGB colour %, shutter position, quick buttons).
 * **Power**: active, dimmed after `dim_timeout_s`, night clock (drifting, two pinned
@@ -192,9 +248,9 @@ units, 72 clock digits only. Each file is wrapped in `#if defined(USE_TFT_DISPLA
 
 ## Not done yet
 
-* Target compile and test on the hardware.
+* N8R2 build: first CI build and test on hardware.
 * Pushing changes from the gateway (`tftMarkChannelDirty()` is in place but no
   gateway code calls it; the 250 ms poll covers it for now).
 * Icon override (`icon_id`) and themes (`theme_id`) are stored but not used.
-* Alerts (flood, battery low) waking the display: `tftRequestWake()` exists,
-  nothing calls it except pairing.
+* Alerts from the gateway itself (flood, battery low) waking the display. For now a
+  Lua script can do it with `z2s.tft_msg(text, "alert")`.

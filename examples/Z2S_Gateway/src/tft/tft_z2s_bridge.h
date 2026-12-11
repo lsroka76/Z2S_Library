@@ -97,6 +97,7 @@ struct TftSysSnap {
   int8_t   supla_status  = 0;
   bool     zb_ready      = false;       // C6 NCP up and Zigbee started
   bool     zb_open       = false;       // permit join active
+  bool     zb_disabled   = false;       // no-Zigbee mode (coprocessor mode "none")
   uint16_t zb_open_left  = 0;           // seconds
   uint16_t dev_total     = 0;
   uint16_t dev_online    = 0;
@@ -117,6 +118,9 @@ struct TftSysSnap {
 bool     tftBridgeReadChannel(uint8_t ch, TftChSnap& out);
 bool     tftBridgeChannelName(uint8_t ch, char* buf, size_t buf_size);
 void     tftBridgeReadSys(TftSysSnap& out, bool with_counts);
+// S3 host started with Zigbee coprocessor mode "none" (no C6, local channels only).
+// Fixed at boot, before the UI starts.
+bool     tftBridgeZigbeeDisabled();
 
 // Devices in table order. Returns how many were written to out[].
 uint16_t tftBridgeDeviceCount();

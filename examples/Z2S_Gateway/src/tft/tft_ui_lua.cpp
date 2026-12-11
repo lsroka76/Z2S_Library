@@ -1,0 +1,449 @@
+// ============================================================================
+// Z2S TFT - Lua page (messages from z2s.tft_msg(), script status, print()
+// console), the alert banner and the unseen-messages badge on the nav.
+// UI task only; data comes from tft_lua.h.
+// ============================================================================
+
+#include "tft_config.h"
+
+#if defined(USE_TFT_DISPLAY)
+
+#include <stdio.h>
+#include <string.h>
+#include "tft_ui_internal.h"
+#include "tft_lua.h"
+
+namespace tftui {
+
+namespace {
+
+constexpr uint8_t  ROWS          = 4;
+constexpr size_t   CONSOLE_CAP   = 1040;    // engine ring is 1024 B
+constexpr uint32_t BANNER_MS     = 20000;
+
+enum LuaTab : uint8_t { TAB_MSGS = 0, TAB_CONSOLE };
+
+struct MsgRow {
+  lv_obj_t* row  = nullptr;
+  lv_obj_t* icon = nullptr;
+  lv_obj_t* text = nullptr;
+  lv_obj_t* time = nullptr;
+  uint32_t  seq  = 0;
+  char      full[TFT_LUA_MSG_LEN] = {};   // LONG_DOT edits the label text
+};
+
+// page objects (valid while VIEW_LUA is shown)
+lv_obj_t* s_parent      = nullptr;
+lv_obj_t* s_seg[2]      = {};
+lv_obj_t* s_pagelbl     = nullptr;
+lv_obj_t* s_prev        = nullptr;
+lv_obj_t* s_next        = nullptr;
+lv_obj_t* s_state       = nullptr;
+lv_obj_t* s_empty       = nullptr;
+MsgRow    s_rows[ROWS];
+lv_obj_t* s_status      = nullptr;
+lv_obj_t* s_error       = nullptr;
+lv_obj_t* s_cons_box    = nullptr;
+lv_obj_t* s_cons_lbl    = nullptr;
+
+LuaTab    s_tab         = TAB_MSGS;
+uint8_t   s_page        = 0;
+uint32_t  s_view_changes = 0xFFFFFFFFu;   // ring change count last drawn
+uint8_t   s_view_live    = 0xFF;          // live count last drawn (TTL expiry)
+uint32_t  s_cons_hash    = 0;
+char*     s_cons_buf     = nullptr;       // LVGL pool (PSRAM), kept once made
+
+// global (any view)
+uint32_t  s_seen_seq     = 0;             // newest seq the user has looked at
+uint32_t  s_banner_seq   = 0;             // newest alert already bannered
+uint32_t  s_glob_changes = 0;
+lv_obj_t* s_banner       = nullptr;
+lv_obj_t* s_banner_lbl   = nullptr;
+uint32_t  s_banner_until = 0;
+
+uint32_t levelColor(uint8_t level) {
+  switch (level) {
+    case TFT_LUA_ALERT: return COL_ALERT;
+    case TFT_LUA_WARN:  return COL_WARN;
+    default:            return COL_ACCENT;
+  }
+}
+
+const char* levelSymbol(uint8_t level) {
+  return (level == TFT_LUA_INFO) ? LV_SYMBOL_BELL : LV_SYMBOL_WARNING;
+}
+
+void fmtMsgTime(char* buf, size_t n, const TftLuaMsg& m) {
+  if (m.wall) {
+    struct tm t;
+    localtime_r(&m.wall, &t);
+    snprintf(buf, n, "%02d:%02d:%02d", t.tm_hour, t.tm_min, t.tm_sec);
+  } else {
+    // clock not set yet: time since boot
+    const uint32_t s = m.uptime_s;
+    snprintf(buf, n, "+%lu:%02lu", (unsigned long)(s / 3600U),
+             (unsigned long)((s / 60U) % 60U));
+  }
+}
+
+uint32_t fnv1a(const char* s) {
+  uint32_t h = 2166136261u;
+  for (; *s; ++s) h = (h ^ static_cast<uint8_t>(*s)) * 16777619u;
+  return h;
+}
+
+// ---------------------------------------------------------------------------
+// Banner (lv_layer_top) - an alert on any other view
+// ---------------------------------------------------------------------------
+void bannerHide() {
+  s_banner_until = 0;
+  setHidden(s_banner, true);
+}
+
+void bannerCb(lv_event_t*) {
+  bannerHide();
+  s_tab = TAB_MSGS;
+  s_page = 0;
+  modalClose();
+  showView(VIEW_LUA);
+}
+
+void bannerShow(const char* text) {
+  if (!s_banner) {
+    s_banner = lv_obj_create(lv_layer_top());
+    lv_obj_remove_style_all(s_banner);
+    lv_obj_set_size(s_banner, SCR_W - 16, 44);
+    lv_obj_set_pos(s_banner, 8, TOP_H + 6);
+    lv_obj_set_style_bg_color(s_banner, lv_color_hex(0x3B1010), 0);
+    lv_obj_set_style_bg_opa(s_banner, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_color(s_banner, lv_color_hex(COL_ALERT), 0);
+    lv_obj_set_style_border_width(s_banner, 2, 0);
+    lv_obj_set_style_radius(s_banner, 10, 0);
+    lv_obj_remove_flag(s_banner, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(s_banner, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(s_banner, bannerCb, LV_EVENT_CLICKED, nullptr);
+
+    lv_obj_t* ic = mkLabel(s_banner, &z2s_font_16, COL_ALERT, LV_SYMBOL_WARNING);
+    lv_obj_align(ic, LV_ALIGN_LEFT_MID, 12, 0);
+    s_banner_lbl = mkLabel(s_banner, &z2s_font_16, COL_TEXT, "");
+    setOneLine(s_banner_lbl, SCR_W - 16 - 40 - 34);
+    lv_obj_align(s_banner_lbl, LV_ALIGN_LEFT_MID, 38, 0);
+    lv_obj_t* chev = mkLabel(s_banner, &z2s_font_14, COL_MUTED, LV_SYMBOL_RIGHT);
+    lv_obj_align(chev, LV_ALIGN_RIGHT_MID, -10, 0);
+  }
+  setText(s_banner_lbl, text);
+  setHidden(s_banner, false);
+  lv_obj_move_foreground(s_banner);
+  s_banner_until = lv_tick_get() + BANNER_MS;
+}
+
+// ---------------------------------------------------------------------------
+// Messages tab
+// ---------------------------------------------------------------------------
+void rowCb(lv_event_t* e) {
+  // the row shows two lines; a tap shows the whole text
+  MsgRow* r = static_cast<MsgRow*>(lv_event_get_user_data(e));
+  if (r && r->seq && r->full[0]) toast(r->full);
+}
+
+void msgsRefresh() {
+  const uint32_t now_s = tftLuaUptimeS();
+  const uint8_t  live  = tftLuaMsgCount(now_s);
+  const uint8_t  pages = (live + ROWS - 1) / ROWS;
+  if (s_page >= pages) s_page = pages ? pages - 1 : 0;
+
+  char buf[16];
+  snprintf(buf, sizeof(buf), "%u/%u", pages ? s_page + 1 : 0, pages);
+  setText(s_pagelbl, buf);
+
+  TftLuaMsg msgs[ROWS];
+  const uint8_t n = tftLuaCopyMsgs(s_page * ROWS, msgs, ROWS, now_s);
+  for (uint8_t i = 0; i < ROWS; ++i) {
+    MsgRow& r = s_rows[i];
+    if (i >= n) { setHidden(r.row, true); r.seq = 0; continue; }
+    const TftLuaMsg& m = msgs[i];
+    r.seq = m.seq;
+    snprintf(r.full, sizeof(r.full), "%s", m.text);
+    setText(r.icon, levelSymbol(m.level));
+    setTextColor(r.icon, levelColor(m.level));
+    setText(r.text, m.text[0] ? m.text : " ");
+    setTextColor(r.text, m.level == TFT_LUA_ALERT ? COL_TEXT : 0xCBD5E1);
+    char t[16];
+    fmtMsgTime(t, sizeof(t), m);
+    setText(r.time, t);
+    lv_obj_set_style_border_color(r.row, lv_color_hex(m.level == TFT_LUA_INFO ? COL_BORDER
+                                                     : levelColor(m.level)), 0);
+    setHidden(r.row, false);
+  }
+  setHidden(s_empty, live != 0);
+
+  s_view_changes = tftLuaMsgChangeCount();
+  s_view_live    = live;
+  // looking at the list = seen
+  s_seen_seq = tftLuaMsgLastSeq();
+  s_banner_seq = s_seen_seq;
+  navBadge(NAV_LUA, 0, 0);
+}
+
+void msgsBuild(lv_obj_t* parent) {
+  lv_obj_t* list = lv_obj_create(parent);
+  lv_obj_remove_style_all(list);
+  lv_obj_set_pos(list, 0, 42);
+  lv_obj_set_size(list, SCR_W, CONTENT_H - 42);
+  lv_obj_remove_flag(list, LV_OBJ_FLAG_SCROLLABLE);
+
+  s_empty = mkLabel(list, &z2s_font_16, COL_MUTED,
+                    "No messages yet.\nScripts post here with z2s.tft_msg(\"text\").");
+  lv_obj_set_style_text_align(s_empty, LV_TEXT_ALIGN_CENTER, 0);
+  lv_obj_center(s_empty);
+
+  for (uint8_t i = 0; i < ROWS; ++i) {
+    MsgRow& r = s_rows[i];
+    r = MsgRow();
+    r.row = mkPanel(list, 8, 2 + i * 50, 464, 46, COL_PANEL);
+    lv_obj_set_style_bg_color(r.row, lv_color_hex(COL_PANEL_HI), LV_STATE_PRESSED);
+    lv_obj_add_flag(r.row, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(r.row, rowCb, LV_EVENT_CLICKED, &r);
+
+    r.icon = mkLabel(r.row, &z2s_font_16, COL_ACCENT, LV_SYMBOL_BELL);
+    lv_obj_align(r.icon, LV_ALIGN_LEFT_MID, 12, 0);
+
+    r.text = mkLabel(r.row, &z2s_font_14, COL_TEXT, "");
+    lv_label_set_long_mode(r.text, LV_LABEL_LONG_DOT);
+    lv_obj_set_style_text_line_space(r.text, 0, 0);
+    // one line sits centred, two lines fill the row, more end with "..."
+    lv_obj_set_width(r.text, 352);
+    lv_obj_set_height(r.text, LV_SIZE_CONTENT);
+    lv_obj_set_style_max_height(r.text, 2 * lv_font_get_line_height(&z2s_font_14), 0);
+    lv_obj_align(r.text, LV_ALIGN_LEFT_MID, 40, 0);
+
+    r.time = mkLabel(r.row, &z2s_font_14, COL_MUTED, "");
+    lv_obj_align(r.time, LV_ALIGN_RIGHT_MID, -10, 0);
+    setHidden(r.row, true);
+  }
+  msgsRefresh();
+}
+
+// ---------------------------------------------------------------------------
+// Console tab
+// ---------------------------------------------------------------------------
+void consoleRefresh(bool force) {
+  TftLuaStatus st;
+  tftLuaReadStatus(st);
+
+  char buf[96];
+  if (!st.available) {
+    setText(s_state, "Lua off");
+    setTextColor(s_state, COL_DIM);
+    setText(s_status, "Lua is not compiled into this firmware.");
+    setText(s_error, "");
+  } else {
+    const uint8_t RUNNING = 2, ERROR_ST = 3, SAFE = 4;
+    const uint32_t col = (st.state == RUNNING) ? COL_ON
+                       : (st.state == ERROR_ST || st.state == SAFE) ? COL_ALERT : COL_MUTED;
+    snprintf(buf, sizeof(buf), "\xE2\x80\xA2 %s", tftLuaStateName(st.state));
+    setText(s_state, buf);
+    setTextColor(s_state, col);
+
+    snprintf(buf, sizeof(buf), "Memory %lu / %lu KB   Events %lu   Dropped %lu",
+             (unsigned long)((st.used_bytes + 512U) / 1024U),
+             (unsigned long)(st.arena_bytes / 1024U),
+             (unsigned long)st.events, (unsigned long)st.dropped);
+    setText(s_status, buf);
+    if (st.last_error[0]) {
+      setText(s_error, st.last_error);
+      setTextColor(s_error, COL_ALERT);
+    } else {
+      snprintf(buf, sizeof(buf), "Script %lu B   Watchdog trips %lu   No errors",
+               (unsigned long)st.script_size, (unsigned long)st.wd_trips);
+      setText(s_error, buf);
+      setTextColor(s_error, COL_MUTED);
+    }
+  }
+
+  if (!s_cons_buf) {
+    s_cons_buf = static_cast<char*>(lv_malloc(CONSOLE_CAP));
+    if (!s_cons_buf) return;
+  }
+  const size_t len = tftLuaCopyConsole(s_cons_buf, CONSOLE_CAP);
+  const uint32_t h = fnv1a(s_cons_buf);
+  if (!force && h == s_cons_hash) return;
+  s_cons_hash = h;
+
+  // The engine ring may start inside a UTF-8 sequence or a line: start at
+  // the next full line when it is full, drop trailing newlines
+  char* p = s_cons_buf;
+  if (len >= 1000) {
+    char* nl = strchr(p, '\n');
+    if (nl) p = nl + 1;
+  }
+  while (*p && (static_cast<unsigned char>(*p) & 0xC0) == 0x80) ++p;
+  size_t l = strlen(p);
+  while (l && (p[l - 1] == '\n' || p[l - 1] == '\r' || p[l - 1] == ' ')) p[--l] = '\0';
+
+  setText(s_cons_lbl, *p ? p : "(console is empty - print() output shows here)");
+  setTextColor(s_cons_lbl, *p ? COL_TEXT : COL_DIM);
+  lv_obj_align(s_cons_lbl, LV_ALIGN_BOTTOM_LEFT, 0, 0);
+}
+
+void consoleBuild(lv_obj_t* parent) {
+  s_status = mkLabel(parent, &z2s_font_14, COL_TEXT, "");
+  setOneLine(s_status, 456);
+  lv_obj_set_pos(s_status, 12, 44);
+  s_error = mkLabel(parent, &z2s_font_14, COL_MUTED, "");
+  setOneLine(s_error, 456);
+  lv_obj_set_pos(s_error, 12, 63);
+
+  // newest lines at the bottom; older ones are clipped off the top
+  lv_obj_t* frame = mkPanel(parent, 8, 86, 464, CONTENT_H - 86 - 4, 0x0E1319);
+  // inner box = the clip area, so a cut line never runs over the border
+  s_cons_box = lv_obj_create(frame);
+  lv_obj_remove_style_all(s_cons_box);
+  lv_obj_set_size(s_cons_box, 464 - 2 - 16, CONTENT_H - 86 - 4 - 2 - 12);
+  lv_obj_align(s_cons_box, LV_ALIGN_CENTER, 0, 0);
+  lv_obj_remove_flag(s_cons_box, LV_OBJ_FLAG_SCROLLABLE);
+  s_cons_lbl = mkLabel(s_cons_box, &z2s_font_14, COL_TEXT, "");
+  lv_label_set_long_mode(s_cons_lbl, LV_LABEL_LONG_WRAP);
+  lv_obj_set_width(s_cons_lbl, 464 - 2 - 16);
+  lv_obj_set_style_text_line_space(s_cons_lbl, 1, 0);
+
+  s_cons_hash = 0;
+  consoleRefresh(true);
+}
+
+// ---------------------------------------------------------------------------
+// Header + tab switching
+// ---------------------------------------------------------------------------
+void luaFill();
+
+void fillAsyncCb(void*) {
+  if (activeView() == VIEW_LUA) luaFill();
+}
+
+void segCb(lv_event_t* e) {
+  const intptr_t v = reinterpret_cast<intptr_t>(lv_event_get_user_data(e));
+  s_tab = (v == 1) ? TAB_CONSOLE : TAB_MSGS;
+  lv_async_call(fillAsyncCb, nullptr);   // never delete the button in its own event
+}
+
+void pageCb(lv_event_t* e) {
+  const intptr_t d = reinterpret_cast<intptr_t>(lv_event_get_user_data(e));
+  const uint8_t live  = tftLuaMsgCount(tftLuaUptimeS());
+  const uint8_t pages = (live + ROWS - 1) / ROWS;
+  if (!pages) return;
+  s_page = static_cast<uint8_t>((s_page + pages + d) % pages);
+  msgsRefresh();
+}
+
+void clearCb(lv_event_t*) {
+  if (s_tab == TAB_MSGS) {
+    tftLuaClearMsgs();
+    s_page = 0;
+    msgsRefresh();
+  } else {
+    tftLuaClearConsole();
+    consoleRefresh(true);
+  }
+}
+
+void luaFill() {
+  lv_obj_clean(s_parent);
+  s_pagelbl = s_prev = s_next = s_state = s_empty = nullptr;
+  s_status = s_error = s_cons_box = s_cons_lbl = nullptr;
+  for (MsgRow& r : s_rows) r = MsgRow();
+
+  for (uint8_t i = 0; i < 2; ++i) {
+    const bool on = (i == s_tab);
+    s_seg[i] = mkButton(s_parent, 8 + i * 104, 4, 100, 34, i ? "Console" : "Messages",
+                        &z2s_font_14, on ? COL_ACCENT : COL_PANEL, segCb,
+                        reinterpret_cast<void*>(static_cast<intptr_t>(i)));
+    if (on) setTextColor(lv_obj_get_child(s_seg[i], 0), COL_BG);
+  }
+  mkButton(s_parent, 216, 4, 92, 34, LV_SYMBOL_TRASH "  Clear", &z2s_font_14, COL_PANEL,
+           clearCb, nullptr);
+
+  if (s_tab == TAB_MSGS) {
+    s_pagelbl = mkLabel(s_parent, &z2s_font_14, COL_MUTED, "");
+    lv_obj_set_width(s_pagelbl, 52);
+    lv_obj_set_style_text_align(s_pagelbl, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_pos(s_pagelbl, 316, 13);
+    s_prev = mkButton(s_parent, 372, 4, 48, 34, LV_SYMBOL_LEFT, &z2s_font_16, COL_PANEL,
+                      pageCb, reinterpret_cast<void*>(static_cast<intptr_t>(-1)));
+    s_next = mkButton(s_parent, 424, 4, 48, 34, LV_SYMBOL_RIGHT, &z2s_font_16, COL_PANEL,
+                      pageCb, reinterpret_cast<void*>(static_cast<intptr_t>(1)));
+    msgsBuild(s_parent);
+  } else {
+    s_state = mkLabel(s_parent, &z2s_font_16, COL_MUTED, "");
+    lv_obj_set_width(s_state, 156);
+    lv_obj_set_style_text_align(s_state, LV_TEXT_ALIGN_RIGHT, 0);
+    lv_obj_set_pos(s_state, 316, 12);
+    consoleBuild(s_parent);
+  }
+}
+
+}  // namespace
+
+// ---------------------------------------------------------------------------
+// View entry points (tft_ui.cpp)
+// ---------------------------------------------------------------------------
+void luaBuild(lv_obj_t* parent) {
+  s_parent = parent;
+  bannerHide();
+  luaFill();
+}
+
+void luaPoll() {
+  if (s_tab == TAB_MSGS && s_rows[0].row &&
+      tftLuaMsgChangeCount() != s_view_changes) {
+    msgsRefresh();
+  }
+}
+
+void luaTick1s() {
+  if (s_tab == TAB_MSGS) {
+    if (s_rows[0].row && tftLuaMsgCount(tftLuaUptimeS()) != s_view_live) msgsRefresh();
+  } else if (s_cons_lbl) {
+    consoleRefresh(false);
+  }
+}
+
+// Every 250 ms on any view (also VIEW_LUA): banner + nav badge
+void luaGlobalPoll() {
+  if (s_banner_until && static_cast<int32_t>(lv_tick_get() - s_banner_until) >= 0) {
+    bannerHide();
+  }
+
+  const uint32_t ch = tftLuaMsgChangeCount();
+  if (ch == s_glob_changes) return;
+  s_glob_changes = ch;
+  luaBadgeRefresh();
+
+  if (activeView() == VIEW_LUA && s_tab == TAB_MSGS) return;   // the list shows it
+
+  // newest alert not bannered yet
+  TftLuaMsg m[ROWS];
+  const uint8_t n = tftLuaCopyMsgs(0, m, ROWS, tftLuaUptimeS());
+  for (uint8_t i = 0; i < n; ++i) {
+    if (m[i].seq <= s_banner_seq) break;
+    if (m[i].level == TFT_LUA_ALERT) {
+      s_banner_seq = m[0].seq;
+      bannerShow(m[i].text);
+      return;
+    }
+  }
+}
+
+// Once a second too (messages with a TTL expire without a change count)
+void luaBadgeRefresh() {
+  if (activeView() == VIEW_LUA && s_tab == TAB_MSGS) {
+    navBadge(NAV_LUA, 0, 0);
+    return;
+  }
+  uint8_t cnt = 0;
+  const int8_t lvl = tftLuaUnseenLevel(s_seen_seq, tftLuaUptimeS(), &cnt);
+  navBadge(NAV_LUA, cnt, lvl < 0 ? 0 : levelColor(static_cast<uint8_t>(lvl)));
+}
+
+}  // namespace tftui
+
+#endif  // USE_TFT_DISPLAY

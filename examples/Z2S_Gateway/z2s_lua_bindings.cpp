@@ -25,6 +25,10 @@
 #include "z2s_channel_value.h"
 #include "z2s_pushover.h"
 
+#if defined(USE_TFT_DISPLAY)
+#include "src/tft/tft_lua.h"
+#endif
+
 /*****************************************************************************/
 // Pure C++ snapshot types & native enum tables (ZERO Lua calls under mutex)
 /*****************************************************************************/
@@ -1009,6 +1013,47 @@ int Z2S_LuaBridge::l_notify(lua_State* L) {
   return 1;
 }
 
+// z2s.tft_msg(text [, level [, ttl_s]]) -> true if shown
+//   level: "info" (default), "warn", "alert" or 0..2. An alert wakes the
+//   display and shows a banner on any view. ttl_s > 0 hides it after that
+//   many seconds. Without a TFT (other boards) it does nothing and returns
+//   false, so one script runs everywhere.
+int Z2S_LuaBridge::l_tft_msg(lua_State* L) {
+  size_t len = 0;
+  const char* text = luaL_checklstring(L, 1, &len);
+  int level = 0;
+  if (lua_type(L, 2) == LUA_TSTRING) {
+    const char* s = lua_tostring(L, 2);
+    if      (strcmp(s, "info")  == 0) level = 0;
+    else if (strcmp(s, "warn")  == 0) level = 1;
+    else if (strcmp(s, "alert") == 0) level = 2;
+    else return luaL_argerror(L, 2, "level must be \"info\", \"warn\" or \"alert\"");
+  } else if (!lua_isnoneornil(L, 2)) {
+    lua_Integer l = luaL_checkinteger(L, 2);
+    luaL_argcheck(L, l >= 0 && l <= 2, 2, "level must be 0..2");
+    level = static_cast<int>(l);
+  }
+  lua_Integer ttl = luaL_optinteger(L, 3, 0);
+  luaL_argcheck(L, ttl >= 0 && ttl <= 65535, 3, "ttl_s must be 0..65535");
+#if defined(USE_TFT_DISPLAY)
+  lua_pushboolean(L, tftLuaPushMsg(text, len, static_cast<uint8_t>(level),
+                                   static_cast<uint16_t>(ttl)) ? 1 : 0);
+#else
+  (void)text; (void)len; (void)level; (void)ttl;
+  lua_pushboolean(L, 0);
+#endif
+  return 1;
+}
+
+// z2s.tft_clear() - removes every message from the TFT Lua page
+int Z2S_LuaBridge::l_tft_clear(lua_State* L) {
+#if defined(USE_TFT_DISPLAY)
+  tftLuaClearMsgs();
+#endif
+  (void)L;
+  return 0;
+}
+
 void Z2S_LuaBridge::registerBindings(lua_State* L) {
   static constexpr luaL_Reg funcs[] = {
     {"get",            l_get},
@@ -1029,6 +1074,8 @@ void Z2S_LuaBridge::registerBindings(lua_State* L) {
     {"tick_ms",        l_tick_ms},
     {"elapsed_ms",     l_elapsed_ms},
     {"notify",         l_notify},
+    {"tft_msg",        l_tft_msg},
+    {"tft_clear",      l_tft_clear},
     {nullptr,          nullptr}
   };
   luaL_newlib(L, funcs);

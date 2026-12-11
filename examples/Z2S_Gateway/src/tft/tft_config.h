@@ -23,7 +23,7 @@
 #if defined(USE_TFT_DISPLAY) && !defined(TFT_HOST_SIM)
   #if !defined(CONFIG_IDF_TARGET_ESP32S3) || \
       !(defined(BOARD_HAS_PSRAM) || defined(CONFIG_SPIRAM))
-    #error "USE_TFT_DISPLAY needs an ESP32-S3 build with PSRAM (PSRAM=opi)"
+    #error "USE_TFT_DISPLAY needs an ESP32-S3 build with PSRAM (PSRAM=opi or PSRAM=enabled)"
   #endif
 #endif
 

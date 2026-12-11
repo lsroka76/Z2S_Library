@@ -132,6 +132,27 @@ z2s.notify(string.format("Bathroom humidity %.0f %%", z2s.get(21, "humi")), "Bat
 z2s.notify("Kitchen {12|1} °C at {time}&sound=siren", "Kitchen", 1)
 ```
 
+## TFT display messages
+
+```lua
+z2s.tft_msg(text [, level [, ttl_s]]) -> bool
+z2s.tft_clear()
+```
+
+On a gateway with the 3.5" TFT display (S3 N16R8 build), `z2s.tft_msg()` adds a line to the **Lua** page of the display. It returns `true` if the message was added. Without a display it does nothing and returns `false`, so the same script runs on every gateway.
+
+- `text`: up to 95 bytes (longer text is cut). New lines and tabs become spaces.
+- `level`: `"info"` (default), `"warn"` or `"alert"`, or `0`, `1` or `2`. An alert wakes the display (if "wake on alert" is set in the TFT settings) and shows a red banner on every screen. Tap the banner to open the Lua page.
+- `ttl_s`: optional. The message disappears after this many seconds. `0` (default) keeps it until it is cleared or pushed out.
+
+The page keeps the newest 32 messages. `z2s.tft_clear()` removes them all. The page's **Console** tab shows the script state, memory, the last error and the newest `print()` output.
+
+```lua
+z2s.tft_msg("Heating on")
+z2s.tft_msg(string.format("Bathroom humidity %.0f %%", z2s.get(21, "humi")), "warn", 600)
+z2s.tft_msg("Water leak in the bathroom!", "alert")
+```
+
 ## Setting values
 
 | Function | What it does |

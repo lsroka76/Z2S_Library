@@ -297,6 +297,12 @@ static inline void maskSet(uint64_t& m, int16_t idx) {
   if (idx >= 0 && idx < 64) m |= (1ULL << idx);
 }
 
+extern bool _zigbee_ncp_disabled;   // Z2S_Gateway.ino
+
+bool tftBridgeZigbeeDisabled() {
+  return _zigbee_ncp_disabled;
+}
+
 void tftBridgeReadSys(TftSysSnap& s, bool with_counts) {
   TftSysSnap prev_names;   // keep last_joined between calls without counts
   copyName(prev_names.last_joined, sizeof(prev_names.last_joined), s.last_joined);
@@ -313,7 +319,8 @@ void tftBridgeReadSys(TftSysSnap& s, bool with_counts) {
   s.supla_ready  = (SuplaDevice.getCurrentStatus() == STATUS_REGISTERED_AND_READY);
 
   // --- Zigbee --------------------------------------------------------------
-  s.zb_ready = Zigbee.started();
+  s.zb_disabled = _zigbee_ncp_disabled;
+  s.zb_ready = !s.zb_disabled && Zigbee.started();
   const uint32_t deadline = s_open_deadline_ms;
   if (deadline) {
     int32_t left = static_cast<int32_t>(deadline - millis());

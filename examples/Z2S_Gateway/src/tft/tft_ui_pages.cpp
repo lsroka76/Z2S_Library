@@ -127,8 +127,9 @@ void refreshSysTile(Tile& t) {
       setText(t.sub, "tap to stop");
       setBorder(t, true);
     } else {
-      setValue(t, "Pair", COL_TEXT);
-      setText(t.sub, sy.zb_ready ? "permit join 180 s" : "Zigbee not ready");
+      setValue(t, sy.zb_disabled ? "Off" : "Pair", sy.zb_disabled ? COL_DIM : COL_TEXT);
+      setText(t.sub, sy.zb_disabled ? "Zigbee off" :
+                     (sy.zb_ready ? "permit join 180 s" : "Zigbee not ready"));
       setBorder(t, false);
     }
   } else if (t.param == TFT_ACT_REBOOT) {
@@ -282,6 +283,8 @@ void runAction(Tile& t, uint8_t action) {
 
   if (action == TFT_TAP_SYS_CMD) {
     if (t.param == TFT_ACT_PERMIT_JOIN) {
+      if (sys().zb_disabled) { toast("Zigbee is off"); return; }
+      if (!sys().zb_ready && !sys().zb_open) { toast("Zigbee is not ready"); return; }
       sendCmd(0xFF, TFT_ACT_PERMIT_JOIN, sys().zb_open ? 0 : 180);
       toast(sys().zb_open ? "Closing Zigbee network" : "Zigbee pairing open for 180 s");
     } else if (t.param == TFT_ACT_REBOOT) {

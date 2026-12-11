@@ -99,6 +99,10 @@ z2s.action(ch, action) -> bool (queued)
 z2s.notify(text [, title [, priority]]) -> bool (queued; max 8 waiting)
   Pushover notification with free text; priority -2..2. Text may hold "&key=value"
   fields (sound, url, ...) and {ch}, {ch.field}, {ch|decimals}, {time}, {date}.
+z2s.tft_msg(text [, level [, ttl_s]]) -> bool   line on the TFT "Lua" page (S3 TFT build;
+  false and no-op elsewhere). level "info"|"warn"|"alert" or 0..2; alert wakes the display
+  and shows a banner. ttl_s > 0 hides it after that many seconds. Max 95 bytes, newest 32 kept.
+z2s.tft_clear()               removes all TFT messages
 z2s.set_brightness(ch, pct)   dimmer, RGBCCT (white part) or Local PWM, 0..100
 z2s.set_rgb(ch, r, g, b [, pct])   Zigbee RGB/RGBCCT colour 0..255, colour brightness 1..100
   (nil = keep / last); switches white off

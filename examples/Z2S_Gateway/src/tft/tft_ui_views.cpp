@@ -43,6 +43,7 @@ void homeCardCb(lv_event_t* e) {
   switch (c->shortcut) {
     case 1: showView(VIEW_SYSTEM); return;
     case 2: openBrowserChannels(-2); return;
+    case 3: showView(VIEW_SYSTEM); return;
     default: channelTap(c->ch, c->title, TFT_TAP_AUTO); return;
   }
 }
@@ -64,6 +65,12 @@ void homeCardRefresh(HomeCard& c) {
   if (c.shortcut == 2) {
     char buf[24];
     snprintf(buf, sizeof(buf), "%u", sys().channels);
+    setText(c.value, buf);
+    return;
+  }
+  if (c.shortcut == 3) {
+    char buf[24];
+    fmtUptime(buf, sizeof(buf), sys().uptime_s);
     setText(c.value, buf);
     return;
   }
@@ -98,6 +105,8 @@ void homeCardBuild(lv_obj_t* parent, HomeCard& c, int32_t x, int32_t y, uint8_t 
   c = HomeCard();
   c.ch = ch;
   c.shortcut = (ch == TFT_CH_NONE) ? fallback_shortcut : 0;
+  // no-Zigbee mode: "Pair Zigbee" makes no sense, offer System instead
+  if (c.shortcut == 1 && tftBridgeZigbeeDisabled()) c.shortcut = 3;
 
   c.card = mkPanel(parent, x, y, 200, 110, COL_PANEL);
   lv_obj_set_style_bg_color(c.card, lv_color_hex(COL_PANEL_HI), LV_STATE_PRESSED);
@@ -107,6 +116,7 @@ void homeCardBuild(lv_obj_t* parent, HomeCard& c, int32_t x, int32_t y, uint8_t 
   const char* icon = LV_SYMBOL_DUMMY;
   if (c.shortcut == 1)      { snprintf(c.title, sizeof(c.title), "Pair Zigbee");  icon = LV_SYMBOL_PLUS; }
   else if (c.shortcut == 2) { snprintf(c.title, sizeof(c.title), "All channels"); icon = LV_SYMBOL_LIST; }
+  else if (c.shortcut == 3) { snprintf(c.title, sizeof(c.title), "System");       icon = LV_SYMBOL_SETTINGS; }
   else if (!tftBridgeChannelName(ch, c.title, sizeof(c.title)) || !c.title[0]) {
     snprintf(c.title, sizeof(c.title), "Channel %u", ch);
   }
@@ -120,7 +130,8 @@ void homeCardBuild(lv_obj_t* parent, HomeCard& c, int32_t x, int32_t y, uint8_t 
   lv_obj_align(c.value, LV_ALIGN_LEFT_MID, 10, 4);
   c.sub = mkLabel(c.card, &z2s_font_14, COL_MUTED,
                   c.shortcut == 1 ? "permit join 180 s" :
-                  (c.shortcut == 2 ? "browse and control" : ""));
+                  (c.shortcut == 2 ? "browse and control" :
+                  (c.shortcut == 3 ? "uptime, diagnostics" : "")));
   setOneLine(c.sub, 180);
   lv_obj_align(c.sub, LV_ALIGN_BOTTOM_LEFT, 10, -8);
   homeCardRefresh(c);
@@ -140,13 +151,17 @@ void homeHealth() {
   setText(s_h_date, buf);
 
   // C6 / Supla / Wi-Fi
-  setTextColor(s_h_dot[0], sy.zb_ready ? COL_ON : COL_ALERT);
+  setTextColor(s_h_dot[0], sy.zb_ready ? COL_ON : COL_ALERT);   // hidden when Zigbee is off
   setTextColor(s_h_dot[1], sy.supla_ready ? COL_ON : COL_WARN);
   setTextColor(s_h_dot[2], sy.wifi_up ? COL_ON : COL_ALERT);
   setText(s_h_txt[2], sy.ip[0] ? sy.ip : "no network");
 
-  snprintf(buf, sizeof(buf), "Zigbee %u/%u online  " "\xE2\x80\xA2" "  %u channels",
-           sy.dev_online, sy.dev_total, sy.channels);
+  if (sy.zb_disabled) {
+    snprintf(buf, sizeof(buf), "Zigbee off  " "\xE2\x80\xA2" "  %u channels", sy.channels);
+  } else {
+    snprintf(buf, sizeof(buf), "Zigbee %u/%u online  " "\xE2\x80\xA2" "  %u channels",
+             sy.dev_online, sy.dev_total, sy.channels);
+  }
   setText(s_h_summary, buf);
 }
 
@@ -388,6 +403,10 @@ uint16_t  s_s_open_total = 180;
 
 void pairCb(lv_event_t*) {
   const bool open = sys().zb_open;
+  if (sys().zb_disabled) {
+    toast("Zigbee is off (coprocessor mode: none)");
+    return;
+  }
   if (!sys().zb_ready && !open) {
     toast("Zigbee is not ready (C6 offline?)");
     return;
@@ -416,7 +435,11 @@ void systemRefresh() {
   char buf[64];
 
   // pairing
-  if (sy.zb_open) {
+  if (sy.zb_disabled) {
+    snprintf(buf, sizeof(buf), LV_SYMBOL_CLOSE "  Zigbee off");
+    lv_obj_set_style_bg_color(s_s_pair_btn, lv_color_hex(COL_PANEL), 0);
+    setHidden(s_s_pair_bar, true);
+  } else if (sy.zb_open) {
     snprintf(buf, sizeof(buf), LV_SYMBOL_STOP "  Stop pairing  %u:%02u",
              sy.zb_open_left / 60U, sy.zb_open_left % 60U);
     lv_obj_set_style_bg_color(s_s_pair_btn, lv_color_hex(0x14532D), 0);
@@ -431,7 +454,8 @@ void systemRefresh() {
   }
   setText(s_s_pair_lbl, buf);
 
-  if (sy.last_joined[0]) snprintf(buf, sizeof(buf), "Last joined: %s", sy.last_joined);
+  if (sy.zb_disabled)    snprintf(buf, sizeof(buf), "No Zigbee coprocessor. Local channels only.");
+  else if (sy.last_joined[0]) snprintf(buf, sizeof(buf), "Last joined: %s", sy.last_joined);
   else if (!sy.zb_ready) snprintf(buf, sizeof(buf), LV_SYMBOL_WARNING " Zigbee not ready");
   else                   snprintf(buf, sizeof(buf), "Put the device in pairing mode");
   setText(s_s_pair_info, buf);
@@ -448,6 +472,10 @@ void systemRefresh() {
   fmtUptime(up, sizeof(up), sy.uptime_s);
   lv_mem_monitor_t mon{};
   lv_mem_monitor(&mon);
+  char zb[40];
+  if (sy.zb_disabled) snprintf(zb, sizeof(zb), "off, %u ch", sy.channels);
+  else snprintf(zb, sizeof(zb), "%s, %u/%u, %u ch", sy.zb_ready ? "up" : "C6 DOWN",
+                sy.dev_online, sy.dev_total, sy.channels);
   char diag[400];
   snprintf(diag, sizeof(diag),
            "IP       %s\n"
@@ -458,7 +486,7 @@ void systemRefresh() {
            "Block    %lu KB\n"
            "PSRAM    %lu KB free\n"
            "LVGL     %u%% of %lu KB\n"
-           "Zigbee   %s, %u/%u, %u ch\n"
+           "Zigbee   %s\n"
            "Supla    %s (%d)",
            sy.ip[0] ? sy.ip : "-",
            sy.wifi_up ? "up" : "down", sy.wifi_rssi,
@@ -468,8 +496,7 @@ void systemRefresh() {
            (unsigned long)(sy.sram_largest / 1024U),
            (unsigned long)(sy.psram_free / 1024U),
            static_cast<unsigned>(mon.used_pct), (unsigned long)(mon.total_size / 1024U),
-           sy.zb_ready ? "up" : "C6 DOWN",
-           sy.dev_online, sy.dev_total, sy.channels,
+           zb,
            sy.supla_ready ? "registered" : "not ready", sy.supla_status);
   setText(s_s_diag, diag);
 }
@@ -487,12 +514,18 @@ void homeBuild(lv_obj_t* parent) {
   lv_obj_set_pos(s_h_date, 18, 92);
 
   static const char* const NAMES[3] = { "C6", "Supla", "" };
+  const bool no_zb = tftBridgeZigbeeDisabled();
   int32_t x = 18;
   for (uint8_t i = 0; i < 3; ++i) {
     s_h_dot[i] = mkLabel(parent, &z2s_font_16, COL_DIM, "\xE2\x80\xA2");
     lv_obj_set_pos(s_h_dot[i], x, 134);
     s_h_txt[i] = mkLabel(parent, &z2s_font_14, COL_TEXT, NAMES[i]);
     lv_obj_set_pos(s_h_txt[i], x + 12, 136);
+    if (i == 0 && no_zb) {   // no C6 in no-Zigbee mode: drop its dot
+      setHidden(s_h_dot[0], true);
+      setHidden(s_h_txt[0], true);
+      continue;
+    }
     x += (i == 0) ? 52 : 76;
   }
 

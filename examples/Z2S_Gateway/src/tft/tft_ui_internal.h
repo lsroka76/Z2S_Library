@@ -50,7 +50,10 @@ uint32_t accentColor(uint8_t color_id, uint32_t fallback);
 // ---------------------------------------------------------------------------
 // Views
 // ---------------------------------------------------------------------------
-enum View : uint8_t { VIEW_HOME = 0, VIEW_PAGE, VIEW_BROWSER, VIEW_SYSTEM };
+enum View : uint8_t { VIEW_HOME = 0, VIEW_PAGE, VIEW_BROWSER, VIEW_SYSTEM, VIEW_LUA };
+
+// Bottom navigation buttons
+enum NavId : uint8_t { NAV_HOME = 0, NAV_PAGES, NAV_DEVICES, NAV_SYSTEM, NAV_LUA, NAV_COUNT };
 
 void showView(View v, uint8_t page = 0);   // rebuilds the content area
 View activeView();
@@ -96,6 +99,8 @@ bool sendCmd(uint8_t ch, uint8_t action, int32_t value, int16_t param = 0);
 // Frame (tft_ui.cpp)
 // ---------------------------------------------------------------------------
 void topBarSetTitle(const char* title);
+// Small counter on a nav button; count 0 hides it
+void navBadge(uint8_t nav_id, uint8_t count, uint32_t color);
 
 // ---------------------------------------------------------------------------
 // Custom pages (tft_ui_pages.cpp)
@@ -130,6 +135,15 @@ void browserPoll();
 void browserSetFilter(int16_t device_index);   // -1 = device list
 void systemBuild(lv_obj_t* parent);
 void systemTick1s();
+
+// ---------------------------------------------------------------------------
+// Lua page, alert banner, nav badge (tft_ui_lua.cpp)
+// ---------------------------------------------------------------------------
+void luaBuild(lv_obj_t* parent);
+void luaPoll();                 // 250 ms while VIEW_LUA is shown
+void luaTick1s();               // 1 s while VIEW_LUA is shown
+void luaGlobalPoll();           // 250 ms on every view
+void luaBadgeRefresh();         // 1 s on every view
 
 // ---------------------------------------------------------------------------
 // Power / night clock (tft_power.cpp)

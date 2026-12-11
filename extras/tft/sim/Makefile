@@ -19,7 +19,7 @@ CXXFLAGS := $(CFLAGS_COMMON) -std=gnu++17 -Wextra -Wno-unused-parameter -Wno-mis
 
 LV_SRC  := $(shell find $(LVGL)/src -name '*.c')
 LV_OBJ  := $(patsubst $(LVGL)/%.c,$(BUILD)/lv/%.o,$(LV_SRC))
-UI_SRC  := $(wildcard $(TFT)/tft_ui*.cpp) $(TFT)/tft_power.cpp $(TFT)/tft_config.cpp \
+UI_SRC  := $(wildcard $(TFT)/tft_ui*.cpp) $(TFT)/tft_power.cpp $(TFT)/tft_config.cpp $(TFT)/tft_lua.cpp \
            $(wildcard $(TFT)/tft_font_*.cpp)
 UI_OBJ  := $(patsubst $(TFT)/%.cpp,$(BUILD)/ui/%.o,$(UI_SRC))
 

@@ -75,6 +75,9 @@ jobs:
           # (2 x 6 MB OTA app slots, 3.9 MB LittleFS). USE_TFT_DISPLAY builds the TFT UI.
           S3_16MB = "esp32:esp32:esp32s3:PartitionScheme=z2s_s3_16MB,ZigbeeMode=zczr,FlashSize=16M,PSRAM=opi"
           S3_TFT_FLAGS = S3_FLAGS + " -DUSE_TFT_DISPLAY=1"
+          # S3 N8R2 (8 MB flash, 2 MB quad PSRAM) with the TFT: one 5 MB app slot,
+          # no OTA (USB updates only): partitions/z2s_s3_8MB_noota.csv
+          S3_8MB_NOOTA = "esp32:esp32:esp32s3:PartitionScheme=z2s_s3_8MB_noota,ZigbeeMode=zczr,FlashSize=8M,PSRAM=enabled"
           NCP_4MB = "esp32:esp32:esp32c6:PartitionScheme=zigbee_zczr,ZigbeeMode=zczr,FlashSize=4M"
 
           # id: (sketch, chip, fqbn, extra cpp flags, update_only name, full_version name)
@@ -103,6 +106,12 @@ jobs:
             "S3_Host_16MB_no_logs": ("Z2S_Gateway", "esp32s3", S3_16MB, S3_TFT_FLAGS,
               "Z2S_Gateway.S3_Host.16MB.OTA.no_logs.update_only.bin",
               "Z2S_Gateway.S3_Host.16MB.OTA.no_logs.full_version.bin"),
+            "S3_Host_8MB_TFT_noOTA_logs": ("Z2S_Gateway", "esp32s3", S3_8MB_NOOTA + ",DebugLevel=verbose", S3_TFT_FLAGS,
+              "Z2S_Gateway.S3_Host.8MB_TFT.no_OTA.logs.update_only.bin",
+              "Z2S_Gateway.S3_Host.8MB_TFT.no_OTA.logs.full_version.bin"),
+            "S3_Host_8MB_TFT_noOTA_no_logs": ("Z2S_Gateway", "esp32s3", S3_8MB_NOOTA, S3_TFT_FLAGS,
+              "Z2S_Gateway.S3_Host.8MB_TFT.no_OTA.no_logs.update_only.bin",
+              "Z2S_Gateway.S3_Host.8MB_TFT.no_OTA.no_logs.full_version.bin"),
             "S3_Host_4MB_logs": ("Z2S_Gateway", "esp32s3", S3_4MB + ",DebugLevel=verbose", S3_FLAGS,
               "Z2S_Gateway.S3_Host.4MB.no_OTA.logs.update_only.bin",
               "Z2S_Gateway.S3_Host.4MB.no_OTA.logs.full_version.bin"),
@@ -137,7 +146,8 @@ jobs:
             "devel_s3": ["S3_Host_8MB_logs", "S3_Host_8MB_no_logs",
                          "S3_Host_4MB_logs", "S3_Host_4MB_no_logs"],
             # 16 MB TFT build only, until it joins the other modes
-            "devel_tft": ["S3_Host_16MB_logs", "S3_Host_16MB_no_logs"],
+            "devel_tft": ["S3_Host_16MB_logs", "S3_Host_16MB_no_logs",
+                          "S3_Host_8MB_TFT_noOTA_logs", "S3_Host_8MB_TFT_noOTA_no_logs"],
             "ncp_only": ["C6_NCP_4MB_logs", "C6_NCP_4MB_no_logs",
                          "C6_NCP_4MB_tx16_rx17_logs", "C6_NCP_4MB_tx16_rx17_no_logs"],
           }
@@ -229,6 +239,7 @@ jobs:
           cp ./partitions/boards336.txt ~/.arduino15/packages/esp32/hardware/esp32/3.3.6/boards.txt
           cp ./partitions/custom_zigbee_zczr.csv ~/.arduino15/packages/esp32/hardware/esp32/3.3.6/tools/partitions/custom_zigbee_zczr.csv
           cp ./partitions/z2s_s3_16MB.csv ~/.arduino15/packages/esp32/hardware/esp32/3.3.6/tools/partitions/z2s_s3_16MB.csv
+          cp ./partitions/z2s_s3_8MB_noota.csv ~/.arduino15/packages/esp32/hardware/esp32/3.3.6/tools/partitions/z2s_s3_8MB_noota.csv
           if [ -f ./partitions/ncp_zigbee_zczr.csv ]; then
             cp ./partitions/ncp_zigbee_zczr.csv ~/.arduino15/packages/esp32/hardware/esp32/3.3.6/tools/partitions/zigbee_zczr.csv
           fi

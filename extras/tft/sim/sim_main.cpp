@@ -19,6 +19,7 @@
 #include "tft_driver.h"
 #include "tft_ui.h"
 #include "tft_z2s_bridge.h"
+#include "tft_lua.h"
 
 // ---------------------------------------------------------------------------
 // fake gateway
@@ -39,6 +40,7 @@ struct FakeDev {
 static std::vector<FakeCh>  g_ch;
 static std::vector<FakeDev> g_dev;
 static bool     g_zb_open = false;
+static bool     g_zb_disabled = false;   // "nozb": no-Zigbee mode (coprocessor mode none)
 static uint32_t g_zb_open_until = 0;
 static uint8_t  g_backlight = 0;
 static std::vector<std::string> g_log;
@@ -126,6 +128,8 @@ bool tftBridgeChannelName(uint8_t ch, char* buf, size_t n) {
   return true;
 }
 
+bool tftBridgeZigbeeDisabled() { return g_zb_disabled; }
+
 void tftBridgeReadSys(TftSysSnap& s, bool) {
   s = TftSysSnap();
   s.wifi_up = true;
@@ -133,7 +137,8 @@ void tftBridgeReadSys(TftSysSnap& s, bool) {
   strcpy(s.ip, "192.168.1.47");
   s.supla_ready = true;
   s.supla_status = 17;
-  s.zb_ready = true;
+  s.zb_disabled = g_zb_disabled;
+  s.zb_ready = !g_zb_disabled;
   if (g_zb_open && static_cast<int32_t>(g_zb_open_until - simMs()) > 0) {
     s.zb_open = true;
     s.zb_open_left = static_cast<uint16_t>((g_zb_open_until - simMs()) / 1000);
@@ -237,6 +242,36 @@ void tftSetBacklightPct(uint8_t pct) { g_backlight = pct; }
 void tftRequestWake() { tftUiWake(); }
 bool tftPushCommand(const TftUiCommand& cmd) { tftBridgeExecute(cmd); return true; }
 bool tftPopCommand(TftUiCommand&) { return false; }
+
+// ---------------------------------------------------------------------------
+// fake Lua engine (tft_lua.h): the message ring itself is the real tft_lua.cpp
+// ---------------------------------------------------------------------------
+static uint32_t simMs();
+static std::string g_console =
+    "[boot] script loaded (2140 B)\n"
+    "heating: salon 21.4 -> setpoint 21.5\n"
+    "watch 12:on_change registered\n"
+    "[ERR humidity] attempt to compare nil with number\n"
+    "pump cycle 3/12 done\n";
+uint32_t tftSimUptimeS() { return simMs() / 1000U + 3600U; }
+void tftLuaReadStatus(TftLuaStatus& st) {
+  st = TftLuaStatus();
+  st.available = true;
+  st.state = 2;  // RUNNING
+  st.used_bytes = 41 * 1024 + 300;
+  st.arena_bytes = 256 * 1024;
+  st.events = 1234;
+  st.dropped = 0;
+  st.script_size = 2140;
+}
+size_t tftLuaCopyConsole(char* dst, size_t cap) {
+  snprintf(dst, cap, "%s", g_console.c_str());
+  return strlen(dst);
+}
+void tftLuaClearConsole() { g_console.clear(); }
+static void luaMsg(const char* t, uint8_t lvl, uint16_t ttl = 0) {
+  tftLuaPushMsg(t, strlen(t), lvl, ttl);
+}
 
 // ---------------------------------------------------------------------------
 // display, touch, clock
@@ -360,11 +395,12 @@ static void demoLayout() {
   if (!tftConfigCommit(c)) printf("commit failed\n");
 }
 
-// nav buttons (bottom bar, 4 x 120 px)
-static void nav(int i) { tap(60 + i * 120, 298); }
+// nav buttons (bottom bar, 5 x 96 px)
+static void nav(int i) { tap(48 + i * 96, 298); }
 
 int main(int argc, char** argv) {
   const char* dir = argc > 1 ? argv[1] : ".";
+  g_zb_disabled = (argc > 2 && strcmp(argv[2], "nozb") == 0);
   buildFakeGateway();
 
   lv_init();
@@ -382,6 +418,20 @@ int main(int argc, char** argv) {
   tftUiInit(disp);
   run(1200);
   shot(dir, "home_defaults");
+
+  if (g_zb_disabled) {          // no-Zigbee mode: only the screens that differ
+    nav(2);  shot(dir, "nozb_devices");
+    nav(3);  shot(dir, "nozb_system");
+    tap(119, 32 + 8 + 10 + 32); run(300); shot(dir, "nozb_pair_tap");
+    demoLayout();
+    run(600);
+    nav(0);  shot(dir, "nozb_home_pinned");
+    nav(1); nav(1); nav(1); shot(dir, "nozb_page3_permit_join");
+    tap(358, 32 + 181); run(300); shot(dir, "nozb_page3_permit_tap");
+    printf("\ncommands sent by the UI:\n");
+    for (auto& l : g_log) printf("  %s\n", l.c_str());
+    return 0;
+  }
 
   demoLayout();
   run(600);
@@ -406,6 +456,29 @@ int main(int argc, char** argv) {
   nav(2);  shot(dir, "devices");
   tap(240, 100); run(300); shot(dir, "device_channels");
   nav(3);  shot(dir, "system");
+
+  // Lua page: messages, badge, banner, console
+  luaMsg("Pompa C.W.U. włączona", TFT_LUA_INFO);
+  luaMsg("Bateria czujnika zalania 12% - wymień wkrótce", TFT_LUA_WARN);
+  luaMsg("Okno w sypialni otwarte, a ogrzewanie pracuje od 25 minut. Zamknij okno albo wyłącz głowicę.", TFT_LUA_INFO);
+  run(600); shot(dir, "lua_badge");
+  nav(4);  shot(dir, "lua_messages");
+  tap(240, 32 + 42 + 2 + 50 * 2 + 23); run(200); shot(dir, "lua_message_tap");
+  run(3000);
+  tap(160, 32 + 21); run(300); shot(dir, "lua_console");
+  for (int i = 0; i < 40; ++i) {
+    char b[64]; snprintf(b, sizeof(b), "loop %d: temp 21.%d C\n", i, i % 10);
+    g_console += b;
+  }
+  if (g_console.size() > 1024) g_console.erase(0, g_console.size() - 1024);
+  run(1200); shot(dir, "lua_console_full");
+  tap(60, 32 + 21); run(300);
+  nav(0);
+  luaMsg("ZALANIE! Czujnik w łazience wykrył wodę", TFT_LUA_ALERT);
+  run(600); shot(dir, "lua_alert_banner");
+  for (int i = 0; i < 6; ++i) { char b[32]; snprintf(b, sizeof(b), "Info %d", i); luaMsg(b, TFT_LUA_INFO, 30); }
+  tap(240, 32 + 6 + 22); run(300); shot(dir, "lua_from_banner");
+  nav(4 - 4); run(35000); nav(4); shot(dir, "lua_ttl_expired");
   nav(0);  shot(dir, "home_after");
 
   run(61000); shot(dir, "dimmed");
