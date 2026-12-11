@@ -42,6 +42,20 @@ static constexpr int8_t  TOUCH_I2C_PORT   = 1;
   #define TFT_TOUCH_USE_INT 0
 #endif
 
+// Touch I2C clock. 100 kHz: the panel's long flex lines and weak pull-ups
+// gave sporadic "ack wait" errors at 400 kHz. A full touch read at 100 kHz
+// takes ~3 ms, an idle poll ~0.4 ms.
+#ifndef TFT_TOUCH_I2C_FREQ
+  #define TFT_TOUCH_I2C_FREQ 100000
+#endif
+
+// 1 (default): keep the FT6336U in active mode (reg 0x86 = 0). Its automatic
+// switch to low-power monitor mode after a few idle seconds makes the first
+// reads after that NACK.
+#ifndef TFT_TOUCH_KEEP_ACTIVE
+  #define TFT_TOUCH_KEEP_ACTIVE 1
+#endif
+
 // FT6336U touch threshold (reg 0x80, ID_G_THGROUP). 0 = keep the chip's
 // value. Lower = more sensitive (try 12..20 if light taps are missed;
 // too low gives ghost touches).
@@ -126,7 +140,7 @@ public:
       cfg.i2c_addr        = TOUCH_I2C_ADDR;
       cfg.pin_sda         = TOUCH_PIN_SDA;
       cfg.pin_scl         = TOUCH_PIN_SCL;
-      cfg.freq            = 400000;
+      cfg.freq            = TFT_TOUCH_I2C_FREQ;
       _touch.config(cfg);
       _panel.setTouch(&_touch);
     }

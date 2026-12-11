@@ -453,9 +453,9 @@ void systemRefresh() {
   tftDriverTouchInfo(ti);
   char touch[48];
   if (ti.chip_ok) {
-    snprintf(touch, sizeof(touch), "%lu/%lu th%u m%u %s",
+    snprintf(touch, sizeof(touch), "%lu/%lu g%lu th%u m%u",
              (unsigned long)ti.presses, (unsigned long)ti.passed,
-             ti.threshold, ti.g_mode, ti.use_int ? "int" : "poll");
+             (unsigned long)ti.glitches, ti.threshold, ti.g_mode);
   } else {
     snprintf(touch, sizeof(touch), "NOT FOUND");
   }

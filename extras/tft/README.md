@@ -72,11 +72,16 @@ Touch options (build flags):
 * `TFT_TOUCH_USE_INT` (default 0): the FT6336U is read over I2C on every LVGL
   input poll (20 ms). With 1, it is read only while CTP_INT is low; many FT6336U
   stay in pulse-INT mode, and then most taps are missed.
+* `TFT_TOUCH_I2C_FREQ` (default 100000): touch I2C clock. 400 kHz gave sporadic
+  "ack wait" errors on the first board.
+* `TFT_TOUCH_KEEP_ACTIVE` (default 1): writes FT6336U register 0x86 = 0, so the chip
+  never drops into low-power monitor mode (which NACKs the first reads after it).
 * `TFT_TOUCH_THRESHOLD` (default 0 = chip value): FT6336U register 0x80. Lower is
   more sensitive (12..20 for light taps; too low gives ghost touches).
 
-System screen, line "Touch": `presses/passed thN mN poll|int`: finger-down edges
-seen by the driver, how many reached the UI (the rest only woke the screen), the
+System screen, line "Touch": `presses/passed gN thN mN`: finger-down edges
+seen by the driver, how many reached the UI (the rest only woke the screen),
+glitches (one failed read inside a press, bridged so the tap still counts), the
 threshold register and the INT mode register (0 = held low, 1 = pulse). The boot
 log prints the chip registers (`[TFT] touch FT64 ...`), and a verbose build logs
 every touch-down with its coordinates.

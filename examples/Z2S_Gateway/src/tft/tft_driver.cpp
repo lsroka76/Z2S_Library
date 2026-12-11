@@ -129,14 +129,18 @@ static void touchProbe() {
   TftTouchInfo& t = s_touch_info;
   t.use_int = TFT_TOUCH_USE_INT;
   auto rd = [](uint8_t reg, uint8_t& out) -> bool {
-    auto r = lgfx::i2c::readRegister8(TOUCH_I2C_PORT, TOUCH_I2C_ADDR, reg, 400000);
+    auto r = lgfx::i2c::readRegister8(TOUCH_I2C_PORT, TOUCH_I2C_ADDR, reg, TFT_TOUCH_I2C_FREQ);
     if (!r.has_value()) return false;
     out = r.value();
     return true;
   };
 #if TFT_TOUCH_THRESHOLD > 0
   lgfx::i2c::writeRegister8(TOUCH_I2C_PORT, TOUCH_I2C_ADDR, 0x80,
-                            TFT_TOUCH_THRESHOLD, 0, 400000);
+                            TFT_TOUCH_THRESHOLD, 0, TFT_TOUCH_I2C_FREQ);
+#endif
+#if TFT_TOUCH_KEEP_ACTIVE
+  lgfx::i2c::writeRegister8(TOUCH_I2C_PORT, TOUCH_I2C_ADDR, 0x86, 0x00, 0,
+                            TFT_TOUCH_I2C_FREQ);
 #endif
   t.chip_ok = rd(0xA3, t.chip_id);
   if (t.chip_ok) {
@@ -145,9 +149,12 @@ static void touchProbe() {
     rd(0xA4, t.g_mode);
     rd(0x80, t.threshold);
     rd(0x88, t.rate_active);
-    log_i("[TFT] touch FT%02X fw 0x%02X vendor 0x%02X mode %u threshold %u rate %u Hz, %s",
-          t.chip_id, t.firmware, t.vendor_id, t.g_mode, t.threshold, t.rate_active,
-          t.use_int ? "INT gated" : "I2C polled");
+    rd(0x86, t.ctrl);
+    log_i("[TFT] touch FT%02X fw 0x%02X vendor 0x%02X mode %u ctrl %u threshold %u "
+          "rate %u Hz, %s, %lu Hz",
+          t.chip_id, t.firmware, t.vendor_id, t.g_mode, t.ctrl, t.threshold,
+          t.rate_active, t.use_int ? "INT gated" : "I2C polled",
+          (unsigned long)TFT_TOUCH_I2C_FREQ);
   } else {
     log_e("[TFT] touch controller not found (I2C port %d, addr 0x%02X, SDA %d SCL %d)",
           TOUCH_I2C_PORT, TOUCH_I2C_ADDR, TOUCH_PIN_SDA, TOUCH_PIN_SCL);
@@ -161,7 +168,26 @@ void tftDriverTouchInfo(TftTouchInfo& out) {
 static void lvTouchReadCb(lv_indev_t* /*indev*/, lv_indev_data_t* data) {
   uint16_t tx = 0;
   uint16_t ty = 0;
-  const bool raw_pressed = s_tft.getTouch(&tx, &ty);
+  bool raw_pressed = s_tft.getTouch(&tx, &ty);
+
+  // A failed I2C read reports "no touch". One such poll inside a press would
+  // give LVGL a release + new press (lost click, or a long press cut short),
+  // so a press ends only after two "no touch" polls in a row (+20 ms).
+  static uint16_t s_hold_x = 0, s_hold_y = 0;
+  static uint8_t  s_miss   = 0;
+  if (raw_pressed) {
+    if (s_miss == 1) s_touch_info.glitches++;
+    s_miss = 0;
+    s_hold_x = tx;
+    s_hold_y = ty;
+  } else if (s_touch_was_down && s_miss == 0) {
+    s_miss = 1;
+    raw_pressed = true;
+    tx = s_hold_x;
+    ty = s_hold_y;
+  } else {
+    s_miss = 2;
+  }
 
   if (raw_pressed) {
     s_touch_info.last_x = static_cast<int16_t>(tx);
