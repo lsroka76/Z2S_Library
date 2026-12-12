@@ -955,6 +955,63 @@ void Supla::Control::Z2S_VirtualRelay::handleAction(int event, int action) {
     } break;
 
 
+    case Z2S_VIRTUAL_RELAY_FNC_SONOFF_SIREN: {
+
+      //SNZB-09P: settings only, start the siren with TURN ON afterwards
+      if ((action >= Z2S_SUPLA_ACTION_PLAY_MELODY_FIRST_ACTION) && 
+          (action <= Z2S_SUPLA_ACTION_PLAY_MELODY_LAST_ACTION)) {
+
+        //subaction = sound type 0x00..0x0E (0x0A..0x0E chimes, fw >= 1.1.9)
+        uint8_t sound_type = action - 
+          Z2S_SUPLA_ACTION_PLAY_MELODY_FIRST_ACTION;
+
+        if (sound_type <= SONOFF_SIREN_LAST_SOUND_TYPE)
+          zbGateway.sendAttributeWrite(
+            _short_addr, _endpoint, SONOFF_CUSTOM_CLUSTER, 
+            SONOFF_CUSTOM_CLUSTER_ALARM_SOUND_TYPE_ID, 
+            ESP_ZB_ZCL_ATTR_TYPE_8BIT_ENUM, 1, &sound_type);
+      } else
+
+      if ((action >= Z2S_SUPLA_ACTION_SET_VOLUME_FIRST_ACTION) && 
+          (action <= Z2S_SUPLA_ACTION_SET_VOLUME_LAST_ACTION)) {
+
+        //0 low, 1 medium, 2 high, 3 max
+        uint8_t volume = action - Z2S_SUPLA_ACTION_SET_VOLUME_FIRST_ACTION;
+
+        if (volume <= SONOFF_SIREN_MAX_VOLUME)
+          zbGateway.sendAttributeWrite(
+            _short_addr, _endpoint, SONOFF_CUSTOM_CLUSTER, 
+            SONOFF_CUSTOM_CLUSTER_ALARM_VOLUME_LEVEL_ID, 
+            ESP_ZB_ZCL_ATTR_TYPE_8BIT_ENUM, 1, &volume);
+      } else
+
+      if ((action >= Z2S_SUPLA_ACTION_SET_DURATION_FIRST_ACTION) && 
+          (action <= Z2S_SUPLA_ACTION_SET_DURATION_LAST_ACTION)) {
+
+        //same subaction scale as MOES ALARM
+        static const uint16_t DURATION_INTERVALS[9] = 
+          {1, 2, 3, 5, 10, 30, 60, 180, 300};
+
+        uint32_t duration = action - 
+          Z2S_SUPLA_ACTION_SET_DURATION_FIRST_ACTION;
+
+        duration = (duration <= 8) ? DURATION_INTERVALS[duration] : 
+          (duration * 30 + 60);
+
+        if ((duration >= SONOFF_SIREN_MIN_DURATION) &&
+            (duration <= SONOFF_SIREN_MAX_DURATION)) {
+
+          uint16_t duration_u16 = duration;
+
+          zbGateway.sendAttributeWrite(
+            _short_addr, _endpoint, SONOFF_CUSTOM_CLUSTER, 
+            SONOFF_CUSTOM_CLUSTER_ALARM_DURATION_ID, 
+            ESP_ZB_ZCL_ATTR_TYPE_U16, 2, &duration_u16);
+        }
+      }
+    } break;
+
+
     case Z2S_VIRTUAL_RELAY_FNC_IR_REMOTE_CONTROL: {
 
       if (!Zigbee.started()) 
