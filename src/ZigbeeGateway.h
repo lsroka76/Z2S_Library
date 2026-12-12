@@ -125,6 +125,10 @@ typedef struct esp_zb_ota_image_header_s {
 #define SONOFF_CUSTOM_CLUSTER_ALERT_CMD_ON                    0x00   //as in z2m
 #define SONOFF_CUSTOM_CLUSTER_ALERT_CMD_OFF                   0x01   //as in z2m
 #define SONOFF_CUSTOM_CLUSTER_ALERT_CMD_STATUS_REPORT         0x04   //device -> gw: {0x04, alarm status}
+#define SONOFF_SIREN_LAST_SOUND_TYPE                          0x0E
+#define SONOFF_SIREN_MAX_VOLUME                               0x03
+#define SONOFF_SIREN_MIN_DURATION                             1
+#define SONOFF_SIREN_MAX_DURATION                             900
 /*SWV attributes*/
 #define SONOFF_CUSTOM_CLUSTER_RT_IRRIGATION_DURATION_ID       0x5006 //U32
 #define SONOFF_CUSTOM_CLUSTER_RT_IRRIGATION_VOLUME_ID         0x5007 //U32
