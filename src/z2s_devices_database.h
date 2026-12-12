@@ -7959,6 +7959,11 @@ inline constexpr z2s_device_entity_t Z2S_DEVICES_LIST[] PROGMEM = {
 	  .z2s_device_desc_id = Z2S_DEVICE_DESC_MOES_SHADES_DRIVE_MOTOR,
 	  .z2s_device_endpoints_count = 1},
 
+  {	.manufacturer_name = "_TZE200_zah67ekd", .model_name = "TS0601",
+    .z2s_device_uid = 25905,
+	  .z2s_device_desc_id = Z2S_DEVICE_DESC_MOES_SHADES_DRIVE_MOTOR,
+	  .z2s_device_endpoints_count = 1},
+
   {	.manufacturer_name = "_TZE28C1000000_alh14edn", .model_name = "TS0601",
     .z2s_device_uid = 25950,
 	  .z2s_device_desc_id = Z2S_DEVICE_DESC_MOES_SHADES_DRIVE_MOTOR_L3,
