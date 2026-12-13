@@ -7317,7 +7317,34 @@ void Z2S_onDeviceRejoin(uint16_t short_addr, esp_zb_ieee_addr_t ieee_addr) {
 
 /*****************************************************************************/
 
+static uint8_t Z2S_addZ2SDeviceUnlocked(
+  zbg_device_params_t *device, int8_t sub_id, const char *name, uint32_t func,
+  const char *unit);
+
+// Channels are created in the loop task while the Zigbee task (stack
+// callbacks) reads the same channel list: a report from the device being
+// paired could find the new channel before its setup was finished (crash in
+// Z2S_setOnOff), and push_back on Z2S_Cores could move the list under a
+// callback walking it. The Zigbee lock keeps stack callbacks out while one
+// channel is created (recursive - also fine when called from a callback).
 uint8_t Z2S_addZ2SDevice(
+  zbg_device_params_t *device, int8_t sub_id, const char *name, uint32_t func,
+  const char *unit) {
+
+  bool zb_locked = Zigbee.started();
+
+  if (zb_locked)
+    esp_zb_lock_acquire(portMAX_DELAY);
+
+  uint8_t status = Z2S_addZ2SDeviceUnlocked(device, sub_id, name, func, unit);
+
+  if (zb_locked)
+    esp_zb_lock_release();
+
+  return status;
+}
+
+static uint8_t Z2S_addZ2SDeviceUnlocked(
   zbg_device_params_t *device, int8_t sub_id, const char *name, uint32_t func,
   const char *unit) { 
 
@@ -12031,24 +12058,11 @@ case Z2S_DEVICE_DESC_TUYA_3PHASES_V1_ELECTRICITY_METER: {
 
 /*****************************************************************************/
 
-    case Z2S_DEVICE_DESC_TUYA_DIMMER_CT_BULB:
-    case Z2S_DEVICE_DESC_DIMMER_CT_BULB:
-    case Z2S_DEVICE_DESC_IKEA_WS_BULB: {
-
-      Z2S_addZ2SDevice(
-        joined_device, DIMMER_FUNC_BRIGHTNESS_COLOR_TEMPERATURE_SID, "LIGHT",
-        SUPLA_CHANNELFNC_DIMMER_CCT);
-    } break;
-
-/*****************************************************************************/
-
-    case Z2S_DEVICE_DESC_DIMMER_CT_LIGHT_SOURCE:
-    case Z2S_DEVICE_DESC_TUYA_DIMMER_CT_LIGHT_SOURCE: {
-
-      Z2S_addZ2SDevice(
-        joined_device, DIMMER_FUNC_BRIGHTNESS_COLOR_TEMPERATURE_SID, 
-        "DIMMER + CCT", SUPLA_CHANNELFNC_DIMMER_CCT);
-    } break;
+    // CT-only lights (TUYA_DIMMER_CT_BULB, DIMMER_CT_BULB, IKEA_WS_BULB,
+    // DIMMER_CT_LIGHT_SOURCE, TUYA_DIMMER_CT_LIGHT_SOURCE) pair like every
+    // other light - default: NO_CUSTOM_CMD_SID -> one Dimmer + CCT channel.
+    // (They used to ask for sub id 0x10, but the light is stored with -1, so
+    // every pairing found nothing and added another channel.)
 
 /*****************************************************************************/
 

@@ -1,5 +1,7 @@
 #include "z2s_device_iaszone.h"
 #include <supla/device/notifications.h>
+#include <supla/storage/config.h>
+#include <supla/storage/storage.h>
 
 /*****************************************************************************/
 
@@ -60,6 +62,32 @@ void initZ2SDeviceIASzone(
     _z2s_channel->Supla_channel_name);
   Supla_Z2S_VirtualBinary->setDefaultFunction(
     _z2s_channel->Supla_channel_func);
+
+  // Function set in Supla Cloud that this supla-device version does not list
+  // for binary channels (smoke / CO / gas sensor, protocol 29): the library
+  // rejects it when the config is loaded ("invalid function") and the
+  // channel registers with the function from the record until the server
+  // sends the config. Those two functions map the value the other way round,
+  // so the first value after every restart read as "alarm" in the Cloud
+  // (notifications). Start a restored channel with the stored function.
+  if (element == nullptr) {
+
+    auto cfg = Supla::Storage::ConfigInstance();
+    int32_t cfg_func =
+      cfg ? cfg->getChannelFunction(_z2s_channel->Supla_channel) : -1;
+
+    if ((cfg_func > 0) &&
+        ((uint32_t)cfg_func != _z2s_channel->Supla_channel_func) &&
+        Supla::Sensor::Z2S_VirtualBinary::isActiveHighFunction(cfg_func) &&
+        !Supla_Z2S_VirtualBinary->getChannel()->isFunctionValid(cfg_func)) {
+
+      log_i("Binary[%u] starting with Cloud function %ld (record %lu)",
+            _z2s_channel->Supla_channel, (long)cfg_func,
+            (unsigned long)_z2s_channel->Supla_channel_func);
+
+      Supla_Z2S_VirtualBinary->setDefaultFunction(cfg_func);
+    }
+  }
 
   // Tuya gas / CO / smoke alarms: value 1 = detected for every function (as
   // before 1.7.110), so channels set to Gas / CO / Smoke / Binary sensor in
