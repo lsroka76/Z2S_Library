@@ -5556,6 +5556,11 @@ inline constexpr z2s_device_entity_t Z2S_DEVICES_LIST[] PROGMEM = {
 	  .z2s_device_desc_id = Z2S_DEVICE_DESC_TUYA_RELAY,
 	  .z2s_device_endpoints_count = 1},
 
+  {	.manufacturer_name = "_TZ3000_qamj2vnn", .model_name = "TS0001",
+    .z2s_device_uid = 10510,
+	  .z2s_device_desc_id = Z2S_DEVICE_DESC_TUYA_RELAY,
+	  .z2s_device_endpoints_count = 1},
+
   {	.manufacturer_name = "_TZ3210_n0wbkysi", .model_name = "TS0003",
     .z2s_device_uid = 10550,
 	  .z2s_device_desc_id = Z2S_DEVICE_DESC_TUYA_RELAY,
