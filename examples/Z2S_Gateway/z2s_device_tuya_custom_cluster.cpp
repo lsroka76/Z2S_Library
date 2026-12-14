@@ -4590,9 +4590,29 @@ void processZosungCustomCluster(
 
     case 2: {
 
+      if (payload_size < 7)
+        break;
+
       uint16_t cur_seq = *(payload) | (*(payload + 1) << 8);
-      
-      if (ir_code_send_seq == cur_seq) {
+
+      // Some remotes (HOBEIAN ZG-IR01) confirm the start with our seq (cmd
+      // 0x01) but then ask for the data with seq 0. While the gateway is
+      // sending a code, answer the request anyway - the reply below copies
+      // the device's own seq, so it gets its numbering back.
+      bool send_in_progress = (!ir_code_learning) && (ir_code_send_length > 0);
+
+      if ((ir_code_send_seq != cur_seq) && send_in_progress) {
+
+        static uint16_t ir_seq_mismatch_logged = 0xFFFF;
+
+        if (ir_seq_mismatch_logged != ir_code_send_seq) {
+          ir_seq_mismatch_logged = ir_code_send_seq;
+          log_i("IR send 0x%04X: device requested seq %u, sent %u - accepted",
+                short_addr, cur_seq, ir_code_send_seq);
+        }
+      }
+
+      if ((ir_code_send_seq == cur_seq) || send_in_progress) {
         ir_code_send_position = *(payload + 2) | (*(payload + 3) << 8) | 
           (*(payload + 4) << 16) | (*(payload + 5) << 24);
         uint32_t crc_sum = 0;
