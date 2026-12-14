@@ -77,6 +77,11 @@ T readAttr(const esp_zb_zcl_attribute_t *attribute, size_t offset = 0) {
 
 class Z2S_Condition;
 
+// Prime a condition client from its source's current value (no-op for
+// plain event clients). Defined after Z2S_Condition.
+static void Z2S_primeConditionClient(
+  Supla::ActionHandlerClient *ac_ptr, const char *reason);
+
 /*****************************************************************************/
 
 void no_channel_found_error_func(char *ieee_addr_str) {
@@ -1613,9 +1618,12 @@ bool Z2S_saveAction(
 
       if (ac_ptr) {
         
-        if (action.is_enabled)
+        if (action.is_enabled) {
+          // re-enabled: alreadyFired was not updated while disabled
+          if (!ac_ptr->isEnabled())
+            Z2S_primeConditionClient(ac_ptr, "enabled");
           ac_ptr->enable();
-        else
+        } else
           ac_ptr->disable();
       }
 
@@ -9745,18 +9753,19 @@ class Z2S_Condition : public Supla::Condition {
   void setThresholds(double t1, double t2 = 0) {
     threshold2 = t2;
     setThreshold(t1);  
-    prime();
+    prime("thresholds");
   }
 
-  // Silent priming after a planned restart: the source channel already
-  // shows its restored value, so start from "already fired" if the
-  // condition holds - the first real report then fires only on a genuine
-  // crossing. Only for local sources whose value was restored; otherwise
-  // nothing changes (alreadyFired stays as the SDK keeps it).
+  // Silent priming: whenever a condition is attached, edited or
+  // re-enabled, start from "already fired" if it holds for the source's
+  // current value (restored after a planned restart, or real). The next
+  // report then fires only on a genuine crossing, not just because the
+  // condition is new. If the current value is invalid (-275 / NaN, nothing
+  // received yet) it is a no-op and alreadyFired stays as it is.
   // Same idea as Supla::Condition::baseline() (SDK 26.12), which reads only
   // through stateSource (ChannelHandle) and so does nothing for Z2S
   // conditions (source = local element).
-  void prime() {
+  void prime(const char *reason) {
 
 #if Z2S_SDK_HAS_SUPLAN
     if (stateSource)    // remote (SupLAN) condition: the SDK baselines it
@@ -9766,11 +9775,6 @@ class Z2S_Condition : public Supla::Condition {
       return;
 
     Supla::Channel *channel = source->getChannel();
-
-    Z2S_Core *source_core = 
-      Z2S_Core::getZ2SCoreByChannelNumber(channel->getChannelNumber());
-    if (!source_core || !source_core->isValueRestored())
-      return;
 
     bool valid = true;
     double value = 0;
@@ -9800,10 +9804,16 @@ class Z2S_Condition : public Supla::Condition {
       }
     }
 
+    if (!valid) {
+      log_i("condition %u on channel %d not primed (%s): no valid value yet",
+            action_index, channel->getChannelNumber(), reason);
+      return;
+    }
+
     alreadyFired = condition(value, valid);
-    log_i("condition %u on channel %d primed from the restored value "
-          "(%f, already fired %u)", action_index, 
-          channel->getChannelNumber(), value, alreadyFired);
+    log_i("condition %u on channel %d primed (%s): value %f, already fired %u",
+          action_index, channel->getChannelNumber(), reason, value,
+          alreadyFired);
   }
 
 #if Z2S_SDK_HAS_SUPLAN
@@ -9813,7 +9823,7 @@ class Z2S_Condition : public Supla::Condition {
     if (stateSource)
       Supla::Condition::baseline();
     else
-      prime();
+      prime("baseline");
   }
 #endif
 
@@ -10128,6 +10138,16 @@ Supla::Condition *getSuplaCondition(
 }
 /*****************************************************************************/
 
+static void Z2S_primeConditionClient(
+  Supla::ActionHandlerClient *ac_ptr, const char *reason) {
+
+  // condition clients wrap the real client (see getActionClientPtr)
+  if (ac_ptr && ac_ptr->client &&
+      (ac_ptr->client != ac_ptr->client->getRealClient()))
+    static_cast<Z2S_Condition *>(ac_ptr->client)->prime(reason);
+}
+/*****************************************************************************/
+
 bool Z2S_add_action(
   const char *action_name, uint8_t src_channel_id, uint16_t Supla_action, 
   uint8_t dst_channel_id, uint16_t Supla_event, bool condition, 
@@ -10168,8 +10188,8 @@ bool Z2S_add_action(
     element_with_channel_actions->addAction(
       Supla_action, action_handler_ptr, Supla_condition);
 
-    // after a planned restart: start from the restored value
-    static_cast<Z2S_Condition *>(Supla_condition)->prime();
+    // start from the current value (restored or real), see prime()
+    static_cast<Z2S_Condition *>(Supla_condition)->prime("added");
     return true;
   }
 
