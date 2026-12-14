@@ -5941,7 +5941,8 @@ inline constexpr z2s_device_entity_t Z2S_DEVICES_LIST[] PROGMEM = {
   { .manufacturer_name = "_TZ3000_qeuvnohg", .model_name = "TS011F",
     .z2s_device_uid = 12800,
     .z2s_device_desc_id = Z2S_DEVICE_DESC_TUYA_RELAY_ELECTRICITY_METER,
-    .z2s_device_endpoints_count = 1 },
+    .z2s_device_endpoints_count = 1,
+    .z2s_device_profile_id = Z2S_EM_PROFILE_TUYA_E100 },
 
   { .manufacturer_name = "_TZ3000_fukaa7nc", .model_name = "TS011F",
     .z2s_device_uid = 12900,
