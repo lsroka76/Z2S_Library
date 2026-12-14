@@ -10,7 +10,9 @@
 #define Z2S_DEVICE_CONFIG_FLAG_MIRROR_ALL_ENDPOINTS         (1 << 0)
 #define Z2S_DEVICE_CONFIG_FLAG_MIRROR_2_ENDPOINTS           (1 << 1)
 #define Z2S_DEVICE_CONFIG_FLAG_EXT_ENDPOINTS                (1 << 2)
-#define Z2S_DEVICE_CONFIG_FLAG_RESERVED_3                   (1 << 3)
+// Tuya magic packet at pairing for this entry only (the desc may be a
+// generic one, e.g. RGBCCT_LIGHT_SOURCE, without DESC_CONFIG_FLAG_TUYA_INIT)
+#define Z2S_DEVICE_CONFIG_FLAG_TUYA_INIT                    (1 << 3)
 #define Z2S_DEVICE_CONFIG_FLAG_RESERVED_4                   (1 << 4)
 #define Z2S_DEVICE_CONFIG_FLAG_RESERVED_5                   (1 << 5)
 #define Z2S_DEVICE_CONFIG_FLAG_RESERVED_6                   (1 << 6)
@@ -7035,6 +7037,7 @@ inline constexpr z2s_device_entity_t Z2S_DEVICES_LIST[] PROGMEM = {
   {	.manufacturer_name = "_TZB210_rs0ufzwg", .model_name = "TS0505B",
     .z2s_device_uid = 19915,
 	  .z2s_device_desc_id = Z2S_DEVICE_DESC_RGBCCT_LIGHT_SOURCE,
+	  .z2s_device_flags = Z2S_DEVICE_CONFIG_FLAG_TUYA_INIT, // Tuya 0x0300 cmds (0xF9)
 	  .z2s_device_endpoints_count = 1},
 
   {	.manufacturer_name = "_TZ3210_mja6r5ix", .model_name = "TS0505B",
@@ -7055,6 +7058,7 @@ inline constexpr z2s_device_entity_t Z2S_DEVICES_LIST[] PROGMEM = {
   {	.manufacturer_name = "_TZB210_u3ri0968", .model_name = "TS0505B",
     .z2s_device_uid = 19940,
 	  .z2s_device_desc_id = Z2S_DEVICE_DESC_RGBCCT_LIGHT_SOURCE,
+	  .z2s_device_flags = Z2S_DEVICE_CONFIG_FLAG_TUYA_INIT, // Tuya 0x0300 cmds (0xF9)
 	  .z2s_device_endpoints_count = 1},
 
   {	.manufacturer_name = "_TZ3000_quqaeew6", .model_name = "TS0505B",

@@ -203,8 +203,9 @@ void Z2S_initDeviceEndpointBeforeBind(
     return;
 
   if (endpoint_counter == 0) {
-    if (device_desc.z2s_device_config_flags &
-        Z2S_DEVICE_DESC_CONFIG_FLAG_TUYA_INIT) {
+    if ((device_desc.z2s_device_config_flags &
+         Z2S_DEVICE_DESC_CONFIG_FLAG_TUYA_INIT) ||
+        (device_list.z2s_device_flags & Z2S_DEVICE_CONFIG_FLAG_TUYA_INIT)) {
 
       log_i("sending Tuya magic packet!");
 
