@@ -41,6 +41,13 @@ public:
     _value = value;
   }
 
+  // value only, without any side effects of a setValue() override
+  // (planned-restart snapshot, z2s_values_snapshot.cpp)
+  void restoreRawValue(double value) {
+
+    _value = value;
+  }
+
   double getValue() {
 
     return _value;

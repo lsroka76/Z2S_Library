@@ -75,6 +75,7 @@
 #include "z2s_web_gui.h"
 #include "web_gui_templates.h"
 #include "z2s_little_fs.h"
+#include "z2s_values_snapshot.h"
 #include "z2s_device_tuya_custom_cluster.h"
 #include "SalusIt600.h"
 #include "task_info.h"
@@ -316,6 +317,10 @@ void supla_callback_bridge(int event, int action) {
       if (sd_current_status == STATUS_SOFTWARE_RESET) {
 
         disableZ2SNotifications();
+
+        // planned restart: keep the last T/H/GPM values (LittleFS is
+        // closed below)
+        Z2S_saveValuesSnapshot(Z2S_VALUES_SNAPSHOT_REASON_RESTART);
         #if defined(USE_GEMINI_PROTOCOL_HOST)
         _zigbee_sync_pending = false;
         #endif
@@ -405,6 +410,7 @@ void supla_callback_bridge(int event, int action) {
                   "setting Z2S_FORCE_CONFIG_ON_START flag and restarting!");
             
             Supla::Storage::ConfigInstance()->commit();
+            Z2S_saveValuesSnapshot(Z2S_VALUES_SNAPSHOT_REASON_OTHER);
             Z2S_endLittleFs(true);
             delay(200);
             esp_restart();
@@ -1131,6 +1137,10 @@ void setup() {
       if (Z2S_loadChannelsTable()) {
 
         Z2S_initSuplaChannels();
+
+        // last T/H/GPM values from before a planned restart - before the
+        // actions, so no ON_CHANGE listener sees them
+        Z2S_loadValuesSnapshot();
       
         setGatewayEventHandler(supla_callback_bridge);
         handleGatewayEvent(Z2S_SUPLA_EVENT_ON_ZIGBEE_CLOSE_NETWORK);

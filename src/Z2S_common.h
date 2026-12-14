@@ -946,6 +946,8 @@ class Z2S_Core;
 
 inline std::vector<Z2S_Core*> Z2S_Cores;
 
+#define Z2S_CORE_RUNTIME_FLAG_VALUE_RESTORED    0x01
+
 /*****************************************************************************/
 
 class Z2S_Core {
@@ -994,6 +996,31 @@ public:
 
     return _z2s_element;
   }
+
+/*****************************************************************************/
+// Runtime-only flags (_runtime_flags). They sit in padding of Z2S_Core and
+// are never written to the element record (user_data_flags is persisted).
+
+  bool isValueRestored() const {
+
+    return (_runtime_flags & Z2S_CORE_RUNTIME_FLAG_VALUE_RESTORED) != 0;
+  }
+
+  // Marks the value as restored from the planned-restart snapshot and
+  // shortens the SupLAN lease to remaining_s (SDK >= 26.12).
+  void setValueRestored(uint32_t remaining_s);
+
+  // First real value after a restore: clears the flag and puts the SupLAN
+  // lease back. Cheap no-op when the value was not restored.
+  void clearValueRestored() {
+
+    if (_runtime_flags & Z2S_CORE_RUNTIME_FLAG_VALUE_RESTORED)
+      clearValueRestoredSlow();
+  }
+
+private:
+  void clearValueRestoredSlow();
+public:
 
   void setZ2SChannel(
     int16_t channel_index, z2s_device_params_t *z2s_channel) {
@@ -3015,6 +3042,7 @@ protected:
     uint32_t _z2s_channel_uid;
   };
   int16_t _channel_index = -1;
+  uint8_t _runtime_flags = 0;   // RAM only (Z2S_CORE_RUNTIME_FLAG_*), never saved
   z2s_device_params_t _z2s_channel {};
 };
 

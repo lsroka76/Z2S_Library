@@ -7,6 +7,7 @@
 #include <supla/sensor/virtual_thermometer.h>
 
 #include <supla/condition.h>
+#include <Z2S_sdk_features.h>
 
 #include <Z2S_control/Z2S_virtual_relay.h>
 #include <Z2S_control/Z2S_virtual_relay_scene_switch.h>
@@ -9744,7 +9745,77 @@ class Z2S_Condition : public Supla::Condition {
   void setThresholds(double t1, double t2 = 0) {
     threshold2 = t2;
     setThreshold(t1);  
+    prime();
   }
+
+  // Silent priming after a planned restart: the source channel already
+  // shows its restored value, so start from "already fired" if the
+  // condition holds - the first real report then fires only on a genuine
+  // crossing. Only for local sources whose value was restored; otherwise
+  // nothing changes (alreadyFired stays as the SDK keeps it).
+  // Same idea as Supla::Condition::baseline() (SDK 26.12), which reads only
+  // through stateSource (ChannelHandle) and so does nothing for Z2S
+  // conditions (source = local element).
+  void prime() {
+
+#if Z2S_SDK_HAS_SUPLAN
+    if (stateSource)    // remote (SupLAN) condition: the SDK baselines it
+      return;
+#endif
+    if (!source || !source->getChannel())
+      return;
+
+    Supla::Channel *channel = source->getChannel();
+
+    Z2S_Core *source_core = 
+      Z2S_Core::getZ2SCoreByChannelNumber(channel->getChannelNumber());
+    if (!source_core || !source_core->isValueRestored())
+      return;
+
+    bool valid = true;
+    double value = 0;
+
+    if (getter) {
+      value = getter->getValue(source, &valid);
+    } else {
+      // value and validity as Supla::Condition::handleAction() reads them
+      switch (channel->getChannelType()) {
+        case SUPLA_CHANNELTYPE_THERMOMETER:
+          value = channel->getValueDouble();
+          valid = value >= -273;
+          break;
+        case SUPLA_CHANNELTYPE_HUMIDITYANDTEMPSENSOR:
+        case SUPLA_CHANNELTYPE_HUMIDITYSENSOR:
+          value = useAlternativeValue ? channel->getValueDoubleSecond()
+                                      : channel->getValueDoubleFirst();
+          valid = useAlternativeValue ? (value >= 0) : (value >= -273);
+          break;
+        case SUPLA_CHANNELTYPE_GENERAL_PURPOSE_MEASUREMENT:
+        case SUPLA_CHANNELTYPE_GENERAL_PURPOSE_METER:
+          value = channel->getValueDouble();
+          valid = !isnan(value);
+          break;
+        default:
+          return;
+      }
+    }
+
+    alreadyFired = condition(value, valid);
+    log_i("condition %u on channel %d primed from the restored value "
+          "(%f, already fired %u)", action_index, 
+          channel->getChannelNumber(), value, alreadyFired);
+  }
+
+#if Z2S_SDK_HAS_SUPLAN
+  // if a future SDK baselines conditions of local channels too
+  void baselineState() override {
+
+    if (stateSource)
+      Supla::Condition::baseline();
+    else
+      prime();
+  }
+#endif
 
   bool condition(double val, bool isValid) override {
     if (!isValid) {
@@ -10096,6 +10167,9 @@ bool Z2S_add_action(
 
     element_with_channel_actions->addAction(
       Supla_action, action_handler_ptr, Supla_condition);
+
+    // after a planned restart: start from the restored value
+    static_cast<Z2S_Condition *>(Supla_condition)->prime();
     return true;
   }
 

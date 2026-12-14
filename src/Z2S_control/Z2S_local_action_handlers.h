@@ -570,6 +570,13 @@ class LocalVirtualThermHygroMeter: public VirtualThermHygroMeter,
 
     void iterateAlways() override;
 
+    // planned-restart snapshot (z2s_values_snapshot.cpp)
+    void restoreValues(double temp, double humi) {
+      setTemp(temp);
+      setHumi(humi);
+      channel.setNewValue(getTemp(), getHumi());
+    }
+
   private:
 
     uint8_t _last_source_channel = 0xFF;
@@ -594,6 +601,16 @@ class CalculatedThermometer : public VirtualThermometerWithActions,
     bool readSourceParameterValue();
     static void updateLinkedThermometers(uint8_t src_channel_number);
 
+    // dew point / heat index: computed from a T/H source. The setpoint
+    // readers (isActionDrivenFunc) read their value at boot anyway.
+    bool isMeasurementFunc();
+
+    // planned-restart snapshot (z2s_values_snapshot.cpp)
+    void restoreValue(double temp) {
+      setValue(temp);
+      channel.setNewValue(getTemp());
+    }
+
   protected:
 
     void validateSourceChannel();
@@ -617,6 +634,12 @@ class LocalVirtualGPM
     LocalVirtualGPM() 
       : VirtualGeneralPurposeMeasurement(), Z2S_Core(this) {
     } 
+
+    // planned-restart snapshot (z2s_values_snapshot.cpp)
+    void restoreValue(double value) {
+      restoreRawValue(value);
+      channel.setNewValue(getValue());
+    }
 
 
     void handleAction(int event, int action) override;

@@ -22,6 +22,7 @@
 #include "ZigbeeGateway.h"
 #include "Z2S_common.h"
 #include "z2s_devices_database.h"
+#include "Z2S_value_restore.h"
 
 #include <supla/sensor/virtual_therm_hygro_meter.h>
 
@@ -57,7 +58,56 @@ public:
   void Refresh() {
 
     _last_timeout_ms = millis();
+    _restored_age.clear();
+    clearValueRestored();
     channel.setStateOnline();
+  }
+
+/*****************************************************************************/
+
+  // Planned-restart snapshot (z2s_values_snapshot.cpp): the values and their
+  // age. Sets the values only - no Refresh(), no ON_CHANGE listeners exist yet.
+  void restoreValues(
+    double temp, double humi, uint32_t age_ms, bool online) {
+
+    temperature = temp;
+    humidity = humi;
+    _last_timeout_ms = millis();
+    _restored_age.set(age_ms);
+    if (online)
+      channel.setStateOnline();
+    channel.setNewValue(getTemp(), getHumi());
+  }
+
+  // Age of the shown values: false = no values from the device yet
+  bool getValueAgeMs(uint32_t &age_ms) {
+
+    if (_restored_age.active) {
+      age_ms = _restored_age.ageNow();
+      return true;
+    }
+    uint32_t last_seen_ms = getZbDeviceLastSeenMs();
+    if (last_seen_ms == 0)
+      return false;
+    age_ms = millis() - last_seen_ms;
+    return true;
+  }
+
+  Z2S_RestoredAge *getRestoredAge() {
+
+    return &_restored_age;
+  }
+
+  // The restored values turned out too old (clock checked later)
+  void dropRestoredValues() {
+
+    if (!_restored_age.active)
+      return;
+    temperature = TEMPERATURE_NOT_AVAILABLE;
+    humidity = HUMIDITY_NOT_AVAILABLE;
+    channel.setNewValue(getTemp(), getHumi());
+    _restored_age.restored_age_ms = getTimeoutMs();  // offline at next check
+    clearValueRestored();
   }
 
 /*****************************************************************************/
@@ -135,12 +185,16 @@ public:
       if (_zb_device_last_seen_ms > _last_timeout_ms) {
 
         _last_timeout_ms = _zb_device_last_seen_ms;
+        _restored_age.clear();
         channel.setStateOnline();
       }
       
-      if ((millis_ms - _last_timeout_ms) > getTimeoutMs()) {
+      if ((millis_ms - _last_timeout_ms) > 
+            _restored_age.remainingTimeout(getTimeoutMs())) {
       
         _last_timeout_ms = millis_ms;
+        _restored_age.clear();
+        clearValueRestored();
 
         if (_rwns_flag) 
           channel.setStateOfflineRemoteWakeupNotSupported();
@@ -157,6 +211,8 @@ public:
   bool     _forced_temperature = false;
 
   uint32_t _last_timeout_ms = 0;
+
+  Z2S_RestoredAge _restored_age;
 };
 
 /*****************************************************************************/

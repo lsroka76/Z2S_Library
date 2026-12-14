@@ -12,6 +12,7 @@
 
 #include "z2s_telnet_parser.h"
 #include "z2s_telnet_server.h"
+#include "z2s_values_snapshot.h"
 
 namespace {
 
@@ -434,6 +435,8 @@ void cmdResetStateStorage(const Args &) {
     return;
   }
   Supla::Storage::ConfigInstance()->commit();
+  // "start clean": no channel values snapshot for this restart
+  Z2S_skipValuesSnapshot();
   TOUT("\n\rSaved channel states will be cleared at boot. Restarting...");
   SuplaDevice.scheduleSoftRestart(1000);
 }

@@ -1925,6 +1925,15 @@ double calculateHeatIndex(double temperatureC, double humidity) {
 
 /*****************************************************************************/
 
+bool Supla::Sensor::CalculatedThermometer::isMeasurementFunc()  {
+
+  uint8_t fn = getZ2SLocalChannelFunc();
+  return (fn == CALCULATED_THERMOMETER_FUNC_DEW_POINT ||
+          fn == CALCULATED_THERMOMETER_FUNC_HEAT_INDEX);
+}
+
+/*****************************************************************************/
+
 bool Supla::Sensor::CalculatedThermometer::isActionDrivenFunc()  {
 
   uint8_t fn = getZ2SLocalChannelFunc();
@@ -2055,6 +2064,14 @@ void Supla::Sensor::CalculatedThermometer::iterateAlways() {
 
           setValue(heat_index);
         } break;
+      }
+
+      // a restored value stays "restored" while its source is restored
+      if (isValueRestored()) {
+        Z2S_Core *source_core = 
+          Z2S_Core::getZ2SCoreByChannelNumber(getSourceChannel());
+        if (!source_core || !source_core->isValueRestored())
+          clearValueRestored();
       }
 
       if (checkChannelUserDataFlags(
@@ -3257,6 +3274,14 @@ void Supla::Sensor::LocalVirtualThermHygroMeter::iterateAlways() {
       setHumi(
         _source_virtual_therm_hygro_meter->getChannel()->getValueDoubleSecond(
           ));
+
+      // a restored value stays "restored" while its source is restored
+      if (isValueRestored()) {
+        Z2S_Core *source_core = 
+          Z2S_Core::getZ2SCoreByChannelNumber(getSourceChannel());
+        if (!source_core || !source_core->isValueRestored())
+          clearValueRestored();
+      }
       
 
       if (checkChannelUserDataFlags(
@@ -3277,6 +3302,8 @@ void Supla::Sensor::LocalVirtualThermHygroMeter::iterateAlways() {
 void Supla::Sensor::LocalVirtualGPM::handleAction(int event, int action) {
 
   log_i("event %u, action %u", event, action);
+
+  clearValueRestored();
   
   switch (action) {
 

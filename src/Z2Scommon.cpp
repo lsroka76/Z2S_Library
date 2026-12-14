@@ -8,6 +8,7 @@
 #include <supla/element.h>
 
 #include "Z2S_common.h"
+#include "Z2S_sdk_features.h"
 #include "z2s_little_fs.h"
 #include "z2s_devices_database.h"
 
@@ -311,6 +312,69 @@ bool Z2S_Core::fillZ2SChannelStruct(z2s_device_params_t& z2s_channel) {
 
 /*****************************************************************************/
 
+// Value restored from the planned-restart snapshot (z2s_values_snapshot.cpp)
+
+#if Z2S_SDK_HAS_SUPLAN
+// SupLAN lease of each restored channel before it was shortened. Only
+// restored channels are listed, so this stays empty most of the time.
+struct Z2S_RestoredLease {
+  const Z2S_Core *core;
+  uint32_t        prev_s;
+};
+static std::vector<Z2S_RestoredLease> s_restored_leases;
+#endif
+
+void Z2S_Core::setValueRestored(uint32_t remaining_s) {
+
+  _runtime_flags |= Z2S_CORE_RUNTIME_FLAG_VALUE_RESTORED;
+
+#if Z2S_SDK_HAS_SUPLAN
+  Supla::Channel *channel = _z2s_element ? _z2s_element->getChannel() : nullptr;
+  if (!channel)
+    return;
+
+  uint32_t prev_s = channel->getSupLanValidityTimeSec();
+  // a lease of 0 means "never expires" - never send 0 here
+  uint32_t cap_s = (prev_s == 0) ? remaining_s : 
+                   ((remaining_s < prev_s) ? remaining_s : prev_s);
+  uint32_t lease_s = (cap_s < 1) ? 1 : cap_s;
+
+  bool listed = false;
+  for (auto &entry : s_restored_leases)
+    if (entry.core == this) {
+      listed = true;
+      break;
+    }
+  if (!listed)
+    s_restored_leases.push_back({this, prev_s});
+
+  channel->setSupLanValidityTimeSec(lease_s);
+#else
+  (void)remaining_s;
+#endif
+}
+
+void Z2S_Core::clearValueRestoredSlow() {
+
+  _runtime_flags &= ~Z2S_CORE_RUNTIME_FLAG_VALUE_RESTORED;
+
+#if Z2S_SDK_HAS_SUPLAN
+  for (auto it = s_restored_leases.begin(); it != s_restored_leases.end();
+       ++it) {
+    if (it->core == this) {
+      Supla::Channel *channel = 
+        _z2s_element ? _z2s_element->getChannel() : nullptr;
+      if (channel)
+        channel->setSupLanValidityTimeSec(it->prev_s);
+      s_restored_leases.erase(it);
+      break;
+    }
+  }
+#endif
+}
+
+/*****************************************************************************/
+
 Z2S_Core *Z2S_Core::getZ2SCoreByChannelIndex(int16_t channel_index) {
 
   if (channel_index < 0)
@@ -338,7 +402,7 @@ Supla::Element *Z2S_Core::getSuplaElementByChannelNumberAndType(
   Supla::Element *element = Supla::Element::getElementByChannelNumber(
     channel_number);
 
-  if (element && 
+  if (element && element->getChannel() &&
       (element->getChannel()->getChannelType() == Supla_channel_type))
     return element;
   else
