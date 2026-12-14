@@ -129,6 +129,13 @@ Supla::EspWebServer *suplaServer;
 
 ZbPairingManager *zpm = nullptr;
 
+// Deferred reconnect after pairing a new device. The pairing result sent to
+// Cloud is only queued by SRPC and written on a later SuplaDevice.iterate();
+// disconnecting in the same loop pass frees SRPC and drops it.
+static bool     _pairing_reconnect_pending = false;
+static uint32_t _pairing_reconnect_at_ms   = 0;
+static constexpr uint32_t Z2S_PAIRING_RECONNECT_DELAY_MS = 2000;
+
 constexpr uint8_t LED_PIN = 8;
 constexpr uint8_t NUM_LEDS = 1;
 
@@ -1738,6 +1745,13 @@ void loop() {
  
   SuplaDevice.iterate();
 
+  if (_pairing_reconnect_pending &&
+      (millis() - _pairing_reconnect_at_ms >= Z2S_PAIRING_RECONNECT_DELAY_MS)) {
+    _pairing_reconnect_pending = false;
+    log_i("Reconnecting to Supla server to register new channels");
+    Supla::Network::DisconnectProtocols();
+  }
+
 #if Z2S_ENABLE_LUA
   Z2S_LuaBridge::instance().drainCommands();
 #endif
@@ -2134,7 +2148,9 @@ void loop() {
               sortZbDevicesAndChannelsSelectors();
             }
 
-            Supla::Network::DisconnectProtocols();
+            // reconnect later, so the queued pairing result reaches Cloud
+            _pairing_reconnect_pending = true;
+            _pairing_reconnect_at_ms   = millis();
           }
         }
       }
