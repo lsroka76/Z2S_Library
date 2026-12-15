@@ -5569,6 +5569,17 @@ inline constexpr z2s_device_entity_t Z2S_DEVICES_LIST[] PROGMEM = {
     .z2s_device_flags = Z2S_DEVICE_CONFIG_FLAG_MIRROR_ALL_ENDPOINTS,
 	  .z2s_device_endpoints_count = 3,
     .z2s_device_endpoints = {{ 1, 0, 0, Z2S_DEVICE_DESC_TUYA_RELAY }}},
+
+  // 4 AC outlets on endpoints 1-4, USB ports on endpoint 7
+  {	.manufacturer_name = "_TYZB01_vkwryfdr", .model_name = "TS0115",
+    .z2s_device_uid = 10555,
+	  .z2s_device_desc_id = Z2S_DEVICE_DESC_TUYA_RELAY,
+    .z2s_device_flags = Z2S_DEVICE_CONFIG_FLAG_MIRROR_2_ENDPOINTS,
+	  .z2s_device_endpoints_count = 5,
+    .z2s_device_endpoints_count_m1 = 4,
+    .z2s_device_endpoints = {
+      { 1, 0, 0, Z2S_DEVICE_DESC_TUYA_RELAY },
+      { 7, 0, 0, Z2S_DEVICE_DESC_TUYA_RELAY }}},
                              
   {	.manufacturer_name = "eWeLink", .model_name = "SWITCH-ZR03-1",
     .z2s_device_uid = 10600,
@@ -6841,8 +6852,18 @@ inline constexpr z2s_device_entity_t Z2S_DEVICES_LIST[] PROGMEM = {
 	  .z2s_device_desc_id = Z2S_DEVICE_DESC_IKEA_RGBW_BULB,
 	  .z2s_device_endpoints_count = 1},
 
+  {	.manufacturer_name = "IKEA of Sweden", .model_name = "TRADFRI bulb E27 CWS globe 806l",
+    .z2s_device_uid = 18815,
+	  .z2s_device_desc_id = Z2S_DEVICE_DESC_IKEA_RGBCCT_BULB,
+	  .z2s_device_endpoints_count = 1},
+
   {	.manufacturer_name = "IKEA of Sweden", .model_name = "TRADFRI bulb E14 CWS globe 806lm",
     .z2s_device_uid = 18900,
+	  .z2s_device_desc_id = Z2S_DEVICE_DESC_IKEA_RGBCCT_BULB,
+	  .z2s_device_endpoints_count = 1},
+
+  {	.manufacturer_name = "IKEA of Sweden", .model_name = "TRADFRI bulb E14 CWS globe 806l",
+    .z2s_device_uid = 18905,
 	  .z2s_device_desc_id = Z2S_DEVICE_DESC_IKEA_RGBCCT_BULB,
 	  .z2s_device_endpoints_count = 1},
 
