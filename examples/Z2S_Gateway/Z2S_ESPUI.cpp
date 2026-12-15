@@ -5,6 +5,7 @@
 #include "esp_timer.h"
 #include "esp_system.h"
 #include "esp_random.h"
+#include "esp_heap_caps.h"
 #include <memory>
 
 Z2S_ESPUIClass ESPUI;
@@ -158,9 +159,9 @@ static bool dequeueWsEvent(Z2S_WsQueuedEvent &out) {
 static void setControlStringLen(BasicControl *ctrl, const char *data, size_t len) {
   if (!ctrl) return;
   Z2S_UiLockGuard ui_lock;
-  uint16_t needed = (len < 32) ? 32 : (len > 2048 ? 2048 : (uint16_t)len);
-  if (ctrl->str_buf == nullptr || needed > ctrl->str_cap) {
-    ctrl->reserve(needed);
+  if (len > 2048) len = 2048;
+  if (ctrl->str_buf == nullptr || len > ctrl->str_cap) {
+    ctrl->reserve(z2s_strClassCap(len));
   }
   if (ctrl->str_buf) {
     size_t copy_len = (len <= ctrl->str_cap) ? len : ctrl->str_cap;
@@ -923,6 +924,13 @@ uint16_t Z2S_ESPUIClass::addControl(
     c.static_str_val = value ? value : "";
   }
 
+  // Only a flash literal may be kept as a pointer. Any other text (a stack
+  // buffer, String::c_str()) is gone after the caller returns: copy it.
+  if (value && value[0] != '\0' && !z2s_isFlashLiteral(value)) {
+    c.static_str_val = "";
+    c.setStringValue(value);
+  }
+
   __atomic_store_n(&_control_count, (uint16_t)(idx + 1), __ATOMIC_RELEASE);
   return id;
 }
@@ -1196,6 +1204,35 @@ void Z2S_ESPUIClass::updateControlValue(uint16_t id, long int value) {
   c->setIntValue(value);
   _markDirty(c, Z2S_DIRTY_VAL);
 }
+
+bool Z2S_ESPUIClass::reserveValue(uint16_t id, uint16_t cap) {
+  BasicControl *c = getControl(id);
+  if (!c || c->id == 0xFFFF) return false;
+  return c->reserve(cap);
+}
+
+/*****************************************************************************/
+
+Z2S_GuiStrStats z2s_gui_str_stats;
+
+void Z2S_logGuiStrStats(const char *tag) {
+  Z2S_GuiStrStats st;
+  {
+    Z2S_UiLockGuard ui_lock;
+    st = z2s_gui_str_stats;
+  }
+  log_i("GUI strings [%s]: %u buffers, %u B, allocs %u, grows %u (moved %u), "
+        "failed %u, truncated %u, literal refs %u",
+        tag ? tag : "", st.buffers, st.bytes, st.allocs, st.grows, st.moves,
+        st.failures, st.truncations, st.literal_refs);
+  log_i("GUI strings [%s]: internal free %u, largest block %u, min free %u",
+        tag ? tag : "",
+        (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
+        (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
+        (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+}
+
+/*****************************************************************************/
 
 void Z2S_ESPUIClass::updateControlLabel(uint16_t id, const char *label) {
   BasicControl *c = getControl(id);

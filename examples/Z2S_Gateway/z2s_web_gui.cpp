@@ -1730,6 +1730,8 @@ void buildGatewayTabGUI() {
 	gateway_general_info = ESPUI.addControl(
   	Control::Type::Label, empty_str, empty_str, Control::Color::Dark,
    	gatewaytab);
+	// Filled from a 768 B buffer; reserved once so updates never move it.
+	ESPUI.reserveValue(gateway_general_info, 767);
  	ESPUI.updateLabel(gateway_general_info, general_purpose_gui_buffer);
 
 	ESPUI.setElementStyle(
@@ -1748,6 +1750,8 @@ void buildGatewayTabGUI() {
  	gateway_memory_info = ESPUI.addControl(
   	Control::Type::Label, empty_str, empty_str, Control::Color::Dark,
   	gatewaytab);
+	// Refreshed periodically from a 1024 B buffer.
+	ESPUI.reserveValue(gateway_memory_info, 1023);
  	ESPUI.updateLabel(gateway_memory_info, general_purpose_gui_buffer);
 
 	ESPUI.setElementStyle(
@@ -2384,7 +2388,8 @@ void buildDevicesTabGUI() {
 	zb_device_info_label = ESPUI.addControl(
 	  Control::Type::Label, "Device info", empty_str,
 	  Control::Color::Dark, devicestab);
-	//ESPUI.getControl(zb_device_info_label)->reserve(600);
+	// Filled from a 768 B buffer (see the device selector callback).
+	ESPUI.reserveValue(zb_device_info_label, 767);
 
 	ESPUI.setElementStyle(
 	  zb_device_info_label,
@@ -2649,7 +2654,8 @@ void buildChannelsTabGUI() {
 	zb_channel_info_label = ESPUI.addControl(
 	  Control::Type::Label, "Channel information", empty_str,
 	  Control::Color::Dark, channelstab);
-	//ESPUI.getControl(zb_channel_info_label)->reserve(800);
+	// Filled from an 896 B buffer (see the channel selector callback).
+	ESPUI.reserveValue(zb_channel_info_label, 895);
 
 	ESPUI.setElementStyle(
 	  zb_channel_info_label, "color:white;  background-color: unset;"
@@ -3975,6 +3981,8 @@ void buildAdvancedDevicesTabGUI() {
 	advanced_device_info_label = ESPUI.addControl(
 	  Control::Type::Label, "Advanced ZigBee device", working_str,
 	  Control::Color::Dark, advanced_devices_tab);
+	// Filled from a 512 B buffer.
+	ESPUI.reserveValue(advanced_device_info_label, 511);
 
 	//SONOFF VALVE SWV
 	if (Z2S_Device::hasZbDevice(Z2S_DEVICE_DESC_SONOFF_SMART_VALVE)) {
@@ -6096,6 +6104,8 @@ void Z2S_buildWebGUI(gui_modes_t mode, uint32_t gui_custom_flags) {
 
 	log_i(" ...GUI building FINISHED");
 
+	Z2S_logGuiStrStats("built");
+
 	log_i(
 		"getFreeHeap %u, getMinFreeHeap %u, getMaxAllocHeap %u", 
 		ESP.getFreeHeap(), ESP.getMinFreeHeap(), ESP.getMaxAllocHeap());
@@ -6737,6 +6747,14 @@ void Z2S_updateWebGUI() {
 
 	updateLabel_P(gateway_memory_info, memory_info_gui_buffer);
 	//ESPUI.updateLabel(gateway_memory_info, memory_info_gui_buffer);
+
+	// GUI string buffer statistics every 15 minutes (fragmentation check).
+	static uint32_t last_gui_str_stats_ms = 0;
+	if (millis() - last_gui_str_stats_ms >= 15UL * 60UL * 1000UL) {
+		last_gui_str_stats_ms = millis();
+		Z2S_logGuiStrStats("runtime");
+	}
+
 	ESPUI.loop();
 }
 

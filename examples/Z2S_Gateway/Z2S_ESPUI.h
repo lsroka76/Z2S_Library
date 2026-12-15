@@ -206,6 +206,43 @@ struct Z2S_UiLockGuard {
   Z2S_UiLockGuard &operator=(const Z2S_UiLockGuard &) = delete;
 };
 
+// Statistics of the control string buffers (str_buf). Changed only under
+// Z2S_uiLock. Z2S_logGuiStrStats() prints them with the heap state.
+struct Z2S_GuiStrStats {
+  uint32_t buffers = 0;       // str_buf blocks held now
+  uint32_t bytes = 0;         // bytes held in them (capacity + 1 each)
+  uint32_t allocs = 0;        // first allocations of a str_buf
+  uint32_t grows = 0;         // reallocs of an existing str_buf
+  uint32_t moves = 0;         // ... that moved the block (left a hole)
+  uint32_t failures = 0;      // allocations that failed
+  uint32_t truncations = 0;   // values cut to fit after a failed grow
+  uint32_t literal_refs = 0;  // values kept as a pointer to a flash literal
+};
+extern Z2S_GuiStrStats z2s_gui_str_stats;
+void Z2S_logGuiStrStats(const char *tag);
+
+// True if p points into the application's flash .rodata (string literals,
+// const tables). Such text stays valid for the whole run, so a control can
+// keep the pointer instead of a heap copy. Uses the linker's own bounds:
+// esp_ptr_in_drom() is not used because on S3 the same address window also
+// maps PSRAM.
+extern "C" char _rodata_start[];
+extern "C" char _rodata_end[];
+static inline bool z2s_isFlashLiteral(const char *p) {
+  return p && p >= _rodata_start && p < _rodata_end;
+}
+
+// Capacity used when a str_buf has to grow: the block (capacity + 1) is a
+// power of two from 32 B to 4 KB, so a label goes through few sizes and the
+// holes it leaves fit other labels. Above 4 KB the exact length is used.
+static inline uint16_t z2s_strClassCap(size_t len) {
+  size_t block = 32;
+  while (block < len + 1 && block < 4096) block <<= 1;
+  if (block < len + 1) block = len + 1;
+  if (block > 65535) block = 65535;
+  return static_cast<uint16_t>(block - 1);
+}
+
 class BasicControl {
 public:
   using Callback_t = void (*)(BasicControl *sender, int type, void *param);
@@ -242,24 +279,40 @@ public:
   void setUserData(void *data) { user_data = data; }
   void *getUserData() const { return user_data; }
 
-   void reserve(uint16_t cap) {
-    if (cap == 0) return;
+  // Makes room for cap characters (plus the NUL). Never shrinks. Used
+  // directly for an exact size, e.g. a large info label reserved once while
+  // the GUI is built; setStringValue() grows in size classes instead.
+  // Returns false if the allocation failed (the old buffer is kept).
+  bool reserve(uint16_t cap) {
+    if (cap == 0) return str_buf != nullptr;
     Z2S_UiLockGuard ui_lock;
-    if (cap <= str_cap && str_buf != nullptr) return;
+    if (cap <= str_cap && str_buf != nullptr) return true;
 
+    char *old_buf = str_buf;
+    uint16_t old_cap = str_buf ? str_cap : 0;
     char *new_buf = static_cast<char *>(z2s_gui_realloc(str_buf, cap + 1));
-    if (new_buf) {
-      if (str_buf == nullptr) {
-        if (static_str_val) {
-          strncpy(new_buf, static_str_val, cap);
-          new_buf[cap] = '\0';
-        } else {
-          new_buf[0] = '\0';
-        }
-      }
-      str_buf = new_buf;
-      str_cap = cap;
+    if (!new_buf) {
+      z2s_gui_str_stats.failures++;
+      return false;
     }
+    if (old_buf == nullptr) {
+      if (static_str_val) {
+        strncpy(new_buf, static_str_val, cap);
+        new_buf[cap] = '\0';
+      } else {
+        new_buf[0] = '\0';
+      }
+      z2s_gui_str_stats.allocs++;
+      z2s_gui_str_stats.buffers++;
+      z2s_gui_str_stats.bytes += cap + 1;
+    } else {
+      z2s_gui_str_stats.grows++;
+      if (new_buf != old_buf) z2s_gui_str_stats.moves++;
+      z2s_gui_str_stats.bytes += cap - old_cap;
+    }
+    str_buf = new_buf;
+    str_cap = cap;
+    return true;
   }
 
   void setStringValue(const char *val) {
@@ -267,32 +320,46 @@ public:
     Z2S_UiLockGuard ui_lock;
     size_t len = strlen(val);
 
-    if (len == 0 && str_buf == nullptr) {
-      static_str_val = "";
-      int_val = 0;
-      return;
+    if (str_buf == nullptr) {
+      // No buffer yet: an empty value or a flash literal needs no copy.
+      if (len == 0) {
+        static_str_val = "";
+        int_val = 0;
+        return;
+      }
+      if (z2s_isFlashLiteral(val)) {
+        static_str_val = val;
+        int_val = strtol(val, nullptr, 10);
+        z2s_gui_str_stats.literal_refs++;
+        return;
+      }
     }
 
     if (str_buf == nullptr || len > str_cap) {
-      
-      uint16_t new_cap = (len < 32) ? 32 : static_cast<uint16_t>((len + 63) & ~static_cast<size_t>(63));
-      reserve(new_cap);
+      reserve(z2s_strClassCap(len));
     }
     if (str_buf) {
+      if (len > str_cap) {
+        // The grow failed: keep the old buffer and cut the text to fit.
+        len = str_cap;
+        z2s_gui_str_stats.truncations++;
+      }
       memcpy(str_buf, val, len);
       str_buf[len] = '\0';
+      int_val = strtol(str_buf, nullptr, 10);
     } else {
-      static_str_val = val;
+      // The first allocation failed. val may be a temporary (stack, String),
+      // so it is never kept as a pointer: keep the previous value instead.
+      log_e("GUI control %u: no memory for a %u B value", id, (unsigned)len);
     }
-    int_val = strtol(val, nullptr, 10);
   }
 
 
-    void setIntValue(int32_t val) {
+  void setIntValue(int32_t val) {
     Z2S_UiLockGuard ui_lock;
     int_val = val;
     if (type == Control::Type::Text && str_buf == nullptr) {
-      reserve(32);
+      reserve(z2s_strClassCap(11)); // "-2147483648"
     }
     if (str_buf && str_cap > 0) {
       snprintf(str_buf, str_cap + 1, "%ld", (long)val);
@@ -477,6 +544,11 @@ public:
   void updateSwitcher(uint16_t id, bool value)       { updateControlValue(id, (long)value); }
 
   void updateControlLabel(uint16_t id, const char *label);
+
+  // Gives a control's value buffer room for cap characters now, at its final
+  // size, so later updates are copied in place and never move it. Call it
+  // right after addControl() for labels that get long dynamic text.
+  bool reserveValue(uint16_t id, uint16_t cap);
 
   void setEnabled(uint16_t id, bool enable);
   void setPanelStyle(uint16_t id, const char *style);
