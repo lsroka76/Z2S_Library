@@ -1536,7 +1536,7 @@ void fillMemoryUptimeInformation(char *buf, uint16_t buf_max_len) {
 		}
 #endif
 
-		char config_usage_buf[160] = {};
+		char config_usage_buf[192] = {};
 		Z2S_configUsageHtml(config_usage_buf, sizeof(config_usage_buf));
 
 		log_i("\n\rcurrent time %s\n\r", current_time_buffer);

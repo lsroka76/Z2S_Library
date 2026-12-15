@@ -174,7 +174,14 @@ void Z2S_configUsageHtml(char *buf, size_t len) {
     color = "#fbbf24";
     note  = " - near the limit of older firmware";
   }
-  if (color)
+  if (cfg->isOversize() || (used > Z2S_CONFIG_COMPAT_SIZE))
+    // upscaled: the percentage of 4160 B no longer tells much - show the
+    // size against the buffer and its 16 KB limit
+    snprintf(buf, len,
+             "<span style='color:%s'><b>%u bytes, buffer %u of max %u B%s"
+             "</b></span>", color, (unsigned)used, (unsigned)max_size,
+             (unsigned)Z2S_CONFIG_MAX_BUFFER_SIZE, note);
+  else if (color)
     snprintf(buf, len,
              "<span style='color:%s'><b>%u of %u bytes (%u%%)%s</b></span>"
              ", buffer %u B", color, (unsigned)used,
