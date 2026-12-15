@@ -2201,7 +2201,7 @@ void loop() {
 
       if (!device_recognized) {
 
-        log_d(
+        log_w(
           "Unknown model %s::%s, no binding is possible",
           basic_data.zcl_manufacturer_name,
           basic_data.zcl_model_name);

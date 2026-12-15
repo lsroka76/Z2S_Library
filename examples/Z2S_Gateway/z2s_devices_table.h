@@ -828,7 +828,7 @@ class ZbPairingManager : public Supla::Device::SubdevicePairingHandler {
       
       if (_state == 2) { //Zigbee.isNetworkOpen()
 
-        log_d("Pairing already in progress");
+        log_i("Pairing already in progress");
 
         if (linkStartTimeMs != 0) {
           
@@ -840,7 +840,7 @@ class ZbPairingManager : public Supla::Device::SubdevicePairingHandler {
 
       if (_state != 1) {
         
-        log_d("Pairing not started, device is not ready");
+        log_i("Pairing not started, device is not ready");
         
         result->PairingResult = 
           SUPLA_CALCFG_PAIRINGRESULT_NOT_STARTED_NOT_READY;
@@ -852,7 +852,7 @@ class ZbPairingManager : public Supla::Device::SubdevicePairingHandler {
  
     if (_state != 1) {
 
-      log_d("Pairing not started, device is not ready");
+      log_i("Pairing not started, device is not ready");
       
       return false;
     }
