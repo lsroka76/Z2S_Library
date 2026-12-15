@@ -1,5 +1,6 @@
 #ifndef SRC_Z2S_COMMON_H_
 #define SRC_Z2S_COMMON_H_
+#include "Z2S_log.h"
 
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>

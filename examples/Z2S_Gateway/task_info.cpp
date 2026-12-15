@@ -3,6 +3,7 @@
 #include <stdarg.h>
 #include <string.h>
 #include <Arduino.h>
+#include <Z2S_log.h>
 
 /*****************************************************************************/
 

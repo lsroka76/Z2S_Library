@@ -4,6 +4,7 @@
 */
 
 #include "Z2S_i2c_group_drivers.h"
+#include "Z2S_log.h"
 
 #include <Wire.h>
 #include <bme68xLibrary.h>

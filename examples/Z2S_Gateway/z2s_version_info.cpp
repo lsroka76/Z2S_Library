@@ -1,5 +1,6 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
+#include <Z2S_log.h>
 
 #include <atomic>
 

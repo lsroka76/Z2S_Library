@@ -1,4 +1,5 @@
 #include "z2s_telnet_server.h"
+#include <Z2S_log.h>
 
 #include <esp_random.h>
 #include <mbedtls/sha256.h>

@@ -1,4 +1,5 @@
 #pragma once
+#include "Z2S_log.h"
 
 #include "soc/soc_caps.h"
 #include "sdkconfig.h"

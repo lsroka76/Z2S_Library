@@ -1,4 +1,5 @@
 #include <Arduino.h>
+#include "Z2S_log.h"
 #include <LittleFS.h>
 #include <esp_rom_crc.h>
 #include <freertos/FreeRTOS.h>
