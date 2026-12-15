@@ -1,5 +1,6 @@
 #ifndef USE_SUPLA_WEB_SERVER
 
+#include <z2s_littlefs_config.h>
 #include <cstdarg>
 
 #include <esp_partition.h>
@@ -926,7 +927,7 @@ void editChannelMain(uint32_t update_channel_flag);
 void rebuildTuyaDevicesDatapointsList(uint8_t Tuya_device_slot);
 
 void fillGatewayGeneralnformation(char *buf, uint16_t buf_max_len = 768);
-void fillMemoryUptimeInformation(char *buf, uint16_t buf_max_len = 512);
+void fillMemoryUptimeInformation(char *buf, uint16_t buf_max_len = 1024);
 
 void updateActionSummary(z2s_channel_action_t &new_action);
 
@@ -1427,14 +1428,14 @@ void fillGatewayGeneralnformation(char *buf, uint16_t buf_max_len) {
 		  "<b><i>Flash chip real size:</b></i> %u B <b>| <i>Free Sketch Space:"
 		  "</b></i> %u B <b>| <i>HeapSize:</b></i> %u B<br>"
 		  "<br><b><i>Supla Device SDK version:</i></b> <i>%s</i><br>"
-		  "<b><i>Supla GUID:</i></b> <i>%s</i><br><br>"
+		  "<b><i>Supla GUID:</i></b> <i>%s</i><br>%s<br>"
 		  "<b><i>Z2S Gateway version:</i></b> <i>%s</i><br><br>"
 #if defined(USE_GEMINI_PROTOCOL_HOST)
 			"<b><i>NCP module version:</i></b> <i>%s</i><br><br>"
 #endif
 		  "%s",
 		  ESP.getFlashChipSize(), ESP.getFreeSketchSpace(), ESP.getHeapSize(),
-		  suplaDeviceVersion, Supla_GUID_str, Z2S_VERSION, 
+		  suplaDeviceVersion, Supla_GUID_str, Z2S_configGuardHtml(), Z2S_VERSION, 
 #if defined(USE_GEMINI_PROTOCOL_HOST)
 			ncp_version_buf,
 #endif			
@@ -1535,6 +1536,9 @@ void fillMemoryUptimeInformation(char *buf, uint16_t buf_max_len) {
 		}
 #endif
 
+		char config_usage_buf[160] = {};
+		Z2S_configUsageHtml(config_usage_buf, sizeof(config_usage_buf));
+
 		log_i("\n\rcurrent time %s\n\r", current_time_buffer);
 
 		snprintf_P(
@@ -1547,7 +1551,8 @@ void fillMemoryUptimeInformation(char *buf, uint16_t buf_max_len) {
 		  "<br><b><i>Supla uptime:</i></b> "
 		  "%lu dni %02lu:%02lu:%02lu (%lu seconds)"
 		  "%s"
-		  "<br><b><i>Saved channel states:</i></b> %s",
+		  "<br><b><i>Saved channel states:</i></b> %s"
+		  "<br><b><i>Supla config:</i></b> %s",
 		  ESP.getFreeHeap(), ESP.getMinFreeHeap(),
 		  ESP.getMaxAllocHeap(), GatewayTaskInfo.getCpuUsage(),
 		  ESP.getPsramSize(), ESP.getFreePsram(),
@@ -1555,6 +1560,7 @@ void fillMemoryUptimeInformation(char *buf, uint16_t buf_max_len) {
 		  Supla_uptime_d, Supla_uptime_h, Supla_uptime_m, Supla_uptime_ss,
 		  Supla_uptime_s, ncp_status_buf
 		  , Z2S_stateRestoreStatusText()
+		  , config_usage_buf
 		);
 	}
 }
@@ -1700,7 +1706,7 @@ static void fillC6BoardInfo(char *buf, size_t buf_size, const char *msg) {
 
 void buildGatewayTabGUI() {
 
-	Z2S_LOCAL_BUF(char, general_purpose_gui_buffer, 1024, 768);
+	Z2S_LOCAL_BUF(char, general_purpose_gui_buffer, 1024, 1024);
 
 	auto gatewaytab = ESPUI.addControl(
 	  Control::Type::Tab, empty_str, "Gateway", Control::Color::Dark,
@@ -1731,7 +1737,7 @@ void buildGatewayTabGUI() {
 
 	ESPUI.setPanelWide(gateway_general_info, true);
 
-	fillMemoryUptimeInformation(general_purpose_gui_buffer, 768);
+	fillMemoryUptimeInformation(general_purpose_gui_buffer, 1024);
  	
 	ESPUI.addControl(
   	Control::Type::Separator, "Status", empty_str, Control::Color::None,
@@ -6669,7 +6675,7 @@ static void refreshGatewayGeneralInfoOnChannelChange(
 
 void Z2S_updateWebGUI() {
 
-	Z2S_LOCAL_BUF(char, memory_info_gui_buffer, 1024, 768);
+	Z2S_LOCAL_BUF(char, memory_info_gui_buffer, 1024, 1024);
 
 	refreshGatewayGeneralInfoOnChannelChange(memory_info_gui_buffer, 768);
 
@@ -6678,7 +6684,7 @@ void Z2S_updateWebGUI() {
 		ESPUI.WebSocket()->cleanupClients(2);
 	}*/
 	
-	fillMemoryUptimeInformation(memory_info_gui_buffer, 768);
+	fillMemoryUptimeInformation(memory_info_gui_buffer, 1024);
 
 	updateLabel_P(gateway_memory_info, memory_info_gui_buffer);
 	//ESPUI.updateLabel(gateway_memory_info, memory_info_gui_buffer);
@@ -12552,8 +12558,8 @@ void gatewayCallback(BasicControl *sender, int type, void *param) {
 				}
 				ESPUI.updateText(gateway_solar_location_text, norm);
 
-				Z2S_LOCAL_BUF(char, solar_mem_buf, 1024, 768);
-				fillMemoryUptimeInformation(solar_mem_buf, 768);
+				Z2S_LOCAL_BUF(char, solar_mem_buf, 1024, 1024);
+				fillMemoryUptimeInformation(solar_mem_buf, 1024);
 				updateLabel_P(gateway_memory_info, solar_mem_buf);
 			}
 			else {

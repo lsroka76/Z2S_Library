@@ -420,6 +420,15 @@ bool Z2S_removeChannel(int16_t channel_number_slot) {
 
     elementsStorage.remove(channel_number_slot);
 
+    // erase the channel's Supla config keys (function, change flags,
+    // correction, AT/binary config...) - a channel that later reuses this
+    // number must not inherit them
+    if (z2s_core->isHvacChannel())
+      z2s_core->getHvacPtr()->purgeConfig();
+    z2s_core->getZ2SElementPtr()->purgeConfig();
+    if (Supla::Storage::ConfigInstance())
+      Supla::Storage::ConfigInstance()->saveWithDelay(1000);
+
     Supla::AutoLock lock(SuplaDevice.getTimerAccessMutex());
 
     if (z2s_core->isHvacChannel())

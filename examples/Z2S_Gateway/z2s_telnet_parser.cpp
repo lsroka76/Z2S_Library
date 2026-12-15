@@ -11,6 +11,7 @@
 //  - numbers accept decimal or 0x-hex (channel numbers: decimal only).
 
 #include "z2s_telnet_parser.h"
+#include <z2s_littlefs_config.h>
 #include "z2s_telnet_server.h"
 #include "z2s_values_snapshot.h"
 
@@ -427,6 +428,131 @@ void cmdMemory(const Args &) {
 
 void cmdStateStorage(const Args &) {
   TOUT("\n\rSaved channel states at boot: %s", Z2S_stateRestoreStatusText());
+}
+
+static bool parseHex16(const char *s, uint8_t out[16]) {
+  // 32 hex digits, '-' and ':' ignored (GUID as shown by Cloud or the GUI)
+  uint8_t n = 0;
+  for (; s && *s; s++) {
+    if ((*s == '-') || (*s == ':')) continue;
+    int v;
+    if ((*s >= '0') && (*s <= '9')) v = *s - '0';
+    else if ((*s >= 'a') && (*s <= 'f')) v = *s - 'a' + 10;
+    else if ((*s >= 'A') && (*s <= 'F')) v = *s - 'A' + 10;
+    else return false;
+    if (n >= 32) return false;
+    if ((n & 1) == 0) out[n / 2] = (uint8_t)(v << 4);
+    else out[n / 2] |= (uint8_t)v;
+    n++;
+  }
+  return n == 32;
+}
+
+void cmdConfigInfo(const Args &) {
+  auto *cfg = Z2S_LittleFsConfig::instance();
+  if (!cfg) {
+    TOUT("\n\rSupla config: not available");
+    return;
+  }
+  size_t used = 0, max_size = 0;
+  if (cfg->getUsage(used, max_size))
+    TOUT("\n\rSupla config size: %u B, %u%% of the %u B older firmware "
+         "reads, buffer %u B (max %u)%s%s", (unsigned)used,
+         (unsigned)((used * 100) / Z2S_CONFIG_COMPAT_SIZE),
+         (unsigned)Z2S_CONFIG_COMPAT_SIZE, (unsigned)max_size,
+         (unsigned)Z2S_CONFIG_MAX_BUFFER_SIZE,
+         (used > Z2S_CONFIG_COMPAT_SIZE) ?
+           "\n\r  backup file is trimmed for older firmware (channel keys "
+           "that don't fit are left out)" : "",
+         cfg->isOversize() ? "\n\r  NOT SAVED - config too large" : "");
+  else
+    TOUT("\n\rSupla config size: unknown (lock timeout)");
+  Z2S_LittleFsConfig::UsageBreakdown b;
+  if (cfg->getUsageBreakdown(b))
+    TOUT("\n\r  Supla device keys: %5u B in %3u keys"
+         "\n\r  Z2S keys:          %5u B in %3u keys"
+         "\n\r  Channel keys:      %5u B in %3u keys, %u channels"
+         " (avg %u B per channel)",
+         (unsigned)b.supla_bytes, b.supla_keys,
+         (unsigned)b.z2s_bytes, b.z2s_keys,
+         (unsigned)b.channel_bytes, b.channel_keys, b.channels,
+         b.channels ? (unsigned)(b.channel_bytes / b.channels) : 0u);
+  TOUT("\n\r  (blobs of 32 B and more are stored as /supla/<key> files and "
+       "don't count)");
+  TOUT("\n\rIdentity: %s", Z2S_configGuardText());
+  if (cfg->guardState() != Z2S_ConfigGuard::OK)
+    TOUT("\n\rOptions:"
+         "\n\r  CONFIG-RESTORE-IDENTITY <guid> <authkey> CONFIRM"
+         " - old identity from a backup"
+         "\n\r  CONFIG-NEW-IDENTITY CONFIRM - new device in Supla Cloud"
+         "\n\r  or restart - the lock is released automatically after"
+         " several locked boots");
+}
+
+void cmdConfigRestoreIdentity(const Args &a) {
+  uint8_t guid[16], authkey[16];
+  if (!parseHex16(a.str(0), guid) || !parseHex16(a.str(1), authkey)) {
+    TOUT("\n\rGUID and AuthKey must be 32 hex digits each");
+    return;
+  }
+  auto *cfg = Z2S_LittleFsConfig::instance();
+  if (!cfg || !cfg->restoreIdentity(guid, authkey)) {
+    TOUT("\n\rRestoring the identity FAILED");
+    return;
+  }
+  TOUT("\n\rIdentity saved. Restarting...");
+  SuplaDevice.scheduleSoftRestart(1000);
+}
+
+void cmdConfigNewIdentity(const Args &) {
+  auto *cfg = Z2S_LittleFsConfig::instance();
+  if (!cfg || cfg->guardState() == Z2S_ConfigGuard::OK) {
+    TOUT("\n\rIdentity is OK - nothing to do");
+    return;
+  }
+  if (!cfg->newIdentity()) {
+    TOUT("\n\rGenerating a new identity FAILED");
+    return;
+  }
+  TOUT("\n\rNew identity saved - the gateway registers as a NEW device "
+       "(Cloud: enable adding new devices). Restarting...");
+  SuplaDevice.scheduleSoftRestart(1000);
+}
+
+void cmdConfigPrune(const Args &a) {
+  auto *cfg = Z2S_LittleFsConfig::instance();
+  if (!cfg) {
+    TOUT("\n\rSupla config: not available");
+    return;
+  }
+  if (SuplaDevice.getDeviceMode() == Supla::DEVICE_MODE_CONFIG) {
+    TOUT("\n\rNot in config mode - channels are not all loaded");
+    return;
+  }
+  const bool apply = a.is(0, "CONFIRM");
+  if (a.has(0) && !apply) {
+    TOUT("\n\rUsage: CONFIG-PRUNE [CONFIRM]");
+    return;
+  }
+  // a channels table that failed to load would make every key look stale
+  int channels = 0;
+  for (auto *el = Supla::Element::begin(); el; el = el->next())
+    if (el->getChannelNumber() >= 0) channels++;
+  if (apply && channels < 2) {
+    TOUT("\n\rOnly %d channel(s) loaded - refusing to prune", channels);
+    return;
+  }
+  Z2S_LittleFsConfig::PruneResult r;
+  if (!cfg->pruneMissingChannels(apply, r)) {
+    TOUT("\n\rCONFIG-PRUNE FAILED (config locked or busy)");
+    return;
+  }
+  TOUT("\n\r%s: %u keys (%u B), %u files (%u B) of channels that don't "
+       "exist (%d channels loaded)", apply ? "Pruned" : "Stale",
+       r.keys, (unsigned)r.key_bytes, r.files, (unsigned)r.file_bytes,
+       channels);
+  if (!apply && (r.keys || r.files))
+    TOUT("\n\rList in the log; CONFIG-PRUNE CONFIRM removes them");
 }
 
 void cmdResetStateStorage(const Args &) {
@@ -1089,6 +1215,17 @@ const TelnetCommand TELNET_COMMANDS[] = {
   {"RESET-STATE-STORAGE", nullptr, 0, 0, CMD_FLAG_CONFIRM,
    cmdResetStateStorage, "CONFIRM",
    "Clear saved channel states at next boot and restart"},
+  {"CONFIG-INFO", nullptr, 0, 0, 0, cmdConfigInfo, "",
+   "Supla config size and gateway identity state"},
+  {"CONFIG-RESTORE-IDENTITY", nullptr, 2, 2,
+   CMD_FLAG_CONFIRM | CMD_FLAG_SECRET, cmdConfigRestoreIdentity,
+   "guid authkey CONFIRM",
+   "Write GUID/AuthKey (32 hex digits each) and restart"},
+  {"CONFIG-NEW-IDENTITY", nullptr, 0, 0, CMD_FLAG_CONFIRM,
+   cmdConfigNewIdentity, "CONFIRM",
+   "Locked identity only: generate a new one (new device in Cloud)"},
+  {"CONFIG-PRUNE", nullptr, 0, 1, 0, cmdConfigPrune, "[CONFIRM]",
+   "Config keys/files of removed channels: list, CONFIRM removes"},
   {"RESTART", nullptr, 0, 1, 0, cmdRestart, "[delay_ms]", "Restart gateway"},
   {"START-GUI", nullptr, 0, 2, 0, cmdStartGui, "[mode] [flags]",
    "Start web GUI"},

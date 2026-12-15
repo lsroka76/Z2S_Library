@@ -353,6 +353,15 @@ void supla_callback_bridge(int event, int action) {
 
         handleGatewayEvent(Z2S_SUPLA_EVENT_ON_SUPLA_INITIALIZED);
 
+        // locked identity and going to config mode (no Wi-Fi settings): the
+        // forced Z2S config restart can't be saved, so keep the radio free
+        // for the AP like the forced config mode does
+        if ((configSupla.guardState() != Z2S_ConfigGuard::OK) &&
+            (SuplaDevice.getDeviceMode() == Supla::DEVICE_MODE_CONFIG)) {
+          log_w("identity locked in config mode - Zigbee not started");
+          _start_Zigbee = false;
+        }
+
         if (_start_Zigbee && (!Zigbee.started())) {
 
           log_i("Starting Zigbee subsystem");
@@ -407,6 +416,14 @@ void supla_callback_bridge(int event, int action) {
         return;
       }
       if (sd_current_status == STATUS_CONFIG_MODE) {
+
+        // locked identity: the flag can't be saved, a restart would loop -
+        // stay in the plain Supla config mode instead
+        if (configSupla.guardState() != Z2S_ConfigGuard::OK) {
+          log_e("Supla config mode with a locked config: %s",
+                Z2S_configGuardText());
+          return;
+        }
 
         if (!_forced_config) {
           Z2S_initLittleFs(); // Ensure LittleFS is mounted before saving config!
@@ -1607,6 +1624,12 @@ void setup() {
   }
 
   SuplaDevice.begin(28);
+
+  if (configSupla.guardState() != Z2S_ConfigGuard::OK) {
+    // RAM-only placeholder identity + invalid e-mail: no registration
+    SuplaDevice.addLastStateLog("Z2S: identity locked - telnet CONFIG-INFO");
+    log_e("%s", Z2S_configGuardText());
+  }
 
   if (cfg && cfg->getAutoUpdatePolicy() !=
           Supla::AutoUpdatePolicy::Disabled) {
