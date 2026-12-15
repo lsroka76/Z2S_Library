@@ -1790,6 +1790,21 @@ void loop() {
 
 #ifdef USE_TELNET_CONSOLE
 
+  // telnet normally starts at registration; a gateway that can't register
+  // (locked identity -> BAD_CREDENTIALS, server down, wrong e-mail...) needs
+  // it for CONFIG-INFO / CONFIG-RESTORE-IDENTITY, so start it as soon as the
+  // network is up: at once when locked, otherwise after 60 s of uptime
+  static uint32_t _telnet_fallback_ms = 0;
+  if (!is_Telnet_server && Supla::Network::IsReady() &&
+      ((configSupla.guardState() != Z2S_ConfigGuard::OK) ||
+       (SuplaDevice.uptime.getUptime() > 60)) &&
+      (millis() - _telnet_fallback_ms > 5000)) {
+    _telnet_fallback_ms = millis();
+    log_w("Supla not registered - starting telnet console");
+    setupTelnet();
+    onTelnetCmd(Z2S_onTelnetCmd);
+  }
+
   if (is_Telnet_server) telnet.loop();
 
 #endif //USE_TELNET_CONSOLE

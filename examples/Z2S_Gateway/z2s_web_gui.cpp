@@ -93,6 +93,8 @@ uint16_t gui_start_delay_number;
 uint16_t auto_connection_reset_timeout_number;
 uint16_t gateway_mdns_name_text;
 uint16_t gateway_extra_host_text;
+uint16_t identity_guid_text, identity_authkey_text, identity_confirm_text;
+uint16_t identity_result_label;
 uint16_t gateway_solar_location_text;
 uint16_t use_new_at_model_switcher;
 uint16_t zigbee_ncp_disabled_switcher;
@@ -554,6 +556,7 @@ volatile PushoverMessageGUIState previous_pushover_message_gui_state =
 #define GUI_CB_SAVE_STATUS_LED_FLAG 0x010E
 #define GUI_CB_SAVE_NCP_PINS_FLAG   0x010F
 #define GUI_CB_SAVE_C6_BOARD_FLAG   0x0110
+#define GUI_CB_RESTORE_IDENTITY_FLAG 0x0111
 
 /*****************************************************************************/
 // Host names the GUI accepts (request guard in Z2S_ESPUI.h). IP addresses,
@@ -1834,6 +1837,52 @@ void buildGatewayTabGUI() {
 	ESPUI.setElementStyle(
 	  gateway_solar_location_save_button,
 	  "width: calc(16% - 10px); min-width: 75px; margin: 0 5px 10px 5px;");
+
+	// --- Supla identity restore (same as telnet CONFIG-RESTORE-IDENTITY)
+	identity_guid_text = ESPUI.addControl(
+	  Control::Type::Text,
+	  "Restore Supla identity - GUID (32 hex digits, from a backup)",
+	  empty_str, Control::Color::Dark, gateway_settings_label, generalCallback);
+
+	ESPUI.setElementStyle(
+	  identity_guid_text,
+	  "width: calc(37% - 10px); min-width: 180px; margin: 0 5px 10px 5px;");
+
+	identity_authkey_text = ESPUI.addControl(
+	  Control::Type::Text, "AuthKey (32 hex digits)", empty_str,
+	  Control::Color::Dark, gateway_settings_label, generalCallback);
+
+	ESPUI.setInputType(identity_authkey_text, "password");
+	ESPUI.setElementStyle(
+	  identity_authkey_text,
+	  "width: calc(37% - 10px); min-width: 180px; margin: 0 5px 10px 5px;");
+
+	identity_confirm_text = ESPUI.addControl(
+	  Control::Type::Text, "Type RESTORE to confirm", empty_str,
+	  Control::Color::Dark, gateway_settings_label, generalCallback);
+
+	ESPUI.setElementStyle(
+	  identity_confirm_text,
+	  "width: calc(16% - 10px); min-width: 100px; margin: 0 5px 10px 5px;");
+
+	auto identity_restore_button = ESPUI.addControl(
+	  Control::Type::Button, empty_str, "Restore", Control::Color::Dark,
+	  gateway_settings_label, gatewayCallback,
+	  (void *)GUI_CB_RESTORE_IDENTITY_FLAG);
+
+	ESPUI.setElementStyle(
+	  identity_restore_button,
+	  "width: calc(10% - 10px); min-width: 75px; margin: 0 5px 10px 5px;");
+
+	identity_result_label = ESPUI.addControl(
+	  Control::Type::Label, empty_str,
+	  "Replaces GUID/AuthKey and restarts - the gateway comes back as the Supla "
+	  "Cloud device of that identity.", Control::Color::Dark,
+	  gateway_settings_label);
+
+	ESPUI.setElementStyle(identity_result_label,
+	  "width: calc(100% - 10px); margin: 0 5px 10px 5px; "
+	  "background-color: unset; text-align: left;");
 
 	force_config_switcher = ESPUI.addControl(
 	  Control::Type::Switcher, "Force config mode on next gateway restart.",
@@ -12252,6 +12301,25 @@ void advancedDeviceSelectorCallback(
 }
 /*****************************************************************************/
 
+// 32 hex digits, '-', ':' and spaces ignored (as telnet parseHex16)
+static bool GUI_parseHex16(const char *s, uint8_t out[16]) {
+	if (!s) return false;
+	int n = 0;
+	for (; *s; s++) {
+		char c = *s;
+		if ((c == '-') || (c == ':') || (c == ' ')) continue;
+		int v;
+		if ((c >= '0') && (c <= '9')) v = c - '0';
+		else if ((c >= 'a') && (c <= 'f')) v = c - 'a' + 10;
+		else if ((c >= 'A') && (c <= 'F')) v = c - 'A' + 10;
+		else return false;
+		if (n >= 32) return false;
+		if (n & 1) out[n / 2] |= v; else out[n / 2] = v << 4;
+		n++;
+	}
+	return n == 32;
+}
+
 void gatewayCallback(BasicControl *sender, int type, void *param) {
 
 	switch ((uint32_t)param) {
@@ -12340,6 +12408,39 @@ void gatewayCallback(BasicControl *sender, int type, void *param) {
 				Supla::Storage::ConfigInstance()->commit();
 
 				_use_new_at_model = use_new_at_model;
+		} break;
+
+
+		case GUI_CB_RESTORE_IDENTITY_FLAG: {
+
+			if (type != B_UP) break;
+
+			uint8_t guid[16], authkey[16];
+			const char *msg = nullptr;
+			auto *cfg = Z2S_LittleFsConfig::instance();
+
+			if (strcmp(ESPUI.getControl(identity_confirm_text)->getValueCstr(),
+			           "RESTORE") != 0)
+				msg = "Type RESTORE (capital letters) to confirm.";
+			else if (!GUI_parseHex16(
+			           ESPUI.getControl(identity_guid_text)->getValueCstr(), guid) ||
+			         !GUI_parseHex16(
+			           ESPUI.getControl(identity_authkey_text)->getValueCstr(),
+			           authkey))
+				msg = "GUID and AuthKey must be 32 hex digits each.";
+			else if (!cfg || !cfg->restoreIdentity(guid, authkey))
+				msg = "<span style='color:#f87171'><b>Restoring the identity FAILED"
+				      "</b></span> - see log / telnet CONFIG-INFO.";
+			else {
+				msg = "<b>Identity saved - restarting...</b>";
+				log_i("GUI: Supla identity restored, restarting");
+				SuplaDevice.scheduleSoftRestart(2000);
+			}
+			memset(authkey, 0, sizeof(authkey));
+			// never keep the AuthKey in the page
+			ESPUI.updateText(identity_authkey_text, empty_str);
+			ESPUI.updateText(identity_confirm_text, empty_str);
+			ESPUI.updateLabel(identity_result_label, msg);
 		} break;
 
 
