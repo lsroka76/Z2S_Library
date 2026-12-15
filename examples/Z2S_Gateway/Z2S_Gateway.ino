@@ -960,6 +960,23 @@ void setup() {
 
   esp_log_level_set("*", ESP_LOG_INFO);
 
+  // SuplaDevice has its own log level, checked at run time (default:
+  // verbose, e.g. every SRPC call). Follow the DebugLevel board option like
+  // the Arduino log_x() macros: none (no_logs builds) -> off.
+#if ARDUHAL_LOG_LEVEL >= ARDUHAL_LOG_LEVEL_VERBOSE
+  SuplaDevice.setLogLevel(LOG_VERBOSE);
+#elif ARDUHAL_LOG_LEVEL >= ARDUHAL_LOG_LEVEL_DEBUG
+  SuplaDevice.setLogLevel(LOG_DEBUG);
+#elif ARDUHAL_LOG_LEVEL >= ARDUHAL_LOG_LEVEL_INFO
+  SuplaDevice.setLogLevel(LOG_INFO);
+#elif ARDUHAL_LOG_LEVEL >= ARDUHAL_LOG_LEVEL_WARN
+  SuplaDevice.setLogLevel(LOG_WARNING);
+#elif ARDUHAL_LOG_LEVEL >= ARDUHAL_LOG_LEVEL_ERROR
+  SuplaDevice.setLogLevel(LOG_ERR);
+#else
+  SuplaDevice.setLogLevel(-1);  // below LOG_EMERG (0): nothing is printed
+#endif
+
   log_i("Z2S GATEWAY setup has just started!");
 
   heap_caps_print_heap_info(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
