@@ -623,21 +623,25 @@ static bool appendFmt(
 
 /*****************************************************************************/
 
-#if Z2S_USE_PSRAM
-bool Z2S_ESPUIClass::_ensureControlsAllocated() {
-  if (_controls) return true;
-  void *raw = z2s_gui_malloc(sizeof(BasicControl) * Z2S_MAX_CONTROLS);
+bool Z2S_ESPUIClass::_ensureChunk(uint16_t idx) {
+  uint16_t chunk = idx / Z2S_CONTROLS_CHUNK;
+  if (chunk >= Z2S_CONTROLS_CHUNKS) return false;
+  if (_chunks[chunk]) return true;
+  void *raw = z2s_gui_malloc(sizeof(BasicControl) * Z2S_CONTROLS_CHUNK);
   if (!raw) {
-    log_e("Failed to allocate _controls pool!");
+    log_e("Failed to allocate controls chunk %u (%u B)", chunk,
+          (unsigned)(sizeof(BasicControl) * Z2S_CONTROLS_CHUNK));
     return false;
   }
-  _controls = static_cast<BasicControl *>(raw);
-  for (uint16_t i = 0; i < Z2S_MAX_CONTROLS; i++) {
-    new (&_controls[i]) BasicControl();
+  BasicControl *block = static_cast<BasicControl *>(raw);
+  for (uint16_t i = 0; i < Z2S_CONTROLS_CHUNK; i++) {
+    new (&block[i]) BasicControl();
   }
+  // Publish the chunk before any id in it becomes visible (async_tcp reads).
+  __atomic_store_n(&_chunks[chunk], block, __ATOMIC_RELEASE);
+  _chunk_count = chunk + 1;
   return true;
 }
-#endif
 
 /*****************************************************************************/
 
@@ -645,9 +649,6 @@ void Z2S_ESPUIClass::begin(
   const char *title, const char *username, const char *password, uint16_t port) {
 
   //Z2S_PsramScope psram_scope;
-#if Z2S_USE_PSRAM
-  _ensureControlsAllocated();
-#endif
   // ... existing begin() code ...
 
 
@@ -771,8 +772,9 @@ void Z2S_ESPUIClass::begin(
   }
 
   _server->begin();
-  log_i("Z2S_ESPUI started with %u controls (sizeof(_controls) = %u B)",
-        _control_count, (unsigned)sizeof(_controls));
+  log_i("Z2S_ESPUI started with %u controls (%u chunks, %u B)",
+        _control_count, _chunk_count,
+        (unsigned)(_chunk_count * Z2S_CONTROLS_CHUNK * sizeof(BasicControl)));
 }
 
 /*****************************************************************************/
@@ -813,7 +815,7 @@ size_t Z2S_ESPUIClass::_fillUiLayoutChunk(
     }
 
     if (st.ctrl_idx < _control_count) {
-      const BasicControl &c = _controls[st.ctrl_idx];
+      const BasicControl &c = _ctrlAt(st.ctrl_idx);
       size_t saved_len = st.stage_len;
 
       // This runs in async_tcp while loopTask may be changing the control's
@@ -892,18 +894,16 @@ uint16_t Z2S_ESPUIClass::addControl(
   Control::Color color, uint16_t parent, BasicControl::Callback_t callback,
   void *user_data) {
 
-#if Z2S_USE_PSRAM
-  if (!_ensureControlsAllocated()) return 0xFFFF;
-#endif
   if (_control_count >= Z2S_MAX_CONTROLS) {
     log_e("Z2S_MAX_CONTROLS (%u) exceeded!", Z2S_MAX_CONTROLS);
     return 0xFFFF;
   }
+  if (!_ensureChunk(_control_count)) return 0xFFFF;
 
-  uint16_t idx = _control_count++;
+  uint16_t idx = _control_count;
   uint16_t id = idx + 1;
 
-  BasicControl &c = _controls[idx];
+  BasicControl &c = _ctrlAt(idx);
   c.id = id;
   c.parent_id = parent;
   c.type = type;
@@ -923,6 +923,7 @@ uint16_t Z2S_ESPUIClass::addControl(
     c.static_str_val = value ? value : "";
   }
 
+  __atomic_store_n(&_control_count, (uint16_t)(idx + 1), __ATOMIC_RELEASE);
   return id;
 }
 
@@ -955,11 +956,8 @@ uint16_t Z2S_ESPUIClass::addControl(
 /*****************************************************************************/
 
 BasicControl *Z2S_ESPUIClass::getControl(uint16_t id) {
-#if Z2S_USE_PSRAM
-  if (!_controls) return &_dummy_ctrl;
-#endif
   if (id == 0 || id > _control_count) return &_dummy_ctrl;
-  return &_controls[id - 1];
+  return &_ctrlAt(id - 1);
 }
 
 
@@ -998,7 +996,7 @@ void Z2S_ESPUIClass::flush(bool allow_wait) {
 
   if (!_ws || _ws->count() == 0) {
     for (uint16_t i = 0; i < _control_count; i++) {
-      _controls[i].dirty_flags = 0;
+      _ctrlAt(i).dirty_flags = 0;
     }
     _has_dirty_controls = false;
     return;
@@ -1011,7 +1009,7 @@ void Z2S_ESPUIClass::flush(bool allow_wait) {
   bool any_remaining = false;
 
   for (uint16_t i = 0; i < _control_count; i++) {
-    BasicControl &c = _controls[i];
+    BasicControl &c = _ctrlAt(i);
     if (c.dirty_flags == 0) continue;
 
     if (items_in_batch == 0) {

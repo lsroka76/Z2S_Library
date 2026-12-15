@@ -1691,9 +1691,15 @@ zbg_device_params_t *joined_device;
 
 bool once_test = true;
 
+// GUI callbacks, saves and Lua bindings run in loopTask: 8192 left only
+// ~1.6 KB free on S3 gateways (Dec 2026), so give it 10 KB.
+#ifndef Z2S_LOOP_TASK_STACK_SIZE
+#define Z2S_LOOP_TASK_STACK_SIZE 10240
+#endif
+
 size_t getArduinoLoopTaskStackSize(void) {
 
-  return 8192;
+  return Z2S_LOOP_TASK_STACK_SIZE;
 }
 
 void loop() {

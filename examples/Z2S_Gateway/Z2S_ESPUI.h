@@ -74,10 +74,18 @@ struct Z2S_PsramScope {
 #endif
 };
 
-// Maximum number of UI controls + static options across all tabs
-#ifndef Z2S_MAX_CONTROLS
-#define Z2S_MAX_CONTROLS 420
+// Maximum number of UI controls + static options across all tabs.
+// Controls are allocated in chunks of Z2S_CONTROLS_CHUNK as addControl()
+// needs them (PSRAM on S3, internal heap on C6), so this cap only sizes the
+// chunk pointer table (4 B per chunk); unused capacity costs no RAM.
+#ifndef Z2S_CONTROLS_CHUNK
+#define Z2S_CONTROLS_CHUNK 32
 #endif
+#ifndef Z2S_MAX_CONTROLS
+#define Z2S_MAX_CONTROLS 640
+#endif
+#define Z2S_CONTROLS_CHUNKS \
+  ((Z2S_MAX_CONTROLS + Z2S_CONTROLS_CHUNK - 1) / Z2S_CONTROLS_CHUNK)
 
 // Callback event types matching ESPUI
 #define B_DOWN     -1
@@ -204,7 +212,7 @@ public:
 
   uint16_t id = 0xFFFF;
   uint16_t parent_id = Control::noParent;
-  uint16_t str_cap = 0; // Packed here to save 4 bytes per BasicControl (1,680 B total)
+  uint16_t str_cap = 0; // Packed here to save 4 bytes per BasicControl
   Control::Type type = Control::Type::Label;
   Control::Color color = Control::Color::Dark;
 
@@ -489,12 +497,15 @@ private:
   AsyncWebServer *_server = nullptr;
   AsyncWebSocket *_ws = nullptr;
 
-#if Z2S_USE_PSRAM
-  BasicControl *_controls = nullptr;
-  bool _ensureControlsAllocated();
-#else
-  BasicControl _controls[Z2S_MAX_CONTROLS];
-#endif
+  // Chunked control pool: a chunk is allocated once, never moved or freed,
+  // so BasicControl pointers stay valid. A chunk pointer is published before
+  // _control_count covers it, so readers below _control_count never see null.
+  BasicControl *_chunks[Z2S_CONTROLS_CHUNKS] = {};
+  uint8_t _chunk_count = 0;
+  bool _ensureChunk(uint16_t idx);
+  inline BasicControl &_ctrlAt(uint16_t idx) {
+    return _chunks[idx / Z2S_CONTROLS_CHUNK][idx % Z2S_CONTROLS_CHUNK];
+  }
   BasicControl _dummy_ctrl;
 
   uint16_t _control_count = 0;
