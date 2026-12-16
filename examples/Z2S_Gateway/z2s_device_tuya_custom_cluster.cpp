@@ -5,6 +5,7 @@
 #include "z2s_device_iaszone.h"
 #include "z2s_device_temphumidity.h"
 #include "z2s_device_general_purpose_measurement.h"
+#include "z2s_device_general_purpose_meter.h"
 #include "z2s_device_action_trigger.h"
 #include "z2s_device_hvac.h"
 #include "z2s_device_electricity_meter.h"
@@ -3884,6 +3885,269 @@ void processTuyaWaterQualityMonitorDataReport(
 
 /*****************************************************************************/
 
+// Heat meter: TEMPERATURE DIFFERENCE and HEAT POWER from the current values
+// of the inlet/outlet thermometers and the flow GPM (DPs may come in
+// separate reports). Raw device values, no Cloud corrections/scaling.
+
+#define TUYA_HEAT_METER_WATER_HEAT_CAPACITY   1.163 // kWh/(m3*K)
+
+static void updateTuyaHeatMeterDerivedValues(
+  uint16_t short_addr, uint8_t endpoint) {
+
+  Supla::Element* inlet_element = Z2S_findZ2SElement(
+    short_addr, endpoint, TUYA_CUSTOM_CLUSTER_EF00,
+    SUPLA_CHANNELTYPE_THERMOMETER, TUYA_HEAT_METER_INLET_TEMPERATURE_SID);
+
+  Supla::Element* outlet_element = Z2S_findZ2SElement(
+    short_addr, endpoint, TUYA_CUSTOM_CLUSTER_EF00,
+    SUPLA_CHANNELTYPE_THERMOMETER, TUYA_HEAT_METER_OUTLET_TEMPERATURE_SID);
+
+  if (!inlet_element || !outlet_element)
+    return;
+
+  double inlet_temperature = static_cast<
+    Supla::Sensor::Z2S_VirtualThermometer *>(inlet_element)->getValue();
+  double outlet_temperature = static_cast<
+    Supla::Sensor::Z2S_VirtualThermometer *>(outlet_element)->getValue();
+
+  if (isnan(inlet_temperature) || (inlet_temperature <= -273) ||
+      isnan(outlet_temperature) || (outlet_temperature <= -273))
+    return;
+
+  double delta_t = inlet_temperature - outlet_temperature;
+
+  Supla::Element* delta_t_element = Z2S_findZ2SElement(
+    short_addr, endpoint, TUYA_CUSTOM_CLUSTER_EF00,
+    SUPLA_CHANNELTYPE_GENERAL_PURPOSE_MEASUREMENT,
+    TUYA_HEAT_METER_TEMPERATURE_DIFFERENCE_SID);
+
+  if (delta_t_element)
+    msgZ2SDeviceGeneralPurposeMeasurement(
+      delta_t_element, ZS2_DEVICE_GENERAL_PURPOSE_MEASUREMENT_FNC_NONE,
+      delta_t);
+
+  Supla::Element* flow_element = Z2S_findZ2SElement(
+    short_addr, endpoint, TUYA_CUSTOM_CLUSTER_EF00,
+    SUPLA_CHANNELTYPE_GENERAL_PURPOSE_MEASUREMENT,
+    TUYA_HEAT_METER_FLOW_RATE_SID);
+
+  Supla::Element* power_element = Z2S_findZ2SElement(
+    short_addr, endpoint, TUYA_CUSTOM_CLUSTER_EF00,
+    SUPLA_CHANNELTYPE_GENERAL_PURPOSE_MEASUREMENT,
+    TUYA_HEAT_METER_HEAT_POWER_SID);
+
+  if (!flow_element || !power_element)
+    return;
+
+  double flow_rate = static_cast<
+    Supla::Sensor::Z2S_GeneralPurposeMeasurement *>(flow_element)->getValue();
+
+  if (isnan(flow_rate))
+    return;
+
+  msgZ2SDeviceGeneralPurposeMeasurement(
+    power_element, ZS2_DEVICE_GENERAL_PURPOSE_MEASUREMENT_FNC_NONE,
+    flow_rate * delta_t * TUYA_HEAT_METER_WATER_HEAT_CAPACITY);
+}
+
+/*****************************************************************************/
+
+static void logTuyaHeatMeterFaults(uint32_t fault_bitmap) {
+
+  static const char* const fault_names[] = {
+    "battery", "magnetism", "cover", "credit", "switch gaps", "meter body",
+    "abnormal water", "arrearage", "overflow", "reverse flow",
+    "over pressure", "empty pipe", "transducer" };
+
+  if (fault_bitmap == 0) {
+
+    log_i("heat meter fault: OK");
+    return;
+  }
+
+  for (uint8_t bit = 0; bit < (sizeof(fault_names) / sizeof(fault_names[0]));
+       bit++)
+    if (fault_bitmap & (1UL << bit))
+      log_i("heat meter fault: %s alarm", fault_names[bit]);
+}
+
+/*****************************************************************************/
+
+void processTuyaHeatMeterDataReport(
+  uint16_t short_addr, uint8_t endpoint, uint16_t payload_size,
+  uint8_t *payload, uint32_t model_id) {
+
+  if (!payload || payload_size < 7)
+    return;
+
+  auto findGPM = [&](int8_t sub_id) -> Supla::Element* {
+    return Z2S_findZ2SElement(
+      short_addr, endpoint, TUYA_CUSTOM_CLUSTER_EF00,
+      SUPLA_CHANNELTYPE_GENERAL_PURPOSE_MEASUREMENT, sub_id);
+  };
+
+  auto findMeter = [&](int8_t sub_id) -> Supla::Element* {
+    return Z2S_findZ2SElement(
+      short_addr, endpoint, TUYA_CUSTOM_CLUSTER_EF00,
+      SUPLA_CHANNELTYPE_GENERAL_PURPOSE_METER, sub_id);
+  };
+
+  auto findThermometer = [&](int8_t sub_id) -> Supla::Element* {
+    return Z2S_findZ2SElement(
+      short_addr, endpoint, TUYA_CUSTOM_CLUSTER_EF00,
+      SUPLA_CHANNELTYPE_THERMOMETER, sub_id);
+  };
+
+  bool derived_dirty = false;
+
+  uint16_t offset = 2;
+
+  while ((offset + 4) <= payload_size) {
+
+    const uint8_t *dp_ptr = payload + offset;
+    uint8_t  dp_id   = dp_ptr[0];
+    uint8_t  dp_type = dp_ptr[1];
+    uint16_t dp_size = ((uint16_t)dp_ptr[2] << 8) | dp_ptr[3];
+
+    if ((offset + 4 + dp_size) > payload_size) {
+      log_e("Truncated Tuya DP (id=%u, size=%u, payload_size=%u)",
+            dp_id, dp_size, payload_size);
+      break;
+    }
+
+    const uint8_t *val = dp_ptr + 4;
+    offset += 4 + dp_size;
+
+    switch (dp_id) {
+
+      case TUYA_HEAT_METER_CUMULATIVE_HEAT_DP: {
+
+        if (Supla::Element* el = findMeter(TUYA_HEAT_METER_HEAT_SID))
+          msgZ2SDeviceGeneralPurposeMeter(
+            el, (double)readTuyaBigEndianValue(val, dp_size) / 100);
+      } break;
+
+
+      case TUYA_HEAT_METER_WATER_CONSUMED_DP: {
+
+        if (Supla::Element* el = findMeter(TUYA_HEAT_METER_WATER_SID))
+          msgZ2SDeviceGeneralPurposeMeter(
+            el, (double)readTuyaBigEndianValue(val, dp_size) / 1000);
+      } break;
+
+
+      case TUYA_HEAT_METER_MONTHLY_WATER_DP:
+      case TUYA_HEAT_METER_DAILY_WATER_DP: {
+
+        // RAW: bytes 0..3 not used, bytes 4..7 BE value /1000 m3
+        if (dp_size < 8)
+          break;
+
+        int8_t sub_id = (dp_id == TUYA_HEAT_METER_DAILY_WATER_DP) ?
+          TUYA_HEAT_METER_DAILY_WATER_SID : TUYA_HEAT_METER_MONTHLY_WATER_SID;
+
+        if (Supla::Element* el = findGPM(sub_id))
+          msgZ2SDeviceGeneralPurposeMeasurement(
+            el, ZS2_DEVICE_GENERAL_PURPOSE_MEASUREMENT_FNC_NONE,
+            (double)readTuyaBigEndianValue(val + 4, 4) / 1000);
+      } break;
+
+
+      case TUYA_HEAT_METER_FLOW_RATE_DP: {
+
+        // RAW: bytes 0..3 BE value /1000 m3/h
+        if (dp_size < 4)
+          break;
+
+        if (Supla::Element* el = findGPM(TUYA_HEAT_METER_FLOW_RATE_SID))
+          msgZ2SDeviceGeneralPurposeMeasurement(
+            el, ZS2_DEVICE_GENERAL_PURPOSE_MEASUREMENT_FNC_NONE,
+            (double)readTuyaBigEndianValue(val, 4) / 1000);
+
+        derived_dirty = true;
+      } break;
+
+
+      case TUYA_HEAT_METER_INLET_TEMPERATURE_DP:
+      case TUYA_HEAT_METER_OUTLET_TEMPERATURE_DP: {
+
+        int8_t sub_id = (dp_id == TUYA_HEAT_METER_INLET_TEMPERATURE_DP) ?
+          TUYA_HEAT_METER_INLET_TEMPERATURE_SID :
+          TUYA_HEAT_METER_OUTLET_TEMPERATURE_SID;
+
+        if (Supla::Element* el = findThermometer(sub_id))
+          msgZ2SDeviceTempHumidityTemp(
+            el, (double)readTuyaBigEndianSignedValue(val, dp_size) / 100);
+
+        derived_dirty = true;
+      } break;
+
+
+      case TUYA_HEAT_METER_FAULT_DP: {
+
+        uint32_t fault_bitmap = readTuyaBigEndianValue(val, dp_size);
+
+        logTuyaHeatMeterFaults(fault_bitmap);
+
+        if (Supla::Element* el = findGPM(TUYA_HEAT_METER_FAULT_SID))
+          msgZ2SDeviceGeneralPurposeMeasurement(
+            el, ZS2_DEVICE_GENERAL_PURPOSE_MEASUREMENT_FNC_NONE,
+            fault_bitmap);
+      } break;
+
+
+      case TUYA_HEAT_METER_VOLTAGE_DP: {
+
+        // raw in 10 mV units, battery message in 100 mV units
+        updateSuplaBatteryLevel(
+          short_addr, ZBD_BATTERY_VOLTAGE_MSG,
+          readTuyaBigEndianValue(val, dp_size) / 10);
+      } break;
+
+
+      case TUYA_HEAT_METER_METER_ID_DP: {
+
+        char meter_id[33] = {};
+        uint16_t id_length = (dp_size < 32) ? dp_size : 32;
+
+        if ((dp_type == TUYA_DP_TYPE_STRING) || (dp_type == TUYA_DP_TYPE_RAW)) {
+
+          bool printable = true;
+          for (uint16_t i = 0; i < id_length; i++)
+            printable &= ((val[i] >= 0x20) && (val[i] < 0x7F));
+
+          if (printable)
+            memcpy(meter_id, val, id_length);
+          else
+            for (uint16_t i = 0; (i < id_length) && (i < 16); i++)
+              snprintf(meter_id + (i * 2), 3, "%02X", val[i]);
+        }
+        log_i("heat meter id: %s", meter_id);
+      } break;
+
+
+      case TUYA_HEAT_METER_REPORT_PERIOD_DP:
+      case TUYA_HEAT_METER_METERING_SWITCH_DP:
+
+        log_i("heat meter DP 0x%02X = %lu", dp_id,
+              (unsigned long)readTuyaBigEndianValue(val, dp_size));
+      break;
+
+
+      default:
+
+        log_i("heat meter: unhandled DP 0x%02X (type %u, size %u)",
+              dp_id, dp_type, dp_size);
+      break;
+    }
+  }
+
+  if (derived_dirty)
+    updateTuyaHeatMeterDerivedValues(short_addr, endpoint);
+}
+
+/*****************************************************************************/
+
 void processTuyaDataReport(
   uint16_t short_addr, uint16_t endpoint, uint16_t payload_size,
   uint8_t *payload) {
@@ -4277,6 +4541,13 @@ void processTuyaDataReport(
     case Z2S_DEVICE_DESC_TUYA_WATER_QUALITY_MONITOR:
 
       processTuyaWaterQualityMonitorDataReport(
+        short_addr, endpoint, payload_size, payload, model_id);
+    break;
+
+
+    case Z2S_DEVICE_DESC_TUYA_HEAT_METER:
+
+      processTuyaHeatMeterDataReport(
         short_addr, endpoint, payload_size, payload, model_id);
     break;
 

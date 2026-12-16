@@ -28,6 +28,7 @@
 #include "z2s_device_tuya_custom_cluster.h"
 #include "z2s_device_salus_custom_cluster.h"
 #include "z2s_device_general_purpose_measurement.h"
+#include "z2s_device_general_purpose_meter.h"
 #include "z2s_device_action_trigger.h"
 #include "z2s_device_virtual_valve.h"
 #include "z2s_little_fs.h"
@@ -1311,6 +1312,13 @@ void Z2S_initSuplaChannels() {
           initZ2SDeviceGeneralPurposeMeasurement(
             channels_counter, &z2s_channel_params); 
         break; 
+
+
+        case SUPLA_CHANNELTYPE_GENERAL_PURPOSE_METER:
+
+          initZ2SDeviceGeneralPurposeMeter(
+            channels_counter, &z2s_channel_params);
+        break;
 
 
         case SUPLA_CHANNELTYPE_BINARYSENSOR: 
@@ -9601,6 +9609,43 @@ case Z2S_DEVICE_DESC_LUMI_W500: {
         } 
       break;
 
+/*****************************************************************************/     
+
+      case Z2S_DEVICE_DESC_TUYA_HEAT_METER:
+
+        switch (sub_id) {
+
+
+          case TUYA_HEAT_METER_HEAT_SID:
+
+            addZ2SDeviceGeneralPurposeMeter(
+              device, first_free_slot, sub_id, name, func, unit, 2);
+          break;
+
+
+          case TUYA_HEAT_METER_WATER_SID:
+
+            addZ2SDeviceGeneralPurposeMeter(
+              device, first_free_slot, sub_id, name, func, unit, 3);
+          break;
+
+
+          case TUYA_HEAT_METER_INLET_TEMPERATURE_SID:
+          case TUYA_HEAT_METER_OUTLET_TEMPERATURE_SID:
+
+            addZ2SDeviceTempHumidity(
+              device, first_free_slot, sub_id, name, func, false);
+          break;
+
+
+          default:
+
+            addZ2SDeviceGeneralPurposeMeasurement(
+              device, first_free_slot, sub_id, name, func, unit);
+          break;
+        }
+      break;
+
 /******************************************************************************/     
 
       default : {
@@ -9986,6 +10031,9 @@ Supla::ActionHandler *getActionHandlerPtr(uint8_t Supla_channel_number) {
         return (static_cast<Supla::Sensor::VirtualGeneralPurposeMeasurement *>(
           Supla_element))->getRealClient();
 
+      case SUPLA_CHANNELTYPE_GENERAL_PURPOSE_METER:
+        return nullptr;   // device-reported total: no actions accepted
+
       case SUPLA_CHANNELTYPE_THERMOMETER:
         if (local_type == LOCAL_CHANNEL_TYPE_GPIO_DS18B20 ||
             local_type == LOCAL_CHANNEL_TYPE_I2C_BMP280)
@@ -10312,6 +10360,23 @@ void onTuyaCustomClusterReceive(void (*callback)(
 
 
 /*****************************************************************************/
+/*****************************************************************************/
+
+// Cloud default precision for a GPM just added (used by the server for the
+// channel's first configuration)
+static void Z2S_setGPMDefaultPrecision(
+  zbg_device_params_t *joined_device, int8_t sub_id, uint8_t precision) {
+
+  Supla::Element *element = Z2S_findZ2SElement(
+    joined_device->short_addr, joined_device->endpoint,
+    joined_device->cluster_id, SUPLA_CHANNELTYPE_GENERAL_PURPOSE_MEASUREMENT,
+    sub_id);
+
+  if (element)
+    static_cast<Supla::Sensor::GeneralPurposeChannelBase *>(element)->
+      setDefaultValuePrecision(precision);
+}
+
 /*****************************************************************************/
 
 void Z2S_buildSuplaChannels(
@@ -12257,6 +12322,63 @@ case Z2S_DEVICE_DESC_TUYA_3PHASES_V1_ELECTRICITY_METER: {
       Z2S_addZ2SDevice(
         joined_device, TUYA_SMART_POOL_SENSOR_SALINITY_SID, "SALT VALUE", 
         SUPLA_CHANNELFNC_GENERAL_PURPOSE_MEASUREMENT, "");
+    } break;
+
+/*****************************************************************************/
+
+    case Z2S_DEVICE_DESC_TUYA_HEAT_METER: {
+
+      Z2S_addZ2SDevice(
+        joined_device, TUYA_HEAT_METER_HEAT_SID, "HEAT ENERGY",
+        SUPLA_CHANNELFNC_GENERAL_PURPOSE_METER, "kWh");
+
+      Z2S_addZ2SDevice(
+        joined_device, TUYA_HEAT_METER_WATER_SID, "WATER VOLUME",
+        SUPLA_CHANNELFNC_GENERAL_PURPOSE_METER, "m³");
+
+      Z2S_addZ2SDevice(
+        joined_device, TUYA_HEAT_METER_FLOW_RATE_SID, "FLOW RATE",
+        SUPLA_CHANNELFNC_GENERAL_PURPOSE_MEASUREMENT, "m³/h");
+
+      Z2S_addZ2SDevice(
+        joined_device, TUYA_HEAT_METER_INLET_TEMPERATURE_SID,
+        "INLET TEMPERATURE");
+
+      Z2S_addZ2SDevice(
+        joined_device, TUYA_HEAT_METER_OUTLET_TEMPERATURE_SID,
+        "OUTLET TEMPERATURE");
+
+      Z2S_addZ2SDevice(
+        joined_device, TUYA_HEAT_METER_DAILY_WATER_SID, "WATER (TODAY)",
+        SUPLA_CHANNELFNC_GENERAL_PURPOSE_MEASUREMENT, "m³");
+
+      Z2S_addZ2SDevice(
+        joined_device, TUYA_HEAT_METER_MONTHLY_WATER_SID, "WATER (MONTH)",
+        SUPLA_CHANNELFNC_GENERAL_PURPOSE_MEASUREMENT, "m³");
+
+      Z2S_addZ2SDevice(
+        joined_device, TUYA_HEAT_METER_FAULT_SID, "FAULT",
+        SUPLA_CHANNELFNC_GENERAL_PURPOSE_MEASUREMENT, "");
+
+      Z2S_addZ2SDevice(
+        joined_device, TUYA_HEAT_METER_TEMPERATURE_DIFFERENCE_SID,
+        "TEMPERATURE DIFFERENCE",
+        SUPLA_CHANNELFNC_GENERAL_PURPOSE_MEASUREMENT, "K");
+
+      Z2S_addZ2SDevice(
+        joined_device, TUYA_HEAT_METER_HEAT_POWER_SID, "HEAT POWER",
+        SUPLA_CHANNELFNC_GENERAL_PURPOSE_MEASUREMENT, "kW");
+
+      Z2S_setGPMDefaultPrecision(
+        joined_device, TUYA_HEAT_METER_FLOW_RATE_SID, 3);
+      Z2S_setGPMDefaultPrecision(
+        joined_device, TUYA_HEAT_METER_DAILY_WATER_SID, 3);
+      Z2S_setGPMDefaultPrecision(
+        joined_device, TUYA_HEAT_METER_MONTHLY_WATER_SID, 3);
+      Z2S_setGPMDefaultPrecision(
+        joined_device, TUYA_HEAT_METER_TEMPERATURE_DIFFERENCE_SID, 2);
+      Z2S_setGPMDefaultPrecision(
+        joined_device, TUYA_HEAT_METER_HEAT_POWER_SID, 3);
     } break;
 
 /*****************************************************************************/

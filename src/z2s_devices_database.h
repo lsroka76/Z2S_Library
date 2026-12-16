@@ -451,6 +451,7 @@
 #define Z2S_DEVICE_DESC_SHELLY_WS90_WEATHER_STATION         0x7200
 #define Z2S_DEVICE_DESC_TUYA_SMART_POOL_SENSOR              0x7300
 #define Z2S_DEVICE_DESC_TUYA_WATER_QUALITY_MONITOR          0x7310
+#define Z2S_DEVICE_DESC_TUYA_HEAT_METER                     0x7320
 
 #define Z2S_DEVICE_DESC_SONOFF_SIREN                        0x7400
 
@@ -990,6 +991,17 @@
 #define TUYA_WATER_QUALITY_MONITOR_SALINITY_SID             0x03
 #define TUYA_WATER_QUALITY_MONITOR_EC_SID                   0x04
 #define TUYA_WATER_QUALITY_MONITOR_SG_SID                   0x05
+
+#define TUYA_HEAT_METER_HEAT_SID                            0x00 // GP meter
+#define TUYA_HEAT_METER_WATER_SID                           0x01 // GP meter
+#define TUYA_HEAT_METER_FLOW_RATE_SID                       0x02
+#define TUYA_HEAT_METER_INLET_TEMPERATURE_SID               0x03
+#define TUYA_HEAT_METER_OUTLET_TEMPERATURE_SID              0x04
+#define TUYA_HEAT_METER_DAILY_WATER_SID                     0x05
+#define TUYA_HEAT_METER_MONTHLY_WATER_SID                   0x06
+#define TUYA_HEAT_METER_FAULT_SID                           0x07
+#define TUYA_HEAT_METER_TEMPERATURE_DIFFERENCE_SID          0x08 // computed
+#define TUYA_HEAT_METER_HEAT_POWER_SID                      0x09 // computed
 
 #define TUYA_RF_CLONER_SLOTS                                8
 #define TUYA_RF_CLONER_SLOT_1_SID                           0x00 // 0x00..0x07
@@ -4013,6 +4025,11 @@ inline constexpr z2s_device_desc_t Z2S_DEVICES_DESC[] PROGMEM [[maybe_unused]] =
     .z2s_device_clusters = { ESP_ZB_ZCL_CLUSTER_ID_BASIC }},
 
   {	.z2s_device_desc_id = Z2S_DEVICE_DESC_TUYA_WATER_QUALITY_MONITOR,
+    .z2s_device_clusters_count = 1,
+    .z2s_device_config_flags = 0,
+    .z2s_device_clusters = { ESP_ZB_ZCL_CLUSTER_ID_BASIC }},
+
+  {	.z2s_device_desc_id = Z2S_DEVICE_DESC_TUYA_HEAT_METER,
     .z2s_device_clusters_count = 1,
     .z2s_device_config_flags = 0,
     .z2s_device_clusters = { ESP_ZB_ZCL_CLUSTER_ID_BASIC }}
@@ -9056,6 +9073,11 @@ inline constexpr z2s_device_entity_t Z2S_DEVICES_LIST[] PROGMEM = {
   { .manufacturer_name = "SONOFF", .model_name = "SNZB-09P",
     .z2s_device_uid = 40200,
     .z2s_device_desc_id = Z2S_DEVICE_DESC_SONOFF_SIREN,
+    .z2s_device_endpoints_count = 1},
+
+  { .manufacturer_name = "_TZE200_jt50ea5d", .model_name = "TS0601",
+    .z2s_device_uid = 40300,
+    .z2s_device_desc_id = Z2S_DEVICE_DESC_TUYA_HEAT_METER,
     .z2s_device_endpoints_count = 1},
 
 //DEVICES_END

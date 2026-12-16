@@ -10,6 +10,7 @@
 #include <Z2S_sensor/Z2S_virtual_thermometer.h>
 #include <Z2S_sensor/Z2S_virtual_therm_hygro_meter.h>
 #include <Z2S_sensor/Z2S_general_purpose_measurement.h>
+#include <Z2S_sensor/Z2S_general_purpose_meter.h>
 #include <Z2S_control/Z2S_local_action_handlers.h>
 
 #include "z2s_little_fs.h"
@@ -74,7 +75,8 @@ enum class SnapshotKind : uint8_t {
   ZB_GPM,               // Z2S_GeneralPurposeMeasurement
   LOCAL_VIRTUAL_TH,     // LocalVirtualThermHygroMeter (0x50)
   LOCAL_CALC_THERMO,    // CalculatedThermometer (0x51), dew point / heat index
-  LOCAL_VIRTUAL_GPM     // LocalVirtualGPM (0x04)
+  LOCAL_VIRTUAL_GPM,    // LocalVirtualGPM (0x04)
+  ZB_GP_METER           // Z2S_GeneralPurposeMeter
 };
 
 // Explicit allow-list. Everything else (headless elements, remote
@@ -100,6 +102,8 @@ static SnapshotKind getSnapshotKind(Z2S_Core *core) {
           return SnapshotKind::ZB_THERM_HYGRO;
         case SUPLA_CHANNELTYPE_GENERAL_PURPOSE_MEASUREMENT:
           return SnapshotKind::ZB_GPM;
+        case SUPLA_CHANNELTYPE_GENERAL_PURPOSE_METER:
+          return SnapshotKind::ZB_GP_METER;
         default:
           return SnapshotKind::NONE;
       }
@@ -139,6 +143,9 @@ static bool getZigbeeValueAgeMs(
         element)->getValueAgeMs(age_ms);
     case SnapshotKind::ZB_GPM:
       return static_cast<Supla::Sensor::Z2S_GeneralPurposeMeasurement *>(
+        element)->getValueAgeMs(age_ms);
+    case SnapshotKind::ZB_GP_METER:
+      return static_cast<Supla::Sensor::Z2S_GeneralPurposeMeter *>(
         element)->getValueAgeMs(age_ms);
     default:
       return false;
@@ -185,7 +192,8 @@ static bool fillRecord(Z2S_Core *core, z2s_values_snapshot_rec_t &rec) {
 
     case SnapshotKind::ZB_THERMOMETER:
     case SnapshotKind::ZB_THERM_HYGRO:
-    case SnapshotKind::ZB_GPM: {
+    case SnapshotKind::ZB_GPM:
+    case SnapshotKind::ZB_GP_METER: {
 
       if (!channel->isStateOnline())
         return false;               // offline before the restart: not restored
@@ -243,6 +251,13 @@ static bool fillRecord(Z2S_Core *core, z2s_values_snapshot_rec_t &rec) {
     case SnapshotKind::ZB_GPM:
     case SnapshotKind::LOCAL_VIRTUAL_GPM:
       rec.v1 = static_cast<Supla::Sensor::VirtualGeneralPurposeMeasurement *>(
+        element)->getValue();
+      if (isnan(rec.v1))
+        return false;
+      break;
+
+    case SnapshotKind::ZB_GP_METER:
+      rec.v1 = static_cast<Supla::Sensor::Z2S_GeneralPurposeMeter *>(
         element)->getValue();
       if (isnan(rec.v1))
         return false;
@@ -395,6 +410,11 @@ static void restoreRecord(
         restoreValue(rec.v1, age_ms, online);
       break;
 
+    case SnapshotKind::ZB_GP_METER:
+      static_cast<Supla::Sensor::Z2S_GeneralPurposeMeter *>(element)->
+        restoreValue(rec.v1, age_ms, online);
+      break;
+
     case SnapshotKind::LOCAL_VIRTUAL_TH:
       static_cast<Supla::Sensor::LocalVirtualThermHygroMeter *>(element)->
         restoreValues(rec.v1, rec.v2);
@@ -540,6 +560,10 @@ static void dropRestored(Z2S_Core *core, SnapshotKind kind) {
       static_cast<Supla::Sensor::Z2S_GeneralPurposeMeasurement *>(element)->
         dropRestoredValue();
       break;
+    case SnapshotKind::ZB_GP_METER:
+      static_cast<Supla::Sensor::Z2S_GeneralPurposeMeter *>(element)->
+        dropRestoredValue();
+      break;
     case SnapshotKind::LOCAL_VIRTUAL_TH:
       static_cast<Supla::Sensor::LocalVirtualThermHygroMeter *>(element)->
         restoreValues(TEMPERATURE_NOT_AVAILABLE, HUMIDITY_NOT_AVAILABLE);
@@ -579,6 +603,10 @@ static void addDowntime(Z2S_Core *core, SnapshotKind kind, uint32_t ms) {
       restored_age =
         static_cast<Supla::Sensor::Z2S_GeneralPurposeMeasurement *>(
           element)->getRestoredAge();
+      break;
+    case SnapshotKind::ZB_GP_METER:
+      restored_age = static_cast<Supla::Sensor::Z2S_GeneralPurposeMeter *>(
+        element)->getRestoredAge();
       break;
     default:
       break;

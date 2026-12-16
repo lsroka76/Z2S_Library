@@ -4694,6 +4694,29 @@ inline const Tuya_datapoint_desc_t Tuya_datapoints[] PROGMEM = {
     .Tuya_datapoint_description = "Enter numeric value between -1000 and 1000"
 																	"<br> 1 = 0.01 %"},
 
+	//heat meter
+	{ .z2s_device_desc_id 	 			= Z2S_DEVICE_DESC_TUYA_HEAT_METER,
+    .Tuya_datapoint_id 		 			= TUYA_HEAT_METER_REPORT_PERIOD_DP,
+    .Tuya_datapoint_type 				= TUYA_DP_TYPE_ENUM,
+    .Tuya_datapoint_name 	 			= "Report period",
+    .Tuya_datapoint_description = "Enter numeric value:<br>"
+																	"0 => 1h<br>"
+																	"1 => 2h<br>"
+																	"2 => 3h<br>"
+																	"3 => 4h<br>"
+																	"4 => 6h<br>"
+																	"5 => 8h<br>"
+																	"6 => 12h<br>"
+																	"7 => 24h<br>"
+																	"8 => 48h<br>"
+																	"9 => 72h" },
+
+	{ .z2s_device_desc_id 	 			= Z2S_DEVICE_DESC_TUYA_HEAT_METER,
+    .Tuya_datapoint_id 		 			= TUYA_HEAT_METER_METERING_SWITCH_DP,
+    .Tuya_datapoint_type 				= TUYA_DP_TYPE_BOOL,
+    .Tuya_datapoint_name 	 			= "Heat metering switch",
+    .Tuya_datapoint_description = "Enter numeric value between 0 (OFF) and 1 (ON)" },
+
 	{ .z2s_device_desc_id 	 			= Z2S_DEVICE_DESC_TUYA_TH_SENSOR_NTC_PROBE,
     .Tuya_datapoint_id 		 			= TUYA_TH_SENSOR_NTC_PROBE_NTC_TEMPERATURE_CALIBRATION_DP,
     .Tuya_datapoint_type 				= TUYA_DP_TYPE_VALUE,

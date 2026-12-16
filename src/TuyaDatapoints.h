@@ -675,6 +675,19 @@
 #define TUYA_WATER_QUALITY_MONITOR_SG_DP                            0x84// /1000
 #define TUYA_WATER_QUALITY_MONITOR_MODE_DP                          0x85
 
+#define TUYA_HEAT_METER_WATER_CONSUMED_DP                           0x01 // VALUE /1000 m3
+#define TUYA_HEAT_METER_MONTHLY_WATER_DP                            0x02 // RAW, bytes 4..7 BE /1000 m3
+#define TUYA_HEAT_METER_DAILY_WATER_DP                              0x03 // RAW, bytes 4..7 BE /1000 m3
+#define TUYA_HEAT_METER_REPORT_PERIOD_DP                            0x04 // ENUM 0..9 (1h..72h)
+#define TUYA_HEAT_METER_FAULT_DP                                    0x05 // BITMAP
+#define TUYA_HEAT_METER_METERING_SWITCH_DP                          0x07 // BOOL
+#define TUYA_HEAT_METER_CUMULATIVE_HEAT_DP                          0x08 // VALUE /100 kWh
+#define TUYA_HEAT_METER_METER_ID_DP                                 0x10 // STRING/RAW
+#define TUYA_HEAT_METER_FLOW_RATE_DP                                0x13 // RAW 4B BE /1000 m3/h
+#define TUYA_HEAT_METER_INLET_TEMPERATURE_DP                        0x15 // VALUE /100 C
+#define TUYA_HEAT_METER_OUTLET_TEMPERATURE_DP                       0x16 // VALUE /100 C
+#define TUYA_HEAT_METER_VOLTAGE_DP                                  0x18 // VALUE x10 mV
+
 #define TUYA_DP_ZCL_PAYLOAD_32  0x0A //32bit value /10 bytes/
 #define TUYA_DP_ZCL_PAYLOAD_16  0x08 //16bit value /8 bytes/
 #define TUYA_DP_ZCL_PAYLOAD_8   0x07 //8 bit value /7 bytes/

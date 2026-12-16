@@ -68,6 +68,7 @@
 #include "z2s_devices_database.h"
 #include "z2s_devices_table.h"
 #include "z2s_device_general_purpose_measurement.h"
+#include "z2s_device_general_purpose_meter.h"
 #include "z2s_device_electricity_meter.h"
 #include "z2s_device_iaszone.h"
 #include "z2s_version_info.h"
