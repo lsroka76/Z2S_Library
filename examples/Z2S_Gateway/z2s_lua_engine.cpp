@@ -1597,7 +1597,28 @@ bool Z2S_LuaEngine::loadScriptChunk(
     captureLuaError("init");
     return false;
   }
+
+  // Drop the parser's garbage now: in generational mode it would otherwise
+  // stay until the arena is full, and the first event that grows the Lua
+  // stack (no emergency GC allowed there) fails with "not enough memory".
+  collectIfHigh(/*force=*/true);
   return true;
+}
+
+// Lua's GC thresholds are relative to the live heap (it may let the heap grow
+// to ~1.5-2x before a major collection) and know nothing about the fixed
+// arena. Keep headroom: a full collect once the heap passes 70 % of the soft
+// limit and at least 2 KB of garbage piled up since the last one. Costs a
+// millisecond or two on a ~20 KB heap; with typical scripts it runs every
+// few dozen events.
+void Z2S_LuaEngine::collectIfHigh(bool force) {
+  if (!_lua) return;
+  const size_t high = (_ctx.soft_limit_bytes * 7) / 10;
+  if (force ||
+      (_ctx.used_bytes > high && _ctx.used_bytes > _gc_live_bytes + 2048)) {
+    lua_gc(_lua, LUA_GCCOLLECT, 0);
+    _gc_live_bytes = _ctx.used_bytes;
+  }
 }
 
 void Z2S_LuaEngine::handleEvent(const Z2S_LuaEvent& ev) {
@@ -1624,6 +1645,8 @@ void Z2S_LuaEngine::handleEvent(const Z2S_LuaEvent& ev) {
   // event or the 1 s idle tick
   Z2S_LuaBridge::instance().flushPendingWatches(0);
 
+  collectIfHigh(/*force=*/false);
+
   if (status != LUA_OK) {
     if (_ctx.watchdog_tripped && !_ctx.force_abort) {
       taskENTER_CRITICAL(&_stats_mux);
@@ -1633,7 +1656,24 @@ void Z2S_LuaEngine::handleEvent(const Z2S_LuaEvent& ev) {
     captureLuaError("runtime");
 
     if (status == LUA_ERRMEM) {
+      // say how full the arena was, to tell "script too big" from fragmentation
+      size_t used_before = _ctx.used_bytes;
       lua_gc(_lua, LUA_GCCOLLECT, 0);
+      _gc_live_bytes = _ctx.used_bytes;
+      size_t largest = 0;
+      if (_ctx.heap) {
+        multi_heap_info_t info = {};
+        multi_heap_get_info(_ctx.heap, &info);
+        largest = info.largest_free_block;
+      }
+      taskENTER_CRITICAL(&_stats_mux);
+      size_t l = strnlen(_last_error, sizeof(_last_error));
+      snprintf(_last_error + l, sizeof(_last_error) - l,
+               " (used %u B, live %u B, largest free %u B)",
+               static_cast<unsigned>(used_before),
+               static_cast<unsigned>(_gc_live_bytes),
+               static_cast<unsigned>(largest));
+      taskEXIT_CRITICAL(&_stats_mux);
     }
     return;
   }

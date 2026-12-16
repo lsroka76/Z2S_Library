@@ -186,6 +186,7 @@ class Z2S_LuaEngine {
 
   bool        loadScriptChunk(const char* src, size_t len, const char* name);
   void        captureLuaError(const char* stage);
+  void        collectIfHigh(bool force);
   void        setErrorStatus(Z2S_LuaState st, const char* msg);
   void        publishState(Z2S_LuaState st);
 
@@ -198,6 +199,7 @@ class Z2S_LuaEngine {
   // Worker-owned VM state
   lua_State* _lua        = nullptr;
   SandboxCtx _ctx        = {};
+  size_t     _gc_live_bytes = 0;   // VM heap right after the last full collect
   char*      _script_buf = nullptr;  // S3: 16 KB + 1 in PSRAM, allocated once; lean: only while loading
 
   // Synchronized status & console telemetry
