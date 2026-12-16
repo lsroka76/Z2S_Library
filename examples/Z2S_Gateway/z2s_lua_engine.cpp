@@ -616,6 +616,29 @@ void Z2S_LuaEngine::openSafeStdlib(lua_State* L) {
 // Public Startup & Cross-Task Control API
 /*****************************************************************************/
 
+void Z2S_LuaEngine::reserveEarly() {
+#if Z2S_LUA_LEAN
+  if (_started) return;
+  if (Z2S_fileExists(SCRIPT_FILE) <= 0 && Z2S_fileExists(SCRIPT_BAK_FILE) <= 0) {
+    return;  // no script: nothing to reserve
+  }
+  if (!readAutostartPref()) {
+    return;  // autostart off: allocate on the first manual start
+  }
+  if (!_task_stack) {
+    _task_stack = static_cast<StackType_t*>(
+        heap_caps_malloc(TASK_STACK_BYTES, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+  }
+  _ctx.slab_bytes       = ARENA_BYTES;
+  _ctx.soft_limit_bytes = SOFT_LIMIT_BYTES;
+  allocArena();
+  log_i("[LUA] early reserve: stack %p, arena %p (%u B), largest free now %u B",
+        _task_stack, _ctx.slab_ptr, static_cast<unsigned>(ARENA_BYTES),
+        static_cast<unsigned>(heap_caps_get_largest_free_block(
+            MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)));
+#endif
+}
+
 bool Z2S_LuaEngine::begin() {
   if (_started) return true;
 
@@ -632,8 +655,10 @@ bool Z2S_LuaEngine::begin() {
   // Lean (no PSRAM): the arena and the script buffer are allocated only
   // while a script is loaded/running (allocArena() / handleReloadFromFS()),
   // so a gateway without a script pays just the worker stack.
-  _task_stack = static_cast<StackType_t*>(
-      heap_caps_malloc(TASK_STACK_BYTES, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+  if (!_task_stack) {
+    _task_stack = static_cast<StackType_t*>(
+        heap_caps_malloc(TASK_STACK_BYTES, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+  }
   if (!_task_stack) {
     setErrorStatus(Z2S_LuaState::ERROR, "worker stack allocation failed");
     return false;
@@ -681,6 +706,7 @@ bool Z2S_LuaEngine::begin() {
   _started = true;
 
   if (_safe_mode) {
+    freeArena();  // lean: reserved by reserveEarly(), not needed in Safe Mode
     setErrorStatus(Z2S_LuaState::SAFE_MODE,
                    "Safe Mode: script disabled after repeated crash resets");
     log_w("[LUA] Safe Mode active (crashes=%u) - skipping boot auto-load",
@@ -1288,13 +1314,15 @@ void Z2S_LuaEngine::closeVM(bool keep_arena) {
   }
   _ctx.heap       = nullptr;
   _ctx.used_bytes = 0;
-  if (!keep_arena) {
-    freeArena();
-  }
+  // Lean: the arena stays reserved after Stop/errors (a freed 40 KB hole gets
+  // reused by other allocations and may not be available again). It is only
+  // released when the script is deleted (handleClearScript).
+  (void)keep_arena;
 }
 
 // S3: the arena is allocated once in begin() and kept.
-// Lean: allocated on demand, released by closeVM() when the VM stops.
+// Lean: allocated by reserveEarly() or on the first load, kept until the
+// script is deleted.
 bool Z2S_LuaEngine::allocArena() {
   if (_ctx.slab_ptr) return true;
 #if Z2S_LUA_LEAN
@@ -1408,6 +1436,7 @@ void Z2S_LuaEngine::handleClearScript() {
   flushStaleEvents();
   _ctx.force_abort = false;
   closeVM();
+  freeArena();  // lean: no script left, give the arena back
 
   taskENTER_CRITICAL(&_stats_mux);
   _script_size      = 0;

@@ -306,18 +306,12 @@ void Z2S_buildLuaWebGUI() {
 
   if (!s_post_mtx) s_post_mtx = xSemaphoreCreateMutexStatic(&s_post_mtx_buf);
 #if Z2S_LUA_LEAN
-  // Lean (internal RAM): GET and POST share one 8 KB buffer and one mutex.
-  // A save that lands while the editor is still streaming the old script can
-  // garble that download; the save itself is not affected.
+  // Lean (internal RAM): no permanent HTTP buffers. GET reads the script into
+  // a temporary buffer per request; POST allocates on the first body chunk
+  // and frees after the save (see Z2S_registerLuaHttpEndpoints()).
   if (!s_get_mtx) s_get_mtx = s_post_mtx;
-  if (!s_http_post_buf) {
-    s_http_post_buf = static_cast<char*>(
-        z2s_gui_malloc(Z2S_LuaEngine::MAX_SCRIPT_BYTES + 1));
-  }
-  if (!s_http_get_buf) s_http_get_buf = s_http_post_buf;
 #else
   if (!s_get_mtx)  s_get_mtx  = xSemaphoreCreateMutexStatic(&s_get_mtx_buf);
-#endif
 
   if (!s_http_get_buf) {
     s_http_get_buf = static_cast<char*>(
@@ -327,6 +321,7 @@ void Z2S_buildLuaWebGUI() {
     s_http_post_buf = static_cast<char*>(
         z2s_gui_malloc(Z2S_LuaEngine::MAX_SCRIPT_BYTES + 1));
   }
+#endif
 
   s_tab_lua = ESPUI.addControl(
       Control::Type::Tab, "Lua", "Lua", Control::Color::Dark);
@@ -404,6 +399,27 @@ void Z2S_registerLuaHttpEndpoints() {
   srv->on(
       "/api/lua/script", HTTP_GET,
       [](AsyncWebServerRequest* request) {
+#if Z2S_LUA_LEAN
+        // temporary buffer, copied into the response stream and freed at once
+        char* tmp = static_cast<char*>(malloc(Z2S_LuaEngine::MAX_SCRIPT_BYTES + 1));
+        if (!tmp) {
+          request->send(503, "text/plain", "Lua buffer unavailable (heap)");
+          return;
+        }
+        size_t tmp_len = 0;
+        Z2S_LuaEngine::instance().readStoredScript(
+            tmp, Z2S_LuaEngine::MAX_SCRIPT_BYTES + 1, tmp_len);
+        AsyncResponseStream* sresp =
+            request->beginResponseStream("text/plain; charset=utf-8", 512);
+        if (tmp_len > 0) {
+          sresp->write(reinterpret_cast<const uint8_t*>(tmp), tmp_len);
+        }
+        free(tmp);
+        sresp->addHeader("Cache-Control", "no-store");
+        sresp->addHeader("Connection", "close");
+        request->send(sresp);
+        return;
+#endif
         if (!s_http_get_buf || !s_get_mtx) {
           request->send(503, "text/plain", "Lua buffer unavailable");
           return;
@@ -442,7 +458,18 @@ void Z2S_registerLuaHttpEndpoints() {
   srv->on(
       "/api/lua/script", HTTP_POST,
       [](AsyncWebServerRequest* request) {
+#if Z2S_LUA_LEAN
+        // Free the per-request body buffer on every return path. Body and
+        // request callbacks both run in the async_tcp task.
+        struct PostBufRelease {
+          ~PostBufRelease() {
+            if (s_http_post_buf) { free(s_http_post_buf); s_http_post_buf = nullptr; }
+          }
+        } post_buf_release;
+        if (!s_post_mtx) {
+#else
         if (!s_http_post_buf || !s_post_mtx) {
+#endif
           request->send(503, "text/plain", "Lua buffer unavailable");
           return;
         }
@@ -516,6 +543,20 @@ void Z2S_registerLuaHttpEndpoints() {
       nullptr,
       [](AsyncWebServerRequest* /*request*/, uint8_t* data, size_t len,
          size_t index, size_t total) {
+#if Z2S_LUA_LEAN
+        if (index == 0 && !s_http_post_buf &&
+            total <= Z2S_LuaEngine::MAX_SCRIPT_BYTES) {
+          s_http_post_buf = static_cast<char*>(
+              malloc(Z2S_LuaEngine::MAX_SCRIPT_BYTES + 1));
+        }
+        if (!s_http_post_buf && s_post_mtx &&
+            xSemaphoreTake(s_post_mtx, pdMS_TO_TICKS(200)) == pdTRUE) {
+          // too large, or no heap: let the request handler answer 413
+          s_post_overflow = true;
+          xSemaphoreGive(s_post_mtx);
+          return;
+        }
+#endif
         if (!s_http_post_buf || !s_post_mtx) return;
         if (xSemaphoreTake(s_post_mtx, pdMS_TO_TICKS(200)) != pdTRUE) return;
 

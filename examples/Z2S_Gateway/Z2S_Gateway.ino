@@ -1113,6 +1113,12 @@ void setup() {
     Supla::ON_DEVICE_STATUS_CHANGE, false);
 
   Z2S_initLittleFs();
+
+#if Z2S_ENABLE_LUA
+  // C6 (no PSRAM): take the Lua stack + arena now, before channels, Wi-Fi,
+  // TLS and the GUI fragment the heap. No-op on S3.
+  Z2S_LuaEngine::instance().reserveEarly();
+#endif
   //listDir(LittleFS,"/",3);
 
   File verfile = LittleFS.open("/version.dat", "w");

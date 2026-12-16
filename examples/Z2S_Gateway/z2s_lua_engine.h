@@ -76,6 +76,13 @@ class Z2S_LuaEngine {
     return inst;
   }
 
+  // Lean only: call early in setup(), right after LittleFS is mounted and
+  // before channels, Wi-Fi, SuplaDevice.begin() and the GUI. If a script will
+  // autostart, the worker stack and the VM arena are allocated now, at the
+  // start of the heap, instead of later splitting the large free block that
+  // TLS (2 x ~16.7 KB record buffers) and the GUI need. No-op on S3.
+  void reserveEarly();
+
   // Call once from setup() after Z2S_initSuplaActions() and Z2S_LuaBridge::begin()
   bool begin();
 
