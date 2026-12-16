@@ -43,6 +43,13 @@ struct Z2S_LuaStatus {
   char         last_error[128];
 };
 
+// Lean (no PSRAM) memory settings, stored in NVS ("z2s_lua"), set from the Lua tab
+struct Z2S_LuaMemSettings {
+  uint16_t arena_kb;        // VM arena; applies on the next start of the VM
+  uint16_t guard_free_kb;   // stop Lua below this gateway free heap...
+  uint16_t guard_block_kb;  // ...or below this largest free block (3 s)
+};
+
 /*****************************************************************************/
 
 class Z2S_LuaEngine {
@@ -82,6 +89,15 @@ class Z2S_LuaEngine {
   // start of the heap, instead of later splitting the large free block that
   // TLS (2 x ~16.7 KB record buffers) and the GUI need. No-op on S3.
   void reserveEarly();
+
+  // Lean memory settings (no-op on S3). set: clamps, stores in NVS; guard
+  // thresholds apply at once, the arena size when the VM is next started
+  // with no arena held (restart, or Delete script + Save).
+  static constexpr uint16_t ARENA_KB_MIN = 24, ARENA_KB_MAX = 48;
+  static constexpr uint16_t GUARD_FREE_KB_MIN = 12, GUARD_FREE_KB_MAX = 64;
+  static constexpr uint16_t GUARD_BLOCK_KB_MIN = 8, GUARD_BLOCK_KB_MAX = 40;
+  void getMemSettings(Z2S_LuaMemSettings& out);
+  bool setMemSettings(const Z2S_LuaMemSettings& in);
 
   // Call once from setup() after Z2S_initSuplaActions() and Z2S_LuaBridge::begin()
   bool begin();
@@ -174,7 +190,8 @@ class Z2S_LuaEngine {
   void        handleStopVM();
   void        handleSetAutostart(bool enabled);
   void        handleValidateSyntax();
-  bool        allocArena();
+  bool        allocArena(bool check_heap = false);
+  void        checkHeapGuard();
   void        freeArena();
   bool        runValidateSyntax(
     const char* src, size_t len, char* err_out, size_t err_cap,
@@ -200,7 +217,17 @@ class Z2S_LuaEngine {
   lua_State* _lua        = nullptr;
   SandboxCtx _ctx        = {};
   size_t     _gc_live_bytes = 0;
-  bool       _syntax_stopped_vm = false;  // lean: syntax check closed the VM   // VM heap right after the last full collect
+  bool       _syntax_stopped_vm = false;
+  size_t     _arena_bytes     = ARENA_BYTES;  // lean: from NVS (loadMemSettings)
+  volatile size_t _guard_min_free  = Z2S_LUA_GUARD_MIN_FREE;
+  volatile size_t _guard_min_block = Z2S_LUA_GUARD_MIN_BLOCK;
+  bool       _mem_loaded      = false;
+  void       loadMemSettings();
+  size_t     softLimitFor(size_t arena) const {
+    return arena - (LEAN ? 3 : 16) * 1024;
+  }
+  uint32_t   _guard_last_ms   = 0;      // lean low-heap guard: last sample
+  uint8_t    _guard_low_count = 0;      // consecutive low samples  // lean: syntax check closed the VM   // VM heap right after the last full collect
   char*      _script_buf = nullptr;  // S3: 16 KB + 1 in PSRAM, allocated once; lean: only while loading
 
   // Synchronized status & console telemetry

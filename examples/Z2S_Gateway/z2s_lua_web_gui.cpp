@@ -96,6 +96,11 @@ uint16_t s_btn_stop_vm        = Control::noParent;
 uint16_t s_btn_delete_script  = Control::noParent;
 uint16_t s_lbl_console        = Control::noParent;
 uint16_t s_btn_clear_console  = Control::noParent;
+uint16_t s_lbl_mem            = Control::noParent;  // lean: memory settings card
+uint16_t s_num_arena_kb       = Control::noParent;
+uint16_t s_num_guard_free_kb  = Control::noParent;
+uint16_t s_num_guard_block_kb = Control::noParent;
+uint16_t s_btn_mem_save       = Control::noParent;
 
 bool     s_gui_built          = false;
 bool     s_routes_registered  = false;
@@ -289,6 +294,30 @@ void onDeleteScriptBtn(BasicControl* /*sender*/, int type, void* /*param*/) {
   }
 }
 
+#if Z2S_LUA_LEAN
+// Number controls only need their value kept; the Save button reads them.
+void onMemNumber(BasicControl* /*sender*/, int /*type*/, void* /*param*/) {}
+
+void onMemSaveBtn(BasicControl* /*sender*/, int type, void* /*param*/) {
+  if (type != B_UP) return;
+  auto val = [](uint16_t id) -> uint16_t {
+    BasicControl* c = ESPUI.getControl(id);
+    int32_t v = c ? c->getValueInt() : 0;
+    return static_cast<uint16_t>(v < 0 ? 0 : (v > 1000 ? 1000 : v));
+  };
+  Z2S_LuaMemSettings ms{};
+  ms.arena_kb       = val(s_num_arena_kb);
+  ms.guard_free_kb  = val(s_num_guard_free_kb);
+  ms.guard_block_kb = val(s_num_guard_block_kb);
+  Z2S_LuaEngine::instance().setMemSettings(ms);
+  // show the clamped values that were stored
+  Z2S_LuaEngine::instance().getMemSettings(ms);
+  ESPUI.updateNumber(s_num_arena_kb, ms.arena_kb);
+  ESPUI.updateNumber(s_num_guard_free_kb, ms.guard_free_kb);
+  ESPUI.updateNumber(s_num_guard_block_kb, ms.guard_block_kb);
+}
+#endif
+
 void onClearConsoleBtn(BasicControl* /*sender*/, int type, void* /*param*/) {
   if (type != B_UP) return;
   Z2S_LuaEngine::instance().clearConsoleLog();
@@ -345,6 +374,36 @@ void Z2S_buildLuaWebGUI() {
       Control::Color::Peterriver, s_tab_lua);
   ESPUI.setPanelWide(s_lbl_telemetry, true);
   ESPUI.setElementStyle(s_lbl_telemetry, STYLE_TEL_INFO);
+
+#if Z2S_LUA_LEAN
+  // 2b. Memory settings (no-PSRAM boards only)
+  {
+    Z2S_LuaMemSettings ms{};
+    Z2S_LuaEngine::instance().getMemSettings(ms);
+    s_lbl_mem = ESPUI.addControl(
+        Control::Type::Label, "Lua Memory (no PSRAM)",
+        "Arena: memory for the Lua VM, taken while a script is loaded. "
+        "A new size applies after a restart. "
+        "Guard: Lua stops and frees its arena when the gateway's free heap "
+        "or largest free block stays below these values for 3 s.",
+        Control::Color::Dark, s_tab_lua);
+    ESPUI.setPanelWide(s_lbl_mem, true);
+    s_num_arena_kb = ESPUI.addControl(
+        Control::Type::Number, "Arena (KB, 24-48)", static_cast<long int>(ms.arena_kb),
+        Control::Color::Dark, s_lbl_mem, onMemNumber);
+    s_num_guard_free_kb = ESPUI.addControl(
+        Control::Type::Number, "Guard: min free heap (KB, 12-64)",
+        static_cast<long int>(ms.guard_free_kb),
+        Control::Color::Dark, s_lbl_mem, onMemNumber);
+    s_num_guard_block_kb = ESPUI.addControl(
+        Control::Type::Number, "Guard: min largest block (KB, 8-40)",
+        static_cast<long int>(ms.guard_block_kb),
+        Control::Color::Dark, s_lbl_mem, onMemNumber);
+    s_btn_mem_save = ESPUI.addControl(
+        Control::Type::Button, "Memory", "Save",
+        Control::Color::Dark, s_lbl_mem, onMemSaveBtn);
+  }
+#endif
 
   // 3. Script Editor Card (static Flash DROM pointer -> 0 RAM copy)
   s_lbl_editor = ESPUI.addControl(

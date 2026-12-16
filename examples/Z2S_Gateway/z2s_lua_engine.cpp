@@ -33,6 +33,10 @@ struct Z2S_LuaRtcGuard {
 
 RTC_NOINIT_ATTR Z2S_LuaRtcGuard s_lua_rtc_guard;
 
+// Z2S_LuaRtcGuard::reserved bits (lean only)
+constexpr uint8_t RTC_ARENA_HELD = 0x01;  // the VM arena was allocated
+constexpr uint8_t RTC_LOW_HEAP   = 0x02;  // low-heap trip: no autostart on soft reboots
+
 static bool isAbnormalReset(esp_reset_reason_t reason) {
   switch (reason) {
     case ESP_RST_PANIC:
@@ -111,248 +115,21 @@ static int syncWindowsTrampoline(lua_State* L) {
 
 // Auto-loaded into every fresh VM from Flash DROM (0 B user script budget, 0 B DRAM).
 // Exposes z2s.on(), z2s.window(), and z2s.at() backed by C++ z2s.sun() & "minute".
-static const char Z2S_LUA_PRELUDE[] PROGMEM = R"z2slua(
-local routes, windows, events, watched, ch_want = {}, {}, {}, {}, {}
-local sched_armed = false
+#include "z2s_lua_prelude.h"     // Z2S_LUA_PRELUDE (source, fallback)
+#include "z2s_lua_prelude_bc.h"  // Z2S_LUA_PRELUDE_BC (precompiled, generated)
 
-local function watch_once(ch, evt, lvl)
-  local k = tostring(ch) .. ":" .. tostring(evt)
-  if not watched[k] then
-    if not z2s.watch(ch, evt) then
-      error("z2s.watch(" .. k .. ") failed - too many watches (max 32)",
-            lvl or 3)
-    end
-    watched[k] = true
-  end
-end
-
-local function ensure_sched()
-  if not sched_armed then
-    -- level 4: watch_once <- ensure_sched <- z2s.window/z2s.at <- user
-    watch_once(z2s.GATEWAY, "minute", 4)
-    sched_armed = true   -- only once the watch really exists
-  end
-end
-
-local function clamp(v, lo, hi)
-  if v < lo then return lo end
-  if v > hi then return hi end
-  return v
-end
-
-local function parse_hhmm(s)
-  local h, m = string.match(s, "^(%d+):(%d+)$")
-  h, m = tonumber(h), tonumber(m)
-  if not h or not m then return nil end
-  return clamp(h * 60 + m, 0, 1439)
-end
-
-local function resolve_min(spec, t, sun)
-  local tp = type(spec)
-  if tp == "number" then return clamp(spec, 0, 1439) end
-  if tp == "function" then
-    local v = spec(t, sun)
-    return v and clamp(v, 0, 1439) or nil
-  end
-  if tp == "string" then
-    if spec == "sunrise" then return sun and sun.sunrise or nil end
-    if spec == "sunset"  then return sun and sun.sunset  or nil end
-    return parse_hhmm(spec)
-  end
-  if tp == "table" then
-    local base = resolve_min(spec.ref, t, sun)
-    if not base then return nil end
-    local v = base + (spec.offset or 0)
-    if spec.min then
-      local lo = resolve_min(spec.min, t, sun)
-      if lo then v = math.max(v, lo) end
-    end
-    if spec.max then
-      local hi = resolve_min(spec.max, t, sun)
-      if hi then v = math.min(v, hi) end
-    end
-    return clamp(v, 0, 1439)
-  end
-  return nil
-end
-
-local function spec_kind(s)
-  local tp = type(s)
-  if tp == "number" then return "fixed" end
-  if tp == "string" then
-    if s == "sunrise" or s == "sunset" then return s end
-    return "fixed"
-  end
-  if tp == "table" then
-    if s.ref == "sunrise" or s.ref == "sunset" then return s.ref end
-    return "fixed"
-  end
-  return "other"
-end
-
-local function auto_overnight(s1, s2)
-  local k1, k2 = spec_kind(s1), spec_kind(s2)
-  return (k1 == "fixed" and k2 == "fixed") or (k1 == "sunset" and k2 == "sunrise")
-end
-
-local function match_wday(f, val)
-  if f == nil then return true end
-  if f == "workdays" then return val >= 1 and val <= 5 end
-  if f == "weekend"  then return val >= 6 end
-  if type(f) == "table" then
-    for i = 1, #f do if f[i] == val then return true end end
-    return false
-  end
-  return f == val
-end
-
-local function match_num(f, val)
-  if f == nil then return true end
-  if type(f) == "table" then
-    for i = 1, #f do if f[i] == val then return true end end
-    return false
-  end
-  return f == val
-end
-
-local function match_date(r, t)
-  if not match_num(r.year, t.year) then return false end
-  if not match_num(r.month, t.month) then return false end
-  if not match_num(r.day, t.day) then return false end
-  if not match_wday(r.weekday, t.weekday) then return false end
-  if r.date_from and r.date_to then
-    local mmdd = t.month * 100 + t.day
-    if r.date_from <= r.date_to then
-      if mmdd < r.date_from or mmdd > r.date_to then return false end
-    else
-      if mmdd < r.date_from and mmdd > r.date_to then return false end
-    end
-  end
-  return true
-end
-
-local function in_window(now_m, s_m, e_m, ov)
-  if s_m < e_m then return now_m >= s_m and now_m < e_m end
-  if ov and s_m > e_m then return now_m >= s_m or now_m < e_m end
-  return false
-end
-
-local function eval_windows(t, sun, now_m)
-  for k in pairs(ch_want) do ch_want[k] = nil end
-
-  for i = 1, #windows do
-    local w = windows[i]
-    local s_m = resolve_min(w.start, t, sun)
-    local e_m = resolve_min(w.stop, t, sun)
-    if s_m and e_m then
-      local ov = w.overnight
-      if ov == nil then ov = auto_overnight(w.start, w.stop) end
-      local active  = match_date(w, t) and in_window(now_m, s_m, e_m, ov)
-      local changed = (w._active ~= active)
-      w._active = active
-
-      if w.ch then
-        ch_want[w.ch] = ch_want[w.ch] or active
-      elseif w.apply then
-        local ok, err = pcall(w.apply, active, changed, t, sun)
-        if not ok then print("[ERR " .. w.name .. "] " .. tostring(err)) end
-      end
-    end
-  end
-
-  for ch, want in pairs(ch_want) do
-    local cur = z2s.get(ch)
-    if cur ~= nil and cur ~= want then
-      z2s.action(ch, want and "on" or "off")
-    end
-    ch_want[ch] = nil
-  end
-end
-
-function z2s.on(ch, evt, fn, name)
-  if type(evt) == "function" then
-    name, fn, evt = fn, evt, "change"
-  end
-  if type(fn) ~= "function" then error("z2s.on: callback must be a function") end
-  watch_once(ch, evt)
-  routes[#routes + 1] = {
-    ch = ch, evt = evt, fn = fn,
-    name = name or (tostring(ch) .. ":" .. tostring(evt)),
+constexpr uint32_t preludeFnv1a(const char* s, size_t n) {
+  uint32_t h = 0x811C9DC5u;
+  for (size_t i = 0; i < n; ++i) {
+    h ^= static_cast<uint8_t>(s[i]);
+    h *= 0x01000193u;
   }
-end
-
-function z2s.window(target, start_spec, stop_spec, opts)
-  local tp = type(target)
-  if tp ~= "number" and tp ~= "function" then
-    error("z2s.window: target must be channel # or function")
-  end
-  opts = opts or {}
-  ensure_sched()
-  windows[#windows + 1] = {
-    ch        = (tp == "number") and target or nil,
-    apply     = (tp == "function") and target or nil,
-    start     = start_spec,
-    stop      = stop_spec,
-    overnight = opts.overnight,
-    name      = opts.name or (tp == "number" and ("win_ch" .. target) or ("win#" .. (#windows + 1))),
-    year      = opts.year, month = opts.month, day = opts.day, weekday = opts.weekday,
-    date_from = opts.date_from, date_to = opts.date_to,
-  }
-end
-
-function z2s.at(spec, a, b)
-  local opts, fn
-  if type(a) == "function" then opts, fn = {}, a else opts, fn = (a or {}), b end
-  if type(fn) ~= "function" then error("z2s.at: callback must be a function") end
-  ensure_sched()
-  events[#events + 1] = {
-    at = spec, fn = fn, name = opts.name or ("at#" .. (#events + 1)),
-    year = opts.year, month = opts.month, day = opts.day, weekday = opts.weekday,
-    date_from = opts.date_from, date_to = opts.date_to,
-  }
-end
-
-function z2s._sync_windows()
-  if #windows == 0 then return end
-  local t = z2s.time()
-  if not t then return end
-  eval_windows(t, z2s.sun(), t.hour * 60 + t.minute)
-end
-
-function z2s._dispatch(ch, evt)
-  local handled = false
-  for i = 1, #routes do
-    local r = routes[i]
-    if r.ch == ch and r.evt == evt then
-      handled = true
-      local ok, err = pcall(r.fn, ch, evt)
-      if not ok then print("[ERR " .. r.name .. "] " .. tostring(err)) end
-    end
-  end
-  if sched_armed and ch == z2s.GATEWAY and evt == "minute" then
-    local t = z2s.time()
-    if t then
-      handled = true
-      local sun   = z2s.sun()
-      local today = t.year * 10000 + t.month * 100 + t.day
-      local now_m = t.hour * 60 + t.minute
-      eval_windows(t, sun, now_m)
-      for i = 1, #events do
-        local e = events[i]
-        if e._last_day ~= today and match_date(e, t) then
-          local target_m = resolve_min(e.at, t, sun)
-          if target_m and now_m >= target_m and now_m <= (target_m + 1) then
-            e._last_day = today
-            local ok, err = pcall(e.fn, t, sun)
-            if not ok then print("[ERR " .. e.name .. "] " .. tostring(err)) end
-          end
-        end
-      end
-    end
-  end
-  return handled
-end
-)z2slua";
+  return h;
+}
+static_assert(sizeof(Z2S_LUA_PRELUDE) - 1 == Z2S_LUA_PRELUDE_SRC_LEN &&
+              preludeFnv1a(Z2S_LUA_PRELUDE, sizeof(Z2S_LUA_PRELUDE) - 1) ==
+                  Z2S_LUA_PRELUDE_SRC_FNV1A,
+              "z2s_lua_prelude.h changed: run python3 tools/gen_lua_prelude.py");
 
 static void* luaSyntaxPsramAlloc(
     void* ud, void* ptr, size_t osize, size_t nsize) {
@@ -447,6 +224,16 @@ void Z2S_LuaEngine::evaluateRtcGuardOnBoot() {
       }
     }
     s_lua_rtc_guard.in_lua_exec = 0;
+#if Z2S_LUA_LEAN
+    // A crash / watchdog reset while Lua held its arena on a no-PSRAM board is
+    // most likely heap exhaustion: don't take the memory again by itself.
+    if (isAbnormalReset(reason) && (s_lua_rtc_guard.reserved & RTC_ARENA_HELD)) {
+      s_lua_rtc_guard.reserved |= RTC_LOW_HEAP;
+      log_e("[LUA] reset (%d) while the Lua arena was held - autostart skipped",
+            static_cast<int>(reason));
+    }
+#endif
+    s_lua_rtc_guard.reserved &= static_cast<uint8_t>(~RTC_ARENA_HELD);
   }
 
   taskENTER_CRITICAL(&_stats_mux);
@@ -483,6 +270,69 @@ bool Z2S_LuaEngine::readAutostartPref() {
   bool enabled = prefs.getBool(NVS_AUTOSTART_KEY, true);
   prefs.end();
   return enabled;
+}
+
+namespace {
+constexpr const char* NVS_ARENA_KB_KEY = "arena_kb";    // <= 15 chars
+constexpr const char* NVS_GFREE_KB_KEY = "g_free_kb";
+constexpr const char* NVS_GBLK_KB_KEY  = "g_block_kb";
+uint16_t clampKb(uint32_t v, uint16_t lo, uint16_t hi) {
+  return static_cast<uint16_t>(v < lo ? lo : (v > hi ? hi : v));
+}
+}  // namespace
+
+void Z2S_LuaEngine::loadMemSettings() {
+#if Z2S_LUA_LEAN
+  if (_mem_loaded) return;
+  _mem_loaded = true;
+  Preferences prefs;
+  if (!prefs.begin(NVS_AUTOSTART_NS, /*readOnly=*/true)) {
+    return;  // namespace not created yet: build defaults
+  }
+  _arena_bytes = 1024u * clampKb(
+      prefs.getUShort(NVS_ARENA_KB_KEY, ARENA_BYTES / 1024), ARENA_KB_MIN, ARENA_KB_MAX);
+  _guard_min_free = 1024u * clampKb(
+      prefs.getUShort(NVS_GFREE_KB_KEY, Z2S_LUA_GUARD_MIN_FREE / 1024),
+      GUARD_FREE_KB_MIN, GUARD_FREE_KB_MAX);
+  _guard_min_block = 1024u * clampKb(
+      prefs.getUShort(NVS_GBLK_KB_KEY, Z2S_LUA_GUARD_MIN_BLOCK / 1024),
+      GUARD_BLOCK_KB_MIN, GUARD_BLOCK_KB_MAX);
+  prefs.end();
+#endif
+}
+
+void Z2S_LuaEngine::getMemSettings(Z2S_LuaMemSettings& out) {
+  loadMemSettings();
+  out.arena_kb       = static_cast<uint16_t>(_arena_bytes / 1024);
+  out.guard_free_kb  = static_cast<uint16_t>(_guard_min_free / 1024);
+  out.guard_block_kb = static_cast<uint16_t>(_guard_min_block / 1024);
+}
+
+bool Z2S_LuaEngine::setMemSettings(const Z2S_LuaMemSettings& in) {
+#if Z2S_LUA_LEAN
+  loadMemSettings();
+  const uint16_t a = clampKb(in.arena_kb, ARENA_KB_MIN, ARENA_KB_MAX);
+  const uint16_t f = clampKb(in.guard_free_kb, GUARD_FREE_KB_MIN, GUARD_FREE_KB_MAX);
+  const uint16_t b = clampKb(in.guard_block_kb, GUARD_BLOCK_KB_MIN, GUARD_BLOCK_KB_MAX);
+  Preferences prefs;
+  if (!prefs.begin(NVS_AUTOSTART_NS, /*readOnly=*/false)) {
+    log_e("[LUA] Failed to open NVS '%s' for memory settings", NVS_AUTOSTART_NS);
+    return false;
+  }
+  prefs.putUShort(NVS_ARENA_KB_KEY, a);
+  prefs.putUShort(NVS_GFREE_KB_KEY, f);
+  prefs.putUShort(NVS_GBLK_KB_KEY, b);
+  prefs.end();
+  _arena_bytes     = 1024u * a;  // used for the next arena that is allocated
+  _guard_min_free  = 1024u * f;  // live
+  _guard_min_block = 1024u * b;  // live
+  log_i("[LUA] memory settings: arena %u KB, guard free %u KB, block %u KB",
+        a, f, b);
+  return true;
+#else
+  (void)in;
+  return false;
+#endif
 }
 
 void Z2S_LuaEngine::writeAutostartPref(bool enabled) {
@@ -619,6 +469,10 @@ void Z2S_LuaEngine::openSafeStdlib(lua_State* L) {
 void Z2S_LuaEngine::reserveEarly() {
 #if Z2S_LUA_LEAN
   if (_started) return;
+  evaluateRtcGuardOnBoot();  // idempotent, begin() calls it again
+  if (s_lua_rtc_guard.reserved & RTC_LOW_HEAP) {
+    return;  // low heap last time: no early reservation
+  }
   if (Z2S_fileExists(SCRIPT_FILE) <= 0 && Z2S_fileExists(SCRIPT_BAK_FILE) <= 0) {
     return;  // no script: nothing to reserve
   }
@@ -629,11 +483,12 @@ void Z2S_LuaEngine::reserveEarly() {
     _task_stack = static_cast<StackType_t*>(
         heap_caps_malloc(TASK_STACK_BYTES, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
   }
-  _ctx.slab_bytes       = ARENA_BYTES;
-  _ctx.soft_limit_bytes = SOFT_LIMIT_BYTES;
+  loadMemSettings();
+  _ctx.slab_bytes       = _arena_bytes;
+  _ctx.soft_limit_bytes = softLimitFor(_arena_bytes);
   allocArena();
   log_i("[LUA] early reserve: stack %p, arena %p (%u B), largest free now %u B",
-        _task_stack, _ctx.slab_ptr, static_cast<unsigned>(ARENA_BYTES),
+        _task_stack, _ctx.slab_ptr, static_cast<unsigned>(_arena_bytes),
         static_cast<unsigned>(heap_caps_get_largest_free_block(
             MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)));
 #endif
@@ -648,8 +503,9 @@ bool Z2S_LuaEngine::begin() {
   _autostart_enabled = autostart;
   taskEXIT_CRITICAL(&_stats_mux);
 
-  _ctx.slab_bytes       = ARENA_BYTES;
-  _ctx.soft_limit_bytes = SOFT_LIMIT_BYTES;
+  loadMemSettings();
+  _ctx.slab_bytes       = _arena_bytes;
+  _ctx.soft_limit_bytes = softLimitFor(_arena_bytes);
 
 #if Z2S_LUA_LEAN
   // Lean (no PSRAM): the arena and the script buffer are allocated only
@@ -849,8 +705,8 @@ bool Z2S_LuaEngine::runValidateSyntax(
   // (handleValidateSyntax()).
   _syntax_stopped_vm = (_lua != nullptr);
   closeVM(/*keep_arena=*/true);
-  if (!allocArena()) {
-    if (err_out && err_cap > 0) snprintf(err_out, err_cap, "Syntax check OOM (arena)");
+  if (!allocArena(/*check_heap=*/true)) {
+    if (err_out && err_cap > 0) snprintf(err_out, err_cap, "Syntax check: heap too low for the Lua arena");
     return false;
   }
   multi_heap_handle_t heap = multi_heap_register(_ctx.slab_ptr, _ctx.slab_bytes);
@@ -1243,6 +1099,45 @@ void Z2S_LuaEngine::workerEntry(void* arg) {
   vTaskDelete(nullptr);
 }
 
+// Lean: stop Lua and give its arena back when the gateway's own heap stays
+// low for 3 s (free < Z2S_LUA_GUARD_MIN_FREE or largest block <
+// Z2S_LUA_GUARD_MIN_BLOCK). Better a stopped script than a gateway that
+// can't reconnect TLS or resets on out-of-memory. Latched in RTC memory so
+// a soft reboot doesn't take the memory again; a manual Reload clears it.
+void Z2S_LuaEngine::checkHeapGuard() {
+#if Z2S_LUA_LEAN
+  const uint32_t now = millis();
+  if (now - _guard_last_ms < 1000) return;
+  _guard_last_ms = now;
+  if (!_ctx.slab_ptr) { _guard_low_count = 0; return; }
+
+  const size_t free_now = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  const size_t largest  = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  if (free_now >= _guard_min_free && largest >= _guard_min_block) {
+    _guard_low_count = 0;
+    return;
+  }
+  if (++_guard_low_count < 3) return;
+  _guard_low_count = 0;
+
+  Z2S_LuaBridge::instance().enqueueUnwatchAll();
+  flushStaleEvents();
+  closeVM();
+  freeArena();
+  s_lua_rtc_guard.reserved |= RTC_LOW_HEAP;
+
+  char msg[128];
+  snprintf(msg, sizeof(msg),
+           "Stopped: gateway heap low (free %u B, largest %u B); arena freed",
+           static_cast<unsigned>(free_now), static_cast<unsigned>(largest));
+  setErrorStatus(Z2S_LuaState::ERROR, msg);
+  log_e("[LUA] %s", msg);
+  char cmsg[160];
+  int n = snprintf(cmsg, sizeof(cmsg), "[LUA] %s\n", msg);
+  if (n > 0) appendConsole(cmsg, (static_cast<size_t>(n) < sizeof(cmsg)) ? n : sizeof(cmsg) - 1);
+#endif
+}
+
 void Z2S_LuaEngine::workerLoop() {
   WorkerMsg msg{};
 
@@ -1250,6 +1145,7 @@ void Z2S_LuaEngine::workerLoop() {
     if (xQueueReceive(_msg_queue, &msg, pdMS_TO_TICKS(1000)) != pdTRUE) {
       Z2S_LuaBridge::instance().flushPendingWatches(0);
       maybeHealCrashCounter();
+      checkHeapGuard();
       publishHeapSnapshot();
       continue;
     }
@@ -1258,6 +1154,7 @@ void Z2S_LuaEngine::workerLoop() {
       case MsgType::EVENT:
         handleEvent(msg.ev);
         maybeHealCrashCounter();
+        checkHeapGuard();
         publishHeapSnapshot();
         break;
 
@@ -1328,14 +1225,31 @@ void Z2S_LuaEngine::closeVM(bool keep_arena) {
 // S3: the arena is allocated once in begin() and kept.
 // Lean: allocated by reserveEarly() or on the first load, kept until the
 // script is deleted.
-bool Z2S_LuaEngine::allocArena() {
+bool Z2S_LuaEngine::allocArena(bool check_heap) {
   if (_ctx.slab_ptr) return true;
 #if Z2S_LUA_LEAN
-  _ctx.slab_ptr = heap_caps_aligned_alloc(8, ARENA_BYTES, Z2S_LUA_MALLOC_CAPS);
+  if (check_heap) {
+    // after boot: only take the arena if the gateway keeps enough heap
+    const size_t free_now = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    if (free_now < _arena_bytes + _guard_min_free + 8 * 1024) {
+      char msg[112];
+      snprintf(msg, sizeof(msg),
+               "Not started: heap too low for the %u KB arena (free %u B)",
+               static_cast<unsigned>(_arena_bytes / 1024),
+               static_cast<unsigned>(free_now));
+      setErrorStatus(Z2S_LuaState::ERROR, msg);
+      return false;
+    }
+  }
+  // the size from the settings applies whenever a new arena is taken
+  _ctx.slab_bytes       = _arena_bytes;
+  _ctx.soft_limit_bytes = softLimitFor(_arena_bytes);
+  _ctx.slab_ptr = heap_caps_aligned_alloc(8, _arena_bytes, Z2S_LUA_MALLOC_CAPS);
+  if (_ctx.slab_ptr) s_lua_rtc_guard.reserved |= RTC_ARENA_HELD;
   if (!_ctx.slab_ptr) {
     char msg[96];
     snprintf(msg, sizeof(msg), "VM arena OOM (%u B, largest free %u B)",
-             static_cast<unsigned>(ARENA_BYTES),
+             static_cast<unsigned>(_arena_bytes),
              static_cast<unsigned>(heap_caps_get_largest_free_block(
                  MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)));
     setErrorStatus(Z2S_LuaState::ERROR, msg);
@@ -1354,6 +1268,7 @@ void Z2S_LuaEngine::freeArena() {
     heap_caps_free(_ctx.slab_ptr);
     _ctx.slab_ptr = nullptr;
   }
+  s_lua_rtc_guard.reserved &= static_cast<uint8_t>(~RTC_ARENA_HELD);
 #endif
 }
 
@@ -1361,7 +1276,7 @@ bool Z2S_LuaEngine::resetVM() {
   closeVM(/*keep_arena=*/true);
   Z2S_Solar::clearLuaOverride();
 
-  if (!allocArena()) {
+  if (!allocArena(/*check_heap=*/true)) {
     return false;
   }
 
@@ -1384,11 +1299,25 @@ bool Z2S_LuaEngine::resetVM() {
   Z2S_LuaBridge::registerBindings(_lua);
 
   // Load built-in Flash prelude (z2s.on / z2s.window / z2s.at)
+  // Precompiled, stripped bytecode loaded in fixed mode ("B"): code and long
+  // strings stay in flash. VM heap after the prelude ~13.6 KB instead of
+  // ~18 KB, and no parser peak (~14 KB instead of ~30 KB).
   int st = luaL_loadbufferx(
-      _lua, Z2S_LUA_PRELUDE, sizeof(Z2S_LUA_PRELUDE) - 1, "@z2s_prelude", "t");
+      _lua, reinterpret_cast<const char*>(Z2S_LUA_PRELUDE_BC),
+      sizeof(Z2S_LUA_PRELUDE_BC), "=z2s_prelude", "B");
+  if (st != LUA_OK) {
+    // bytecode rejected (Lua build mismatch?): fall back to the source
+    log_w("[LUA] prelude bytecode rejected (%s) - using source",
+          lua_tostring(_lua, -1));
+    lua_pop(_lua, 1);
+    st = luaL_loadbufferx(
+        _lua, Z2S_LUA_PRELUDE, sizeof(Z2S_LUA_PRELUDE) - 1, "@z2s_prelude", "t");
+    if (st == LUA_OK) {
+      // drop the prelude's debug info: ~4 KB less resident VM heap
+      z2s_lua_strip_debug_top(_lua);
+    }
+  }
   if (st == LUA_OK) {
-    // drop the prelude's debug info: ~4 KB less resident VM heap
-    z2s_lua_strip_debug_top(_lua);
     st = lua_pcall(_lua, 0, 0, 0);
   }
   if (st != LUA_OK) {
@@ -1485,7 +1414,19 @@ void Z2S_LuaEngine::handleReloadFromFS(bool is_boot) {
     }
   } script_buf_guard{_script_buf};
 
-  if (!(is_boot && !readAutostartPref()) && !allocArena()) {
+#if Z2S_LUA_LEAN
+  if (!is_boot) {
+    s_lua_rtc_guard.reserved &= static_cast<uint8_t>(~RTC_LOW_HEAP);  // manual start: try again
+  } else if (s_lua_rtc_guard.reserved & RTC_LOW_HEAP) {
+    closeVM();
+    freeArena();
+    setErrorStatus(Z2S_LuaState::ERROR,
+                   "Not started at boot: low heap or reset while Lua ran last time. "
+                   "Reload to try again.");
+    return;
+  }
+#endif
+  if (!(is_boot && !readAutostartPref()) && !allocArena(/*check_heap=*/true)) {
     return;
   }
   _script_buf = static_cast<char*>(

@@ -273,6 +273,12 @@ jobs:
         if: ${{ matrix.sketch == 'Z2S_Gateway' }}
         run: python3 tools/gen_web_assets.py --check
 
+      - name: Check Lua prelude bytecode
+        if: ${{ matrix.sketch == 'Z2S_Gateway' }}
+        run: |
+          sudo apt-get install -y -qq gcc-multilib >/dev/null
+          python3 tools/gen_lua_prelude.py --check
+
       - name: Prepare C6_NCP Sources
         if: ${{ matrix.sketch == 'Z2S_C6_NCP' }}
         run: cp ./src/Zigbee* ./src/GeminiProtocol* ./examples/Z2S_C6_NCP/
