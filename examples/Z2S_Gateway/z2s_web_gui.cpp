@@ -12220,7 +12220,7 @@ void clusterCallback(BasicControl *sender, int type, void *param) {
 
 void valueCallback(BasicControl *sender, int type, void *param) {
 
-	int8_t sender_value = sender->getValueInt();  //max 128 attribute values
+	int16_t sender_value = sender->getValueInt();  //zigbee_attribute_values has > 128 entries
 
 	if (sender_value >= 0) {
 

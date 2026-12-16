@@ -88,6 +88,12 @@ typedef struct esp_zb_ota_image_header_s {
 
 #define IKEA_CUSTOM_CLUSTER_VOC_MEASUREMENT_ID                0x0000 //SINGLE
 
+#define IKEA_MANUFACTURER_CODE                                0x117C
+/*VALLHORN motion sensor (as in z2m lib/ikea.ts, written with manufacturer code)*/
+#define IKEA_CUSTOM_CLUSTER_MOTION_SENSOR                     0xFC81
+#define IKEA_CUSTOM_CLUSTER_MOTION_ON_ONLY_WHEN_DARK_ID       0x0000 //BOOL 0 always, 1 only when dark
+#define IKEA_CUSTOM_CLUSTER_MOTION_ON_TIME_ID                 0x0002 //U16 10..65534 s, bound devices on-time
+
 #define SONOFF_CUSTOM_CLUSTER                                 0xFC11
 #define SONOFF_MANUFACTURER_CODE                              0x1286
 /*TRVZB attributes*/

@@ -247,6 +247,9 @@ inline constexpr zigbee_cluster_t zigbee_clusters[] PROGMEM = {
 	
 	{ .zigbee_cluster_name = "SONOFF (0xFC11)",					
 		.zigbee_cluster_id = SONOFF_CUSTOM_CLUSTER },
+
+	{ .zigbee_cluster_name = "IKEA MOTION SENSOR (0xFC81)",
+		.zigbee_cluster_id = IKEA_CUSTOM_CLUSTER_MOTION_SENSOR },
 	
 	{ .zigbee_cluster_name = "HEIMAN (0xFC90)",						
 		.zigbee_cluster_id = HEIMAN_CUSTOM_CLUSTER },
@@ -397,7 +400,10 @@ inline constexpr zigbee_manufacturer_code_t zigbee_manufacturer_codes[] PROGMEM 
 		.manufacturer_name = "SLACKY DIY" },
 	
 	{ .manufacturer_code = OSRAM_MANUFACTURER_CODE,
-		.manufacturer_name = "OSRAM / LEDVANCE" }
+		.manufacturer_name = "OSRAM / LEDVANCE" },
+
+	{ .manufacturer_code = IKEA_MANUFACTURER_CODE,
+		.manufacturer_name = "IKEA OF SWEDEN" }
 	};
 
 inline constexpr Supla_action_type_t Supla_actions [] PROGMEM = {
@@ -2092,7 +2098,17 @@ inline constexpr zigbee_attribute_t zigbee_attributes[] PROGMEM = {
 	{ .zigbee_attribute_id  = SONOFF_CUSTOM_CLUSTER_ALARM_DURATION_ID,
 		.zigbee_attribute_cluster_id = SONOFF_CUSTOM_CLUSTER,
 		.zigbee_attribute_datatype_id = ESP_ZB_ZCL_ATTR_TYPE_U16,
-		.zigbee_attribute_name = "SNZB-09P ALARM DURATION (1-900 [s])" }
+		.zigbee_attribute_name = "SNZB-09P ALARM DURATION (1-900 [s])" },
+
+	{ .zigbee_attribute_id  = IKEA_CUSTOM_CLUSTER_MOTION_ON_ONLY_WHEN_DARK_ID,
+		.zigbee_attribute_cluster_id = IKEA_CUSTOM_CLUSTER_MOTION_SENSOR,
+		.zigbee_attribute_datatype_id = ESP_ZB_ZCL_ATTR_TYPE_BOOL,
+		.zigbee_attribute_name = "VALLHORN TRIGGER MODE (MANUFACTURER CODE)" },
+
+	{ .zigbee_attribute_id  = IKEA_CUSTOM_CLUSTER_MOTION_ON_TIME_ID,
+		.zigbee_attribute_cluster_id = IKEA_CUSTOM_CLUSTER_MOTION_SENSOR,
+		.zigbee_attribute_datatype_id = ESP_ZB_ZCL_ATTR_TYPE_U16,
+		.zigbee_attribute_name = "VALLHORN ON DURATION (10-65534 [s], MANUFACTURER CODE)" }
 		
 };
 	 
@@ -3063,6 +3079,60 @@ inline constexpr zigbee_attribute_value_t zigbee_attribute_values [] PROGMEM = {
 		.zigbee_cluster_id = SONOFF_CUSTOM_CLUSTER,
 		.zigbee_attribute_value_name = "MAX",
 		.zigbee_attribute_value = 0x03
+	},
+	{
+		.zigbee_attribute_id = IKEA_CUSTOM_CLUSTER_MOTION_ON_ONLY_WHEN_DARK_ID,
+		.zigbee_cluster_id = IKEA_CUSTOM_CLUSTER_MOTION_SENSOR,
+		.zigbee_attribute_value_name = "ALWAYS",
+		.zigbee_attribute_value = 0
+	},
+	{
+		.zigbee_attribute_id = IKEA_CUSTOM_CLUSTER_MOTION_ON_ONLY_WHEN_DARK_ID,
+		.zigbee_cluster_id = IKEA_CUSTOM_CLUSTER_MOTION_SENSOR,
+		.zigbee_attribute_value_name = "ONLY WHEN DARK",
+		.zigbee_attribute_value = 1
+	},
+	{
+		.zigbee_attribute_id = IKEA_CUSTOM_CLUSTER_MOTION_ON_TIME_ID,
+		.zigbee_cluster_id = IKEA_CUSTOM_CLUSTER_MOTION_SENSOR,
+		.zigbee_attribute_value_name = "30 s",
+		.zigbee_attribute_value = 30
+	},
+	{
+		.zigbee_attribute_id = IKEA_CUSTOM_CLUSTER_MOTION_ON_TIME_ID,
+		.zigbee_cluster_id = IKEA_CUSTOM_CLUSTER_MOTION_SENSOR,
+		.zigbee_attribute_value_name = "1 min",
+		.zigbee_attribute_value = 60
+	},
+	{
+		.zigbee_attribute_id = IKEA_CUSTOM_CLUSTER_MOTION_ON_TIME_ID,
+		.zigbee_cluster_id = IKEA_CUSTOM_CLUSTER_MOTION_SENSOR,
+		.zigbee_attribute_value_name = "2 min",
+		.zigbee_attribute_value = 120
+	},
+	{
+		.zigbee_attribute_id = IKEA_CUSTOM_CLUSTER_MOTION_ON_TIME_ID,
+		.zigbee_cluster_id = IKEA_CUSTOM_CLUSTER_MOTION_SENSOR,
+		.zigbee_attribute_value_name = "3 min",
+		.zigbee_attribute_value = 180
+	},
+	{
+		.zigbee_attribute_id = IKEA_CUSTOM_CLUSTER_MOTION_ON_TIME_ID,
+		.zigbee_cluster_id = IKEA_CUSTOM_CLUSTER_MOTION_SENSOR,
+		.zigbee_attribute_value_name = "5 min",
+		.zigbee_attribute_value = 300
+	},
+	{
+		.zigbee_attribute_id = IKEA_CUSTOM_CLUSTER_MOTION_ON_TIME_ID,
+		.zigbee_cluster_id = IKEA_CUSTOM_CLUSTER_MOTION_SENSOR,
+		.zigbee_attribute_value_name = "10 min",
+		.zigbee_attribute_value = 600
+	},
+	{
+		.zigbee_attribute_id = IKEA_CUSTOM_CLUSTER_MOTION_ON_TIME_ID,
+		.zigbee_cluster_id = IKEA_CUSTOM_CLUSTER_MOTION_SENSOR,
+		.zigbee_attribute_value_name = "15 min",
+		.zigbee_attribute_value = 900
 	}
 };
 
