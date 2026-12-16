@@ -1230,13 +1230,18 @@ bool Z2S_LuaEngine::allocArena(bool check_heap) {
 #if Z2S_LUA_LEAN
   if (check_heap) {
     // after boot: only take the arena if the gateway keeps enough heap
+    // (free after taking the arena must stay above the guard, plus a small
+    // margin so the guard does not trip at once; the arena must fit in one block)
     const size_t free_now = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-    if (free_now < _arena_bytes + _guard_min_free + 8 * 1024) {
-      char msg[112];
+    const size_t largest  = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    const size_t need     = _arena_bytes + _guard_min_free + 4 * 1024;
+    if (free_now < need || largest < _arena_bytes + 1024) {
+      char msg[128];
       snprintf(msg, sizeof(msg),
-               "Not started: heap too low for the %u KB arena (free %u B)",
+               "Not started: heap too low for the %u KB arena (free %u B, need %u; largest %u B)",
                static_cast<unsigned>(_arena_bytes / 1024),
-               static_cast<unsigned>(free_now));
+               static_cast<unsigned>(free_now), static_cast<unsigned>(need),
+               static_cast<unsigned>(largest));
       setErrorStatus(Z2S_LuaState::ERROR, msg);
       return false;
     }
