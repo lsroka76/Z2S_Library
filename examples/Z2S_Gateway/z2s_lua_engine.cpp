@@ -625,10 +625,24 @@ bool Z2S_LuaEngine::begin() {
   _autostart_enabled = autostart;
   taskEXIT_CRITICAL(&_stats_mux);
 
+  _ctx.slab_bytes       = ARENA_BYTES;
+  _ctx.soft_limit_bytes = SOFT_LIMIT_BYTES;
+
+#if Z2S_LUA_LEAN
+  // Lean (no PSRAM): the arena and the script buffer are allocated only
+  // while a script is loaded/running (allocArena() / handleReloadFromFS()),
+  // so a gateway without a script pays just the worker stack.
+  _task_stack = static_cast<StackType_t*>(
+      heap_caps_malloc(TASK_STACK_BYTES, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+  if (!_task_stack) {
+    setErrorStatus(Z2S_LuaState::ERROR, "worker stack allocation failed");
+    return false;
+  }
+#else
   _ctx.slab_ptr = heap_caps_aligned_alloc(
-      8, ARENA_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+      8, ARENA_BYTES, Z2S_LUA_MALLOC_CAPS);
   _script_buf = static_cast<char*>(heap_caps_malloc(
-      MAX_SCRIPT_BYTES + 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+      MAX_SCRIPT_BYTES + 1, Z2S_LUA_MALLOC_CAPS));
 
   if (!_ctx.slab_ptr || !_script_buf) {
     log_e("[LUA] PSRAM allocation failed (arena=%p, buf=%p)",
@@ -636,9 +650,7 @@ bool Z2S_LuaEngine::begin() {
     setErrorStatus(Z2S_LuaState::ERROR, "PSRAM arena allocation failed");
     return false;
   }
-
-  _ctx.slab_bytes       = ARENA_BYTES;
-  _ctx.soft_limit_bytes = SOFT_LIMIT_BYTES;
+#endif
 
   _msg_queue = xQueueCreateStatic(
       MSG_QUEUE_DEPTH, sizeof(WorkerMsg),
@@ -659,7 +671,8 @@ bool Z2S_LuaEngine::begin() {
   _task = xTaskCreateStaticPinnedToCore(
       workerEntry, "z2s_lua", TASK_STACK_DEPTH, this,
       1,  // Low priority: yields to Wi-Fi, Zigbee, and Supla loop
-      _task_stack, &_task_tcb, 1);
+      _task_stack, &_task_tcb,
+      (portNUM_PROCESSORS > 1) ? 1 : 0);  // C6 is single-core: core 1 does not exist
   if (!_task) {
     setErrorStatus(Z2S_LuaState::ERROR, "worker task init failed");
     return false;
@@ -742,7 +755,7 @@ bool Z2S_LuaEngine::validateSyntax(
   }
 
   char* src_copy = static_cast<char*>(
-      heap_caps_malloc(len + 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+      heap_caps_malloc(len + 1, Z2S_LUA_MALLOC_CAPS));
   if (!src_copy) {
     xSemaphoreGive(_syntax_mtx);
     if (err_out && err_cap > 0) snprintf(err_out, err_cap, "Syntax check OOM (PSRAM)");
@@ -802,8 +815,37 @@ bool Z2S_LuaEngine::runValidateSyntax(
     err_out[0] = '\0';
   }
 
+#if Z2S_LUA_LEAN
+  // Lean: no 64 KB slab. A temporary parser VM on the internal heap with a
+  // byte cap; everything is freed by lua_close() below.
+  struct CappedHeap { size_t used; size_t cap; };
+  CappedHeap capped{0, SYNTAX_CHECK_ARENA_BYTES};
+  auto capped_alloc = [](void* ud, void* ptr, size_t osize, size_t nsize) -> void* {
+    auto* c = static_cast<CappedHeap*>(ud);
+    const size_t old_bytes = ptr ? osize : 0;
+    if (nsize == 0) {
+      if (ptr) { heap_caps_free(ptr); c->used -= old_bytes; }
+      return nullptr;
+    }
+    if (nsize > old_bytes && (nsize - old_bytes) > (c->cap - c->used)) {
+      return (ptr && nsize <= old_bytes) ? ptr : nullptr;
+    }
+    void* p = heap_caps_realloc(ptr, nsize, Z2S_LUA_MALLOC_CAPS);
+    if (!p) return (ptr && nsize <= old_bytes) ? ptr : nullptr;
+    c->used = c->used - old_bytes + nsize;
+    return p;
+  };
+  lua_State* checkL = lua_newstate(capped_alloc, &capped, luaL_makeseed(nullptr));
+  void* arena = nullptr;
+  if (!checkL) {
+    if (err_out && err_cap > 0) {
+      snprintf(err_out, err_cap, "Syntax check VM init failed");
+    }
+    return false;
+  }
+#else
   void* arena = heap_caps_aligned_alloc(
-      8, SYNTAX_CHECK_ARENA_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+      8, SYNTAX_CHECK_ARENA_BYTES, Z2S_LUA_MALLOC_CAPS);
   if (!arena) {
     if (err_out && err_cap > 0) {
       snprintf(err_out, err_cap, "Syntax check OOM (PSRAM)");
@@ -828,6 +870,7 @@ bool Z2S_LuaEngine::runValidateSyntax(
     }
     return false;
   }
+#endif
 
   int status = luaL_loadbufferx(checkL, src, len, "@z2s_main", "t");
   bool ok    = (status == LUA_OK);
@@ -855,7 +898,7 @@ bool Z2S_LuaEngine::runValidateSyntax(
   }
 
   lua_close(checkL);
-  heap_caps_free(arena);
+  if (arena) heap_caps_free(arena);
   return ok;
 }
 
@@ -898,7 +941,8 @@ bool Z2S_LuaEngine::saveAndReload(const char* src, size_t len) {
   if (!_started || !_msg_queue) return false;
   if (!src && len > 0) return false;
   if (len > MAX_SCRIPT_BYTES) {
-    setErrorStatus(Z2S_LuaState::ERROR, "script exceeds 16 KB limit");
+    setErrorStatus(Z2S_LuaState::ERROR,
+                   LEAN ? "script exceeds 8 KB limit" : "script exceeds 16 KB limit");
     return false;
   }
 
@@ -1237,18 +1281,56 @@ void Z2S_LuaEngine::workerLoop() {
   }
 }
 
-void Z2S_LuaEngine::closeVM() {
+void Z2S_LuaEngine::closeVM(bool keep_arena) {
   if (_lua) {
     lua_close(_lua);
     _lua = nullptr;
   }
   _ctx.heap       = nullptr;
   _ctx.used_bytes = 0;
+  if (!keep_arena) {
+    freeArena();
+  }
+}
+
+// S3: the arena is allocated once in begin() and kept.
+// Lean: allocated on demand, released by closeVM() when the VM stops.
+bool Z2S_LuaEngine::allocArena() {
+  if (_ctx.slab_ptr) return true;
+#if Z2S_LUA_LEAN
+  _ctx.slab_ptr = heap_caps_aligned_alloc(8, ARENA_BYTES, Z2S_LUA_MALLOC_CAPS);
+  if (!_ctx.slab_ptr) {
+    char msg[96];
+    snprintf(msg, sizeof(msg), "VM arena OOM (%u B, largest free %u B)",
+             static_cast<unsigned>(ARENA_BYTES),
+             static_cast<unsigned>(heap_caps_get_largest_free_block(
+                 MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)));
+    setErrorStatus(Z2S_LuaState::ERROR, msg);
+    return false;
+  }
+  return true;
+#else
+  return false;
+#endif
+}
+
+void Z2S_LuaEngine::freeArena() {
+#if Z2S_LUA_LEAN
+  if (_lua) return;  // never under a live VM
+  if (_ctx.slab_ptr) {
+    heap_caps_free(_ctx.slab_ptr);
+    _ctx.slab_ptr = nullptr;
+  }
+#endif
 }
 
 bool Z2S_LuaEngine::resetVM() {
-  closeVM();
+  closeVM(/*keep_arena=*/true);
   Z2S_Solar::clearLuaOverride();
+
+  if (!allocArena()) {
+    return false;
+  }
 
   _ctx.used_bytes = 0;
   _ctx.peak_bytes = 0;
@@ -1272,6 +1354,8 @@ bool Z2S_LuaEngine::resetVM() {
   int st = luaL_loadbufferx(
       _lua, Z2S_LUA_PRELUDE, sizeof(Z2S_LUA_PRELUDE) - 1, "@z2s_prelude", "t");
   if (st == LUA_OK) {
+    // drop the prelude's debug info: ~4 KB less resident VM heap
+    z2s_lua_strip_debug_top(_lua);
     st = lua_pcall(_lua, 0, 0, 0);
   }
   if (st != LUA_OK) {
@@ -1356,7 +1440,28 @@ void Z2S_LuaEngine::handleReloadFromFS(bool is_boot) {
     return;
   }
 
-  // 3. Load script into PSRAM staging buffer
+  // 3. Load script into the staging buffer
+#if Z2S_LUA_LEAN
+  // Lean: arena first (the largest block), then a temporary script buffer
+  // that is freed on every return path below.
+  struct ScriptBufGuard {
+    char*& buf;
+    ~ScriptBufGuard() {
+      if (buf) { heap_caps_free(buf); buf = nullptr; }
+    }
+  } script_buf_guard{_script_buf};
+
+  if (!(is_boot && !readAutostartPref()) && !allocArena()) {
+    return;
+  }
+  _script_buf = static_cast<char*>(
+      heap_caps_malloc(MAX_SCRIPT_BYTES + 1, Z2S_LUA_MALLOC_CAPS));
+  if (!_script_buf) {
+    closeVM();
+    setErrorStatus(Z2S_LuaState::ERROR, "script buffer OOM");
+    return;
+  }
+#endif
   size_t script_len = 0;
   if (!readStoredScript(_script_buf, MAX_SCRIPT_BYTES + 1, script_len) ||
       script_len == 0) {

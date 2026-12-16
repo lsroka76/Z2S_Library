@@ -59,11 +59,16 @@ static constexpr const char* STYLE_CONSOLE =
 
 // Single-quoted HTML (0 double quotes / 0 newlines => 0 JSON escape expansion).
 // Size: ~1,064 B -> ~1,210 B with /api/ui JSON envelope (< 1,360 B s_batch_buf).
+#if Z2S_LUA_LEAN
+  #define Z2S_LUA_MAX_SCRIPT_STR "8192"
+#else
+  #define Z2S_LUA_MAX_SCRIPT_STR "16384"
+#endif
 static const char LUA_EDITOR_HTML[] PROGMEM =
-    "<textarea id='le' rows='14' maxlength='16384' spellcheck='false' "
+    "<textarea id='le' rows='14' maxlength='" Z2S_LUA_MAX_SCRIPT_STR "' spellcheck='false' "
     "placeholder='Lua script...' "
     "onfocus='if(!this.dataset.l){this.dataset.l=1;if(!this.value)document.getElementById(`ll`).click()}' "
-    "oninput='document.getElementById(`ls`).textContent=this.value.length+`/16384 B`'>"
+    "oninput='document.getElementById(`ls`).textContent=this.value.length+`/" Z2S_LUA_MAX_SCRIPT_STR " B`'>"
     "</textarea>"
     "<div style='display:flex;gap:8px;align-items:center;margin-top:8px'>"
     "<button type='button' class='z2s-btn emerald' style='width:auto' "
@@ -299,8 +304,20 @@ void onClearConsoleBtn(BasicControl* /*sender*/, int type, void* /*param*/) {
 void Z2S_buildLuaWebGUI() {
   if (s_gui_built) return;
 
-  if (!s_get_mtx)  s_get_mtx  = xSemaphoreCreateMutexStatic(&s_get_mtx_buf);
   if (!s_post_mtx) s_post_mtx = xSemaphoreCreateMutexStatic(&s_post_mtx_buf);
+#if Z2S_LUA_LEAN
+  // Lean (internal RAM): GET and POST share one 8 KB buffer and one mutex.
+  // A save that lands while the editor is still streaming the old script can
+  // garble that download; the save itself is not affected.
+  if (!s_get_mtx) s_get_mtx = s_post_mtx;
+  if (!s_http_post_buf) {
+    s_http_post_buf = static_cast<char*>(
+        z2s_gui_malloc(Z2S_LuaEngine::MAX_SCRIPT_BYTES + 1));
+  }
+  if (!s_http_get_buf) s_http_get_buf = s_http_post_buf;
+#else
+  if (!s_get_mtx)  s_get_mtx  = xSemaphoreCreateMutexStatic(&s_get_mtx_buf);
+#endif
 
   if (!s_http_get_buf) {
     s_http_get_buf = static_cast<char*>(
@@ -441,7 +458,7 @@ void Z2S_registerLuaHttpEndpoints() {
 
         if (overflow) {
           xSemaphoreGive(s_post_mtx);
-          request->send(413, "text/plain", "Error: script exceeds 16384 B");
+          request->send(413, "text/plain", "Error: script exceeds " Z2S_LUA_MAX_SCRIPT_STR " B");
           return;
         }
 
@@ -638,8 +655,9 @@ void Z2S_loopLuaWebGUI(bool force) {
     static char (&esc_log)[1024] =
       *static_cast<char (*)[1024]>(z2s_gui_calloc(1, 1024));
 #else
-    char raw_log[Z2S_LuaEngine::CONSOLE_BUF_SIZE];
-    char esc_log[1024];
+    // static: keeps ~1.8 KB off the loopTask stack on C6
+    static char raw_log[Z2S_LuaEngine::CONSOLE_BUF_SIZE];
+    static char esc_log[1024];
 #endif
     bool console_wrapped = false;
     size_t raw_len = Z2S_LuaEngine::instance().copyConsoleLog(

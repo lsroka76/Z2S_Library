@@ -71,6 +71,28 @@
 #include "../extras/lua55/lstrlib.c"
 #include "../extras/lua55/ltablib.c"
 
+/* Drops line info, local names and upvalue names of the Lua function on top
+ * of the stack (and all nested functions), the same data lua_dump(strip=1)
+ * leaves out. Used for the built-in prelude: about 4 KB less VM heap. Error
+ * messages raised inside the stripped code show "?" instead of a line. */
+static void z2s_strip_proto(lua_State *L, Proto *p) {
+  int i;
+  if (p->flag & PF_FIXED) return;
+  luaM_freearray(L, p->lineinfo, cast_sizet(p->sizelineinfo));
+  p->lineinfo = NULL; p->sizelineinfo = 0;
+  luaM_freearray(L, p->abslineinfo, cast_sizet(p->sizeabslineinfo));
+  p->abslineinfo = NULL; p->sizeabslineinfo = 0;
+  luaM_freearray(L, p->locvars, cast_sizet(p->sizelocvars));
+  p->locvars = NULL; p->sizelocvars = 0;
+  for (i = 0; i < p->sizeupvalues; i++) p->upvalues[i].name = NULL;
+  for (i = 0; i < p->sizep; i++) z2s_strip_proto(L, p->p[i]);
+}
+
+void z2s_lua_strip_debug_top(lua_State *L) {
+  const TValue *o = s2v(L->top.p - 1);
+  if (ttisLclosure(o)) z2s_strip_proto(L, clLvalue(o)->p);
+}
+
 #else
 /* Prevent empty translation unit warning while emitting 0 bytes */
 typedef int z2s_lua_disabled_stub_t;

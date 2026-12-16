@@ -47,13 +47,17 @@ struct Z2S_LuaStatus {
 
 class Z2S_LuaEngine {
  public:
-  static constexpr size_t   ARENA_BYTES              = 128 * 1024;
-  static constexpr size_t   SOFT_LIMIT_BYTES         = 112 * 1024;
-  static constexpr size_t   SYNTAX_CHECK_ARENA_BYTES = 64 * 1024;
-  static constexpr size_t   MAX_SCRIPT_BYTES         = 16 * 1024;
-  static constexpr size_t   MSG_QUEUE_DEPTH          = 32;
-  static constexpr size_t   CONSOLE_BUF_SIZE         = 1024;
-  static constexpr uint32_t TASK_STACK_BYTES         = 12288;
+  static constexpr bool     LEAN                     = (Z2S_LUA_LEAN != 0);
+  static constexpr size_t   ARENA_BYTES              = Z2S_LUA_ARENA_KB * 1024;
+  // headroom kept free inside the arena for TLSF block headers
+  static constexpr size_t   SOFT_LIMIT_BYTES         = ARENA_BYTES - (LEAN ? 3 : 16) * 1024;
+  // lean: byte cap of the temporary syntax-check VM (internal heap, freed after)
+  static constexpr size_t   SYNTAX_CHECK_ARENA_BYTES = (LEAN ? 24 : 64) * 1024;
+  static constexpr size_t   MAX_SCRIPT_BYTES         = (LEAN ? 8 : 16) * 1024;
+  static constexpr size_t   MSG_QUEUE_DEPTH          = LEAN ? 16 : 32;
+  static constexpr size_t   CONSOLE_BUF_SIZE         = LEAN ? 768 : 1024;
+  // S3 scripts used 2.4-4 KB of 12 KB; LUAI_MAXCCALLS 32 bounds C recursion
+  static constexpr uint32_t TASK_STACK_BYTES         = LEAN ? 6144 : 12288;
   static constexpr uint32_t TASK_STACK_DEPTH         = TASK_STACK_BYTES / sizeof(StackType_t);
 
   static constexpr uint8_t  MAX_BOOT_CRASHES  = 2;
@@ -158,11 +162,13 @@ class Z2S_LuaEngine {
   static void workerEntry(void* arg);
   void        workerLoop();
   bool        resetVM();
-  void        closeVM();
+  void        closeVM(bool keep_arena = false);
   void        handleReloadFromFS(bool is_boot);
   void        handleStopVM();
   void        handleSetAutostart(bool enabled);
   void        handleValidateSyntax();
+  bool        allocArena();
+  void        freeArena();
   bool        runValidateSyntax(
     const char* src, size_t len, char* err_out, size_t err_cap,
     bool log_to_console);
@@ -185,7 +191,7 @@ class Z2S_LuaEngine {
   // Worker-owned VM state
   lua_State* _lua        = nullptr;
   SandboxCtx _ctx        = {};
-  char*      _script_buf = nullptr;  // 16 KB + 1 in PSRAM, allocated once
+  char*      _script_buf = nullptr;  // S3: 16 KB + 1 in PSRAM, allocated once; lean: only while loading
 
   // Synchronized status & console telemetry
   portMUX_TYPE  _stats_mux          = portMUX_INITIALIZER_UNLOCKED;
@@ -219,7 +225,11 @@ class Z2S_LuaEngine {
 
   TaskHandle_t  _task               = nullptr;
   StaticTask_t  _task_tcb           = {};
+#if Z2S_LUA_LEAN
+  StackType_t*  _task_stack         = nullptr;  // internal heap, allocated in begin()
+#else
   StackType_t   _task_stack[TASK_STACK_DEPTH] = {};
+#endif
 
   struct SyntaxReq {
     char*  src_copy       = nullptr;  // PSRAM copy owned & freed by worker task
