@@ -111,6 +111,11 @@ jobs:
               C6_FLAGS + NO_LOGS + " -DZ2S_ENABLE_LUA=1",
               "Z2S_Gateway.8MB.OTA.lua.no_logs.update_only.bin",
               "Z2S_Gateway.8MB.OTA.lua.no_logs.full_version.bin"),
+            # Same for C6 4MB (same 3,407,872 B app slot, no OTA): ~3,213 KB.
+            "C6_Standalone_4MB_lua_no_logs": ("Z2S_Gateway", "esp32c6", C6_4MB,
+              C6_FLAGS + NO_LOGS + " -DZ2S_ENABLE_LUA=1",
+              "Z2S_Gateway.4MB.no_OTA.lua.no_logs.update_only.WARNING_NEW_SIZE.bin",
+              "Z2S_Gateway.4MB.no_OTA.lua.no_logs.full_version.bin"),
             "S3_Host_8MB_logs": ("Z2S_Gateway", "esp32s3", S3_8MB + ",DebugLevel=info", S3_FLAGS,
               "Z2S_Gateway.S3_Host.8MB.OTA.logs.update_only.bin",
               "Z2S_Gateway.S3_Host.8MB.OTA.logs.full_version.bin"),
@@ -165,8 +170,8 @@ jobs:
             # 16 MB TFT build only, until it joins the other modes
             "devel_tft": ["S3_Host_16MB_logs", "S3_Host_16MB_no_logs",
                           "S3_Host_8MB_TFT_noOTA_logs", "S3_Host_8MB_TFT_noOTA_no_logs"],
-            # C6 8MB Lua build only, until it is device-tested and joins full_release
-            "devel_c6_lua": ["C6_Standalone_8MB_lua_no_logs"],
+            # C6 Lua builds (8MB + 4MB) only, until it is device-tested and joins full_release
+            "devel_c6_lua": ["C6_Standalone_8MB_lua_no_logs", "C6_Standalone_4MB_lua_no_logs"],
             "ncp_only": ["C6_NCP_4MB_logs", "C6_NCP_4MB_no_logs",
                          "C6_NCP_4MB_tx16_rx17_logs", "C6_NCP_4MB_tx16_rx17_no_logs"],
           }
