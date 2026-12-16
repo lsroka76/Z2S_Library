@@ -1207,6 +1207,8 @@ const char *getSuplaChannelTypeName(int32_t channelType) {
 			return "Valve open/close";
 		case SUPLA_CHANNELTYPE_GENERAL_PURPOSE_MEASUREMENT:
 			return "General Purpose Measurement";
+		case SUPLA_CHANNELTYPE_GENERAL_PURPOSE_METER:
+			return "General Purpose Meter";
 		case SUPLA_CHANNELTYPE_ACTIONTRIGGER:
 			return "Action Trigger";
 		case -1:
@@ -9384,6 +9386,23 @@ void updateChannelInfoLabel(
 
 				working_str_ptr = "Enter GPM temporary deactivation duration [s]";
 				ESPUI.updateControlLabel(param_2_text, working_str_ptr);
+			}
+			break;
+
+
+		case SUPLA_CHANNELTYPE_GENERAL_PURPOSE_METER:
+			{
+
+				enableChannelTimings(2);  //timeout
+				ESPUI.updateNumber(timeout_number, z2s_core->getTimeoutValue());
+
+				enableChannelFlags(4 + 16);
+				ESPUI.updateNumber(
+				  set_sorwns_on_start_switcher,
+					(z2s_channel.user_data_flags &
+					 USER_DATA_FLAG_SET_SORWNS_ON_START) ? 1 : 0);
+
+				enableChannelParams(0);
 			}
 			break;
 
