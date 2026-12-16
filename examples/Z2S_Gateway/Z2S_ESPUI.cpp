@@ -1287,6 +1287,21 @@ void Z2S_ESPUIClass::_handleWsEvent(
   AwsEventType type, void *arg, uint8_t *data, size_t len) {
 
   if (type == WS_EVT_CONNECT) {
+    // Window limit: close the oldest connected windows (the new one is last).
+    // A close frame with our code tells their page not to reconnect.
+    uint8_t max_clients = _ws_max_clients_fn ? _ws_max_clients_fn() : 5;
+    if (max_clients == 0) max_clients = 1;
+    size_t connected = server->count();
+    if (connected > max_clients) {
+      for (auto &c : server->getClients()) {
+        if (connected <= max_clients) break;
+        if (&c == client || c.status() != WS_CONNECTED) continue;
+        log_i("GUI: %u windows open (max %u), closing the oldest (id %lu)",
+              (unsigned)connected, (unsigned)max_clients, (unsigned long)c.id());
+        c.close(Z2S_WS_CLOSE_REPLACED, "replaced");
+        connected--;
+      }
+    }
     server->cleanupClients(5);
     // First message on every connection. The page compares the boot id with
     // the one its layout came from and reloads if the gateway has restarted;

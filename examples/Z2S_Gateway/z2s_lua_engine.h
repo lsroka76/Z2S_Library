@@ -90,6 +90,12 @@ class Z2S_LuaEngine {
   // TLS (2 x ~16.7 KB record buffers) and the GUI need. No-op on S3.
   void reserveEarly();
 
+  // True while the VM arena is allocated (lean: from reserve/start until the
+  // script is deleted or the heap guard frees it). Safe from any task.
+  bool arenaHeld() const {
+    return __atomic_load_n(&_ctx.slab_ptr, __ATOMIC_RELAXED) != nullptr;
+  }
+
   // Lean memory settings (no-op on S3). set: clamps, stores in NVS; guard
   // thresholds apply at once, the arena size when the VM is next started
   // with no arena held (restart, or Delete script + Save).

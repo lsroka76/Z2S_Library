@@ -487,6 +487,13 @@ public:
   AsyncWebSocket *WebSocket() { return _ws; }
 
   void setOnWsConnectCallback(WsConnectCallback_t cb) { _on_ws_connect = cb; }
+  // Most GUI windows (websocket clients) at once. Asked on every new
+  // connection (async_tcp task, keep it fast); when there are more, the
+  // oldest windows are closed with Z2S_WS_CLOSE_REPLACED and the page stops
+  // reconnecting ("opened in another window"). nullptr: limit 5.
+  using WsMaxClientsFn_t = uint8_t (*)();
+  void setWsMaxClientsFn(WsMaxClientsFn_t fn) { _ws_max_clients_fn = fn; }
+  static constexpr uint16_t Z2S_WS_CLOSE_REPLACED = 4001;
   void setOnWsCustomCmdCallback(WsCustomCmdCallback_t cb) { _on_ws_custom_cmd = cb; }
   // Called on loopTask (from loop()) when POST /restart asks for a graceful
   // restart while the loop is responsive.
@@ -591,6 +598,7 @@ private:
   volatile bool _restart_requested = false;    // graceful restart via loop()
 
   WsConnectCallback_t _on_ws_connect = nullptr;
+  WsMaxClientsFn_t _ws_max_clients_fn = nullptr;
   WsCustomCmdCallback_t _on_ws_custom_cmd = nullptr;
   RestartRequestCallback_t _on_restart_request = nullptr;
   uint32_t _boot_id = 0;

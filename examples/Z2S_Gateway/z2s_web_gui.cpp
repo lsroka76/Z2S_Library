@@ -952,6 +952,21 @@ void sendPushoverMessageRowEdit(uint16_t ui_label_id, int target_row_index);
 
 bool new_connect = false;
 
+// GUI window limit (asked by Z2S_ESPUI on each new websocket connection,
+// in the async_tcp task). Every open window costs the gateway its own TCP
+// buffers and update queue; on C6 (no PSRAM) that heap is short, more so
+// while the Lua VM holds its arena.
+uint8_t guiMaxWsClients() {
+#if defined(BOARD_HAS_PSRAM) || defined(CONFIG_SPIRAM)
+	return 5;
+#else
+#if Z2S_ENABLE_LUA
+	if (Z2S_LuaEngine::instance().arenaHeld()) return 1;
+#endif
+	return 2;
+#endif
+}
+
 void onWsConnectCallback() {
 
 	log_i("onWsConnectCallback");
@@ -1546,6 +1561,16 @@ void fillMemoryUptimeInformation(char *buf, uint16_t buf_max_len) {
 
 		log_i("\n\rcurrent time %s\n\r", current_time_buffer);
 
+		// GUI cost: open windows and the control text buffers (str_buf),
+		// which only grow until restart
+		Z2S_GuiStrStats gui_str;
+		{
+			Z2S_UiLockGuard ui_lock;
+			gui_str = z2s_gui_str_stats;
+		}
+		const unsigned gui_windows =
+		  ESPUI.WebSocket() ? (unsigned)ESPUI.WebSocket()->count() : 0;
+
 		snprintf_P(
 		  buf, buf_max_len,
 		  "<b><i>FreeHeap:</b></i> %u B <b>| <i>MinimalFreeHeap"
@@ -1557,7 +1582,9 @@ void fillMemoryUptimeInformation(char *buf, uint16_t buf_max_len) {
 		  "%lu dni %02lu:%02lu:%02lu (%lu seconds)"
 		  "%s"
 		  "<br><b><i>Saved channel states:</i></b> %s"
-		  "<br><b><i>Supla config:</i></b> %s",
+		  "<br><b><i>Supla config:</i></b> %s"
+		  "<br><b><i>GUI:</i></b> %u window(s) open (max %u) <b>|</b> "
+		  "text buffers %lu, %lu B",
 		  ESP.getFreeHeap(), ESP.getMinFreeHeap(),
 		  ESP.getMaxAllocHeap(), GatewayTaskInfo.getCpuUsage(),
 		  ESP.getPsramSize(), ESP.getFreePsram(),
@@ -1566,6 +1593,8 @@ void fillMemoryUptimeInformation(char *buf, uint16_t buf_max_len) {
 		  Supla_uptime_s, ncp_status_buf
 		  , Z2S_stateRestoreStatusText()
 		  , config_usage_buf
+		  , gui_windows, (unsigned)guiMaxWsClients()
+		  , (unsigned long)gui_str.buffers, (unsigned long)gui_str.bytes
 		);
 	}
 }
@@ -6114,6 +6143,7 @@ void Z2S_buildWebGUI(gui_modes_t mode, uint32_t gui_custom_flags) {
 
 	GUIbuilt = true;
 	ESPUI.setOnWsConnectCallback(onWsConnectCallback);
+	ESPUI.setWsMaxClientsFn(guiMaxWsClients);
 	ESPUI.setOnWsCustomCmdCallback(onWsCustomCmdCallback);
 	ESPUI.setOnRestartRequestCallback(onRestartRequestCallback);
 }

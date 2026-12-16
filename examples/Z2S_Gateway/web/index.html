@@ -69,6 +69,9 @@ input:checked+.slider:before{transform:translateX(22px)}
 #busy-bar.dropped{background:#b91c1c}
 #busy-restart{display:none;margin-left:10px;background:#7f1d1d;color:#fff;border:1px solid #fca5a5;border-radius:4px;padding:2px 10px;font-size:11px;font-weight:700;cursor:pointer}
 #busy-bar.stuck #busy-restart{display:inline-block}
+#replaced-bar{display:none;background:#1e3a8a;color:#fff;font-size:12px;font-weight:600;padding:6px 16px;text-align:center}
+#replaced-bar.on{display:block}
+#replaced-bar button{margin-left:10px;background:#1d4ed8;color:#fff;border:1px solid #93c5fd;border-radius:4px;padding:2px 10px;font-size:11px;font-weight:700;cursor:pointer}
 body.z2s-busy main{opacity:.55;pointer-events:none}
 </style>
 </head>
@@ -79,6 +82,7 @@ body.z2s-busy main{opacity:.55;pointer-events:none}
     <span id="ws-status">Connecting...</span>
   </div>
 </header>
+<div id="replaced-bar">Opened in another window: this one is disconnected.<button type="button" onclick="wsReclaim()">Use this window</button></div>
 <div id="busy-bar"><span id="busy-text"></span><button id="busy-restart" type="button" onclick="restartGateway()">Restart gateway</button></div>
 <div class="tabs-bar"><nav class="tabs-nav" id="tabs-nav"></nav></div>
 <main id="tabs-content"></main>
@@ -1007,6 +1011,7 @@ window.z2sWs={gen:0,lastRx:0,pingAt:0,pingWait:Z2S_PONG_MS,connectAt:0,retry:nul
 
 function wsScheduleConnect(ms){
   const s=window.z2sWs;
+  if(s.replaced)return;     // closed for a newer window: wait for wsReclaim()
   if(s.retry)clearTimeout(s.retry);
   s.retry=setTimeout(()=>{s.retry=null;connectWebSocket();},ms);
 }
@@ -1047,9 +1052,35 @@ function wsCheck(){
   if(!s.pingAt&&document.visibilityState!=="hidden"&&now-s.lastRx>=Z2S_PING_IDLE_MS)
     wsPing(Z2S_PONG_MS);
 }
+// The gateway closed this window because a newer one was opened (it allows
+// only a few at once to save memory). Don't reconnect on our own, or the
+// windows would keep pushing each other out.
+function wsReplaced(){
+  const s=window.z2sWs,ws=window.websock;
+  s.gen++;
+  s.replaced=true;
+  s.pingAt=0;
+  if(s.retry){clearTimeout(s.retry);s.retry=null;}
+  window.z2sHelloOk=false;
+  if(ws){ws.onopen=ws.onmessage=ws.onclose=ws.onerror=null;}
+  window.websock=null;
+  const badge=document.getElementById("ws-status");
+  if(badge){badge.textContent="Opened in another window";badge.className="";}
+  document.getElementById("replaced-bar").classList.add("on");
+  console.info("Z2S link: replaced by another window");
+}
+function wsReclaim(){
+  const s=window.z2sWs;
+  s.replaced=false;
+  s.fails=0;
+  document.getElementById("replaced-bar").classList.remove("on");
+  // a fresh layout: the page may be long out of date
+  location.reload();
+}
 // Page shown again (screen on, tab switched back, network back).
 function wsProbe(){
   if(document.visibilityState==="hidden"||!window.__z2sUiReady)return;
+  if(window.z2sWs.replaced)return;
   const s=window.z2sWs,ws=window.websock;
   if(!ws){if(!s.retry)wsScheduleConnect(0);return;}
   if(ws.readyState===WebSocket.OPEN){
@@ -1125,8 +1156,9 @@ function connectWebSocket(){
       if(window.z2sActionEditActive){updateActionThresholdsVisibility();syncSubactionDropdown();}
     }catch(e){console.error("WS parse error:",e);}
   };
-  ws.onclose=()=>{
+  ws.onclose=(ev)=>{
     if(gen!==s.gen)return;
+    if(ev&&ev.code===4001){wsReplaced();return;}  // Z2S_WS_CLOSE_REPLACED
     wsDrop("connection closed");
   };
 }

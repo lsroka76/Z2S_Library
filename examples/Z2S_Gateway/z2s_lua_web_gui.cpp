@@ -707,7 +707,11 @@ void Z2S_loopLuaWebGUI(bool force) {
         tel_buf, sizeof(tel_buf),
         "State:   %s | Autostart: %s\n"
         "Script:  %u / %u B\n"
+#if Z2S_LUA_LEAN
+        "Arena:   %u B used | %u B peak | %u B size (largest free: %u B)\n"
+#else
         "PSRAM:   %u B used | %u B peak | %u B arena (largest free: %u B)\n"
+#endif
         "Events:  %lu processed | %lu dropped | %lu watchdog trips\n"
         "Stack:   %u B min free\n"
         "Error:   %s",
