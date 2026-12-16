@@ -199,7 +199,8 @@ class Z2S_LuaEngine {
   // Worker-owned VM state
   lua_State* _lua        = nullptr;
   SandboxCtx _ctx        = {};
-  size_t     _gc_live_bytes = 0;   // VM heap right after the last full collect
+  size_t     _gc_live_bytes = 0;
+  bool       _syntax_stopped_vm = false;  // lean: syntax check closed the VM   // VM heap right after the last full collect
   char*      _script_buf = nullptr;  // S3: 16 KB + 1 in PSRAM, allocated once; lean: only while loading
 
   // Synchronized status & console telemetry

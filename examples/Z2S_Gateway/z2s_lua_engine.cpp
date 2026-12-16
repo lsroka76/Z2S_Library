@@ -842,27 +842,24 @@ bool Z2S_LuaEngine::runValidateSyntax(
   }
 
 #if Z2S_LUA_LEAN
-  // Lean: no 64 KB slab. A temporary parser VM on the internal heap with a
-  // byte cap; everything is freed by lua_close() below.
-  struct CappedHeap { size_t used; size_t cap; };
-  CappedHeap capped{0, SYNTAX_CHECK_ARENA_BYTES};
-  auto capped_alloc = [](void* ud, void* ptr, size_t osize, size_t nsize) -> void* {
-    auto* c = static_cast<CappedHeap*>(ud);
-    const size_t old_bytes = ptr ? osize : 0;
-    if (nsize == 0) {
-      if (ptr) { heap_caps_free(ptr); c->used -= old_bytes; }
-      return nullptr;
-    }
-    if (nsize > old_bytes && (nsize - old_bytes) > (c->cap - c->used)) {
-      return (ptr && nsize <= old_bytes) ? ptr : nullptr;
-    }
-    void* p = heap_caps_realloc(ptr, nsize, Z2S_LUA_MALLOC_CAPS);
-    if (!p) return (ptr && nsize <= old_bytes) ? ptr : nullptr;
-    c->used = c->used - old_bytes + nsize;
-    return p;
-  };
-  lua_State* checkL = lua_newstate(capped_alloc, &capped, luaL_makeseed(nullptr));
-  void* arena = nullptr;
+  // Lean: parse inside the VM arena, so a save takes no extra system heap
+  // (a separate parser VM needed up to 24 KB of it, on top of the HTTP and
+  // script buffers). The running script stops for the check: a valid save
+  // reloads it anyway, a rejected one restarts the stored script
+  // (handleValidateSyntax()).
+  _syntax_stopped_vm = (_lua != nullptr);
+  closeVM(/*keep_arena=*/true);
+  if (!allocArena()) {
+    if (err_out && err_cap > 0) snprintf(err_out, err_cap, "Syntax check OOM (arena)");
+    return false;
+  }
+  multi_heap_handle_t heap = multi_heap_register(_ctx.slab_ptr, _ctx.slab_bytes);
+  if (!heap) {
+    if (err_out && err_cap > 0) snprintf(err_out, err_cap, "Syntax check heap init failed");
+    return false;
+  }
+  lua_State* checkL = lua_newstate(luaSyntaxPsramAlloc, heap, luaL_makeseed(nullptr));
+  void* arena = nullptr;  // the arena is kept, nothing to free below
   if (!checkL) {
     if (err_out && err_cap > 0) {
       snprintf(err_out, err_cap, "Syntax check VM init failed");
@@ -947,6 +944,14 @@ void Z2S_LuaEngine::handleValidateSyntax() {
   char err_buf[sizeof(_syntax_err)];
   bool ok = runValidateSyntax(src_copy, len, err_buf, sizeof(err_buf), log_cons);
   heap_caps_free(src_copy);
+#if Z2S_LUA_LEAN
+  // the check ran in the arena and stopped the VM: a rejected script never
+  // gets saved, so bring the stored one back
+  if (!ok && _syntax_stopped_vm) {
+    handleReloadFromFS(/*is_boot=*/false);
+  }
+  _syntax_stopped_vm = false;
+#endif
 
   taskENTER_CRITICAL(&_stats_mux);
   _syntax_ok = ok;
