@@ -261,6 +261,34 @@ void operator delete(void* ptr) noexcept {
 }
 */
 
+/*****************************************************************************/
+// mDNS (hostname) and the TCP command server need only Wi-Fi, not the Supla
+// server: start them once, the first time the network is ready. Until 1.8.38
+// they started on STATUS_REGISTERED_AND_READY, so without a server the GUI
+// was reachable by IP only. The ESP-IDF mDNS responder follows the STA netif
+// by itself, so a later Wi-Fi reconnect re-announces the name.
+
+static bool _network_services_started = false;
+
+void Z2S_startNetworkServices() {
+
+  if (_network_services_started || !Supla::Network::IsReady() ||
+      (SuplaDevice.getDeviceMode() == Supla::DEVICE_MODE_CONFIG))
+    return;
+
+  _network_services_started = true;
+
+  TestServer.begin();
+
+  if (MDNS.begin(GatewayMDNSLocalName)) {
+
+    char actualHostname[MDNS_NAME_BUF_LEN];
+    mdns_hostname_get(actualHostname);
+    log_i("MDNS hostname = %s", actualHostname);
+  } else
+    log_e("MDNS start failed (%s)", GatewayMDNSLocalName);
+}
+
 void initGUI(gui_modes_t mode = minimal_gui_mode) {
 
   log_i("GUIstarted = %s", Z2S_isGUIStarted() ? "YES" : "NO");
@@ -407,11 +435,9 @@ void supla_callback_bridge(int event, int action) {
 
         #endif //USE_TELNET_CONSOLE
 
-        TestServer.begin();
-        MDNS.begin(GatewayMDNSLocalName);
-        char actualHostname[MDNS_NAME_BUF_LEN]; 
-        mdns_hostname_get(actualHostname);
-        log_i("MDNS hostname = %s", actualHostname);
+        // mDNS and the TCP command server start in loop() as soon as the
+        // network is up (Z2S_startNetworkServices), so they also work when
+        // the Supla server can't be reached
 
         return;
       }
@@ -1832,6 +1858,8 @@ void loop() {
 
 #endif //USE_TELNET_CONSOLE
 
+
+  Z2S_startNetworkServices();
 
   client2 = TestServer.available();
 
