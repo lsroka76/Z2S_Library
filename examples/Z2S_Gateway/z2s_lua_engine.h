@@ -41,6 +41,7 @@ struct Z2S_LuaStatus {
   uint32_t     events_dropped;
   uint32_t     watchdog_trips;
   char         last_error[128];
+  char         auto_note[72];      // lean: heap-guard auto-restart status ("" = none)
 };
 
 // Lean (no PSRAM) memory settings, stored in NVS ("z2s_lua"), set from the Lua tab
@@ -66,6 +67,17 @@ class Z2S_LuaEngine {
   // S3 scripts used 2.4-4 KB of 12 KB; LUAI_MAXCCALLS 32 bounds C recursion
   static constexpr uint32_t TASK_STACK_BYTES         = LEAN ? 6144 : 12288;
   static constexpr uint32_t TASK_STACK_DEPTH         = TASK_STACK_BYTES / sizeof(StackType_t);
+
+  // Lean: after the heap guard stopped Lua, start it again by itself once
+  // the gateway heap has recovered (free >= arena + guard free + margin and
+  // largest block >= arena + guard block, held for AUTO_HOLD_MS), after a
+  // backoff of 5 / 15 / 60 min, at most AUTO_MAX restarts in 24 h. Then it
+  // stays off until a manual Reload. Never after an abnormal reset while
+  // the arena was held (RTC latch).
+  static constexpr uint8_t  AUTO_MAX          = 3;
+  static constexpr uint32_t AUTO_HOLD_MS      = 3 * 60 * 1000;
+  static constexpr uint32_t AUTO_WINDOW_MS    = 24UL * 60 * 60 * 1000;
+  static constexpr size_t   AUTO_FREE_MARGIN  = 8 * 1024;
 
   static constexpr uint8_t  MAX_BOOT_CRASHES  = 2;
   static constexpr uint32_t STABILITY_HEAL_MS = 60000;
@@ -201,13 +213,20 @@ class Z2S_LuaEngine {
   void        workerLoop();
   bool        resetVM();
   void        closeVM(bool keep_arena = false);
-  void        handleReloadFromFS(bool is_boot);
+  void        handleReloadFromFS(bool is_boot, bool is_auto = false);
   void        handleStopVM();
   void        handleSetAutostart(bool enabled);
   void        handleValidateSyntax();
   bool        allocArena(bool check_heap = false);
   void        checkHeapGuard();
   void        freeArena();
+  // lean heap-guard auto-restart (worker task only)
+  void        armAutoRestart();
+  void        disarmAutoRestart(const char* note = "");
+  void        checkAutoRestart();
+  uint8_t     autoCount();          // restarts in the current 24 h window (RTC)
+  void        setAutoCount(uint8_t n);
+  void        setAutoNote(const char* fmt, ...);
   bool        runValidateSyntax(
     const char* src, size_t len, char* err_out, size_t err_cap,
     bool log_to_console);
@@ -244,7 +263,13 @@ class Z2S_LuaEngine {
     return arena - (LEAN ? 3 : 16) * 1024;
   }
   uint32_t   _guard_last_ms   = 0;      // lean low-heap guard: last sample
-  uint8_t    _guard_low_count = 0;      // consecutive low samples  // lean: syntax check closed the VM   // VM heap right after the last full collect
+  uint8_t    _guard_low_count = 0;
+  bool       _auto_armed       = false;  // waiting for the heap to recover
+  uint32_t   _auto_armed_ms    = 0;      // when the wait started
+  uint32_t   _auto_wait_ms     = 0;      // backoff for this attempt
+  uint32_t   _auto_ok_since_ms = 0;      // heap good since (0 = not good)
+  uint32_t   _auto_window_ms   = 0;      // start of the 24 h window (0 = none)
+  uint32_t   _auto_last_ms     = 0;      // last sample      // consecutive low samples  // lean: syntax check closed the VM   // VM heap right after the last full collect
   char*      _script_buf = nullptr;  // S3: 16 KB + 1 in PSRAM, allocated once; lean: only while loading
 
   // Synchronized status & console telemetry
@@ -263,6 +288,7 @@ class Z2S_LuaEngine {
   uint32_t      _events_dropped     = 0;
   uint32_t      _watchdog_trips     = 0;
   char          _last_error[128]    = {};
+  char          _auto_note[72]      = {};
 
   char          _console_buf[CONSOLE_BUF_SIZE] = {};
   size_t        _console_head       = 0;

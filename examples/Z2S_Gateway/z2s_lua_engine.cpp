@@ -4,6 +4,7 @@
 
 #include <Arduino.h>
 #include <Preferences.h>
+#include <cstdarg>
 #include <cstdio>
 #include <cstring>
 #include <esp_heap_caps.h>
@@ -11,6 +12,9 @@
 #include <esp_timer.h>
 
 #include <Z2S_solar.h>
+#if Z2S_LUA_LEAN
+#include <SuplaDevice.h>
+#endif
 
 #include "z2s_little_fs.h"
 
@@ -36,6 +40,38 @@ RTC_NOINIT_ATTR Z2S_LuaRtcGuard s_lua_rtc_guard;
 // Z2S_LuaRtcGuard::reserved bits (lean only)
 constexpr uint8_t RTC_ARENA_HELD = 0x01;  // the VM arena was allocated
 constexpr uint8_t RTC_LOW_HEAP   = 0x02;  // low-heap trip: no autostart on soft reboots
+constexpr uint8_t RTC_NO_AUTO    = 0x04;  // abnormal reset while the arena was held:
+                                          // no heap-guard auto-restart until a manual Reload
+constexpr uint8_t RTC_AUTO_SHIFT = 4;     // bits 4-5: auto-restarts in the 24 h window
+constexpr uint8_t RTC_AUTO_MASK  = 0x30;
+
+#if Z2S_LUA_LEAN
+// The largest-block check exists for one thing: a new mbedTLS session to the
+// Supla server needs ~16.7 KB blocks for its record buffers. Once the
+// session is up (register in progress / registered) those buffers are
+// already allocated and held until the connection closes, so a small largest
+// block then is expected and harmless (device log 17 Dec: after a reconnect
+// MaxAlloc 32 KB -> 16,372 B with 63 KB free; stopping Lua gained nothing).
+// No block check either when Supla will not open a connection at all.
+// Plain int8 read of the status, safe from the Lua task.
+static bool suplaNeedsTlsBlock() {
+  switch (SuplaDevice.getCurrentStatus()) {
+    case STATUS_REGISTER_IN_PROGRESS:
+    case STATUS_REGISTERED_AND_READY:
+    case STATUS_ALL_PROTOCOLS_DISABLED:
+    case STATUS_CONFIG_MODE:
+    case STATUS_SOFTWARE_RESET:
+    case STATUS_SW_DOWNLOAD:
+    case STATUS_SUPLA_PROTOCOL_DISABLED:
+    case STATUS_TEST_WAIT_FOR_CFG_BUTTON:
+    case STATUS_OFFLINE_MODE:
+    case STATUS_NOT_CONFIGURED_MODE:
+      return false;
+    default:
+      return true;  // disconnected / connecting / rejected: a new handshake comes
+  }
+}
+#endif
 
 static bool isAbnormalReset(esp_reset_reason_t reason) {
   switch (reason) {
@@ -228,7 +264,7 @@ void Z2S_LuaEngine::evaluateRtcGuardOnBoot() {
     // A crash / watchdog reset while Lua held its arena on a no-PSRAM board is
     // most likely heap exhaustion: don't take the memory again by itself.
     if (isAbnormalReset(reason) && (s_lua_rtc_guard.reserved & RTC_ARENA_HELD)) {
-      s_lua_rtc_guard.reserved |= RTC_LOW_HEAP;
+      s_lua_rtc_guard.reserved |= RTC_LOW_HEAP | RTC_NO_AUTO;
       log_e("[LUA] reset (%d) while the Lua arena was held - autostart skipped",
             static_cast<int>(reason));
     }
@@ -1072,6 +1108,7 @@ void Z2S_LuaEngine::getStatus(Z2S_LuaStatus& out) {
   out.events_dropped     = _events_dropped;
   out.watchdog_trips     = _watchdog_trips;
   memcpy(out.last_error, _last_error, sizeof(out.last_error));
+  memcpy(out.auto_note, _auto_note, sizeof(out.auto_note));
   taskEXIT_CRITICAL(&_stats_mux);
 }
 
@@ -1133,8 +1170,9 @@ void Z2S_LuaEngine::workerEntry(void* arg) {
 }
 
 // Lean: stop Lua and give its arena back when the gateway's own heap stays
-// low for 3 s (free < Z2S_LUA_GUARD_MIN_FREE or largest block <
-// Z2S_LUA_GUARD_MIN_BLOCK). Better a stopped script than a gateway that
+// low for 3 s (free < Z2S_LUA_GUARD_MIN_FREE, or largest block <
+// Z2S_LUA_GUARD_MIN_BLOCK while the Supla TLS session is not up - see
+// suplaNeedsTlsBlock()). Better a stopped script than a gateway that
 // can't reconnect TLS or resets on out-of-memory. Latched in RTC memory so
 // a soft reboot doesn't take the memory again; a manual Reload clears it.
 void Z2S_LuaEngine::checkHeapGuard() {
@@ -1146,7 +1184,8 @@ void Z2S_LuaEngine::checkHeapGuard() {
 
   const size_t free_now = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
   const size_t largest  = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-  if (free_now >= _guard_min_free && largest >= _guard_min_block) {
+  const bool need_block = suplaNeedsTlsBlock();
+  if (free_now >= _guard_min_free && (!need_block || largest >= _guard_min_block)) {
     _guard_low_count = 0;
     return;
   }
@@ -1161,13 +1200,144 @@ void Z2S_LuaEngine::checkHeapGuard() {
 
   char msg[128];
   snprintf(msg, sizeof(msg),
-           "Stopped: gateway heap low (free %u B, largest %u B); arena freed",
-           static_cast<unsigned>(free_now), static_cast<unsigned>(largest));
+           "Stopped: gateway heap low (free %u B, largest %u B%s); arena freed",
+           static_cast<unsigned>(free_now), static_cast<unsigned>(largest),
+           (free_now >= _guard_min_free) ? ", Supla connecting" : "");
   setErrorStatus(Z2S_LuaState::ERROR, msg);
   log_e("[LUA] %s", msg);
   char cmsg[160];
   int n = snprintf(cmsg, sizeof(cmsg), "[LUA] %s\n", msg);
   if (n > 0) appendConsole(cmsg, (static_cast<size_t>(n) < sizeof(cmsg)) ? n : sizeof(cmsg) - 1);
+
+  armAutoRestart();
+#endif
+}
+
+/*****************************************************************************/
+// Lean heap-guard auto-restart. After the guard stopped Lua (or a soft reboot
+// skipped the start because it had), wait for a backoff of 5 / 15 / 60 min,
+// then start the stored script again once the gateway heap has been good for
+// AUTO_HOLD_MS: free >= arena + guard free + AUTO_FREE_MARGIN (default
+// 32 + 24 + 8 KB) and a largest block the arena fits in (arena + 1 KB; while
+// the Supla TLS session is not up: arena + guard block), so the guard does
+// not trip again right away. At most AUTO_MAX restarts in 24 h (counted in
+// RTC memory, so soft reboots don't reset it), then off until a manual Reload.
+// After an abnormal reset while the arena was held: off until a manual Reload.
+/*****************************************************************************/
+
+uint8_t Z2S_LuaEngine::autoCount() {
+  return static_cast<uint8_t>((s_lua_rtc_guard.reserved & RTC_AUTO_MASK) >> RTC_AUTO_SHIFT);
+}
+
+void Z2S_LuaEngine::setAutoCount(uint8_t n) {
+  if (n > 3) n = 3;
+  s_lua_rtc_guard.reserved = static_cast<uint8_t>(
+      (s_lua_rtc_guard.reserved & ~RTC_AUTO_MASK) | (n << RTC_AUTO_SHIFT));
+}
+
+void Z2S_LuaEngine::setAutoNote(const char* fmt, ...) {
+  char buf[sizeof(_auto_note)];
+  va_list ap;
+  va_start(ap, fmt);
+  vsnprintf(buf, sizeof(buf), fmt, ap);
+  va_end(ap);
+  taskENTER_CRITICAL(&_stats_mux);
+  memcpy(_auto_note, buf, sizeof(_auto_note));
+  taskEXIT_CRITICAL(&_stats_mux);
+  if (buf[0]) {
+    log_i("[LUA] auto-restart: %s", buf);
+    char cmsg[sizeof(buf) + 24];
+    int n = snprintf(cmsg, sizeof(cmsg), "[LUA] Auto-restart: %s\n", buf);
+    if (n > 0) appendConsole(cmsg, (static_cast<size_t>(n) < sizeof(cmsg)) ? n : sizeof(cmsg) - 1);
+  }
+}
+
+void Z2S_LuaEngine::disarmAutoRestart(const char* note) {
+  _auto_armed       = false;
+  _auto_ok_since_ms = 0;
+  setAutoNote("%s", note ? note : "");
+}
+
+void Z2S_LuaEngine::armAutoRestart() {
+#if Z2S_LUA_LEAN
+  static constexpr uint32_t BACKOFF_MIN[AUTO_MAX] = {5, 15, 60};
+  const uint32_t now = millis();
+  _auto_armed = false;
+  if (_safe_mode) return;
+  if (s_lua_rtc_guard.reserved & RTC_NO_AUTO) {
+    setAutoNote("off after a reset while Lua held its memory - Reload to start");
+    return;
+  }
+  if (!readAutostartPref()) {
+    setAutoNote("off (Autostart on Boot is off) - Reload to start");
+    return;
+  }
+  uint8_t count = autoCount();
+  if (count > 0 && _auto_window_ms == 0) _auto_window_ms = now | 1;  // after a reboot
+  if (count > 0 && (now - _auto_window_ms) >= AUTO_WINDOW_MS) {
+    count = 0;
+    setAutoCount(0);
+    _auto_window_ms = 0;
+  }
+  if (count >= AUTO_MAX) {
+    setAutoNote("limit reached (%u/%u in 24 h) - Reload to start",
+                static_cast<unsigned>(count), static_cast<unsigned>(AUTO_MAX));
+    return;
+  }
+  _auto_armed       = true;
+  _auto_armed_ms    = now;
+  _auto_wait_ms     = BACKOFF_MIN[count] * 60UL * 1000UL;
+  _auto_ok_since_ms = 0;
+  setAutoNote("waiting: try %u/%u in %lu min if heap recovers",
+              static_cast<unsigned>(count + 1), static_cast<unsigned>(AUTO_MAX),
+              static_cast<unsigned long>(BACKOFF_MIN[count]));
+#endif
+}
+
+void Z2S_LuaEngine::checkAutoRestart() {
+#if Z2S_LUA_LEAN
+  if (!_auto_armed) return;
+  const uint32_t now = millis();
+  if (now - _auto_last_ms < 1000) return;
+  _auto_last_ms = now;
+  if (_lua || _ctx.slab_ptr || _safe_mode) {  // started some other way
+    _auto_armed = false;
+    return;
+  }
+
+  const size_t free_now = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  const size_t largest  = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+  const size_t need_block = _arena_bytes +
+                            (suplaNeedsTlsBlock() ? _guard_min_block : 1024);
+  const bool ok = free_now >= _arena_bytes + _guard_min_free + AUTO_FREE_MARGIN &&
+                  largest  >= need_block;
+  if (!ok) {
+    _auto_ok_since_ms = 0;
+    return;
+  }
+  if (_auto_ok_since_ms == 0) _auto_ok_since_ms = now | 1;
+  if (now - _auto_armed_ms < _auto_wait_ms) return;       // backoff
+  if (now - _auto_ok_since_ms < AUTO_HOLD_MS) return;     // heap good long enough?
+
+  const uint8_t n = static_cast<uint8_t>(autoCount() + 1);
+  setAutoCount(n);
+  if (n == 1) _auto_window_ms = now | 1;
+  _auto_armed = false;
+  log_i("[LUA] auto-restart %u/%u: free %u B, largest %u B",
+        static_cast<unsigned>(n), static_cast<unsigned>(AUTO_MAX),
+        static_cast<unsigned>(free_now), static_cast<unsigned>(largest));
+
+  handleReloadFromFS(/*is_boot=*/false, /*is_auto=*/true);
+
+  if (_lua) {
+    setAutoNote("Lua auto-restarted (%u/%u in 24 h)",
+                static_cast<unsigned>(n), static_cast<unsigned>(AUTO_MAX));
+  } else if (!_ctx.slab_ptr) {
+    armAutoRestart();  // heap dropped again before the start: next backoff step
+  } else {
+    setAutoNote("try %u/%u failed (script error) - Reload to start",
+                static_cast<unsigned>(n), static_cast<unsigned>(AUTO_MAX));
+  }
 #endif
 }
 
@@ -1179,6 +1349,7 @@ void Z2S_LuaEngine::workerLoop() {
       Z2S_LuaBridge::instance().flushPendingWatches(0);
       maybeHealCrashCounter();
       checkHeapGuard();
+      checkAutoRestart();
       publishHeapSnapshot();
       continue;
     }
@@ -1188,6 +1359,7 @@ void Z2S_LuaEngine::workerLoop() {
         handleEvent(msg.ev);
         maybeHealCrashCounter();
         checkHeapGuard();
+        checkAutoRestart();
         publishHeapSnapshot();
         break;
 
@@ -1383,6 +1555,7 @@ void Z2S_LuaEngine::handleStopVM() {
   flushStaleEvents();
   _ctx.force_abort = false;
   closeVM();
+  disarmAutoRestart();  // stopped by the user: stay stopped
 
   taskENTER_CRITICAL(&_stats_mux);
   _script_loaded_ms = 0;
@@ -1399,6 +1572,7 @@ void Z2S_LuaEngine::handleStopVM() {
 
 void Z2S_LuaEngine::handleSetAutostart(bool enabled) {
   writeAutostartPref(enabled);
+  if (!enabled && _auto_armed) disarmAutoRestart("off (Autostart on Boot is off) - Reload to start");
   log_i("[LUA] Boot autostart %s (saved to NVS)",
         enabled ? "ENABLED" : "DISABLED");
 }
@@ -1409,6 +1583,7 @@ void Z2S_LuaEngine::handleClearScript() {
   _ctx.force_abort = false;
   closeVM();
   freeArena();  // lean: no script left, give the arena back
+  disarmAutoRestart();
 
   taskENTER_CRITICAL(&_stats_mux);
   _script_size      = 0;
@@ -1420,7 +1595,7 @@ void Z2S_LuaEngine::handleClearScript() {
   log_i("[LUA] Script cleared and VM stopped");
 }
 
-void Z2S_LuaEngine::handleReloadFromFS(bool is_boot) {
+void Z2S_LuaEngine::handleReloadFromFS(bool is_boot, bool is_auto) {
   // 1. Disable old watches FIRST (FIFO precedes any z2s.watch() in new script)
   Z2S_LuaBridge::instance().enqueueUnwatchAll();
   flushStaleEvents();
@@ -1454,13 +1629,21 @@ void Z2S_LuaEngine::handleReloadFromFS(bool is_boot) {
 
 #if Z2S_LUA_LEAN
   if (!is_boot) {
-    s_lua_rtc_guard.reserved &= static_cast<uint8_t>(~RTC_LOW_HEAP);  // manual start: try again
+    s_lua_rtc_guard.reserved &= static_cast<uint8_t>(~RTC_LOW_HEAP);  // manual/auto start: try again
+    if (!is_auto) {
+      // manual Reload/Save: the user is here - fresh auto-restart budget
+      s_lua_rtc_guard.reserved &= static_cast<uint8_t>(~RTC_NO_AUTO);
+      setAutoCount(0);
+      _auto_window_ms = 0;
+      disarmAutoRestart();
+    }
   } else if (s_lua_rtc_guard.reserved & RTC_LOW_HEAP) {
     closeVM();
     freeArena();
     setErrorStatus(Z2S_LuaState::ERROR,
                    "Not started at boot: low heap or reset while Lua ran last time. "
                    "Reload to try again.");
+    armAutoRestart();  // soft reboot after a guard trip: may start later
     return;
   }
 #endif

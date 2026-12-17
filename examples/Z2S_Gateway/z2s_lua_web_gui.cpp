@@ -385,7 +385,10 @@ void Z2S_buildLuaWebGUI() {
         "Arena: memory for the Lua VM, taken while a script is loaded. "
         "A new size applies after a restart. "
         "Guard: Lua stops and frees its arena when the gateway's free heap "
-        "or largest free block stays below these values for 3 s.",
+        "stays below these values for 3 s, or its largest free block does "
+        "while Supla is not connected (a new TLS connection needs it). "
+        "Lua then starts again by itself once memory recovers "
+        "(after 5/15/60 min, at most 3 times in 24 h).",
         Control::Color::Dark, s_tab_lua);
     ESPUI.setPanelWide(s_lbl_mem, true);
     s_num_arena_kb = ESPUI.addControl(
@@ -702,7 +705,7 @@ void Z2S_loopLuaWebGUI(bool force) {
     escapeHtml(st.last_error[0] ? st.last_error : "none",
                err_esc, sizeof(err_esc));
 
-    char tel_buf[480];
+    char tel_buf[576];
     int tel_len = snprintf(
         tel_buf, sizeof(tel_buf),
         "State:   %s | Autostart: %s\n"
@@ -728,6 +731,17 @@ void Z2S_loopLuaWebGUI(bool force) {
         static_cast<unsigned long>(st.watchdog_trips),
         static_cast<unsigned>(st.stack_free_min),
         err_esc);
+#if Z2S_LUA_LEAN
+    // heap-guard auto-restart line, e.g. "Auto:    Lua auto-restarted (2/3 in 24 h)"
+    if (st.auto_note[0] && tel_len > 0 &&
+        static_cast<size_t>(tel_len) < sizeof(tel_buf) - 1) {
+      char note_esc[96];
+      escapeHtml(st.auto_note, note_esc, sizeof(note_esc));
+      int m = snprintf(tel_buf + tel_len, sizeof(tel_buf) - tel_len,
+                       "\nAuto:    %s", note_esc);
+      if (m > 0) tel_len += m;
+    }
+#endif
 
     if (tel_len > 0) {
       size_t n = (static_cast<size_t>(tel_len) < sizeof(tel_buf))

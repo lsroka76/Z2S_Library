@@ -109,7 +109,7 @@ The `Lua Memory (no PSRAM)` panel on the `Lua` tab has three settings. Click `Sa
 | --- | --- | --- |
 | `Arena (KB, 24-48)` | 32 | Memory for the engine. A new size applies the next time the engine takes its memory, for example after a restart. |
 | `Guard: min free heap (KB, 12-64)` | 24 | The guard stops Lua when the gateway's free memory stays below this for 3 seconds. |
-| `Guard: min largest block (KB, 8-40)` | 17 | The same for the largest free block. An encrypted Supla connection needs blocks of about 17 KB when it reconnects. |
+| `Guard: min largest block (KB, 8-40)` | 17 | The same for the largest free block, but only while the gateway isn't connected to Supla. A new encrypted connection needs blocks of about 17 KB. Once it's connected, it already holds that memory, so a smaller largest block is normal then. |
 
 Leave them at their defaults unless the telemetry tells you otherwise:
 
@@ -124,8 +124,26 @@ The engine refuses to take memory, or gives it back, rather than let the gateway
 | Message | What happened | What to do |
 | --- | --- | --- |
 | `Not started: heap too low for the 32 KB arena (...)` | The gateway didn't have the arena plus the guard's free memory plus 4 KB left, or no single free block as large as the arena. | Close other GUI windows and click `Reload from Flash`, lower the arena, or remove devices or channels you don't use. |
-| `Stopped: gateway heap low (...); arena freed` | The guard saw too little free memory for 3 seconds, stopped the script and gave its memory back. | As above. Check `MaxAllocHeap` on the `Gateway` tab. |
-| `Not started at boot: low heap or reset while Lua ran last time. Reload to try again.` | After a guard stop, or a crash or reset while Lua held its memory, the script doesn't start by itself at the next restart. This keeps a gateway from restarting again and again. | Click `Reload from Flash` to start it by hand once the cause is fixed. |
+| `Stopped: gateway heap low (...); arena freed` | The guard saw too little free memory for 3 seconds, stopped the script and gave its memory back. `Supla connecting` in the message means the largest free block was too small for a new Supla connection. | Usually nothing: Lua starts again by itself, see [Automatic restart](#automatic-restart). If it keeps happening, check `MaxAllocHeap` on the `Gateway` tab and lower the arena. |
+| `Not started at boot: low heap or reset while Lua ran last time. Reload to try again.` | After a guard stop, or a crash or reset while Lua held its memory, the script doesn't start with the gateway. This keeps a gateway from restarting again and again. After a guard stop it can still start later by itself, see below. | Wait, or click `Reload from Flash` to start it by hand. |
+
+### Automatic restart
+
+After the guard stops Lua, the gateway starts the script again by itself once its memory has recovered. It shows what it's doing in an `Auto:` line in `Lua VM Telemetry` and in the console.
+
+- It waits 5 minutes after the first stop, 15 after the second and 60 after the third.
+- The free memory must stay at or above the arena plus the guard's free memory plus 8 KB (64 KB with the defaults) for 3 minutes. There must also be a free block the arena fits in. While the gateway isn't connected to Supla, that block must also leave room for a new connection: arena plus 17 KB.
+- It restarts at most 3 times in 24 hours. After that, Lua stays stopped until you click `Reload from Flash`. The count survives a restart of the gateway.
+- It doesn't restart after a crash or watchdog reset while Lua held its memory, or when `Autostart on Boot` is off. Click `Reload from Flash` then.
+- `Stop VM` and `Delete Script` cancel a waiting restart. `Reload from Flash` resets the count.
+- A restarted script starts fresh: timers and variables from before the stop are gone.
+
+| `Auto:` line | Meaning |
+| --- | --- |
+| `waiting: try 1/3 in 5 min if heap recovers` | Lua will start again once the wait is over and memory has been good for 3 minutes. |
+| `Lua auto-restarted (1/3 in 24 h)` | The script was started again. |
+| `limit reached (3/3 in 24 h) - Reload to start` | Lua stopped too often. Find out why before you start it again. |
+| `off after a reset while Lua held its memory - Reload to start` | The gateway crashed or reset while Lua was running, so it won't start Lua by itself. |
 
 !!! tip "One GUI window on a C6"
     Each open web GUI window costs memory. While a script is loaded on a C6, the gateway allows only one window: opening a second one disconnects the first. Close the GUI when you're done with it.
