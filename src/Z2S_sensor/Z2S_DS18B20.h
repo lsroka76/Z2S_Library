@@ -194,6 +194,15 @@ class Z2S_DS18B20 : public Thermometer {
     return myBus->sensors;
   }
 
+  // The bus already running on this pin, or nullptr. Used by the GUI's
+  // 1-Wire scan so it never opens a second OneWire object on a live pin.
+  static Z2S_OneWireBus *findBus(uint8_t pin) {
+    for (Z2S_OneWireBus *bus = oneWireBus; bus; bus = bus->nextBus) {
+      if (bus->pin == pin) return bus;
+    }
+    return nullptr;
+  }
+
  protected:
   static Z2S_OneWireBus *oneWireBus;
   Z2S_OneWireBus *myBus;

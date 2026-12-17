@@ -227,6 +227,7 @@ uint16_t refresh_save_button;
 uint16_t remove_channel_button;
 uint16_t lah_status_label;
 static uint16_t lah_panel;
+static uint16_t onewire_pin_number;
 
 uint16_t advanced_device_selector = 0xFFFF;
 uint16_t advanced_device_info_label;
@@ -907,6 +908,8 @@ void addLocalActionHandlerCallback(
   BasicControl *sender, int type, void *param);
 void addLocalChannelCallback(
   BasicControl *sender, int type, void *param);
+void scanOneWireCallback(BasicControl *sender, int type, void *param);
+static void scanOneWireMain(int32_t pin);
 void addSwitchbotCallback(BasicControl *sender, int type, void *param);
 void saveSwitchbotCallback(BasicControl *sender, int type, void *param);
 void pushoverMessagesCallback(BasicControl *sender, int type, void *param);
@@ -3014,6 +3017,14 @@ void buildChannelsTabGUI() {
 	  Control::Type::Button, empty_str, "Add local DS18B20 (GPIO)",
 	  Control::Color::Dark, lah_panel, addLocalChannelCallback,
 	  (void *)gui_cmd_add_local_ds18b20);
+
+	onewire_pin_number = ESPUI.addControl(
+	  Control::Type::Number, empty_str, (long int)4, Control::Color::Dark,
+	  lah_panel, generalCallback);
+
+	ESPUI.addControl(
+	  Control::Type::Button, empty_str, "Scan 1-Wire (GPIO)",
+	  Control::Color::Dark, lah_panel, scanOneWireCallback);
 
 	ESPUI.addControl(
 	  Control::Type::Button, empty_str, "Add local HC-SR04 (GPIO)",
@@ -7165,6 +7176,10 @@ void Z2S_loopWebGUI() {
 				}
 				break;
 
+
+			case gui_cmd_scan_onewire:
+				scanOneWireMain(pending_gui_command.gui_command_value);
+				break;
 
 			case gui_cmd_add_local_ds18b20:
 				{
@@ -14214,6 +14229,153 @@ void addLocalChannelCallback(BasicControl *sender, int type, void *param) {
 
 		addGUICommand((gui_commands)gui_command);
 	}
+}
+
+/*****************************************************************************/
+
+void scanOneWireCallback(BasicControl *sender, int type, void *param) {
+
+	if (type == B_UP) {
+
+		addGUICommand(
+		  gui_cmd_scan_onewire,
+		  ESPUI.getControl(onewire_pin_number)->getValueInt());
+	}
+}
+
+/*****************************************************************************/
+
+// Lists the DS18B20 sensors on one GPIO: address, temperature and the local
+// DS18B20 channel that uses it. Runs from the GUI commands loop, never from
+// the web server task: a conversion blocks for up to 750 ms.
+static void scanOneWireMain(int32_t pin) {
+
+	static constexpr size_t kBufLen = 1024;
+	char *buf = (char *)malloc(kBufLen);
+
+	if (!buf) {
+		ESPUI.updateLabel(lah_status_label, "1-Wire scan: out of memory");
+		return;
+	}
+
+	if (!Z2S_isOneWirePinUsable(pin)) {
+
+		snprintf(buf, kBufLen,
+		         "1-Wire scan: GPIO %ld can't be used (flash, PSRAM, USB, "
+		         "console, button, LED or C6 link pin)", (long)pin);
+		ESPUI.updateLabel(lah_status_label, buf);
+		free(buf);
+		return;
+	}
+
+	// Reuse the bus of an existing DS18B20 channel; otherwise open a temporary
+	// one that is closed again when this function returns.
+	Supla::Sensor::Z2S_OneWireBus *bus =
+	  Supla::Sensor::Z2S_DS18B20::findBus((uint8_t)pin);
+
+	OneWire *tmp_wire = nullptr;
+	DallasTemperature *tmp_sensors = nullptr;
+	DallasTemperature *sensors = nullptr;
+
+	if (bus) {
+		bus->scanBus();               // also picks up newly connected sensors
+		sensors = &bus->sensors;
+	} else {
+		tmp_wire = new (std::nothrow) OneWire((uint8_t)pin);
+		tmp_sensors = tmp_wire ? new (std::nothrow) DallasTemperature(tmp_wire)
+		                       : nullptr;
+		if (!tmp_sensors) {
+			delete tmp_wire;
+			ESPUI.updateLabel(lah_status_label, "1-Wire scan: out of memory");
+			free(buf);
+			return;
+		}
+		tmp_sensors->begin();
+		sensors = tmp_sensors;
+	}
+
+	uint8_t count = sensors->getDeviceCount();
+
+	if (count > 0) {
+		sensors->setWaitForConversion(true);
+		sensors->requestTemperatures();
+		sensors->setWaitForConversion(false);
+		if (bus)
+			bus->lastReadTime = millis();   // channels publish these values
+	}
+
+	size_t pos = snprintf(
+	  buf, kBufLen, "1-Wire scan, GPIO %ld: %u sensor(s)%s", (long)pin, count,
+	  (count && sensors->isParasitePowerMode()) ? ", parasite power" : "");
+
+	if (count == 0)
+		pos += snprintf(buf + pos, kBufLen - pos,
+		                "<br>Check 3.3 V, GND and the 4.7 kOhm pull-up "
+		                "between DATA and 3.3 V.");
+
+	log_i("1-Wire scan GPIO %ld: %u sensor(s)", (long)pin, count);
+
+	for (uint8_t i = 0; (i < count) && (pos < kBufLen - 1); i++) {
+
+		DeviceAddress address;
+
+		if (!sensors->getAddress(address, i))
+			continue;
+
+		char addr_str[17];
+		bytesToHex(address, addr_str, sizeof(addr_str));
+
+		char temp_str[16];
+		float t = sensors->getTempC(address);
+
+		if ((t == DEVICE_DISCONNECTED_C) || (t == 85.0f))
+			snprintf(temp_str, sizeof(temp_str), "no reading");
+		else
+			snprintf(temp_str, sizeof(temp_str), "%.1f &deg;C", t);
+
+		// The DS18B20 channel on this pin with this address. A channel with no
+		// address reads the sensor at index 0.
+		Z2S_Core *owner = nullptr;
+
+		for (auto *z2s_core : Z2S_Cores) {
+
+			if (!z2s_core->isLocalDS18B20() ||
+			    (z2s_core->getLocalDS18B20GpioPin() != pin))
+				continue;
+
+			uint8_t *ch_addr = z2s_core->getLocalDS18B20Address();
+
+			if ((ch_addr && (memcmp(ch_addr, address, 8) == 0)) ||
+			    (!ch_addr && (i == 0))) {
+				owner = z2s_core;
+				break;
+			}
+		}
+
+		char owner_str[64];
+
+		if (owner)
+			snprintf(owner_str, sizeof(owner_str), "channel #%u %s",
+			         owner->getZ2SChannelNumber(), owner->getZ2SChannelName());
+		else
+			snprintf(owner_str, sizeof(owner_str), "free");
+
+		pos += snprintf(buf + pos, kBufLen - pos, "<br>%u. %s &nbsp; %s &nbsp; %s",
+		                i + 1, addr_str, temp_str, owner_str);
+
+		log_i("  %u. %s %s %s", i + 1, addr_str, temp_str,
+		      owner ? owner->getZ2SChannelName() : "free");
+	}
+
+	ESPUI.updateLabel(lah_status_label, buf);
+
+	free(buf);
+	delete tmp_sensors;
+	delete tmp_wire;
+
+	// a temporary bus leaves the pin as a plain input
+	if (!bus)
+		pinMode(pin, INPUT);
 }
 
 /*****************************************************************************/

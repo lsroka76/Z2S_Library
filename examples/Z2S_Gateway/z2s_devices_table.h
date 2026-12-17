@@ -265,6 +265,10 @@ bool Z2S_isStatusLedPinUsable(int32_t pin);
 // valid input, different, not flash/PSRAM/console/button/status LED pins
 bool Z2S_isNcpLinkPinsUsable(int32_t tx_pin, int32_t rx_pin);
 
+// true if a 1-Wire bus (local DS18B20) may use this GPIO: a valid output, not
+// flash/PSRAM/console/USB/button/status LED/C6 link or antenna pins
+bool Z2S_isOneWirePinUsable(int32_t pin);
+
 // What happened to the saved channel states (Supla state storage) at boot.
 // supla-device skips the restore silently when validation fails, so the
 // gateway checks it itself and shows the result in the GUI and telnet.

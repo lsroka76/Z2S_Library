@@ -840,6 +840,48 @@ bool Z2S_isNcpLinkPinsUsable(int32_t tx_pin, int32_t rx_pin) {
 
 /*****************************************************************************/
 
+bool Z2S_isOneWirePinUsable(int32_t pin) {
+
+  // 1-Wire drives the pin as open-drain output and reads it back
+  if ((pin < 0) || (pin >= SOC_GPIO_PIN_COUNT) ||
+      !GPIO_IS_VALID_OUTPUT_GPIO(pin))
+    return false;
+
+  // the config button and the status LED
+  if ((pin == BUTTON_PIN) || (pin == CFG_BUTTON_PIN) ||
+      (pin == _status_led_pin))
+    return false;
+
+  // the chip's native USB pins (logs, flashing, or the C6 link)
+#if CONFIG_IDF_TARGET_ESP32S3
+  if ((pin == 19) || (pin == 20))
+    return false;
+#elif CONFIG_IDF_TARGET_ESP32C6
+  if ((pin == 12) || (pin == 13))
+    return false;
+#endif
+
+  // flash and PSRAM pins, console UART pins and pins taken by drivers
+  if (esp_gpio_is_reserved(BIT64(pin)))
+    return false;
+
+#if defined(USE_GEMINI_PROTOCOL_HOST)
+  if (!_zigbee_ncp_disabled &&
+      ((pin == _ncp_pin_tx) || (pin == _ncp_pin_rx)))
+    return false;
+#elif !CONFIG_IDF_TARGET_ESP32S3
+  // the C6 antenna switch pins, unless set to "not a XIAO C6"
+  if ((_c6_antenna != GEMINI_C6_ANT_NONE) &&
+      ((pin == GEMINI_C6_RF_SWITCH_PWR_PIN) ||
+       (pin == GEMINI_C6_ANT_SELECT_PIN)))
+    return false;
+#endif
+
+  return true;
+}
+
+/*****************************************************************************/
+
 static uint32_t parse_uint(const char *s, size_t len) {
 
   char tmp[16];

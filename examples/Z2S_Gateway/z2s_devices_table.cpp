@@ -9159,7 +9159,8 @@ case Z2S_DEVICE_DESC_LUMI_W500: {
 
 /******************************************************************************/     
 
-      case Z2S_DEVICE_DESC_TUYA_AIR_QUALITY_SENSOR: {
+      case Z2S_DEVICE_DESC_TUYA_AIR_QUALITY_SENSOR:
+      case Z2S_DEVICE_DESC_TUYA_AIR_HOUSEKEEPER: {
 
         switch (sub_id) {
           
@@ -9173,6 +9174,7 @@ case Z2S_DEVICE_DESC_LUMI_W500: {
           case TUYA_AIR_QUALITY_SENSOR_CO2_SID:
           case TUYA_AIR_QUALITY_SENSOR_VOC_SID:
           case TUYA_AIR_QUALITY_SENSOR_FA_SID:
+          case TUYA_AIR_QUALITY_SENSOR_PM25_SID:
 
             addZ2SDeviceGeneralPurposeMeasurement(
               device, first_free_slot, sub_id, name, func, unit); 
@@ -12140,6 +12142,39 @@ case Z2S_DEVICE_DESC_TUYA_3PHASES_V1_ELECTRICITY_METER: {
                        "FORMALDEHYDE", 
                        SUPLA_CHANNELFNC_GENERAL_PURPOSE_MEASUREMENT, 
                        "mg/m³");
+    } break;
+
+/*****************************************************************************/
+
+    case Z2S_DEVICE_DESC_TUYA_AIR_HOUSEKEEPER: {
+      
+      Z2S_addZ2SDevice(joined_device, 
+                       TUYA_AIR_QUALITY_SENSOR_TEMPHUMIDITY_SID,
+                       "TEMPHUMIDITY");
+
+      Z2S_addZ2SDevice(joined_device, 
+                       TUYA_AIR_QUALITY_SENSOR_CO2_SID, 
+                       "CO2", 
+                       SUPLA_CHANNELFNC_GENERAL_PURPOSE_MEASUREMENT, 
+                       "ppm");
+
+      Z2S_addZ2SDevice(joined_device, 
+                       TUYA_AIR_QUALITY_SENSOR_VOC_SID, 
+                       "VOC", 
+                       SUPLA_CHANNELFNC_GENERAL_PURPOSE_MEASUREMENT, 
+                       "ppb");
+
+      Z2S_addZ2SDevice(joined_device, 
+                       TUYA_AIR_QUALITY_SENSOR_FA_SID, 
+                       "FORMALDEHYDE", 
+                       SUPLA_CHANNELFNC_GENERAL_PURPOSE_MEASUREMENT, 
+                       "µg/m³");
+
+      Z2S_addZ2SDevice(joined_device, 
+                       TUYA_AIR_QUALITY_SENSOR_PM25_SID, 
+                       "PM 2.5", 
+                       SUPLA_CHANNELFNC_GENERAL_PURPOSE_MEASUREMENT, 
+                       "µg/m³");
     } break;
 
 /*****************************************************************************/

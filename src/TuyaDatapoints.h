@@ -150,6 +150,10 @@
 #define TUYA_AIR_QUALITY_SENSOR_VOC_DP                              0x15
 #define TUYA_AIR_QUALITY_SENSOR_FA_DP                               0x02
 
+//Smart Air House Keeper (_TZE20x_dwcarsat): DP 2 = PM2.5, DP 20 = formaldehyde
+#define TUYA_AIR_HOUSEKEEPER_PM25_DP                                0x02
+#define TUYA_AIR_HOUSEKEEPER_FA_DP                                  0x14
+
 #define TUYA_PRESENCE_SENSOR_PRESENCE_DP                            0x01
 #define TUYA_PRESENCE_SENSOR_STATIC_DETECTION_SENSITIVITY_DP        0x02
 #define TUYA_PRESENCE_SENSOR_STATIC_DETECTION_DISTANCE_DP           0x04

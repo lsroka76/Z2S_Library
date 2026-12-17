@@ -154,6 +154,7 @@
 #define Z2S_DEVICE_DESC_TUYA_CO_GAS_DETECTOR                0x2225
 
 #define Z2S_DEVICE_DESC_TUYA_AIR_QUALITY_SENSOR             0x2230
+#define Z2S_DEVICE_DESC_TUYA_AIR_HOUSEKEEPER                0x2235
 #define Z2S_DEVICE_DESC_DEVELCO_AIR_QUALITY_SENSOR          0x2250
 #define Z2S_DEVICE_DESC_LUMI_AIR_QUALITY_SENSOR             0x2260
 #define Z2S_DEVICE_DESC_IKEA_AIR_QUALITY_SENSOR             0x2270
@@ -561,6 +562,7 @@
 #define TUYA_AIR_QUALITY_SENSOR_CO2_SID                     0x01
 #define TUYA_AIR_QUALITY_SENSOR_VOC_SID                     0x02
 #define TUYA_AIR_QUALITY_SENSOR_FA_SID                      0x03 //formaldehyde
+#define TUYA_AIR_QUALITY_SENSOR_PM25_SID                    0x04 //air housekeeper only
 
 #define IKEA_AIR_QUALITY_SENSOR_TEMPHUMIDITY_SID            0x00
 #define IKEA_AIR_QUALITY_SENSOR_PM25_SID                    0x01
@@ -3654,6 +3656,12 @@ inline constexpr z2s_device_desc_t Z2S_DEVICES_DESC[] PROGMEM [[maybe_unused]] =
                              TUYA_PRIVATE_CLUSTER_EF00 }},
 
   {	.z2s_device_desc_id = Z2S_DEVICE_DESC_TUYA_AIR_QUALITY_SENSOR,
+    .z2s_device_clusters_count = 2,
+    .z2s_device_config_flags = Z2S_DEVICE_DESC_CONFIG_FLAG_TUYA_INIT,
+    .z2s_device_clusters = { ESP_ZB_ZCL_CLUSTER_ID_POWER_CONFIG,
+                             TUYA_PRIVATE_CLUSTER_EF00 }},
+
+  {	.z2s_device_desc_id = Z2S_DEVICE_DESC_TUYA_AIR_HOUSEKEEPER,
     .z2s_device_clusters_count = 2,
     .z2s_device_config_flags = Z2S_DEVICE_DESC_CONFIG_FLAG_TUYA_INIT,
     .z2s_device_clusters = { ESP_ZB_ZCL_CLUSTER_ID_POWER_CONFIG,
@@ -7708,6 +7716,16 @@ inline constexpr z2s_device_entity_t Z2S_DEVICES_LIST[] PROGMEM = {
   {	.manufacturer_name = "_TZE200_8ygsuhe1", .model_name = "TS0601",
     .z2s_device_uid = 23530,
 	  .z2s_device_desc_id = Z2S_DEVICE_DESC_TUYA_AIR_QUALITY_SENSOR,
+	  .z2s_device_endpoints_count = 1},
+
+  {	.manufacturer_name = "_TZE204_dwcarsat", .model_name = "TS0601",
+    .z2s_device_uid = 23535,
+	  .z2s_device_desc_id = Z2S_DEVICE_DESC_TUYA_AIR_HOUSEKEEPER,
+	  .z2s_device_endpoints_count = 1},
+
+  {	.manufacturer_name = "_TZE200_dwcarsat", .model_name = "TS0601",
+    .z2s_device_uid = 23540,
+	  .z2s_device_desc_id = Z2S_DEVICE_DESC_TUYA_AIR_HOUSEKEEPER,
 	  .z2s_device_endpoints_count = 1},
 
   {	.manufacturer_name = "_TZE200_2aaelwxk", .model_name = "TS0225",

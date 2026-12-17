@@ -1981,6 +1981,33 @@ void processTuyaAirQualitySensorReport(
       element_3, ZS2_DEVICE_GENERAL_PURPOSE_MEASUREMENT_FNC_NONE, 
       Tuya_read_dp_result.dp_value);
 
+  if (model_id == Z2S_DEVICE_DESC_TUYA_AIR_HOUSEKEEPER) {
+
+    Z2S_readTuyaDPvalue(Tuya_read_dp_result,
+      TUYA_AIR_HOUSEKEEPER_FA_DP, payload_size, payload);
+    if (Tuya_read_dp_result.is_success)
+      msgZ2SDeviceGeneralPurposeMeasurement(
+        element_4, ZS2_DEVICE_GENERAL_PURPOSE_MEASUREMENT_FNC_NONE, 
+        Tuya_read_dp_result.dp_value);
+
+    Z2S_readTuyaDPvalue(Tuya_read_dp_result,
+      TUYA_AIR_HOUSEKEEPER_PM25_DP, payload_size, payload);
+    //device sends spurious big values, valid range is 0-1000 ug/m3
+    if (Tuya_read_dp_result.is_success && 
+        (Tuya_read_dp_result.dp_value <= 1000)) {
+
+      Supla::Element* element_5 = Z2S_findZ2SElement(
+        short_addr, endpoint, TUYA_CUSTOM_CLUSTER_EF00, 
+        SUPLA_CHANNELTYPE_GENERAL_PURPOSE_MEASUREMENT, 
+        TUYA_AIR_QUALITY_SENSOR_PM25_SID);
+
+      msgZ2SDeviceGeneralPurposeMeasurement(
+        element_5, ZS2_DEVICE_GENERAL_PURPOSE_MEASUREMENT_FNC_PM25, 
+        Tuya_read_dp_result.dp_value);
+    }
+    return;
+  }
+
   Z2S_readTuyaDPvalue(Tuya_read_dp_result,
     TUYA_AIR_QUALITY_SENSOR_FA_DP, payload_size, payload);
   if (Tuya_read_dp_result.is_success)
@@ -4302,6 +4329,7 @@ void processTuyaDataReport(
 
 
     case Z2S_DEVICE_DESC_TUYA_AIR_QUALITY_SENSOR:
+    case Z2S_DEVICE_DESC_TUYA_AIR_HOUSEKEEPER:
 
       processTuyaAirQualitySensorReport(
         short_addr, endpoint, payload_size, payload, model_id); 
