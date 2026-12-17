@@ -4904,7 +4904,56 @@ inline const Tuya_datapoint_desc_t Tuya_datapoints[] PROGMEM = {
     	"2 => 11 min<br>"
       "3 => 15 min<br>"
       "4 => 19 min<br>"
-    	"5 => 23 min<br>" }
+    	"5 => 23 min<br>" },
+
+	{ .z2s_device_desc_id 	 			= Z2S_DEVICE_DESC_MOES_SHADES_DRIVE_MOTOR,
+    .Tuya_datapoint_id 		 			= MOES_SHADES_DRIVE_MOTOR_SET_UPPER_LIMIT_DP,
+    .Tuya_datapoint_type 				= TUYA_DP_TYPE_BOOL,
+    .Tuya_datapoint_name 	 			= "Set upper limit",
+    .Tuya_datapoint_description = 
+			"Saves the current position as the upper limit.<br>"
+			"Move the blind to the top first, then send 1.<br>"
+			"0 does not clear limits - use Factory reset." },
+
+	{ .z2s_device_desc_id 	 			= Z2S_DEVICE_DESC_MOES_SHADES_DRIVE_MOTOR,
+    .Tuya_datapoint_id 		 			= MOES_SHADES_DRIVE_MOTOR_SET_BOTTOM_LIMIT_DP,
+    .Tuya_datapoint_type 				= TUYA_DP_TYPE_BOOL,
+    .Tuya_datapoint_name 	 			= "Set bottom limit",
+    .Tuya_datapoint_description = 
+			"Saves the current position as the bottom limit.<br>"
+			"Move the blind to the bottom first, then send 1.<br>"
+			"0 does not clear limits - use Factory reset." },
+
+	{ .z2s_device_desc_id 	 			= Z2S_DEVICE_DESC_MOES_SHADES_DRIVE_MOTOR,
+    .Tuya_datapoint_id 		 			= MOES_SHADES_DRIVE_MOTOR_STATE_FACTORY_RESET_DP,
+    .Tuya_datapoint_type 				= TUYA_DP_TYPE_BOOL,
+    .Tuya_datapoint_name 	 			= "Factory reset",
+    .Tuya_datapoint_description = 
+			"Send 1 to factory reset the motor.<br>"
+			"Clears upper and bottom limits." },
+
+	{ .z2s_device_desc_id 	 			= Z2S_DEVICE_DESC_MOES_SHADES_DRIVE_MOTOR,
+    .Tuya_datapoint_id 		 			= MOES_SHADES_DRIVE_MOTOR_STATE_MOTOR_DIRECTION_DP,
+    .Tuya_datapoint_type 				= TUYA_DP_TYPE_ENUM,
+    .Tuya_datapoint_name 	 			= "Motor direction",
+    .Tuya_datapoint_description = 
+			"Enter numeric value:<br>"
+			"0 => normal, 1 => reversed" },
+
+	{ .z2s_device_desc_id 	 			= Z2S_DEVICE_DESC_MOES_SHADES_DRIVE_MOTOR,
+    .Tuya_datapoint_id 		 			= MOES_SHADES_DRIVE_MOTOR_STATE_OPENING_MODE_DP,
+    .Tuya_datapoint_type 				= TUYA_DP_TYPE_ENUM,
+    .Tuya_datapoint_name 	 			= "Opening mode",
+    .Tuya_datapoint_description = 
+			"Enter numeric value:<br>"
+			"0 => tilt, 1 => lift" },
+
+	{ .z2s_device_desc_id 	 			= Z2S_DEVICE_DESC_MOES_SHADES_DRIVE_MOTOR,
+    .Tuya_datapoint_id 		 			= MOES_SHADES_DRIVE_MOTOR_SET_MOTOR_SPEED_DP,
+    .Tuya_datapoint_type 				= TUYA_DP_TYPE_VALUE,
+    .Tuya_datapoint_name 	 			= "Motor speed",
+    .Tuya_datapoint_description = 
+			"Enter numeric value between 0 and 255 [rpm]." }
 
 };
 
