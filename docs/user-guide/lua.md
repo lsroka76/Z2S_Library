@@ -1,8 +1,13 @@
 # Lua scripts
 
-On an **S3 host**, the gateway runs a built-in **Lua 5.5** engine. One script can hold many automations: schedules tied to the clock or to sunrise and sunset, rules that combine several sensors, delays, scenes and notifications. Everything runs on the gateway itself, without Supla Cloud or any other server.
+The gateway has a built-in **Lua 5.5** engine. One script can hold many automations: schedules tied to the clock or to sunrise and sunset, rules that combine several sensors, delays, scenes and notifications. Everything runs on the gateway itself, without Supla Cloud or any other server.
 
-Lua is not available on a C6 standalone gateway: the engine needs the S3's PSRAM and its second CPU core, so it isn't even compiled into C6 firmware. The clock and sun events described below (`ON SUNRISE`, `ON SUNSET`, `ON MIDNIGHT`, `ON EVERY HOUR`, `ON EVERY MINUTE`) still work on every gateway, in [local actions](local-actions.md) with the `GATEWAY EVENTS` channel as the source.
+Lua works on every gateway from version 1.9.0:
+
+- On an **S3 host** it is on by default and uses the S3's PSRAM.
+- On a **C6 standalone** gateway (4 MB and 8 MB) it is in the firmware but **off by default**, because the C6 has no PSRAM and every kilobyte of RAM counts. Turn it on with the `Lua scripting` switch (see [Turn Lua on or off](#turn-lua-on-or-off)). Scripts are smaller there; see [Limits on a C6](#limits-on-a-c6).
+
+The clock and sun events described below (`ON SUNRISE`, `ON SUNSET`, `ON MIDNIGHT`, `ON EVERY HOUR`, `ON EVERY MINUTE`) also work without Lua, in [local actions](local-actions.md) with the `GATEWAY EVENTS` channel as the source.
 
 **On these pages:**
 
@@ -11,6 +16,15 @@ Lua is not available on a C6 standalone gateway: the engine needs the S3's PSRAM
 - [API reference](lua-api.md): every `z2s.*` function, event and action;
 - [Examples](lua-examples.md): ready-to-adapt scripts;
 - [Writing scripts with an AI assistant](lua-ai-assistant.md): a prompt that teaches a chatbot the rules of this engine.
+
+## Turn Lua on or off
+
+On the `Gateway` tab, under `Select GUI tabs (requires restart)`, the `Lua scripting` switch turns the Lua engine and the `Lua` tab on or off together. Restart the gateway to apply the change.
+
+- **Off:** the engine doesn't start, the `Lua` tab is gone, and Lua takes no RAM at run time. Your saved script stays in the gateway's file system.
+- **On:** the engine starts after the restart, and the `Lua` tab appears. With `Autostart on Boot` on, the saved script starts too.
+
+The default is on for an S3 host and off for a C6. On a C6 that you use without scripts, leave it off: the memory goes to Wi-Fi, Supla, TLS and the web GUI.
 
 ## Set your location first
 
@@ -30,13 +44,14 @@ Clock and sun events start by themselves once the clock is synchronised; you don
 | Panel | What's there |
 | --- | --- |
 | `Safe Mode Status` | Whether the crash guard has blocked the script, the crash count, and `Clear Safe Mode & Reload` (active only in safe mode) |
-| `Lua VM Telemetry` | Engine state (`NO SCRIPT`, `RUNNING`, `STOPPED`, `ERROR`, `SAFE MODE`), autostart, script size, memory used, peak and largest free block, events processed and dropped, watchdog trips, and the last error |
+| `Lua VM Telemetry` | Engine state (`NO SCRIPT`, `RUNNING`, `STOPPED`, `ERROR`, `SAFE MODE`), autostart, script size, memory used, peak and largest free block, events processed and dropped, watchdog trips, the smallest free stack, and the last error |
+| `Lua Memory (no PSRAM)` | C6 only: the size of the engine's memory and the low-memory guard; see [Limits on a C6](#limits-on-a-c6) |
 | `Lua Script Editor` | The editor and its buttons (below) |
-| `Lua Console Output` | Output of `print()` and error messages, the last 1 KB; `Clear Console` empties it |
+| `Lua Console Output` | Output of `print()` and error messages, the last 1 KB (768 bytes on a C6); `Clear Console` empties it |
 
 The editor's buttons:
 
-- `Save & Reload`: checks the syntax, saves the script and starts it in a fresh engine. A syntax error is shown with its line number, and then nothing is saved and the running script keeps running. An empty editor isn't accepted; use `Delete Script` to remove a script.
+- `Save & Reload`: checks the syntax, saves the script and starts it in a fresh engine. A syntax error is shown with its line number, and then nothing is saved. On an S3 the running script keeps running. On a C6 the check needs the engine's memory, so the running script stops for the check; after a syntax error the gateway starts the saved script again. An empty editor isn't accepted; use `Delete Script` to remove a script.
 - `Load`: loads the saved script into the editor. Clicking into an empty editor does the same.
 - `Reload from Flash`: restarts the saved script.
 - `Stop VM`: stops the script and removes its event subscriptions. The script stays saved.
@@ -49,9 +64,12 @@ The editor's buttons:
 ## How the engine keeps the gateway safe
 
 - **One script.** The gateway keeps a single script (`lua_script_v1.z2s` in its file system, with a checksum and a `.bak` copy). Put all your automations in that one file.
-- **Size:** at most **16 KB** (16,384 bytes). The built-in helpers (`z2s.on`, `z2s.window`, `z2s.at`) are stored in the firmware and don't count towards this limit.
-- **Own memory:** the engine runs in a separate 128 KB block of PSRAM, with a soft limit of 112 KB. It never takes the internal RAM that Wi-Fi, Supla, Zigbee and TLS need. A script that runs out of memory gets an error; the gateway keeps working.
-- **Own task:** scripts run in their own low-priority task on the S3's second core. Together with the time limits below, a script can't hold up the gateway for long.
+- **Size:** at most **16 KB** (16,384 bytes) on an S3, **8 KB** (8,192 bytes) on a C6. The built-in helpers (`z2s.on`, `z2s.window`, `z2s.at`) are stored in the firmware and don't count towards this limit.
+- **Compiled copy:** after a script has started once, the gateway keeps a compiled copy (`lua_script_v1.bc`). Later starts load that copy instead of compiling the script again, which is faster and needs less memory. Saving a new script or installing new firmware makes a fresh copy by itself.
+- **Own memory:** the engine runs in a separate block of memory, its *arena*. A script that runs out of memory gets an error; the gateway keeps working.
+    - S3: 128 KB of PSRAM, with a soft limit of 112 KB. It never takes the internal RAM that Wi-Fi, Supla, Zigbee and TLS need.
+    - C6: 32 KB of internal RAM by default (24–48 KB), taken only while a script is loaded. A guard stops the script when the gateway itself runs short of memory; see [Limits on a C6](#limits-on-a-c6).
+- **Own task:** scripts run in their own low-priority task, on the S3's second core (the C6 has only one core). Together with the time limits below, a script can't hold up the gateway for long.
 - **Time limits:**
     - Running the script's top level (on load or reload) may take at most **30 ms or 40,000 Lua instructions**.
     - Each event callback, and the window check after loading, may take at most **20 ms or 25,000 instructions**.
@@ -66,8 +84,51 @@ The editor's buttons:
 - **Nesting:** the engine's internal stack is small. Very deep nesting, such as recursion through `pcall()` or code nested dozens of levels deep, stops with a "C stack overflow" error. Keep recursion shallow.
 - **Queues:**
     - at most **32** event subscriptions per script;
-    - up to 32 incoming events can wait for the script;
+    - up to 32 incoming events can wait for the script (16 on a C6);
     - up to 32 outgoing commands can wait for the gateway, which carries out up to 16 of them per main-loop pass.
+
+## Limits on a C6
+
+A C6 has 512 KB of RAM in total, and no PSRAM. It holds everything: Wi-Fi, the Supla connection with its TLS encryption, Zigbee, your devices and channels, and the web GUI. Lua has to fit in what is left, so on a C6:
+
+| | S3 host | C6 |
+| --- | --- | --- |
+| Script size | 16 KB | 8 KB |
+| Engine memory (arena) | 128 KB of PSRAM, always reserved | 32 KB of internal RAM (24–48 KB), only while a script is loaded |
+| Events waiting for the script | 32 | 16 |
+| Console | 1 KB | 768 bytes |
+| Web GUI windows at the same time | 5 | 1 while a script is loaded, otherwise 2 |
+
+The language, the `z2s.*` functions and the time limits are the same on both, so a script that fits in 8 KB runs on either.
+
+### Memory settings
+
+The `Lua Memory (no PSRAM)` panel on the `Lua` tab has three settings. Click `Save` after changing them.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `Arena (KB, 24-48)` | 32 | Memory for the engine. A new size applies the next time the engine takes its memory, for example after a restart. |
+| `Guard: min free heap (KB, 12-64)` | 24 | The guard stops Lua when the gateway's free memory stays below this for 3 seconds. |
+| `Guard: min largest block (KB, 8-40)` | 17 | The same for the largest free block. An encrypted Supla connection needs blocks of about 17 KB when it reconnects. |
+
+Leave them at their defaults unless the telemetry tells you otherwise:
+
+- If the script stops with a memory error and `Lua VM Telemetry` shows the peak close to the arena size, raise the arena in 4 KB steps.
+- If the gateway has many devices and channels, or the guard keeps stopping Lua, lower the arena to 24 KB and keep the script small.
+- Don't lower the guard values to keep a script running. They protect the gateway's connection to Supla.
+
+### When Lua doesn't start or stops by itself
+
+The engine refuses to take memory, or gives it back, rather than let the gateway run short. The reason is shown as the last error in `Lua VM Telemetry` and in the console:
+
+| Message | What happened | What to do |
+| --- | --- | --- |
+| `Not started: heap too low for the 32 KB arena (...)` | The gateway didn't have the arena plus the guard's free memory plus 4 KB left, or no single free block as large as the arena. | Close other GUI windows and click `Reload from Flash`, lower the arena, or remove devices or channels you don't use. |
+| `Stopped: gateway heap low (...); arena freed` | The guard saw too little free memory for 3 seconds, stopped the script and gave its memory back. | As above. Check `MaxAllocHeap` on the `Gateway` tab. |
+| `Not started at boot: low heap or reset while Lua ran last time. Reload to try again.` | After a guard stop, or a crash or reset while Lua held its memory, the script doesn't start by itself at the next restart. This keeps a gateway from restarting again and again. | Click `Reload from Flash` to start it by hand once the cause is fixed. |
+
+!!! tip "One GUI window on a C6"
+    Each open web GUI window costs memory. While a script is loaded on a C6, the gateway allows only one window: opening a second one disconnects the first. Close the GUI when you're done with it.
 
 ## Rules for writing scripts
 

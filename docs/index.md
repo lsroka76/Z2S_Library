@@ -8,6 +8,7 @@ Z2S is a gateway between Zigbee devices and [SUPLA](https://www.supla.org). It r
 - Creates a Supla channel for each device function, so a temperature and humidity sensor shows up in the Supla app like any other Supla device.
 - Works in both directions: readings go to Supla, and switching, dimming or thermostat changes come back to the device.
 - Has its own web GUI for devices, channels, local actions, notifications and low-level Zigbee tools.
+- Runs automations on the gateway itself, without the internet: local actions, and Lua scripts on both the S3 and the C6.
 - Updates itself online from GitHub releases (on boards with 8 MB of flash or more).
 
 ## Where to start

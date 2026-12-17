@@ -63,6 +63,7 @@ nav:
           - Examples: user-guide/lua-examples.md
           - AI assistant: user-guide/lua-ai-assistant.md
       - Updates: user-guide/updates.md
+      - Backups and identity: user-guide/backup-identity.md
       - Moving a 4 MB gateway: user-guide/4mb-migration.md
       - Troubleshooting: user-guide/troubleshooting.md
   - Reference:

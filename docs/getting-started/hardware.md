@@ -6,7 +6,7 @@ The gateway's Zigbee radio is an **ESP32-C6**. You can use a C6 on its own, or p
 | --- | --- | --- | --- |
 | C6 standalone, 4 MB | One ESP32-C6 with 4 MB flash | No, USB only | Trying it out, small installations |
 | C6 standalone, 8 MB | One ESP32-C6 with 8 MB flash or more | Yes | Most users |
-| S3 host + C6 coprocessor | ESP32-S3 with 8 MB flash or more and octal PSRAM (N8R8, N16R8, XIAO ESP32S3), plus an ESP32-C6 with 4 MB flash or more | Yes, for both boards | Large installations, Lua scripts |
+| S3 host + C6 coprocessor | ESP32-S3 with 8 MB flash or more and octal PSRAM (N8R8, N16R8, XIAO ESP32S3), plus an ESP32-C6 with 4 MB flash or more | Yes, for both boards | Large installations, bigger Lua scripts |
 | S3 host (quad PSRAM) + C6 coprocessor | ESP32-S3 with quad PSRAM (N8R2, or an ESP32-S3FH4R2 chip with 4 MB flash), plus an ESP32-C6 | The C6 yes, the S3 over USB only | Small S3 boards such as the S3 SuperMini |
 | S3 without Zigbee | Any of the S3 boards above, no C6 | As above | Local channels, GPIO sensors, local actions, Lua - see [Running without Zigbee](../user-guide/web-gui.md#running-without-zigbee-s3) |
 
@@ -16,6 +16,7 @@ One board does everything: Wi-Fi, the Supla connection, the web GUI and the Zigb
 
 - **4 MB flash** is enough for the gateway, but not for online updates: every update is written over USB.
 - **8 MB flash or more** adds online updates from the gateway's Update Center and from Supla Cloud.
+- **Lua scripts** work on both from version 1.9.0, but are off by default and limited to 8 KB, because the C6 has no PSRAM. See [Lua scripts](../user-guide/lua.md#turn-lua-on-or-off).
 
 On a **XIAO ESP32C6**, check the antenna setting: by default the gateway uses the board's U.FL socket, so without an external antenna, choose the built-in one. See [C6 antenna](../user-guide/web-gui.md#c6-antenna-xiao-c6).
 
@@ -26,7 +27,7 @@ The S3 runs the gateway, and the C6 runs a small coprocessor firmware (NCP) that
 What you gain:
 
 - Much more memory: the S3's PSRAM holds devices, channels, the web GUI and encrypted connections, which leaves room for large installations.
-- Lua scripts (S3 only).
+- Room for bigger Lua scripts: 16 KB of script and 128 KB of PSRAM for the engine. A C6 runs Lua too, with smaller scripts; see [Limits on a C6](../user-guide/lua.md#limits-on-a-c6).
 - Online updates for both boards from one place.
 
 The PSRAM type decides which S3 file you install:

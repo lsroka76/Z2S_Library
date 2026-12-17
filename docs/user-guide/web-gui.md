@@ -8,7 +8,7 @@ The GUI starts on its own after the start delay set in [First setup](../getting-
 
 | Tab | What it's for |
 | --- | --- |
-| `Gateway` | Status and memory panel, the mDNS name, the location used for sunrise and sunset, running without Zigbee (S3), the status LED, which tabs to show, the Update Center and Zigbee OTA files |
+| `Gateway` | General information and the status panel, the mDNS name, the location used for sunrise and sunset, restoring the Supla identity, running without Zigbee (S3), the status LED, which tabs to show, the `Lua scripting` switch, the Update Center and Zigbee OTA files |
 | `WiFi & Supla credentials` | Wi-Fi network, Supla server and e-mail |
 | `ZigBee settings` | Pairing, radio power and channel, install codes, Zigbee factory reset |
 | `ZigBee devices` | Paired devices: names, signal (RSSI), firmware version, battery limits, removing devices, Zigbee OTA updates |
@@ -20,11 +20,26 @@ The GUI starts on its own after the start delay set in [First setup](../getting-
 | `Tuya custom cluster (0xEF00) devices` | Read and send Tuya datapoints |
 | `Switchbot channels` | SwitchBot devices controlled through the SwitchBot cloud |
 | `IR remote devices` | Learn and send infrared codes |
-| `Lua` | Lua scripts (S3 host only) |
+| `Lua` | Lua scripts; shown when `Lua scripting` is on (see [Lua scripts](lua.md#turn-lua-on-or-off)) |
 
 `Advanced devices` only shows the panels for device types you have paired.
 
 <!-- TODO(vajera): check the one-line descriptions, especially SwitchBot. -->
+
+## General information and status
+
+The top of the `Gateway` tab shows two panels.
+
+`General information` shows the firmware versions and the gateway's **Supla GUID**, the number Supla Cloud knows the gateway by. If the gateway's identity is locked, a red line starting with `IDENTITY LOCKED` appears under it; see [Backups and the Supla identity](backup-identity.md#locked-identity).
+
+`Status` refreshes by itself. Besides memory, CPU, local time, sunrise and sunset, it shows:
+
+| Line | What it tells you |
+| --- | --- |
+| `FreeHeap`, `MinimalFreeHeap`, `MaxAllocHeap` | Free internal RAM now, the lowest it has been since the start, and the largest free block. The encrypted Supla connection needs a block of about 17 KB each time it reconnects, so on a C6 `MaxAllocHeap` should stay well above 17,000 B. |
+| `Saved channel states` | Whether the channel states saved by Supla (relay states, counters, thermostat settings) were restored at the last start, and how much of their storage they use |
+| `Supla config` | How big the gateway's Supla settings file is; see [The Supla settings file](backup-identity.md#the-supla-settings-file) |
+| `GUI` | How many GUI windows are open, the most allowed, and the memory the GUI's text buffers use |
 
 ## Changing the Zigbee channel
 
@@ -151,5 +166,15 @@ The gateway refuses pins it can't use: flash and PSRAM pins, the serial console,
 
 ## Opening the GUI from more than one device
 
-<!-- TODO(vajera): explain what happens with two open browser tabs or devices, and how
-     to stop the GUI to free memory. -->
+Every open GUI window, in any browser or on any device, keeps a connection to the gateway and costs memory. So the gateway allows only a few at a time:
+
+| Gateway | Windows at the same time |
+| --- | --- |
+| S3 host | 5 |
+| C6 | 2, or 1 while a Lua script is loaded |
+
+When you open one window too many, the **oldest** one is disconnected and shows `Opened in another window: this one is disconnected.` Click `Use this window` there to take the GUI back; then the other window is disconnected instead.
+
+The `GUI` line in the status panel shows the windows open now and the limit. It also shows the memory used by the GUI's text buffers. These only grow while the gateway runs, as you open more tabs and lists, and are freed at the next restart.
+
+To free the GUI's memory without a restart, use `STOP-GUI` in the [telnet console](../reference/telnet.md), and `START-GUI` or 5 clicks on the BOOT button to start it again. On a C6 with many devices or a Lua script, close the GUI when you're done with it.

@@ -27,13 +27,65 @@ The label of each field tells you what it means for the selected channel. To del
 | `Add virtual GPM` | A general-purpose measurement set by actions. |
 | `Add local relay (GPIO)` / `Add local binary (GPIO)` | A relay output or a binary input on one of the board's pins. |
 | `Add local hvac (GPIO)` | A thermostat that switches one of the board's pins. |
-| `Add local DS18B20 (GPIO)`, `Add local SHT3x (I2C)`, `Add local SHT4x (I2C)`, `Add local BH1750 (I2C)`, `Add local MAX44009 (I2C)`, `Add local HC-SR04 (GPIO)`, `Add local ADC (GPIO)` | Sensors wired to the board: temperature, temperature and humidity, light, ultrasonic distance, analog voltage. |
+| `Add local DS18B20 (GPIO)`, `Add local SHT3x (I2C)`, `Add local SHT4x (I2C)`, `Add local BH1750 (I2C)`, `Add local MAX44009 (I2C)`, `Add local HC-SR04 (GPIO)`, `Add local ADC (GPIO)` | Sensors wired to the board: temperature, temperature and humidity, light, ultrasonic distance, analog voltage. For DS18B20 see [DS18B20 thermometers](#ds18b20-thermometers). |
 | `Add local PWM (GPIO)` | A PWM output on one of the board's pins, shown in Supla as a dimmer. See [Local PWM](#local-pwm). |
 | `Add local BME280 (I2C)`, `Add local BMP280 (I2C)`, `Add local BME680 (I2C)`, `Add local SCD4x (I2C)`, `Add local AHT20+BMP280 (I2C)` | Sensors that give several values: temperature, humidity, pressure, gas resistance, CO₂. One click adds all the sensor's channels. See [Multi-channel sensors](#multi-channel-sensors). |
 | `Add local AHT10/AHT20 (I2C)` | An AHT10, AHT20, AHT21 or AHT25 temperature and humidity sensor: one channel. See [AHT10/AHT20](#aht10aht20). |
 
 !!! warning "Pins"
     Use only free GPIO pins. Pins used for flash, PSRAM, USB or booting are not safe, and on an S3 host GPIO 19 and 20 carry the link to the C6 coprocessor.
+
+## DS18B20 thermometers
+
+DS18B20 sensors share one data wire, the **1-Wire bus**. Each sensor has its own fixed 64-bit address, so many of them can hang on one GPIO pin. The gateway gives each sensor its own Supla thermometer channel.
+
+### Wiring
+
+| DS18B20 | Gateway |
+| --- | --- |
+| GND | GND |
+| VDD | 3.3 V |
+| DATA | A free GPIO pin, and a **4.7 kΩ resistor** between DATA and 3.3 V |
+
+One resistor per pin is enough, however many sensors are on it. Ready-made waterproof sensors have three wires, usually black (GND), red (VDD) and yellow or white (DATA). Use only free pins, as for every local channel (see [Pins](#types) above).
+
+### Find the sensors' addresses
+
+1. On the `Supla channels` tab, open the `Local logic & channels` panel.
+2. Enter the GPIO pin in the number field next to `Scan 1-Wire (GPIO)` (4 by default), then click `Scan 1-Wire (GPIO)`.
+3. The status line of the panel lists the sensors on that pin, for example:
+
+    ```text
+    1-Wire scan, GPIO 4: 2 sensor(s)
+    1. 28FF55CA6B18018D   21.4 °C   channel #12 LOCAL DS18B20 (GPIO)
+    2. 28A1B2C3D4E5F601   19.8 °C   free
+    ```
+
+    Each line has the address, the temperature now, and the channel that already reads this sensor, or `free`.
+
+To tell sensors apart, warm one in your hand and scan again: its temperature goes up.
+
+What the scan can also say:
+
+- `0 sensor(s)` and `Check 3.3 V, GND and the 4.7 kOhm pull-up between DATA and 3.3 V.`: no sensor answered. Check the wiring and the resistor.
+- `no reading` instead of a temperature: the sensor was found but gave no valid reading. Check its power; long cables may need a stronger pull-up (2.2 kΩ).
+- `parasite power`: at least one sensor takes its power from the data wire (VDD connected to GND). This works for a few sensors on short wires; for reliable readings connect VDD to 3.3 V.
+- `GPIO ... can't be used`: the pin is taken by flash, PSRAM, USB, the console, the BOOT button, the status LED or the C6 link. Pick another one.
+
+The scan works whether or not the pin already has DS18B20 channels. It doesn't change any setting.
+
+### Add a channel per sensor
+
+1. Click `Add local DS18B20 (GPIO)` once for each sensor.
+2. Select the new channel in the `Channels` list.
+3. `PARAM(1)`: the sensor's address from the scan, for example `28FF55CA6B18018D`. Click `Save`.
+4. `PARAM(2)`: the GPIO pin. Click `Save`.
+
+If only one sensor is on the pin, you can leave the address empty: the channel then reads the first sensor the bus finds. With two or more sensors, always enter the addresses, because the order in which they are found can change.
+
+Each sensor is read every 10 seconds at full resolution (0.0625 °C). The timings panel isn't used. Channels on the same pin share one bus, and you can use several pins.
+
+A DS18B20 channel can be the source of local actions and Lua rules, like any thermometer.
 
 ## Calculated GPM
 

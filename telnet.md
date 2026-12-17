@@ -48,7 +48,11 @@ Telnet itself is not encrypted – use it only in your own network.
 | `TASKS` | | Task CPU usage |
 | `DIR` | | List LittleFS files |
 | `STATE-STORAGE` | | Were the saved channel states restored at the last boot? |
-| `RESET-STATE-STORAGE` | `CONFIRM` | Clear the saved channel states at the next boot and restart – all channels start from defaults once |
+| `RESET-STATE-STORAGE` | `CONFIRM` | Clear the saved channel states at the next boot and restart – all channels start from defaults once, and the last sensor readings are not kept over this restart |
+| `CONFIG-INFO` | | Size of the Supla settings file (and what it is made of) and the state of the gateway's identity |
+| `CONFIG-RESTORE-IDENTITY` | `guid authkey CONFIRM` | Write a GUID and AuthKey (32 hex digits each, e.g. from a backup) and restart |
+| `CONFIG-NEW-IDENTITY` | `CONFIRM` | Only when the identity is locked: make a new one – the gateway registers as a new device in Supla Cloud |
+| `CONFIG-PRUNE` | `[CONFIRM]` | List the settings left behind by removed channels; with `CONFIRM`, remove them |
 | `RESTART` | `[delay_ms]` | Restart the gateway (default 1000 ms) |
 | `START-GUI` | `[mode] [flags]` | Start the web GUI |
 | `STOP-GUI` | | Stop the web GUI |
@@ -63,7 +67,8 @@ Telnet itself is not encrypted – use it only in your own network.
 | `OPEN-NETWORK` | `[seconds 0..254]` | Permit joining (default 180 s, 0 closes) |
 | `CLOSE-NETWORK` | | Stop permit join |
 | `GET-ZIGBEE-PRIMARY-CHANNEL` | | Show the Zigbee channel |
-| `SET-ZIGBEE-PRIMARY-CHANNEL` | `channel(11..26) CONFIRM` | Change channel and restart |
+| `CHANGE-ZIGBEE-CHANNEL` | `channel(11..26) CONFIRM` | Move the running network to another channel – devices stay paired |
+| `SET-ZIGBEE-PRIMARY-CHANNEL` | `channel(11..26) CONFIRM` | Save the channel for a network formed later (after a Zigbee factory reset) and restart |
 | `GET-ZIGBEE-TX-POWER` | | Show TX power |
 | `SET-ZIGBEE-TX-POWER` | `[dBm -24..20]` | Set TX power (default 20) |
 | `NWK-SCAN` | `[short_address]` | Neighbour table of the coordinator, or of a router (results arrive asynchronously). Not available on S3+C6 builds. |
@@ -120,6 +125,17 @@ WRITE-ATTRIBUTE 5 ONOFF 0x4003 ENUM8 1 0xFF
 CONFIGURE-REPORTING 5 TEMP 0x0000 S16 10 300 50
 CUSTOM-CMD 5 0xEF00 0x00 0x42 4 00010101
 ```
+
+## Gateway identity
+
+The `CONFIG-...` commands belong to the identity guard added in 1.8.31: if the Supla settings file can't be read or has lost the gateway's GUID and AuthKey, the gateway doesn't register as a new device but locks its identity. The console then starts as soon as Wi-Fi is up, even without a Supla connection, so these commands are always within reach.
+
+```
+CONFIG-INFO
+CONFIG-RESTORE-IDENTITY 0123456789ABCDEF0123456789ABCDEF FEDCBA9876543210FEDCBA9876543210 CONFIRM
+```
+
+The AuthKey works like a password: the gateway never writes the arguments of this command to its log. The docs page *Backups and the Supla identity* explains when to use which command and how to get the numbers from a backup.
 
 ## Changes compared to v0.8.x
 

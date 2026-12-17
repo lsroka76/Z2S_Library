@@ -8,10 +8,41 @@ Open it with the `Gateway Update Center` button on the `Gateway` tab, or go to `
 
 - **Online update**: checks GitHub for the latest release and installs it. On an S3 host it also updates the C6 coprocessor; `Update all` updates both.
 - **Upload a file**: install an `update_only` file you downloaded yourself.
+- **Partition backup**: download the gateway's settings, files and Zigbee network to your computer; see [Backups and the Supla identity](backup-identity.md#make-a-backup).
 - **Allow updates from Supla Cloud (no backup)**: lets Supla Cloud offer firmware updates for the gateway. It's off on a new gateway, so turning it on is your agreement. Cloud updates skip the gateway's own backup step, so the Update Center is the safer route.
 
-<!-- TODO(vajera): describe what the Update Center backs up before an update, the order
-     and restarts of "Update all", and what to do if an update fails. -->
+Before an update starts, the Update Center asks whether to back up first: `Backup & Update` downloads the `nvs`, `spiffs` and `zb_storage` areas to your computer, then installs the update; `Update without Backup` skips that. Take the backup: it is the only way back if the gateway loses its settings or its Supla identity.
+
+<!-- TODO(vajera): describe the order and restarts of "Update all", and what to do if an
+     update fails. -->
+
+## What a restart keeps
+
+Devices, channels, local actions, the Lua script and the Zigbee network are stored in flash and survive any restart. Relay states, counters and thermostat settings are restored from Supla's saved channel states; the `Saved channel states` line in the [status panel](web-gui.md#general-information-and-status) tells you whether that worked.
+
+Since 1.8.28, the gateway also keeps the **last readings** of these channels over a planned restart:
+
+- Zigbee thermometers, temperature and humidity sensors, general-purpose measurements and meters;
+- virtual thermhygrometers, dew point and heat index thermometers, and virtual GPM channels.
+
+Without this, those channels show no value after a restart until each sensor reports again, which can take a long time for a battery sensor. Local actions with conditions such as "temperature below 19 °C" could also fire again, just because the first new reading looked like a change.
+
+How it works:
+
+- The values are saved just before a planned restart: `Restart gateway` in the GUI, an update from the Update Center or Supla Cloud, `RESTART` in telnet, a restart from Supla Cloud, and entering configuration mode.
+- At the next start they are restored before local actions are set up, so a restored value doesn't trigger anything. Conditions start from the restored value.
+- A value is restored only while it is still valid: the channel's timeout keeps counting from the last real reading. A channel with no timeout keeps its restored value for at most 30 minutes, and nothing is restored after more than 24 hours off.
+- Readings that were already offline or never arrived are not saved.
+
+Not covered: a power cut, a crash, and a filesystem update. After those, channels start empty as before. `RESET-STATE-STORAGE CONFIRM` in telnet starts clean on purpose: it clears the saved channel states and skips the readings too.
+
+## Going back to an older version
+
+You can install an older `update_only` file in the Update Center like any other. Check these first:
+
+- **Make a backup** before going back.
+- **1.8.0** moved to a newer Supla device library, which converts the settings of thermostat, valve and container channels to a new format. Firmware older than 1.8.0 can't read them, so these channels lose their settings when you go back past 1.8.0.
+- **1.8.30 and older** read only the first 4,160 bytes of the Supla settings file. The gateway keeps a trimmed copy for them, with the identity first, but some channel settings may be missing. See [The Supla settings file](backup-identity.md#the-supla-settings-file).
 
 ## Zigbee device firmware (Zigbee OTA)
 
