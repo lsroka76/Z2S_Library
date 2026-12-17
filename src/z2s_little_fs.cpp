@@ -890,3 +890,148 @@ int8_t Z2S_fileExists(const char *z2s_file_name, bool full_path) {
 
   return LittleFS.exists(file_name) ? 1 : 0;
 }
+/*****************************************************************************/
+// Streaming CRC files (see z2s_little_fs.h)
+
+namespace {
+struct StreamWriteCtx {
+  File     *file;
+  uint32_t  crc;
+  size_t    size;
+};
+
+bool streamWrite(void *wctx, const void *data, size_t len) {
+  StreamWriteCtx *w = static_cast<StreamWriteCtx *>(wctx);
+  if (len == 0) return true;
+  if (w->file->write(static_cast<const uint8_t *>(data), len) != len) {
+    return false;
+  }
+  w->crc   = esp_rom_crc32_le(w->crc, static_cast<const uint8_t *>(data), len);
+  w->size += len;
+  return true;
+}
+
+struct StreamReadCtx {
+  File  *file;
+  size_t left;
+};
+
+size_t streamRead(void *rctx, void *buf, size_t cap) {
+  StreamReadCtx *r = static_cast<StreamReadCtx *>(rctx);
+  if (r->left == 0 || cap == 0) return 0;
+  size_t n = r->file->read(static_cast<uint8_t *>(buf),
+                           cap < r->left ? cap : r->left);
+  r->left -= n;
+  return n;
+}
+}  // namespace
+
+bool Z2S_saveFileWithCRCStream(
+  const char *z2s_file_name, Z2S_FsProducer producer, void *ctx) {
+
+  if (!z2s_file_name || !producer) return false;
+
+  char file_name[Z2S_FS_PATH_MAX] = {};
+  char tmp_name[Z2S_FS_PATH_MAX]  = {};
+  if (!buildGatewayPath(file_name, sizeof(file_name), z2s_file_name) ||
+      !buildGatewayPath(tmp_name, sizeof(tmp_name), z2s_file_name, ".tmp")) {
+    return false;
+  }
+
+  FsMutexGuard guard;
+  if (!guard.locked()) {
+    log_e("Z2S LittleFs: mutex timeout saving stream \"%s\"!", z2s_file_name);
+    return false;
+  }
+  if (!ensureMountedLocked(false) || !ensureGatewayDirLocked()) {
+    return false;
+  }
+
+  File file = LittleFS.open(tmp_name, "w");
+  if (!file) {
+    log_e("Z2S LittleFs: failed to open temp file \"%s\"", tmp_name);
+    return false;
+  }
+
+  FileHeader hdr = {};
+  hdr.magic   = FILE_MAGIC;
+  hdr.version = 1;
+  bool ok = file.write(reinterpret_cast<const uint8_t *>(&hdr), sizeof(hdr)) ==
+            sizeof(hdr);
+
+  StreamWriteCtx w = {&file, 0xFFFFFFFF, 0};
+  if (ok) ok = producer(ctx, streamWrite, &w);
+
+  if (ok) {
+    hdr.dataSize = w.size;
+    hdr.crc32    = w.crc;
+    ok = file.seek(0) &&
+         file.write(reinterpret_cast<const uint8_t *>(&hdr), sizeof(hdr)) ==
+             sizeof(hdr);
+  }
+  file.flush();
+  file.close();
+
+  if (!ok) {
+    log_w("Z2S LittleFs: stream save of \"%s\" failed", z2s_file_name);
+    LittleFS.remove(tmp_name);
+    return false;
+  }
+  if (!atomicRenameLocked(tmp_name, file_name)) {
+    LittleFS.remove(tmp_name);
+    return false;
+  }
+  return true;
+}
+
+Z2S_FsLoadResult Z2S_loadFileWithCRCStream(
+  const char *z2s_file_name, Z2S_FsConsumer consumer, void *ctx) {
+
+  if (!z2s_file_name || !consumer) return Z2S_FsLoadResult::IO_ERROR;
+
+  char file_name[Z2S_FS_PATH_MAX] = {};
+  if (!buildGatewayPath(file_name, sizeof(file_name), z2s_file_name)) {
+    return Z2S_FsLoadResult::IO_ERROR;
+  }
+
+  FsMutexGuard guard;
+  if (!guard.locked()) return Z2S_FsLoadResult::MUTEX_TIMEOUT;
+  if (!ensureMountedLocked(false)) return Z2S_FsLoadResult::IO_ERROR;
+  if (!LittleFS.exists(file_name)) return Z2S_FsLoadResult::NOT_FOUND;
+
+  File file = LittleFS.open(file_name, "r");
+  if (!file) return Z2S_FsLoadResult::IO_ERROR;
+
+  FileHeader hdr = {};
+  if (file.read(reinterpret_cast<uint8_t *>(&hdr), sizeof(hdr)) != sizeof(hdr) ||
+      hdr.magic != FILE_MAGIC ||
+      file.size() != sizeof(FileHeader) + hdr.dataSize) {
+    file.close();
+    return Z2S_FsLoadResult::CORRUPT;
+  }
+
+  // Pass 1: CRC only, so the consumer never sees damaged data
+  uint32_t crc  = 0xFFFFFFFF;
+  size_t   left = hdr.dataSize;
+  uint8_t  buf[256];
+  while (left > 0) {
+    size_t n = file.read(buf, left < sizeof(buf) ? left : sizeof(buf));
+    if (n == 0) break;
+    crc   = esp_rom_crc32_le(crc, buf, n);
+    left -= n;
+  }
+  if (left != 0 || crc != hdr.crc32) {
+    file.close();
+    return Z2S_FsLoadResult::CORRUPT;
+  }
+
+  // Pass 2: hand the payload to the consumer
+  if (!file.seek(sizeof(FileHeader))) {
+    file.close();
+    return Z2S_FsLoadResult::IO_ERROR;
+  }
+  StreamReadCtx r = {&file, hdr.dataSize};
+  bool ok = consumer(ctx, streamRead, &r, hdr.dataSize);
+  file.close();
+  return ok ? Z2S_FsLoadResult::OK : Z2S_FsLoadResult::CORRUPT;
+}

@@ -1078,7 +1078,13 @@ void Z2S_LuaBridge::registerBindings(lua_State* L) {
     {"tft_clear",      l_tft_clear},
     {nullptr,          nullptr}
   };
+#if Z2S_LUA_LAZY_LIBS
+  // functions looked up in 'funcs' (flash) on use; GATEWAY + the prelude's
+  // z2s.on/window/at are stored in the table
+  z2s_lua_lazy_newlib(L, funcs, 4);
+#else
   luaL_newlib(L, funcs);
+#endif
 
   lua_pushinteger(L, GATEWAY_EVENTS_CHANNEL_NUMBER);
   lua_setfield(L, -2, "GATEWAY");

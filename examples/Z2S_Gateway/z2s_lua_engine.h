@@ -207,6 +207,8 @@ class Z2S_LuaEngine {
   void        flushStaleEvents();
   void        publishHeapSnapshot();
 
+  int  compileScript(const char* src, size_t len, const char* name);
+
   bool        loadScriptChunk(const char* src, size_t len, const char* name);
   void        captureLuaError(const char* stage);
   void        collectIfHigh(bool force);

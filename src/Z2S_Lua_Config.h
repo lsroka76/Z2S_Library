@@ -49,6 +49,16 @@
   #ifndef Z2S_LUA_GUARD_MIN_BLOCK
     #define Z2S_LUA_GUARD_MIN_BLOCK (17 * 1024)
   #endif
+  /* Library tables (base, table, string, math, z2s) resolved from flash
+   * on use instead of copied into the VM heap: ~4.5 KB less per VM. */
+  #ifndef Z2S_LUA_LAZY_LIBS
+    #define Z2S_LUA_LAZY_LIBS 1
+  #endif
+  /* Compiled script kept in LittleFS (lua_script_v1.bc): later starts skip
+   * the parser and its load peak (several KB on larger scripts). */
+  #ifndef Z2S_LUA_BYTECODE_CACHE
+    #define Z2S_LUA_BYTECODE_CACHE 1
+  #endif
   #if Z2S_LUA_LEAN
     #define Z2S_LUA_MALLOC_CAPS (MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)
   #else

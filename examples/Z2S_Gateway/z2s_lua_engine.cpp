@@ -440,6 +440,12 @@ void Z2S_LuaEngine::armWatchdog(
 }
 
 void Z2S_LuaEngine::openSafeStdlib(lua_State* L) {
+#if Z2S_LUA_LAZY_LIBS
+  // Library functions are looked up in flash on first use (~4.5 KB less VM
+  // heap); same sandbox: no dofile, loadfile, load, collectgarbage.
+  z2s_lua_open_lazy_stdlib(L);
+  return;
+#endif
   static constexpr luaL_Reg safe_libs[] = {
     {LUA_GNAME,       luaopen_base},
     {LUA_TABLIBNAME,  luaopen_table},
@@ -1497,13 +1503,158 @@ void Z2S_LuaEngine::handleReloadFromFS(bool is_boot) {
         static_cast<unsigned>(_ctx.used_bytes));
 }
 
+
+/*****************************************************************************/
+// Bytecode cache: the script compiled once is kept in LittleFS, so later
+// starts load bytecode instead of running the parser. The parser keeps all
+// constants in a hash table and grows its code arrays by doubling, so a
+// script's load peak is several KB above what it needs once loaded (host
+// sim: 1.2 KB script 23.0 -> 16.6 KB peak). Bytecode keeps debug info, so
+// error messages still show line numbers.
+//
+// The cache is only used when the script's length and FNV-1a hash match and
+// the firmware build is the same one that wrote it (bytecode depends on the
+// exact Lua build); otherwise the script is compiled from source and the
+// cache rewritten. The file has the usual CRC header and the CRC is checked
+// before Lua sees a byte.
+/*****************************************************************************/
+
+namespace {
+
+constexpr const char* kBytecodeCacheFile = "lua_script_v1.bc";
+constexpr uint32_t    kBcMagic           = 0x42434C5AUL;  // "ZLCB"
+
+struct BcHeader {
+  uint32_t magic;
+  uint32_t build_fnv;  // firmware build that produced the bytecode
+  uint32_t src_fnv;
+  uint32_t src_len;
+};
+
+uint32_t fnv1a(const void* data, size_t len, uint32_t h = 0x811C9DC5UL) {
+  const uint8_t* p = static_cast<const uint8_t*>(data);
+  for (size_t i = 0; i < len; ++i) {
+    h ^= p[i];
+    h *= 0x01000193UL;
+  }
+  return h;
+}
+
+uint32_t buildFnv() {
+  static const char kBuild[] = LUA_RELEASE " " __DATE__ " " __TIME__;
+  return fnv1a(kBuild, sizeof(kBuild) - 1);
+}
+
+BcHeader makeBcHeader(const char* src, size_t len) {
+  BcHeader h;
+  h.magic     = kBcMagic;
+  h.build_fnv = buildFnv();
+  h.src_fnv   = fnv1a(src, len);
+  h.src_len   = static_cast<uint32_t>(len);
+  return h;
+}
+
+// Static, not on the worker stack (one VM, used only by the worker task)
+struct BcLoadCtx {
+  lua_State*   L;
+  BcHeader     want;
+  bool         header_ok;
+  int          status;
+  Z2S_FsReadFn read;
+  void*        rctx;
+  char         buf[256];
+};
+BcLoadCtx s_bc_load;
+
+const char* bcReader(lua_State* L, void* ud, size_t* size) {
+  (void)L;
+  BcLoadCtx* c = static_cast<BcLoadCtx*>(ud);
+  *size = c->read(c->rctx, c->buf, sizeof(c->buf));
+  return *size ? c->buf : nullptr;
+}
+
+bool bcConsumer(void* ctx, Z2S_FsReadFn read, void* rctx, size_t size) {
+  BcLoadCtx* c = static_cast<BcLoadCtx*>(ctx);
+  BcHeader   h;
+  if (size <= sizeof(h) || read(rctx, &h, sizeof(h)) != sizeof(h) ||
+      memcmp(&h, &c->want, sizeof(h)) != 0) {
+    return false;  // stale cache: other script or other firmware build
+  }
+  c->header_ok = true;
+  c->read      = read;
+  c->rctx      = rctx;
+  c->status    = lua_load(c->L, bcReader, c, "=z2s_cache", "b");
+  return c->status == LUA_OK;
+}
+
+struct BcSaveCtx {
+  lua_State* L;
+  BcHeader   hdr;
+};
+
+struct BcDumpSink {
+  Z2S_FsWriteFn write;
+  void*         wctx;
+};
+
+int bcDumpWriter(lua_State* L, const void* p, size_t size, void* ud) {
+  (void)L;
+  BcDumpSink* s = static_cast<BcDumpSink*>(ud);
+  return s->write(s->wctx, p, size) ? 0 : 1;
+}
+
+bool bcProducer(void* ctx, Z2S_FsWriteFn write, void* wctx) {
+  BcSaveCtx* c = static_cast<BcSaveCtx*>(ctx);
+  if (!write(wctx, &c->hdr, sizeof(c->hdr))) return false;
+  BcDumpSink sink = {write, wctx};
+  return lua_dump(c->L, bcDumpWriter, &sink, 0 /* keep debug info */) == 0;
+}
+
+}  // namespace
+
+// Leaves the compiled script on the Lua stack and returns LUA_OK, or an
+// error status with the message on the stack (like luaL_loadbufferx).
+int Z2S_LuaEngine::compileScript(const char* src, size_t len, const char* name) {
+#if Z2S_LUA_BYTECODE_CACHE
+  s_bc_load.L         = _lua;
+  s_bc_load.want      = makeBcHeader(src, len);
+  s_bc_load.header_ok = false;
+  s_bc_load.status    = LUA_OK;
+  Z2S_FsLoadResult fr = Z2S_loadFileWithCRCStream(
+      kBytecodeCacheFile, bcConsumer, &s_bc_load);
+  if (fr == Z2S_FsLoadResult::OK) {
+    log_i("[LUA] script loaded from bytecode cache (VM heap=%u B)",
+          static_cast<unsigned>(_ctx.used_bytes));
+    return LUA_OK;
+  }
+  if (s_bc_load.header_ok && s_bc_load.status != LUA_OK) {
+    // matching header but Lua refused the bytecode: drop it, use the source
+    log_w("[LUA] bytecode cache rejected (%s) - compiling source",
+          lua_tostring(_lua, -1));
+    lua_pop(_lua, 1);
+  }
+#endif
+
+  int status = luaL_loadbufferx(_lua, src, len, name, "t");
+
+#if Z2S_LUA_BYTECODE_CACHE
+  if (status == LUA_OK) {
+    BcSaveCtx save = {_lua, makeBcHeader(src, len)};
+    if (!Z2S_saveFileWithCRCStream(kBytecodeCacheFile, bcProducer, &save)) {
+      log_w("[LUA] could not write bytecode cache");
+    }
+  }
+#endif
+  return status;
+}
+
 bool Z2S_LuaEngine::loadScriptChunk(
     const char* src, size_t len, const char* name) {
   if (!_lua || !src || len == 0) return false;
 
   // The parser recurses on the C stack too - cover it with the crash guard
   markExecEnter();
-  int status = luaL_loadbufferx(_lua, src, len, name, "t");
+  int status = compileScript(src, len, name);
   markExecExit();
   if (status != LUA_OK) {
     captureLuaError("compile");

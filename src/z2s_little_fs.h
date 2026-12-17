@@ -96,4 +96,28 @@ int8_t Z2S_fileExists(const char *z2s_file_name, bool full_path = false);
 
 /*****************************************************************************/
 
+/*****************************************************************************/
+// Streaming variants of the CRC files (same on-disk format as
+// Z2S_saveFileWithCRC), for generated data that should not need one big RAM
+// buffer (Lua bytecode cache).
+//
+// Save: 'producer' is called once and pushes the payload in pieces through
+// write(wctx, data, len) (returns false on a write error). The file is
+// written to <name>.tmp, its header patched with size + CRC, then renamed.
+typedef bool (*Z2S_FsWriteFn)(void *wctx, const void *data, size_t len);
+typedef bool (*Z2S_FsProducer)(void *ctx, Z2S_FsWriteFn write, void *wctx);
+bool Z2S_saveFileWithCRCStream(
+  const char *z2s_file_name, Z2S_FsProducer producer, void *ctx);
+
+// Load: checks size + CRC in a first pass (256 B buffer), then calls
+// 'consumer' once; it pulls the payload with read(rctx, buf, cap), which
+// returns the bytes read (0 = end). The FS mutex is held during the call.
+typedef size_t (*Z2S_FsReadFn)(void *rctx, void *buf, size_t cap);
+typedef bool (*Z2S_FsConsumer)(void *ctx, Z2S_FsReadFn read, void *rctx,
+                               size_t payload_size);
+Z2S_FsLoadResult Z2S_loadFileWithCRCStream(
+  const char *z2s_file_name, Z2S_FsConsumer consumer, void *ctx);
+
+/*****************************************************************************/
+
 #endif // Z2S_LITTLE_FS_H_
