@@ -1730,7 +1730,8 @@ void setup() {
   }
 
 #if Z2S_ENABLE_LUA
-  if (!_forced_config) {
+  // "Lua scripting" switch (Gateway tab): off = no task, stack, queue or tab
+  if (!_forced_config && Z2S_LuaEngine::instance().isEnabled()) {
     Z2S_LuaBridge::instance().begin([](const Z2S_LuaEvent &ev) {
       Z2S_LuaEngine::instance().enqueueEvent(ev);
     });

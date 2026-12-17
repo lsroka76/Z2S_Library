@@ -185,6 +185,15 @@ class Z2S_LuaEngine {
 
   // NVS autostart persistence helpers (worker-task serialized)
   bool readAutostartPref();
+ public:
+  // Master switch "Lua scripting" (Gateway tab, applies after a restart).
+  // Off: setup() starts neither the engine nor the bridge, no Lua tab, no
+  // HTTP endpoints. Default on S3 (PSRAM) = on, lean C6 = off. Read once.
+  static constexpr const char* NVS_ENABLED_KEY = "enabled";  // <= 15 chars
+  static constexpr bool ENABLED_DEFAULT = !LEAN;
+  bool isEnabled();
+  bool setEnabled(bool enabled);
+ private:
   void writeAutostartPref(bool enabled);
 
   // Worker-task-only methods (single owner of _lua and _ctx.heap)

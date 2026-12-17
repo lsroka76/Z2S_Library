@@ -262,6 +262,33 @@ void Z2S_LuaEngine::maybeHealCrashCounter() {
   }
 }
 
+bool Z2S_LuaEngine::isEnabled() {
+  // cached: the value only takes effect at boot
+  static int8_t s_enabled = -1;
+  if (s_enabled < 0) {
+    bool en = ENABLED_DEFAULT;
+    Preferences prefs;
+    if (prefs.begin(NVS_AUTOSTART_NS, /*readOnly=*/true)) {
+      en = prefs.getBool(NVS_ENABLED_KEY, ENABLED_DEFAULT);
+      prefs.end();
+    }
+    s_enabled = en ? 1 : 0;
+  }
+  return s_enabled == 1;
+}
+
+bool Z2S_LuaEngine::setEnabled(bool enabled) {
+  Preferences prefs;
+  if (!prefs.begin(NVS_AUTOSTART_NS, /*readOnly=*/false)) {
+    log_e("[LUA] Failed to open NVS '%s' for the enable switch", NVS_AUTOSTART_NS);
+    return false;
+  }
+  prefs.putBool(NVS_ENABLED_KEY, enabled);
+  prefs.end();
+  log_i("[LUA] Lua scripting %s (after restart)", enabled ? "enabled" : "disabled");
+  return true;
+}
+
 bool Z2S_LuaEngine::readAutostartPref() {
   Preferences prefs;
   if (!prefs.begin(NVS_AUTOSTART_NS, /*readOnly=*/true)) {
@@ -474,7 +501,7 @@ void Z2S_LuaEngine::openSafeStdlib(lua_State* L) {
 
 void Z2S_LuaEngine::reserveEarly() {
 #if Z2S_LUA_LEAN
-  if (_started) return;
+  if (_started || !isEnabled()) return;
   evaluateRtcGuardOnBoot();  // idempotent, begin() calls it again
   if (s_lua_rtc_guard.reserved & RTC_LOW_HEAP) {
     return;  // low heap last time: no early reservation

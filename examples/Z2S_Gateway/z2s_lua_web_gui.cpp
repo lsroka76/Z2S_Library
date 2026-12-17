@@ -749,29 +749,27 @@ void Z2S_loopLuaWebGUI(bool force) {
     }
   }
 
-  // 4. Console output (2 KB scratch buffers live in PSRAM on S3 -> 0 B loopTask stack)
+  // 4. Console output. The ~1.8 KB scratch buffers are taken on first use
+  // (PSRAM on S3, internal RAM on C6), so a gateway with Lua switched off
+  // never pays for them and they stay off the loopTask stack.
   {
-#if Z2S_USE_PSRAM
-    // allocated in PSRAM on first use (EXT_RAM_BSS_ATTR is empty in this core)
-    static char (&raw_log)[Z2S_LuaEngine::CONSOLE_BUF_SIZE] =
-      *static_cast<char (*)[Z2S_LuaEngine::CONSOLE_BUF_SIZE]>(
-        z2s_gui_calloc(1, Z2S_LuaEngine::CONSOLE_BUF_SIZE));
-    static char (&esc_log)[1024] =
-      *static_cast<char (*)[1024]>(z2s_gui_calloc(1, 1024));
-#else
-    // static: keeps ~1.8 KB off the loopTask stack on C6
-    static char raw_log[Z2S_LuaEngine::CONSOLE_BUF_SIZE];
-    static char esc_log[1024];
-#endif
+    constexpr size_t RAW_CAP = Z2S_LuaEngine::CONSOLE_BUF_SIZE;
+    constexpr size_t ESC_CAP = 1024;
+    static char *raw_log = nullptr;
+    static char *esc_log = nullptr;
+    if (!raw_log) raw_log = static_cast<char *>(z2s_gui_calloc(1, RAW_CAP));
+    if (!esc_log) esc_log = static_cast<char *>(z2s_gui_calloc(1, ESC_CAP));
+    if (!raw_log || !esc_log) return;  // low heap: try again next refresh
+
     bool console_wrapped = false;
     size_t raw_len = Z2S_LuaEngine::instance().copyConsoleLog(
-        raw_log, sizeof(raw_log), &console_wrapped);
+        raw_log, RAW_CAP, &console_wrapped);
     uint32_t chash = fnv1a32(raw_log, raw_len);
 
     if (force || chash != s_last_console_hash) {
       s_last_console_hash = chash;
       formatConsoleTailForBatch(
-          raw_log, raw_len, esc_log, sizeof(esc_log),
+          raw_log, raw_len, esc_log, ESC_CAP,
           CONSOLE_JSON_CAP, console_wrapped);
       ESPUI.updateControlValue(s_lbl_console, esc_log);
     }

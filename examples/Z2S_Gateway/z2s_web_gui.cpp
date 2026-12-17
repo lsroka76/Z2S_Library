@@ -862,6 +862,9 @@ void updateDeviceInfoLabel(uint8_t device_slot);
 void gatewayCallback(BasicControl *sender, int type, void *param);
 void selectGuiModeCallback(BasicControl *sender, int type, void *param);
 void switchGUIBuildFlagCallback(BasicControl *sender, int type, void *param);
+#if Z2S_ENABLE_LUA
+void switchLuaEnabledCallback(BasicControl *sender, int type, void *param);
+#endif
 void enterWifiDetailsCallback(BasicControl *sender, int type, void *param);
 void textCallback(BasicControl *sender, int type, void *param);
 void generalCallback(BasicControl *sender, int type, void *param);
@@ -2168,6 +2171,13 @@ void buildGatewayTabGUI() {
 		  (long)0, Control::Color::Dark, build_gateway_switcher,
 		  switchGUIBuildFlagCallback, (void *)gui_build_flag_bit);
 	}
+#if Z2S_ENABLE_LUA
+	// Lua tab + engine together (NVS z2s_lua/enabled, read at boot)
+	ESPUI.addControl(
+	  Control::Type::Switcher, "Lua scripting",
+	  Z2S_LuaEngine::instance().isEnabled() ? (long)1 : (long)0,
+	  Control::Color::Dark, build_gateway_switcher, switchLuaEnabledCallback);
+#endif
 	addEmptyLineLabel(build_gateway_switcher);
 
 	gui_start_delay_number = ESPUI.addControl(
@@ -6135,7 +6145,7 @@ void Z2S_buildWebGUI(gui_modes_t mode, uint32_t gui_custom_flags) {
 	}
 
 #if Z2S_ENABLE_LUA
-	Z2S_buildLuaWebGUI();
+	if (Z2S_LuaEngine::instance().isEnabled()) Z2S_buildLuaWebGUI();
 #endif
 
 #if defined(USE_TFT_DISPLAY)
@@ -6183,7 +6193,7 @@ void Z2S_startWebGUI() {
 	ESPUI.begin("ZIGBEE <=> SUPLA CONTROL PANEL");
 
 #if Z2S_ENABLE_LUA
-  Z2S_registerLuaHttpEndpoints();
+  if (Z2S_LuaEngine::instance().isEnabled()) Z2S_registerLuaHttpEndpoints();
 #endif
 
 #if defined(USE_TFT_DISPLAY)
@@ -8114,6 +8124,14 @@ void selectGuiModeCallback(BasicControl *sender, int type, void *param) {
 }
 
 /*****************************************************************************/
+
+#if Z2S_ENABLE_LUA
+void switchLuaEnabledCallback(BasicControl *sender, int type, void *param) {
+
+	(void)type; (void)param;
+	Z2S_LuaEngine::instance().setEnabled(sender->getValueInt() == 1);
+}
+#endif
 
 void switchGUIBuildFlagCallback(BasicControl *sender, int type, void *param) {
 

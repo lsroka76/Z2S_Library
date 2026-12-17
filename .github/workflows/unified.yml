@@ -13,7 +13,6 @@ on:
           - 'fast_no_logs'
           - 'devel_s3'
           - 'devel_tft'
-          - 'devel_c6_lua'
           - 'ncp_only'
       force_prerelease:
         description: 'Force Pre-Release (even for full_release / fast_no_logs / ncp_only)?'
@@ -60,7 +59,11 @@ jobs:
           GW_FLAGS = "-DESPASYNCHTTPUPDATESERVER_MODE=1"
           S3_FLAGS = GW_FLAGS + " -DUSE_GEMINI_PROTOCOL=1 -DCONFIG_ZB_ENABLED=1"
           # C6 has no PSRAM: async_tcp gets 6 KB there (AsyncTCP fork default is 8 KB).
-          C6_FLAGS = GW_FLAGS + " -DCONFIG_ASYNC_TCP_STACK_SIZE=6144"
+          # C6 gateways include Lua (lean, no PSRAM), off by default: the
+          # "Lua scripting" switch on the Gateway tab turns it on (restart).
+          # Lua adds ~169 KB flash and ~3.6 KB static RAM when off.
+          # Z2S_Lua_Unity.c is C: the define reaches C via the compile step.
+          C6_FLAGS = GW_FLAGS + " -DCONFIG_ASYNC_TCP_STACK_SIZE=6144 -DZ2S_ENABLE_LUA=1"
           # no_logs gateway builds: compile SuplaDevice's own SUPLA_LOG_xxx out too
           # (it has a run-time level of its own, not tied to DebugLevel).
           # FLAGS must reach C as well as C++ (see the compile step): srpc.c is C
@@ -104,28 +107,6 @@ jobs:
             "C6_Standalone_8MB_no_logs": ("Z2S_Gateway", "esp32c6", C6_8MB, C6_FLAGS + NO_LOGS,
               "Z2S_Gateway.8MB.OTA.no_logs.update_only.bin",
               "Z2S_Gateway.8MB.OTA.no_logs.full_version.bin"),
-            # C6 8MB with Lua scripting (lean, no PSRAM). Fits only without logs:
-            # Lua adds ~160 KB. Z2S_Lua_Unity.c is C, so the define must reach
-            # compiler.c.extra_flags too (done in the compile step).
-            "C6_Standalone_8MB_lua_no_logs": ("Z2S_Gateway", "esp32c6", C6_8MB,
-              C6_FLAGS + NO_LOGS + " -DZ2S_ENABLE_LUA=1",
-              "Z2S_Gateway.8MB.OTA.lua.no_logs.update_only.bin",
-              "Z2S_Gateway.8MB.OTA.lua.no_logs.full_version.bin"),
-            # Same for C6 4MB (same 3,407,872 B app slot, no OTA): ~3,213 KB.
-            "C6_Standalone_4MB_lua_no_logs": ("Z2S_Gateway", "esp32c6", C6_4MB,
-              C6_FLAGS + NO_LOGS + " -DZ2S_ENABLE_LUA=1",
-              "Z2S_Gateway.4MB.no_OTA.lua.no_logs.update_only.WARNING_NEW_SIZE.bin",
-              "Z2S_Gateway.4MB.no_OTA.lua.no_logs.full_version.bin"),
-            # C6 Lua with info logs: fits since 1.8.50 (-fno-exceptions in
-            # build_opt.h saves ~271 KB). Test build 3,198,166 B of 3,407,872.
-            "C6_Standalone_8MB_lua_logs": ("Z2S_Gateway", "esp32c6", C6_8MB + ",DebugLevel=info",
-              C6_FLAGS + " -DZ2S_ENABLE_LUA=1",
-              "Z2S_Gateway.8MB.OTA.lua.logs.update_only.bin",
-              "Z2S_Gateway.8MB.OTA.lua.logs.full_version.bin"),
-            "C6_Standalone_4MB_lua_logs": ("Z2S_Gateway", "esp32c6", C6_4MB + ",DebugLevel=info",
-              C6_FLAGS + " -DZ2S_ENABLE_LUA=1",
-              "Z2S_Gateway.4MB.no_OTA.lua.logs.update_only.WARNING_NEW_SIZE.bin",
-              "Z2S_Gateway.4MB.no_OTA.lua.logs.full_version.bin"),
             "S3_Host_8MB_logs": ("Z2S_Gateway", "esp32s3", S3_8MB + ",DebugLevel=info", S3_FLAGS,
               "Z2S_Gateway.S3_Host.8MB.OTA.logs.update_only.bin",
               "Z2S_Gateway.S3_Host.8MB.OTA.logs.full_version.bin"),
@@ -180,9 +161,6 @@ jobs:
             # 16 MB TFT build only, until it joins the other modes
             "devel_tft": ["S3_Host_16MB_logs", "S3_Host_16MB_no_logs",
                           "S3_Host_8MB_TFT_noOTA_logs", "S3_Host_8MB_TFT_noOTA_no_logs"],
-            # C6 Lua builds (8MB + 4MB) only, until it is device-tested and joins full_release
-            "devel_c6_lua": ["C6_Standalone_8MB_lua_no_logs", "C6_Standalone_4MB_lua_no_logs",
-                             "C6_Standalone_8MB_lua_logs", "C6_Standalone_4MB_lua_logs"],
             "ncp_only": ["C6_NCP_4MB_logs", "C6_NCP_4MB_no_logs",
                          "C6_NCP_4MB_tx16_rx17_logs", "C6_NCP_4MB_tx16_rx17_no_logs"],
           }
