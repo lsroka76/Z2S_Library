@@ -1,6 +1,8 @@
 #include <supla/network/esp_wifi.h>
 #include <esp_wifi.h>
 
+#include "z2s_supla_tls_client.h"
+
 class Z2S_ESPWifi : public Supla::ESPWifi {
  public:
   using Supla::ESPWifi::ESPWifi; 
@@ -15,6 +17,19 @@ class Z2S_ESPWifi : public Supla::ESPWifi {
     SUPLA_LOG_DEBUG("Z2S WiFi: TX Power set to %.2f dBm (raw: %d)",
                     WiFi.getTxPower() * 0.25f, WiFi.getTxPower());
   }
+
+#if Z2S_SUPLA_BEARSSL
+  // The Supla connection asks the main network interface for its client.
+  // Without PSRAM it gets the BearSSL client (z2s_supla_tls_client.h)
+  // instead of the SDK's mbedTLS one. Same 3 s timeout as ClientBuilder().
+  Supla::Client *createClient() override {
+
+    auto client = new (std::nothrow) Z2S_SuplaTlsClient;
+    if (client)
+      client->setTimeoutMs(3000);
+    return client;
+  }
+#endif
 
   void setZ2STxPower(wifi_power_t power) {
     
