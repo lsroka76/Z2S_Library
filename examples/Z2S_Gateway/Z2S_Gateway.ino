@@ -1047,6 +1047,14 @@ static void Z2S_tlsUsePsram() {}
 
 void setup() {
 
+  // SuplaDevice logs through Serial.println(). The core starts Serial by
+  // itself only on USB OTG chips; on C6 (HW CDC) and UART boards it stays
+  // closed and every SDK log line is dropped. Z2S log_x() lines go straight
+  // to the console and do not need this. no_logs builds skip it.
+#if ARDUHAL_LOG_LEVEL > ARDUHAL_LOG_LEVEL_NONE
+  Serial.begin(115200);
+#endif
+
   // before Wi-Fi and the first TLS connection
   Z2S_tlsUsePsram();
 
