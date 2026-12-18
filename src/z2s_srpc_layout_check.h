@@ -1,8 +1,9 @@
 // Build-time guard: C and C++ must agree on supla-common's TsrpcParams.
 //
 // TsrpcParams (supla-common/srpc.h) has two extra fields (on_packet_sent,
-// on_packet_received) when SRPC_WITH_PACKET_LOG_HOOKS is defined, and that
-// depends on SUPLA_DISABLE_LOGS. srpc.c is C, SuplaSrpc is C++. If a define
+// on_packet_received). Before supla-device 45f94f1 they existed only with
+// SRPC_WITH_PACKET_LOG_HOOKS, which depends on SUPLA_DISABLE_LOGS.
+// srpc.c is C, SuplaSrpc is C++. If a define
 // reaches only one language (1.8.36/1.8.37: -DSUPLA_DISABLE_LOGS only in
 // compiler.cpp.extra_flags), the two sides see different struct layouts,
 // srpc_init() reads user_params from the wrong offset and the Supla
@@ -13,8 +14,8 @@
 //     this file expects (fails if supla-device changes the struct, so the
 //     check gets updated instead of going blind);
 //  2. link time, C vs C++: the C file defines a symbol named after its own
-//     view of the hooks, the C++ file references the symbol named after its
-//     view. A mismatch is an "undefined reference" link error.
+//     view of the layout, the C++ file references the symbol named after
+//     its view. A mismatch is an "undefined reference" link error.
 #ifndef Z2S_SRPC_LAYOUT_CHECK_H_
 #define Z2S_SRPC_LAYOUT_CHECK_H_
 
@@ -31,12 +32,24 @@
 // before_async_call, on_min_version_required, user_params
 #define Z2S_SRPC_PARAMS_BASE_PTRS 7
 
-#ifdef SRPC_WITH_PACKET_LOG_HOOKS
+// supla-device after SUPLA/supla-device@45f94f1 (16 Dec 2026) keeps the two
+// packet-log fields in the struct on devices whatever the logging flags
+// (SRPC_HAS_PACKET_LOG_FIELDS); only the hook calls in srpc.c depend on
+// SUPLA_DISABLE_LOGS. Older versions drop the fields with the hooks.
+#if defined(SRPC_HAS_PACKET_LOG_FIELDS)
+#define Z2S_SRPC_HAS_LOG_FIELDS 1
+#elif defined(SRPC_WITH_PACKET_LOG_HOOKS)
+#define Z2S_SRPC_HAS_LOG_FIELDS 1
+#else
+#define Z2S_SRPC_HAS_LOG_FIELDS 0
+#endif
+
+#if Z2S_SRPC_HAS_LOG_FIELDS
 #define Z2S_SRPC_PARAMS_PTRS (Z2S_SRPC_PARAMS_BASE_PTRS + 2)
-#define Z2S_SRPC_LAYOUT_SYMBOL z2s_srpc_layout_with_log_hooks
+#define Z2S_SRPC_LAYOUT_SYMBOL z2s_srpc_layout_with_log_fields
 #else
 #define Z2S_SRPC_PARAMS_PTRS Z2S_SRPC_PARAMS_BASE_PTRS
-#define Z2S_SRPC_LAYOUT_SYMBOL z2s_srpc_layout_without_log_hooks
+#define Z2S_SRPC_LAYOUT_SYMBOL z2s_srpc_layout_without_log_fields
 #endif
 
 #define Z2S_SRPC_PARAMS_EXPECTED_SIZE (Z2S_SRPC_PARAMS_PTRS * sizeof(void *))

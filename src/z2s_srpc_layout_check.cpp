@@ -8,7 +8,7 @@ static_assert(sizeof(TsrpcParams) == Z2S_SRPC_PARAMS_EXPECTED_SIZE,
               "update z2s_srpc_layout_check.h");
 
 // Defined in z2s_srpc_layout_check.c only under the name of the layout C
-// sees. "undefined reference to z2s_srpc_layout_with(out)_log_hooks" here
+// sees. "undefined reference to z2s_srpc_layout_with(out)_log_fields" here
 // means C and C++ were built with different SUPLA_DISABLE_LOGS /
 // SUPLA_SRPC_PACKET_LOG_ENABLED: pass the same defines to
 // compiler.c.extra_flags and compiler.cpp.extra_flags.
