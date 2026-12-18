@@ -368,8 +368,8 @@ void supla_callback_bridge(int event, int action) {
 
         disableZ2SNotifications();
 
-        // planned restart: keep the last T/H/GPM values (LittleFS is
-        // closed below)
+        // planned restart: keep the last T/H/GPM values (Z2S file I/O is
+        // frozen below)
         Z2S_saveValuesSnapshot(Z2S_VALUES_SNAPSHOT_REASON_RESTART);
         #if defined(USE_GEMINI_PROTOCOL_HOST)
         _zigbee_sync_pending = false;
@@ -380,7 +380,7 @@ void supla_callback_bridge(int event, int action) {
         Zigbee.stop();
         delay(500);
 
-        log_i("software reset - closing LittleFs");
+        log_i("software reset - freezing Z2S file I/O");
 
         _restart_scheduled = true;
 
@@ -388,7 +388,10 @@ void supla_callback_bridge(int event, int action) {
         Z2S_LuaEngine::instance().requestStop();
 #endif
 
-        Z2S_endLittleFs(true);
+        // not Z2S_endLittleFs(true): SuplaDevice saves its config after this
+        // status change (softRestart -> prepareForShutdown); LittleFS is
+        // unmounted in the esp_restart() shutdown handler after that save
+        Z2S_freezeLittleFs();
         return;
       }
 

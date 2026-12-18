@@ -24,6 +24,12 @@ bool Z2S_formatLittleFs();
 
 void Z2S_endLittleFs(bool force_end = false);
 
+// Software restart: block Z2S file I/O but keep LittleFS mounted, so that
+// SuplaDevice can still save its config in softRestart(). LittleFS is then
+// unmounted by an esp_restart() shutdown handler (registered by
+// Z2S_initLittleFs).
+void Z2S_freezeLittleFs();
+
 bool Z2S_lockFs(uint32_t timeout_ms = 2000);
 void Z2S_unlockFs();
 

@@ -11,8 +11,10 @@
  *
  *  1. Every LittleFS access of the Supla config is serialized with Z2S file
  *     I/O (saveMutex). The lock is re-entrant for the task that already holds
- *     saveMutex and it is NOT blocked by Z2S_endLittleFs(true): SuplaDevice
- *     saves its config in softRestart() after STATUS_SOFTWARE_RESET.
+ *     saveMutex and it is NOT blocked by Z2S_freezeLittleFs(): SuplaDevice
+ *     saves its config in softRestart() after STATUS_SOFTWARE_RESET, so the
+ *     gateway only freezes Z2S file I/O there and LittleFS is unmounted in
+ *     the esp_restart() shutdown handler (z2s_little_fs.cpp).
  *
  *  2. commit() is refused when the heap has no block for the serialize
  *     buffer (plain new[] aborts on ESP32 instead of returning nullptr).

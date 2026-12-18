@@ -145,7 +145,7 @@ class Z2S_LuaEngine {
   // Read stored script from LittleFS into caller buffer for Web GUI editor
   bool readStoredScript(char* dst, size_t dst_cap, size_t& out_len);
 
-  // Call on STATUS_SOFTWARE_RESET before Z2S_endLittleFs(true) (terminates worker task)
+  // Call on STATUS_SOFTWARE_RESET before Z2S_freezeLittleFs() (terminates worker task)
   void requestStop(uint32_t wait_ms = 200);
 
   // Thread-safe snapshots for Web GUI diagnostics (zero heap, zero multi_heap races)

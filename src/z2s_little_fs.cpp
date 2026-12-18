@@ -2,6 +2,7 @@
 #include "Z2S_log.h"
 #include <LittleFS.h>
 #include <esp_rom_crc.h>
+#include <esp_system.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
 #include <stdio.h>
@@ -34,6 +35,8 @@ extern bool _restart_scheduled;
 static bool          s_fs_mounted        = false;
 static bool          s_gateway_dir_ready = false;
 static volatile bool s_fs_shutdown       = false;
+
+static void registerShutdownHandlerOnce();
 
 /*****************************************************************************/
 
@@ -214,6 +217,8 @@ bool Z2S_initLittleFs(bool allow_format) {
     return false;
   }
 
+  registerShutdownHandlerOnce();
+
   return ensureMountedLocked(allow_format);
 }
 
@@ -243,17 +248,18 @@ bool Z2S_formatLittleFs() {
 
 /*****************************************************************************/
 
-void Z2S_endLittleFs(bool force_end) {
-
-  if (!force_end) {
-    // Mutex lifetime is now managed internally by FsMutexGuard.
-    // Kept as a no-op for compatibility with legacy call sites.
-    return;
-  }
+static void endLittleFsLocked(TickType_t wait_ticks) {
 
   // Acquire mutex FIRST so any active write completes cleanly before unmount.
+  bool taken = false;
   if (saveMutex != nullptr) {
-    xSemaphoreTake(saveMutex, portMAX_DELAY);
+    taken = (xSemaphoreTake(saveMutex, wait_ticks) == pdTRUE);
+    if (!taken) {
+      // only the shutdown handler waits a bounded time: the restart goes on,
+      // an unmount under a running write would be worse than none
+      s_fs_shutdown = true;
+      return;
+    }
   }
 
   s_fs_shutdown       = true;
@@ -264,8 +270,63 @@ void Z2S_endLittleFs(bool force_end) {
     s_fs_mounted = false;
   }
 
+  if (taken) {
+    xSemaphoreGive(saveMutex);
+  }
+}
+
+void Z2S_endLittleFs(bool force_end) {
+
+  if (!force_end) {
+    // Mutex lifetime is now managed internally by FsMutexGuard.
+    // Kept as a no-op for compatibility with legacy call sites.
+    return;
+  }
+
+  endLittleFsLocked(portMAX_DELAY);
+}
+
+/*****************************************************************************/
+
+void Z2S_freezeLittleFs() {
+
+  // Waits for a running Z2S write, then refuses every later Z2S file access
+  // (FsMutexGuard / Z2S_lockFs / ensureMountedLocked check s_fs_shutdown).
+  // LittleFS stays mounted: the Supla config (Z2S_LittleFsConfig, not gated
+  // by s_fs_shutdown) is still saved by SuplaDevice::softRestart(); the
+  // unmount happens in the esp_restart() shutdown handler below.
+  if (saveMutex != nullptr) {
+    xSemaphoreTake(saveMutex, portMAX_DELAY);
+  }
+
+  s_fs_shutdown = true;
+
   if (saveMutex != nullptr) {
     xSemaphoreGive(saveMutex);
+  }
+}
+
+/*****************************************************************************/
+
+// Runs inside esp_restart(), after SuplaDevice saved its config, for every
+// software restart (SuplaDevice softRestart, ESP.restart, esp_restart).
+static void z2sLittleFsShutdownHandler() {
+
+  if (s_fs_mounted) {
+    endLittleFsLocked(pdMS_TO_TICKS(Z2S_FS_MUTEX_TIMEOUT_MS));
+  }
+}
+
+static void registerShutdownHandlerOnce() {
+
+  static bool registered = false;
+  if (registered) {
+    return;
+  }
+  esp_err_t err = esp_register_shutdown_handler(z2sLittleFsShutdownHandler);
+  registered = (err == ESP_OK) || (err == ESP_ERR_INVALID_STATE);
+  if (!registered) {
+    log_e("Z2S LittleFs: shutdown handler not registered (%d)", (int)err);
   }
 }
 
