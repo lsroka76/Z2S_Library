@@ -138,6 +138,10 @@ After the guard stops Lua, the gateway starts the script again by itself once it
 - `Stop VM` and `Delete Script` cancel a waiting restart. `Reload from Flash` resets the count.
 - A restarted script starts fresh: timers and variables from before the stop are gone.
 
+### Firmware updates
+
+A gateway update from GitHub stops the script on a C6 and gives its memory back before the download starts, because the download needs it. The gateway restarts after the update, and the script starts as usual. If the update fails, the script starts again right away. `Check for updates` doesn't stop the script. If memory is too short for it, it says `Not enough memory for the GitHub check (...)`. Try again later.
+
 | `Auto:` line | Meaning |
 | --- | --- |
 | `waiting: try 1/3 in 5 min if heap recovers` | Lua will start again once the wait is over and memory has been good for 3 minutes. |

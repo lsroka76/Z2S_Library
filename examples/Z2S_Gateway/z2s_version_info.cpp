@@ -4,6 +4,7 @@
 
 #include <atomic>
 
+#include <WiFi.h>
 #include <WiFiClientSecure.h>
 #include <HTTPClient.h>
 #include <HTTPUpdate.h>
@@ -12,6 +13,17 @@
 
 #include <SuplaDevice.h>
 #include <supla/device/sw_update.h>
+
+// Must match Z2S_local_action_handlers.cpp and z2s_pushover.cpp: these macros
+// change the layout of ESP_SSLClient's classes (two layouts corrupt memory).
+#define SSLCLIENT_INSECURE_ONLY
+#define SSLCLIENT_HALF_DUPLEX
+#include <ESP_SSLClient.h>
+
+#include <Z2S_Lua_Config.h>
+#if Z2S_ENABLE_LUA
+#include "z2s_lua_engine.h"
+#endif
 
 // GeminiProtocol.h defines USE_GEMINI_PROTOCOL_HOST on S3 - include it
 // before any #if on that macro
@@ -258,16 +270,52 @@ bool Z2S_otaIsBusy() {
 /*****************************************************************************/
 
 // GitHub answers /releases/latest with a 302 to /releases/tag/vX.Y.Z
+//
+// BearSSL (ESP_SSLClient, half duplex) instead of WiFiClientSecure: one
+// receive/send buffer of 16 KB + 325 B, while mbedTLS takes two ~16.7 KB
+// record buffers. On a C6 the Supla session already holds its two and the
+// Lua arena splits the rest (device log 18 Dec: mbedTLS "Memory allocation
+// failed" with Lua running). GitHub sends full 16 KB records, so the buffer
+// can't be smaller.
+static constexpr size_t GH_TLS_RX = 16384;
+static constexpr size_t GH_TLS_NEED_BLOCK = GH_TLS_RX + 325 + 64;
+
 static bool fetchLatestGatewayTag(
   char *tag, size_t tag_size, char *err, size_t err_size) {
 
-  WiFiClientSecure client;
+  const size_t largest =
+    heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+#if CONFIG_SPIRAM
+  const bool have_psram = heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) >= GH_TLS_NEED_BLOCK;
+#else
+  const bool have_psram = false;
+#endif
+  if (!have_psram && largest < GH_TLS_NEED_BLOCK) {
+    snprintf(err, err_size,
+             "Not enough memory for the GitHub check (largest block %u B, need %u)",
+             (unsigned)largest, (unsigned)GH_TLS_NEED_BLOCK);
+    log_w("OTA check: %s", err);
+    return false;
+  }
+
+  WiFiClient basic;
+  ESP_SSLClient client;
   client.setInsecure();
-  client.setHandshakeTimeout(10);
+  client.setBufferSizes(GH_TLS_RX, 512);
+  client.setDebugLevel(1);
+  client.setClient(&basic);
   client.setTimeout(5000);
 
   if (!client.connect(GITHUB_HOST, 443)) {
-    snprintf(err, err_size, "GitHub connection failed");
+    const size_t now_largest =
+      heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    if (!have_psram && now_largest < GH_TLS_NEED_BLOCK)
+      snprintf(err, err_size,
+               "Not enough memory for the GitHub check (largest block %u B, need %u)",
+               (unsigned)now_largest, (unsigned)GH_TLS_NEED_BLOCK);
+    else
+      snprintf(err, err_size, "GitHub connection failed");
+    client.stop();
     return false;
   }
 
@@ -277,6 +325,7 @@ static bool fetchLatestGatewayTag(
     "User-Agent: ZigBee2Supla-Gateway\r\n"
     "Connection: close\r\n\r\n",
     GITHUB_LATEST_PATH, GITHUB_HOST);
+  client.flush();
 
   uint32_t start_ms = millis();
   while (client.connected() && !client.available() &&
@@ -487,6 +536,13 @@ static void doGatewayInstall() {
   strlcpy(tag, s_ota.gw_latest, sizeof(tag));
   portEXIT_CRITICAL(&s_ota_mux);
 
+#if Z2S_ENABLE_LUA
+  // C6: the download's TLS session needs the memory the Lua arena holds.
+  // The gateway restarts after the update; on failure the script restarts.
+  const bool lua_paused = Z2S_LuaEngine::instance().pauseForUpdate();
+  if (lua_paused) log_i("Gateway OTA: Lua stopped, arena freed");
+#endif
+
   WiFiClientSecure client;
   client.setInsecure();
   client.setHandshakeTimeout(10);
@@ -555,6 +611,11 @@ static void doGatewayInstall() {
       finishJob(OtaJobState::FAILED, msg);
       break;
   }
+
+#if Z2S_ENABLE_LUA
+  if (ret != HTTP_UPDATE_OK && lua_paused)
+    Z2S_LuaEngine::instance().resumeAfterUpdate();
+#endif
 }
 
 /*****************************************************************************/

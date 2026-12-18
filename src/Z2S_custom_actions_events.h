@@ -162,6 +162,10 @@
 #define Z2S_SUPLA_ACTION_SET_COLOR_TEMPERATURE_FIRST_ACTION                   0x5B62
 #define Z2S_SUPLA_ACTION_SET_COLOR_TEMPERATURE_LAST_ACTION                    0x5BC6
 
+//8 subactions - gateway: raise user event 1..8 (subaction 0..7)
+#define Z2S_SUPLA_ACTION_RAISE_USER_EVENT_FIRST_ACTION                        0x5C00
+#define Z2S_SUPLA_ACTION_RAISE_USER_EVENT_LAST_ACTION                         0x5C07
+
 
 /***********************************************************************************/
 
@@ -283,6 +287,7 @@
 
 #define Z2S_SUPLA_EVENT_ON_SUPLA_INITIALIZED                                  0x4009
 #define Z2S_SUPLA_EVENT_ON_SUPLA_REGISTERED_AND_READY                         0x4010
+#define Z2S_SUPLA_EVENT_ON_SUPLA_CONNECTION_LOST                              0x4011
 #define Z2S_SUPLA_EVENT_ON_ZIGBEE_STARTED                                     0x4020
 #define Z2S_SUPLA_EVENT_ON_ZIGBEE_OPEN_NETWORK                                0x4021
 #define Z2S_SUPLA_EVENT_ON_ZIGBEE_CLOSE_NETWORK                               0x4022
@@ -290,9 +295,13 @@
 #define Z2S_SUPLA_EVENT_ON_GUI_STARTED                                        0x4030
 #define Z2S_SUPLA_EVENT_ON_GUI_NOT_STARTED                                    0x4031
 
+#define Z2S_SUPLA_EVENT_ON_TIME_SYNCED                                        0x4040
+#define Z2S_SUPLA_EVENT_ON_LUA_SCRIPT_STARTED                                 0x4050
+
 #define Z2S_SUPLA_EVENT_ON_EVERY_5_SECONDS                                    0x4100
 #define Z2S_SUPLA_EVENT_ON_EVERY_30_SECONDS                                   0x4101
 #define Z2S_SUPLA_EVENT_ON_EVERY_60_SECONDS                                   0x4102
+#define Z2S_SUPLA_EVENT_ON_EVERY_SECOND                                       0x4103
 #define Z2S_SUPLA_EVENT_ON_EVERY_MINUTE                                       0x4110
 #define Z2S_SUPLA_EVENT_ON_EVERY_HOUR                                         0x4111
 #define Z2S_SUPLA_EVENT_ON_MIDNIGHT                                           0x4112
@@ -304,6 +313,10 @@
 
 #define Z2S_SUPLA_EVENT_ON_COPY_ON_STATE                                      0x4300
 #define Z2S_SUPLA_EVENT_ON_COPY_OFF_STATE                                     0x4301
+
+//user events 1..8, raised by Z2S_SUPLA_ACTION_RAISE_USER_EVENT_* or z2s.emit()
+#define Z2S_SUPLA_EVENT_ON_USER_EVENT_1                                       0x4400
+#define Z2S_SUPLA_EVENT_ON_USER_EVENT_8                                       0x4407
 
 #define Z2S_SUPLA_EVENT_ON_CHILD_LOCK_ON                                      0x5000
 #define Z2S_SUPLA_EVENT_ON_CHILD_LOCK_OFF                                     0x5001

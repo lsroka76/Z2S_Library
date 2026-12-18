@@ -130,6 +130,14 @@ class Z2S_LuaEngine {
   bool saveAndReload(const char* src, size_t len);
   bool requestReloadFromFS(bool clear_safe_mode = false, bool is_boot = false);
   bool stopVM();
+
+  // Lean (C6): before a firmware download, stop the script and free its
+  // arena so the update's TLS session gets the memory. Blocks up to wait_ms
+  // until the arena is freed (call from a worker task, not the Lua task).
+  // Returns true if a script was loaded (resumeAfterUpdate() restarts it if
+  // the update fails). No-op on S3 (PSRAM arena).
+  bool pauseForUpdate(uint32_t wait_ms = 2000);
+  void resumeAfterUpdate();
   bool setAutostart(bool enabled);
   bool deleteScriptAndStop();
   bool clearSafeMode(bool reload_now = false);
@@ -161,6 +169,7 @@ class Z2S_LuaEngine {
     SET_AUTOSTART,
     VALIDATE_SYNTAX,
     CLEAR_SCRIPT,
+    PAUSE_UPDATE,
     STOP
   };
 
@@ -215,6 +224,7 @@ class Z2S_LuaEngine {
   void        closeVM(bool keep_arena = false);
   void        handleReloadFromFS(bool is_boot, bool is_auto = false);
   void        handleStopVM();
+  void        handlePauseForUpdate();
   void        handleSetAutostart(bool enabled);
   void        handleValidateSyntax();
   bool        allocArena(bool check_heap = false);
@@ -264,6 +274,7 @@ class Z2S_LuaEngine {
   }
   uint32_t   _guard_last_ms   = 0;      // lean low-heap guard: last sample
   uint8_t    _guard_low_count = 0;
+  volatile bool _paused_for_update = false;  // pauseForUpdate() stopped a loaded script
   bool       _auto_armed       = false;  // waiting for the heap to recover
   uint32_t   _auto_armed_ms    = 0;      // when the wait started
   uint32_t   _auto_wait_ms     = 0;      // backoff for this attempt

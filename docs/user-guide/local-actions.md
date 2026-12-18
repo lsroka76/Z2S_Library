@@ -11,6 +11,24 @@ Local actions are rules that run on the gateway itself, so they keep working whe
     - A cookbook of ready examples, such as a light on motion after sunset or closing a valve on a water leak
     - Limits: how many actions, what runs where
 
+## Gateway events
+
+The `GATEWAY EVENTS` channel is the source for events of the gateway itself:
+
+| Event | When |
+| --- | --- |
+| `ON SUPLA INITIALIZED`, `ON SUPLA REGISTERED AND READY` | Supla start, and every registration with the server (also after a reconnect) |
+| `ON SUPLA CONNECTION LOST` | A registered gateway lost the Supla server (network or server down). Not sent on a planned restart. |
+| `ON ZIGBEE STACK STARTED`, `ON ZIGBEE NETWORK OPEN`, `ON ZIGBEE NETWORK CLOSE` | Zigbee start, pairing opened and closed |
+| `ON GUI STARTED` | The web GUI started |
+| `ON EVERY 5 / 30 / 60 SECONDS`, `ON EVERY 24 HOURS` | Cyclic timer, after a `START TIMER` action on the gateway channel |
+| `ON EVERY MINUTE`, `ON EVERY HOUR`, `ON MIDNIGHT`, `ON SUNRISE`, `ON SUNSET` | Clock and sun, once the clock is synchronised |
+| `ON TIME SYNCED` | Once, when the clock first becomes valid after a start |
+| `ON CLICK 2`, `ON CLICK 3`, `ON CLICK 4` | The gateway's own button. 1 click (pairing), 5 clicks (web GUI) and 10 clicks (config mode) keep their meaning. |
+| `ON USER EVENT 1` … `8` | Raised by the `RAISE USER EVENT` action (subaction 0–7) or by a Lua script with `z2s.emit(n)` |
+
+User events connect local actions and [Lua](lua-api.md#user-events): a rule can raise one for a script to handle, and a script can raise one that starts a rule. Rules that raise each other in a loop stop after 4 levels.
+
 ## Pushover notifications
 
 A local action can send a notification to your phone through [Pushover](https://pushover.net). Enter your API token and user key on the `Pushover` tab, write the messages there, then pick **SEND PUSHOVER MESSAGE** and a message as the action of the gateway channel.

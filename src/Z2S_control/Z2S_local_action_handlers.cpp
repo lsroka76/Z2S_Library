@@ -614,6 +614,23 @@ void GatewayEvents::handleAction(int event, int action) {
         (action <= Z2S_SUPLA_ACTION_PUSHOVER_LAST_ACTION))
       Z2S_pushoverRequest(action - Z2S_SUPLA_ACTION_PUSHOVER_FIRST_ACTION);
 
+    // user events 1..8: GUI rules and Lua (z2s.emit) can raise them, and
+    // both can react to them
+    if ((action >= Z2S_SUPLA_ACTION_RAISE_USER_EVENT_FIRST_ACTION) &&
+        (action <= Z2S_SUPLA_ACTION_RAISE_USER_EVENT_LAST_ACTION)) {
+
+      // a rule "user event 1 -> raise user event 1" would recurse forever
+      if (_user_event_depth >= 4) {
+        log_w("user event 0x%X not raised - rules nested too deep", action);
+        return;
+      }
+      _user_event_depth++;
+      runAction(Z2S_SUPLA_EVENT_ON_USER_EVENT_1 +
+                (action - Z2S_SUPLA_ACTION_RAISE_USER_EVENT_FIRST_ACTION));
+      _user_event_depth--;
+      return;
+    }
+
     switch (action) {
 
       case Z2S_SUPLA_ACTION_START_TIMER: {
@@ -710,11 +727,16 @@ void GatewayEvents::handleAction(int event, int action) {
     case Supla::ON_DEVICE_STATUS_CHANGE:
     case Z2S_SUPLA_EVENT_ON_SUPLA_INITIALIZED:
     case Z2S_SUPLA_EVENT_ON_SUPLA_REGISTERED_AND_READY:
+    case Z2S_SUPLA_EVENT_ON_SUPLA_CONNECTION_LOST:
     case Z2S_SUPLA_EVENT_ON_ZIGBEE_STARTED:
     case Z2S_SUPLA_EVENT_ON_ZIGBEE_OPEN_NETWORK:
     case Z2S_SUPLA_EVENT_ON_ZIGBEE_CLOSE_NETWORK:
     case Z2S_SUPLA_EVENT_ON_GUI_STARTED:
     case Z2S_SUPLA_EVENT_ON_GUI_NOT_STARTED:
+    // gateway's own (config) button: click 1, 5 and 10 are taken
+    case Supla::ON_CLICK_2:
+    case Supla::ON_CLICK_3:
+    case Supla::ON_CLICK_4:
       
       runAction(event);
     break;
@@ -749,6 +771,8 @@ void GatewayEvents::iterateAlways() {
             // Seed silently on first synced boot so stale events never fire
             _last_wall_ymd = ymd;
             _last_wall_min = min_of_day;
+            // ...but say once that the clock is valid now
+            runAction(Z2S_SUPLA_EVENT_ON_TIME_SYNCED);
             Z2S_SunTimes sun = {};
             if (Z2S_Solar::getToday(tm_now, sun) && sun.has_rise_set) {
               if (min_of_day >= static_cast<int16_t>(sun.rise_min)) {
@@ -800,26 +824,31 @@ void GatewayEvents::iterateAlways() {
   if (!_cyclic_event_enabled)
     return;
 
-  if (millis_ms - _cyclic_event_ms < 5000)
+  // 1 s base step; the 5/30/60 s and 24 h events are every n-th step, so
+  // they keep their old timing (first tick5 5 s after START TIMER)
+  if (millis_ms - _cyclic_event_ms < 1000)
     return;
 
-  if (millis_ms - _cyclic_event_ms >= 10000) {
+  if (millis_ms - _cyclic_event_ms >= 2000) {
     
     _cyclic_event_ms = millis_ms;
   } 
   else {
     
-    _cyclic_event_ms += 5000;
+    _cyclic_event_ms += 1000;
   }
 
-  _cyclic_event_counter = (_cyclic_event_counter + 1) % 17280; // 24H
+  _cyclic_event_counter = (_cyclic_event_counter + 1) % 86400; // 24H
 
-  runAction(Z2S_SUPLA_EVENT_ON_EVERY_5_SECONDS);
+  runAction(Z2S_SUPLA_EVENT_ON_EVERY_SECOND);
 
-  if ((_cyclic_event_counter % 6) == 0)
+  if ((_cyclic_event_counter % 5) == 0)
+    runAction(Z2S_SUPLA_EVENT_ON_EVERY_5_SECONDS);
+
+  if ((_cyclic_event_counter % 30) == 0)
     runAction(Z2S_SUPLA_EVENT_ON_EVERY_30_SECONDS);
 
-  if ((_cyclic_event_counter % 12) == 0)
+  if ((_cyclic_event_counter % 60) == 0)
     runAction(Z2S_SUPLA_EVENT_ON_EVERY_60_SECONDS);
 
   if (_cyclic_event_counter == 0)

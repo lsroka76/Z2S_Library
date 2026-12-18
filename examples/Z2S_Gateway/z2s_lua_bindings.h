@@ -135,6 +135,8 @@ class Z2S_LuaBridge {
   static int l_set_color_brightness(lua_State* L);
   static int l_set_cct(lua_State* L);
   static int l_watch(lua_State* L);
+  static int l_emit(lua_State* L);
+  static int l_status(lua_State* L);
   static int l_uptime_s(lua_State* L);
   static int l_time(lua_State* L);
   static int l_sun(lua_State* L);

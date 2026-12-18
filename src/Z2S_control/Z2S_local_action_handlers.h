@@ -294,6 +294,7 @@ class GatewayEvents: public LocalActionHandler {
 
     bool      _disable_actions = false;
     bool      _cyclic_event_enabled = false;
+    uint8_t   _user_event_depth = 0;
     uint32_t  _cyclic_event_ms = 0;
     uint32_t  _cyclic_event_counter = 0;
     uint32_t  _wall_clock_ms = 0;

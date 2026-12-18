@@ -21,6 +21,8 @@ Everything the gateway adds to Lua lives in the `z2s` table. Channel numbers (`c
 | [`z2s.sun([field])`](#time-and-sun) | table, value or `nil` |
 | [`z2s.set_location(lat, lon [, tz_h [, eu_dst]])`](#time-and-sun) | `true` if valid |
 | [`z2s.uptime_s()`, `z2s.tick_ms()`, `z2s.elapsed_ms(ref)`](#timers) | integer |
+| [`z2s.status([field])`](#gateway-state) | table or value |
+| [`z2s.emit(n)`](#user-events) | `true` if queued |
 | `print(...)` | Writes to the `Lua Console Output` and the gateway log |
 | `z2s.GATEWAY` | The gateway's own events channel (254) |
 
@@ -34,13 +36,21 @@ Events for `z2s.on()` and `z2s.watch()`, by name:
 | Buttons | `"press"`, `"release"`, `"hold"`, `"hold_release"`, `"click1"` … `"click5"` |
 | Device | `"online"`, `"offline"` |
 | Thermostat | `"hvac_heating"`, `"hvac_cooling"`, `"hvac_standby"` |
-| Gateway, cyclic (`z2s.GATEWAY`) | `"tick5"`, `"tick30"`, `"tick60"` (every 5, 30, 60 s) and `"tick24h"` |
-| Gateway, clock and sun (`z2s.GATEWAY`) | `"minute"` (every full minute), `"hour"` (HH:00), `"midnight"`, `"sunrise"`, `"sunset"` |
+| Gateway, cyclic (`z2s.GATEWAY`) | `"tick1"`, `"tick5"`, `"tick30"`, `"tick60"` (every 1, 5, 30, 60 s) and `"tick24h"` |
+| Gateway, clock and sun (`z2s.GATEWAY`) | `"minute"` (every full minute), `"hour"` (HH:00), `"midnight"`, `"sunrise"`, `"sunset"`, `"time_synced"` (once, when the clock first becomes valid) |
+| Gateway, state (`z2s.GATEWAY`) | `"script_started"`, `"supla_ready"`, `"supla_lost"`, `"zigbee_started"`, `"pairing_on"`, `"pairing_off"`, `"gui_started"` |
+| Gateway button (`z2s.GATEWAY`) | `"click2"`, `"click3"`, `"click4"`: clicks of the gateway's own button |
+| User events (`z2s.GATEWAY`) | `"user1"` … `"user8"`, see [User events](#user-events) |
 
 Notes:
 
 - Binary sensors (motion, door, flood) send `"on"` and `"off"` along with `"change"`.
 - Subscribing to a `tick*` event starts the gateway's cyclic timer if it isn't running. That timer is shared with local actions.
+- `"tick1"` runs your handler every second, so keep it short. On the C6 the garbage collector also runs more often.
+- `"script_started"` is the first event after every start or reload of the script. It needs no subscription to arrive at `on_event()`, and `z2s.on(z2s.GATEWAY, "script_started", fn)` works as usual.
+- `"supla_ready"` comes after every registration with the Supla server, so also after a reconnect. `"supla_lost"` comes when a registered gateway loses the server (network or server down), but not on a planned restart.
+- `"zigbee_started"` and `"supla_ready"` often come before the script has started. Read [`z2s.status()`](#gateway-state) in `"script_started"` to learn the state at start, and use the events for later changes.
+- On the gateway's button, 1 click opens or closes Zigbee pairing, 5 clicks start the web GUI and 10 clicks enter config mode, so only 2, 3 and 4 clicks are free.
 - Clock and sun events need a synchronised clock (and, for sun events, a location). A sun event that already passed when the gateway started is not sent that day.
 - Z2S's own numeric event IDs can be used too: `0x4000`–`0xFFFF`, except `0x6000`–`0x6063`. A callback receives an event by its name when it has one, otherwise as a number.
 
@@ -227,6 +237,45 @@ if z2s.get(5, "mode") == 2 then z2s.action(5, "switch_white_rgb") end
 | `z2s.uptime_s()` | Seconds since the gateway started |
 | `z2s.tick_ms()` | A millisecond counter. It wraps around, so only use it with `z2s.elapsed_ms()`. |
 | `z2s.elapsed_ms(ref)` | Milliseconds since `ref` (a value of `z2s.tick_ms()`), correct across wrap-around |
+
+## Gateway state
+
+```lua
+z2s.status([field]) -> table | value
+```
+
+| Field | Value |
+| --- | --- |
+| `supla` | Supla status code (17 = registered and ready) |
+| `ready` | `true` when registered with the Supla server |
+| `zigbee` | `true` when the Zigbee stack is running |
+| `pairing` | `true` while Zigbee pairing is open |
+| `time` | `true` when the clock is synchronised |
+| `uptime` | Seconds since the gateway started |
+| `heap` | Free internal RAM, bytes |
+| `block` | Largest free internal RAM block, bytes |
+
+```lua
+z2s.on(z2s.GATEWAY, "script_started", function()
+  local st = z2s.status()
+  if not st.ready then print("Supla not connected yet") end
+end)
+```
+
+## User events
+
+```lua
+z2s.emit(n) -> bool
+```
+
+Raises user event `n` (1–8) on the gateway channel. Both sides see it:
+
+- Lua: `z2s.on(z2s.GATEWAY, "user1", fn)` … `"user8"`.
+- Local actions: source `GATEWAY EVENTS`, event `ON USER EVENT 1` … `8`.
+
+A local action raises one with the action **RAISE USER EVENT** on the gateway channel, with subaction 0–7 for events 1–8. In Lua that is the same as `z2s.emit(n)` or `z2s.action(z2s.GATEWAY, 0x5C00 + n - 1)`.
+
+So a local action can call a Lua handler (for example a Zigbee button rule that raises `user1`), and a script can start a local action (for example a Pushover message bound to `ON USER EVENT 2`). Local actions that raise each other in a loop stop after 4 levels. A Lua handler that emits the event it handles runs again and again, so don't do that.
 
 ## Low-level events
 

@@ -112,6 +112,7 @@ static constexpr NameIdEntry EVENT_ALIASES[] = {
   {"hvac_heating",  static_cast<uint32_t>(Supla::Event::ON_HVAC_HEATING)},
   {"hvac_cooling",  static_cast<uint32_t>(Supla::Event::ON_HVAC_COOLING)},
   {"hvac_standby",  static_cast<uint32_t>(Supla::Event::ON_HVAC_STANDBY)},
+  {"tick1",         Z2S_SUPLA_EVENT_ON_EVERY_SECOND},
   {"tick5",         Z2S_SUPLA_EVENT_ON_EVERY_5_SECONDS},
   {"tick30",        Z2S_SUPLA_EVENT_ON_EVERY_30_SECONDS},
   {"tick60",        Z2S_SUPLA_EVENT_ON_EVERY_60_SECONDS},
@@ -121,6 +122,23 @@ static constexpr NameIdEntry EVENT_ALIASES[] = {
   {"midnight",      Z2S_SUPLA_EVENT_ON_MIDNIGHT},
   {"sunrise",       Z2S_SUPLA_EVENT_ON_SUNRISE},
   {"sunset",        Z2S_SUPLA_EVENT_ON_SUNSET},
+  // gateway state (z2s.GATEWAY)
+  {"supla_ready",   Z2S_SUPLA_EVENT_ON_SUPLA_REGISTERED_AND_READY},
+  {"supla_lost",    Z2S_SUPLA_EVENT_ON_SUPLA_CONNECTION_LOST},
+  {"zigbee_started", Z2S_SUPLA_EVENT_ON_ZIGBEE_STARTED},
+  {"pairing_on",    Z2S_SUPLA_EVENT_ON_ZIGBEE_OPEN_NETWORK},
+  {"pairing_off",   Z2S_SUPLA_EVENT_ON_ZIGBEE_CLOSE_NETWORK},
+  {"gui_started",   Z2S_SUPLA_EVENT_ON_GUI_STARTED},
+  {"time_synced",   Z2S_SUPLA_EVENT_ON_TIME_SYNCED},
+  {"script_started", Z2S_SUPLA_EVENT_ON_LUA_SCRIPT_STARTED},
+  {"user1",         Z2S_SUPLA_EVENT_ON_USER_EVENT_1 + 0},
+  {"user2",         Z2S_SUPLA_EVENT_ON_USER_EVENT_1 + 1},
+  {"user3",         Z2S_SUPLA_EVENT_ON_USER_EVENT_1 + 2},
+  {"user4",         Z2S_SUPLA_EVENT_ON_USER_EVENT_1 + 3},
+  {"user5",         Z2S_SUPLA_EVENT_ON_USER_EVENT_1 + 4},
+  {"user6",         Z2S_SUPLA_EVENT_ON_USER_EVENT_1 + 5},
+  {"user7",         Z2S_SUPLA_EVENT_ON_USER_EVENT_1 + 6},
+  {"user8",         Z2S_SUPLA_EVENT_ON_USER_EVENT_1 + 7},
 };
 
 static bool lookupAlias(const NameIdEntry* table, size_t count,
@@ -474,9 +492,10 @@ void Z2S_LuaBridge::execWatch(uint8_t ch, uint32_t native_event_id) {
 
   uint16_t evt = static_cast<uint16_t>(native_event_id);
 
-  // Auto-start GatewayEvents cyclic timer when watching tick5/30/60/24h
+  // Auto-start GatewayEvents cyclic timer when watching tick1/5/30/60/24h
   if (ch == GATEWAY_EVENTS_CHANNEL_NUMBER &&
-      (evt == Z2S_SUPLA_EVENT_ON_EVERY_5_SECONDS ||
+      (evt == Z2S_SUPLA_EVENT_ON_EVERY_SECOND ||
+       evt == Z2S_SUPLA_EVENT_ON_EVERY_5_SECONDS ||
        evt == Z2S_SUPLA_EVENT_ON_EVERY_30_SECONDS ||
        evt == Z2S_SUPLA_EVENT_ON_EVERY_60_SECONDS ||
        evt == Z2S_SUPLA_EVENT_ON_EVERY_24_HOURS)) {
@@ -844,6 +863,49 @@ int Z2S_LuaBridge::l_uptime_s(lua_State* L) {
   return 1;
 }
 
+// z2s.emit(n): raise gateway user event n (1..8). GUI rules on the gateway
+// channel and Lua watches ("user1".."user8") both see it.
+int Z2S_LuaBridge::l_emit(lua_State* L) {
+  lua_Integer n = luaL_checkinteger(L, 1);
+  luaL_argcheck(L, n >= 1 && n <= 8, 1, "user event must be 1..8");
+
+  Z2S_LuaCmd cmd{};
+  cmd.type    = Z2S_LuaCmdType::ACTION;
+  cmd.channel = GATEWAY_EVENTS_CHANNEL_NUMBER;
+  cmd.arg_u32 = Z2S_SUPLA_ACTION_RAISE_USER_EVENT_FIRST_ACTION +
+                static_cast<uint32_t>(n - 1);
+
+  lua_pushboolean(L, instance().enqueueCmd(cmd) ? 1 : 0);
+  return 1;
+}
+
+// z2s.status(): gateway state now, for scripts that start after the boot
+// events (supla_ready, zigbee_started, time_synced) have already fired.
+// Plain reads only - safe from the Lua task.
+int Z2S_LuaBridge::l_status(lua_State* L) {
+  const int8_t supla = SuplaDevice.getCurrentStatus();
+  lua_createtable(L, 0, 8);
+  luaSetIntField(L, "supla", supla);
+  lua_pushboolean(L, supla == STATUS_REGISTERED_AND_READY);
+  lua_setfield(L, -2, "ready");
+  lua_pushboolean(L, Zigbee.started());
+  lua_setfield(L, -2, "zigbee");
+  lua_pushboolean(L, Zigbee.isNetworkOpen());
+  lua_setfield(L, -2, "pairing");
+  lua_pushboolean(L, time(nullptr) >= Z2S_LUA_MIN_VALID_TIME);
+  lua_setfield(L, -2, "time");
+  luaSetIntField(L, "uptime", static_cast<lua_Integer>(
+      SuplaDevice.uptime.getUptime()));
+  luaSetIntField(L, "heap", static_cast<lua_Integer>(
+      heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)));
+  luaSetIntField(L, "block", static_cast<lua_Integer>(
+      heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)));
+  if (lua_type(L, 1) == LUA_TSTRING) {
+    lua_getfield(L, -1, lua_tostring(L, 1));   // z2s.status("ready")
+  }
+  return 1;
+}
+
 int Z2S_LuaBridge::l_time(lua_State* L) {
   time_t now = time(nullptr);
   if (now < Z2S_LUA_MIN_VALID_TIME) {
@@ -1067,6 +1129,8 @@ void Z2S_LuaBridge::registerBindings(lua_State* L) {
     {"set_color_brightness", l_set_color_brightness},
     {"set_cct",        l_set_cct},
     {"watch",         l_watch},
+    {"emit",           l_emit},
+    {"status",         l_status},
     {"uptime_s",       l_uptime_s},
     {"time",           l_time},
     {"sun",            l_sun},

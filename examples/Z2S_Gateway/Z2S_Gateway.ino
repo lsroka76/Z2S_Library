@@ -343,6 +343,20 @@ void supla_callback_bridge(int event, int action) {
       int8_t sd_current_status = SuplaDevice.getCurrentStatus();
       log_i("Supla device status changed to %u", sd_current_status);
 
+      // registered before and not any more (network or server gone); a
+      // planned restart is not a lost connection
+      static bool _supla_was_ready = false;
+
+      if (sd_current_status == STATUS_REGISTERED_AND_READY) {
+
+        _supla_was_ready = true;
+      } else if (_supla_was_ready &&
+                 (sd_current_status != STATUS_SOFTWARE_RESET)) {
+
+        _supla_was_ready = false;
+        handleGatewayEvent(Z2S_SUPLA_EVENT_ON_SUPLA_CONNECTION_LOST);
+      }
+
       if ((sd_current_status == STATUS_UNKNOWN_SERVER_ADDRESS) || 
           (sd_current_status == STATUS_MISSING_CREDENTIALS)) {
 
@@ -487,6 +501,15 @@ void supla_callback_bridge(int event, int action) {
 
       initGUI();
     } break; 
+
+
+    // free gateway button clicks -> gateway events (GUI rules and Lua)
+    case Supla::ON_CLICK_2:
+    case Supla::ON_CLICK_3:
+    case Supla::ON_CLICK_4:
+
+      handleGatewayEvent(event);
+    break;
   }
 }
 
@@ -1150,6 +1173,9 @@ void setup() {
   buttonCfg->addAction(Supla::TURN_ON, AHwC, Supla::ON_CLICK_1);
   buttonCfg->addAction(Supla::TURN_ON, AHwC, Supla::ON_CLICK_5);
   buttonCfg->addAction(Supla::TURN_ON, AHwC, Supla::ON_CLICK_10);
+  buttonCfg->addAction(Supla::TURN_ON, AHwC, Supla::ON_CLICK_2);
+  buttonCfg->addAction(Supla::TURN_ON, AHwC, Supla::ON_CLICK_3);
+  buttonCfg->addAction(Supla::TURN_ON, AHwC, Supla::ON_CLICK_4);
 
   SuplaDevice.addAction(
     Z2S_SUPLA_ACTION_DEVICE_STATUS_CHANGE, AHwC, 

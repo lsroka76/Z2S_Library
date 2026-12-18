@@ -582,6 +582,10 @@ inline constexpr Supla_action_type_t Supla_actions [] PROGMEM = {
 	{ .Supla_action_id = (Supla::Action)Z2S_SUPLA_ACTION_STOP_TIMER,
 		.Supla_action_name = "STOP TIMER" },
 
+	{ .Supla_action_id = (Supla::Action)Z2S_SUPLA_ACTION_RAISE_USER_EVENT_FIRST_ACTION,
+		.Supla_action_name = "RAISE USER EVENT (SUBACTION 0-7 = EVENT 1-8)",
+		.max_subactions_number = 8 },
+
 	{ .Supla_action_id = (Supla::Action)Z2S_SUPLA_ACTION_TURN_ON_LED_WHITE,
 		.Supla_action_name = "TURN ON LED (WHITE)" },
 
@@ -859,6 +863,9 @@ inline constexpr Supla_event_type_t Supla_events [] PROGMEM = {
 	{ .Supla_event_id = Z2S_SUPLA_EVENT_ON_SUPLA_REGISTERED_AND_READY,
 		.Supla_event_name =  "ON SUPLA REGISTERED AND READY" },
 
+	{ .Supla_event_id = Z2S_SUPLA_EVENT_ON_SUPLA_CONNECTION_LOST,
+		.Supla_event_name =  "ON SUPLA CONNECTION LOST" },
+
 	{ .Supla_event_id = Z2S_SUPLA_EVENT_ON_ZIGBEE_STARTED,
 		.Supla_event_name =  "ON ZIGBEE STACK STARTED" },
 
@@ -897,6 +904,33 @@ inline constexpr Supla_event_type_t Supla_events [] PROGMEM = {
 
 	{ .Supla_event_id = Z2S_SUPLA_EVENT_ON_SUNSET,
 		.Supla_event_name =  "ON SUNSET" },
+
+	{ .Supla_event_id = Z2S_SUPLA_EVENT_ON_TIME_SYNCED,
+		.Supla_event_name =  "ON TIME SYNCED" },
+
+	{ .Supla_event_id = Z2S_SUPLA_EVENT_ON_USER_EVENT_1 + 0,
+		.Supla_event_name =  "ON USER EVENT 1" },
+
+	{ .Supla_event_id = Z2S_SUPLA_EVENT_ON_USER_EVENT_1 + 1,
+		.Supla_event_name =  "ON USER EVENT 2" },
+
+	{ .Supla_event_id = Z2S_SUPLA_EVENT_ON_USER_EVENT_1 + 2,
+		.Supla_event_name =  "ON USER EVENT 3" },
+
+	{ .Supla_event_id = Z2S_SUPLA_EVENT_ON_USER_EVENT_1 + 3,
+		.Supla_event_name =  "ON USER EVENT 4" },
+
+	{ .Supla_event_id = Z2S_SUPLA_EVENT_ON_USER_EVENT_1 + 4,
+		.Supla_event_name =  "ON USER EVENT 5" },
+
+	{ .Supla_event_id = Z2S_SUPLA_EVENT_ON_USER_EVENT_1 + 5,
+		.Supla_event_name =  "ON USER EVENT 6" },
+
+	{ .Supla_event_id = Z2S_SUPLA_EVENT_ON_USER_EVENT_1 + 6,
+		.Supla_event_name =  "ON USER EVENT 7" },
+
+	{ .Supla_event_id = Z2S_SUPLA_EVENT_ON_USER_EVENT_1 + 7,
+		.Supla_event_name =  "ON USER EVENT 8" },
 
 	{ .Supla_event_id = Z2S_SUPLA_EVENT_ON_COPY_ON_STATE,
 		.Supla_event_name =  "ON COPY ON STATE" },

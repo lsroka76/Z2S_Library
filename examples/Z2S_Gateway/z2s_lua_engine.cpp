@@ -16,6 +16,8 @@
 #include <SuplaDevice.h>
 #endif
 
+#include <Z2S_custom_actions_events.h>
+#include <Z2S_control/Z2S_local_action_handlers.h>  // GATEWAY_EVENTS_CHANNEL_NUMBER
 #include "z2s_little_fs.h"
 
 /*****************************************************************************/
@@ -962,6 +964,49 @@ bool Z2S_LuaEngine::stopVM() {
   return sendControlMsg(msg, /*to_front=*/true);
 }
 
+bool Z2S_LuaEngine::pauseForUpdate(uint32_t wait_ms) {
+#if Z2S_LUA_LEAN
+  if (!_started || !_msg_queue || _worker_stopped) return false;
+  if (!arenaHeld()) return false;  // nothing loaded, nothing to give back
+  WorkerMsg msg{};
+  msg.type = MsgType::PAUSE_UPDATE;
+  if (!sendControlMsg(msg, /*to_front=*/true)) return false;
+  const uint32_t start = millis();
+  while (arenaHeld() && (millis() - start) < wait_ms) {
+    vTaskDelay(pdMS_TO_TICKS(20));
+  }
+  if (arenaHeld()) log_w("[LUA] arena still held %lu ms after the update pause",
+                         static_cast<unsigned long>(wait_ms));
+  return _paused_for_update;
+#else
+  (void)wait_ms;
+  return false;
+#endif
+}
+
+void Z2S_LuaEngine::resumeAfterUpdate() {
+  if (!_paused_for_update) return;
+  _paused_for_update = false;
+  log_i("[LUA] update did not finish - starting the script again");
+  requestReloadFromFS(/*clear_safe_mode=*/false, /*is_boot=*/false);
+}
+
+// Worker: like Stop, but also gives the arena back (lean) and remembers
+// whether a script was loaded, so a failed update can start it again.
+void Z2S_LuaEngine::handlePauseForUpdate() {
+  const bool had_script = (_lua != nullptr) || (_ctx.slab_ptr != nullptr);
+  Z2S_LuaBridge::instance().enqueueUnwatchAll();
+  flushStaleEvents();
+  _ctx.force_abort = false;
+  closeVM();
+  disarmAutoRestart();
+  _paused_for_update = had_script;  // before the arena goes: the waiter reads it after
+  freeArena();
+  setErrorStatus(Z2S_LuaState::STOPPED, "Stopped for a firmware update; arena freed");
+  static constexpr char kMsg[] = "[LUA] Stopped for a firmware update (arena freed)\n";
+  appendConsole(kMsg, sizeof(kMsg) - 1);
+}
+
 bool Z2S_LuaEngine::setAutostart(bool enabled) {
   if (!_started || !_msg_queue || _worker_stopped) return false;
 
@@ -1373,6 +1418,11 @@ void Z2S_LuaEngine::workerLoop() {
         publishHeapSnapshot();
         break;
 
+      case MsgType::PAUSE_UPDATE:
+        handlePauseForUpdate();
+        publishHeapSnapshot();
+        break;
+
       case MsgType::SET_AUTOSTART:
         handleSetAutostart((msg.flags & 0x01) != 0);
         break;
@@ -1711,6 +1761,15 @@ void Z2S_LuaEngine::handleReloadFromFS(bool is_boot, bool is_auto) {
   log_i("[LUA] Script loaded OK (%u bytes, VM heap=%u B)",
         static_cast<unsigned>(script_len),
         static_cast<unsigned>(_ctx.used_bytes));
+
+  // first event of every (re)load: z2s.on(z2s.GATEWAY, "script_started", fn)
+  // or on_event() - the place to read z2s.status() and set things up.
+  // Delivered here directly, so it needs no watch and can't be missed.
+  Z2S_LuaEvent started_ev{};
+  started_ev.channel    = GATEWAY_EVENTS_CHANNEL_NUMBER;
+  started_ev.watch_slot = 0xFF;
+  started_ev.event_id   = Z2S_SUPLA_EVENT_ON_LUA_SCRIPT_STARTED;
+  handleEvent(started_ev);
 }
 
 

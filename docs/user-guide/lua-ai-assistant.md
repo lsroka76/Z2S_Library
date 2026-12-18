@@ -121,14 +121,19 @@ z2s.get_pin(ch, pin) -> bool | nil;  z2s.set_pin(ch, pin [, state])
 z2s.watch(ch [, evt]) -> bool   (low level, for on_event)
 Events: "change","on","off","open","close","press","release","hold","hold_release",
   "click1".."click5","online","offline","hvac_heating","hvac_cooling","hvac_standby";
-  gateway (z2s.GATEWAY): "tick5","tick30","tick60","tick24h","minute","hour","midnight",
-  "sunrise","sunset". Binary sensors send "on"/"off" and "change".
+  gateway (z2s.GATEWAY): "tick1","tick5","tick30","tick60","tick24h","minute","hour","midnight",
+  "sunrise","sunset","time_synced","script_started","supla_ready","supla_lost",
+  "zigbee_started","pairing_on","pairing_off","gui_started","click2".."click4" (gateway
+  button), "user1".."user8". Binary sensors send "on"/"off" and "change".
+  "script_started" is the first event after every (re)load; boot events may come before it.
 z2s.time([field]) -> {hour, minute, second, weekday(1=Mon), day, month, year, unix} | value | nil
 z2s.sun([field]) -> {sunrise, rise, sunset, set (minutes), rise_str, set_str ("HH:MM"),
   is_day} | value | nil
 z2s.set_location(lat, lon [, tz_h [, eu_dst]])  this script only; eu_dst must be true/false
   (0 is truthy in Lua); with tz_h given and eu_dst omitted, summer time is OFF.
 z2s.uptime_s(), z2s.tick_ms() (wraps; only use with elapsed_ms), z2s.elapsed_ms(ref)
+z2s.status([field]) -> {supla (17 = ready), ready, zigbee, pairing, time, uptime, heap, block}
+z2s.emit(n) -> bool   raise gateway user event 1..8 (also seen by local actions)
 z2s.GATEWAY = 254;  print(...) writes to the Lua console.
 ```
 
