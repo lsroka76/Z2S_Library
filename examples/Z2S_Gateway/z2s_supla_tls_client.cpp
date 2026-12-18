@@ -15,7 +15,7 @@
 #include <lwip/tcpip.h>
 #include <lwip/apps/sntp.h>
 
-#include <supla/log_wrapper.h>
+#include <Z2S_log.h>  // Z2S log_x(): same output and level as the rest of Z2S
 #include <supla/network/esp32_tcp_abort.h>
 
 // Only for BearSSL (bundled with ESP_SSLClient). These macros must match
@@ -106,7 +106,7 @@ void sntpStart() {
   s_sntp_tried   = true;
   s_sntp_running = true;
   sntpCall(true);
-  SUPLA_LOG_INFO("Supla TLS: no valid clock, asking SNTP");
+  log_i("Supla TLS: no valid clock, asking SNTP");
 }
 
 void sntpStop() {
@@ -401,7 +401,7 @@ Supla::Client::ConnectResult Z2S_SuplaTlsClient::startSdk(const char *reason) {
   sntpStop();
   mode_ = Mode::Sdk;
   s_last_engine = Engine::MbedTls;
-  SUPLA_LOG_INFO("Supla TLS: %s, this connection uses mbedTLS", reason);
+  log_i("Supla TLS: %s, this connection uses mbedTLS", reason);
   noteProgress();
   return EspAsyncClient::startTransport(connectionHost(), port_);
 }
@@ -426,7 +426,7 @@ Supla::Client::ConnectResult Z2S_SuplaTlsClient::pollTransport() {
     case Mode::WaitTime:
       if (clockValid()) {
         sntpStop();
-        SUPLA_LOG_INFO("Supla TLS: clock set by SNTP");
+        log_i("Supla TLS: clock set by SNTP");
         return startBear();
       }
       if (millis() - waitStart_ >= kSntpWaitMs)
@@ -509,7 +509,7 @@ Supla::Client::ConnectResult Z2S_SuplaTlsClient::pollBear() {
     return failTls(br_ssl_engine_last_error(&tls_->cc.eng));
   if (state & (BR_SSL_SENDAPP | BR_SSL_RECVAPP)) {
     tls_->releaseVerifier();
-    SUPLA_LOG_INFO("Supla TLS: BearSSL %s, buffers %u+%u B, free heap %u, "
+    log_i("Supla TLS: BearSSL %s, buffers %u+%u B, free heap %u, "
                    "largest %u",
                    tls_->output ? "full duplex" : "16K half duplex",
                    (unsigned)tls_->input_size, (unsigned)tls_->output_size,
@@ -525,7 +525,7 @@ Supla::Client::ConnectResult Z2S_SuplaTlsClient::failTls(int error) {
   using CE = Supla::ConnectionError;
   if (error == BR_ERR_TOO_LARGE && !s_full_records) {
     s_full_records = true;
-    SUPLA_LOG_WARNING("Supla TLS: server ignored max_fragment_length, next "
+    log_w("Supla TLS: server ignored max_fragment_length, next "
                       "attempts use one 16 KB buffer");
   }
   switch (error) {
@@ -537,7 +537,7 @@ Supla::Client::ConnectResult Z2S_SuplaTlsClient::failTls(int error) {
                              ? CE::CERTIFICATE_ERROR : CE::TLS_ERROR;
       break;
   }
-  SUPLA_LOG_WARNING("Supla TLS: BearSSL handshake failed, error %d", error);
+  log_w("Supla TLS: BearSSL handshake failed, error %d", error);
   setFailure(kTlsHandshakeFailed, error);
   return ConnectResult::Failed;
 }
@@ -551,7 +551,7 @@ bool Z2S_SuplaTlsClient::setupTls() {
     tls_->anchors = new (std::nothrow) Anchors;
     if (!tls_->anchors) return false;
     if (!tls_->anchors->parsePem(rootCACert)) {
-      SUPLA_LOG_ERROR("Supla TLS: CA certificate parse failed");
+      log_e("Supla TLS: CA certificate parse failed");
       connectionError_ = Supla::ConnectionError::CERTIFICATE_ERROR;
       setFailure(kCaParseFailed);
       return false;
@@ -601,7 +601,7 @@ bool Z2S_SuplaTlsClient::setupTls() {
   memset(entropy, 0, sizeof(entropy));
 
   if (!br_ssl_client_reset(&tls_->cc, connectionHost(), 0)) {
-    SUPLA_LOG_ERROR("Supla TLS: BearSSL reset failed, error %d",
+    log_e("Supla TLS: BearSSL reset failed, error %d",
                     br_ssl_engine_last_error(engine));
     return false;
   }
@@ -702,7 +702,7 @@ int Z2S_SuplaTlsClient::readImp(uint8_t *data, size_t size) {
   if (!avail) {
     if (failed_ || peerClosed_) {
       if (failed_)
-        SUPLA_LOG_WARNING("Supla TLS: connection lost, error %d",
+        log_w("Supla TLS: connection lost, error %d",
                           br_ssl_engine_last_error(&tls_->cc.eng));
       connectionError_ = Supla::ConnectionError::CONNECTION_LOST;
       stop();
