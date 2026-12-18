@@ -168,6 +168,7 @@
 #define Z2S_DEVICE_DESC_TUYA_PRESENCE_SENSOR_4IN1           0x2310
 #define Z2S_DEVICE_DESC_TUYA_PRESENCE_SENSOR_RELAY          0x2315
 #define Z2S_DEVICE_DESC_TUYA_PRESENCE_SENSOR_NEO            0x2320
+#define Z2S_DEVICE_DESC_TUYA_PRESENCE_SENSOR_NEO_PS10B2     0x2321
 #define Z2S_DEVICE_DESC_TUYA_PRESENCE_SENSOR_ZG205Z         0x2325
 #define Z2S_DEVICE_DESC_TUYA_PRESENCE_SENSOR_ZG205ZL        0x2326
 #define Z2S_DEVICE_DESC_TUYA_PRESENCE_SENSOR_ZG205ZA        0x2327
@@ -3736,6 +3737,12 @@ inline constexpr z2s_device_desc_t Z2S_DEVICES_DESC[] PROGMEM [[maybe_unused]] =
     .z2s_device_clusters = { ESP_ZB_ZCL_CLUSTER_ID_POWER_CONFIG,
                              TUYA_PRIVATE_CLUSTER_EF00 }},
 
+  {	.z2s_device_desc_id = Z2S_DEVICE_DESC_TUYA_PRESENCE_SENSOR_NEO_PS10B2,
+    .z2s_device_clusters_count = 2,
+    .z2s_device_config_flags = Z2S_DEVICE_DESC_CONFIG_FLAG_TUYA_INIT,
+    .z2s_device_clusters = { ESP_ZB_ZCL_CLUSTER_ID_POWER_CONFIG,
+                             TUYA_PRIVATE_CLUSTER_EF00 }},
+
   {	.z2s_device_desc_id = Z2S_DEVICE_DESC_TUYA_PRESENCE_SENSOR_ZG205Z,
     .z2s_device_clusters_count = 2,
     .z2s_device_config_flags = Z2S_DEVICE_DESC_CONFIG_FLAG_TUYA_INIT,
@@ -6145,6 +6152,13 @@ inline constexpr z2s_device_entity_t Z2S_DEVICES_LIST[] PROGMEM = {
 	  .z2s_device_endpoints_count = 4,
     .z2s_device_endpoints = {{ 1, 0, 0, Z2S_DEVICE_DESC_TUYA_SWITCH_4X3 }}},
 
+  {	.manufacturer_name = "_TZ3000_dku2cfsc", .model_name = "TS0044",
+    .z2s_device_uid = 13610,
+	  .z2s_device_desc_id = Z2S_DEVICE_DESC_TUYA_SWITCH_4X3,
+    .z2s_device_flags = Z2S_DEVICE_CONFIG_FLAG_MIRROR_ALL_ENDPOINTS,
+	  .z2s_device_endpoints_count = 4,
+    .z2s_device_endpoints = {{ 1, 0, 0, Z2S_DEVICE_DESC_TUYA_SWITCH_4X3 }}},
+
   {	.manufacturer_name = "_TZ3000_zgyzgdua", .model_name = "TS0044",
     .z2s_device_uid = 13700,
 	  .z2s_device_desc_id = Z2S_DEVICE_DESC_TUYA_SWITCH_4X3,
@@ -8356,6 +8370,16 @@ inline constexpr z2s_device_entity_t Z2S_DEVICES_LIST[] PROGMEM = {
   { .manufacturer_name = "_TZE204_kyhbrfyl", .model_name = "TS0601",
     .z2s_device_uid = 30000,
     .z2s_device_desc_id = Z2S_DEVICE_DESC_TUYA_PRESENCE_SENSOR_NEO,
+    .z2s_device_endpoints_count = 1},
+
+  { .manufacturer_name = "_TZE204_1youk3hj", .model_name = "TS0601",
+    .z2s_device_uid = 30005,
+    .z2s_device_desc_id = Z2S_DEVICE_DESC_TUYA_PRESENCE_SENSOR_NEO_PS10B2,
+    .z2s_device_endpoints_count = 1},
+
+  { .manufacturer_name = "_TZE284_1youk3hj", .model_name = "TS0601",
+    .z2s_device_uid = 30010,
+    .z2s_device_desc_id = Z2S_DEVICE_DESC_TUYA_PRESENCE_SENSOR_NEO_PS10B2,
     .z2s_device_endpoints_count = 1},
 
   { .manufacturer_name = "AwoX", .model_name = "TLSR82xx",

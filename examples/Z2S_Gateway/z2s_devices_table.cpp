@@ -2334,6 +2334,7 @@ void Z2S_onIlluminanceReceive(
 
     case Z2S_DEVICE_DESC_TUYA_PRESENCE_SENSOR:
     case Z2S_DEVICE_DESC_TUYA_PRESENCE_SENSOR_1: 
+    case Z2S_DEVICE_DESC_TUYA_PRESENCE_SENSOR_NEO_PS10B2:
     case Z2S_DEVICE_DESC_TUYA_PRESENCE_SENSOR_NEO:
     case Z2S_DEVICE_DESC_TUYA_PRESENCE_SENSOR_ZG205Z:
     case Z2S_DEVICE_DESC_TUYA_PRESENCE_SENSOR_ZG205ZA:
@@ -8601,6 +8602,7 @@ case Z2S_DEVICE_DESC_LUMI_W500: {
 
 /******************************************************************************/     
 
+      case Z2S_DEVICE_DESC_TUYA_PRESENCE_SENSOR_NEO_PS10B2:
       case Z2S_DEVICE_DESC_TUYA_PRESENCE_SENSOR_NEO:
       case Z2S_DEVICE_DESC_TUYA_PRESENCE_SENSOR_ZG205Z:
       case Z2S_DEVICE_DESC_TUYA_PRESENCE_SENSOR_ZG205ZA:
@@ -11149,6 +11151,7 @@ void Z2S_buildSuplaChannels(
 
 /*****************************************************************************/                                         
 
+    case Z2S_DEVICE_DESC_TUYA_PRESENCE_SENSOR_NEO_PS10B2:
     case Z2S_DEVICE_DESC_TUYA_PRESENCE_SENSOR_NEO: {
       
       Z2S_addZ2SDevice(

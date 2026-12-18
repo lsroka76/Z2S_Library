@@ -4243,6 +4243,71 @@ inline const Tuya_datapoint_desc_t Tuya_datapoints[] PROGMEM = {
     .Tuya_datapoint_name 	 			= "Motionless detection sensitivity",
     .Tuya_datapoint_description = "Enter numeric value: 0 - 7" },
 
+	{ .z2s_device_desc_id 	 			= Z2S_DEVICE_DESC_TUYA_PRESENCE_SENSOR_NEO_PS10B2,
+    .Tuya_datapoint_id 		 			= TUYA_PRESENCE_SENSOR_NEO_DEPARTURE_DELAY_DP,
+    .Tuya_datapoint_type 				= TUYA_DP_TYPE_VALUE,
+    .Tuya_datapoint_name 	 			= "Presence keep time",
+    .Tuya_datapoint_description = "Enter numeric value: 3 - 600 [s]" },
+
+	{ .z2s_device_desc_id 	 			= Z2S_DEVICE_DESC_TUYA_PRESENCE_SENSOR_NEO_PS10B2,
+    .Tuya_datapoint_id 		 			= TUYA_PRESENCE_SENSOR_NEO_RADAR_RANGE_DP,
+    .Tuya_datapoint_type 				= TUYA_DP_TYPE_VALUE,
+    .Tuya_datapoint_name 	 			= "Motion range detection",
+    .Tuya_datapoint_description = "Enter numeric value: 150 - 600 [cm]<br>"
+																	" with step 75 cm" },
+
+	{ .z2s_device_desc_id 	 			= Z2S_DEVICE_DESC_TUYA_PRESENCE_SENSOR_NEO_PS10B2,
+    .Tuya_datapoint_id 		 			= TUYA_PRESENCE_SENSOR_NEO_RADAR_SENSITIVITY_DP,
+    .Tuya_datapoint_type 				= TUYA_DP_TYPE_VALUE,
+    .Tuya_datapoint_name 	 			= "Motion detection sensitivity",
+    .Tuya_datapoint_description = "Enter numeric value: 0 - 7" },
+
+	{ .z2s_device_desc_id 	 			= Z2S_DEVICE_DESC_TUYA_PRESENCE_SENSOR_NEO_PS10B2,
+    .Tuya_datapoint_id 		 			= TUYA_PRESENCE_SENSOR_NEO_PRESENCE_SENSITIVITY_DP,
+    .Tuya_datapoint_type 				= TUYA_DP_TYPE_VALUE,
+    .Tuya_datapoint_name 	 			= "Motionless detection sensitivity",
+    .Tuya_datapoint_description = "Enter numeric value: 0 - 7" },
+
+	{ .z2s_device_desc_id 	 			= Z2S_DEVICE_DESC_TUYA_PRESENCE_SENSOR_NEO_PS10B2,
+    .Tuya_datapoint_id 		 			= TUYA_PRESENCE_SENSOR_NEO_PS10B2_WORK_MODE_DP,
+    .Tuya_datapoint_type 				= TUYA_DP_TYPE_ENUM,
+    .Tuya_datapoint_name 	 			= "Work mode",
+    .Tuya_datapoint_description = "Enter numeric value:<br>"
+																	"0 => manual<br>"
+																	"1 => auto" },
+
+	{ .z2s_device_desc_id 	 			= Z2S_DEVICE_DESC_TUYA_PRESENCE_SENSOR_NEO_PS10B2,
+    .Tuya_datapoint_id 		 			= TUYA_PRESENCE_SENSOR_NEO_PS10B2_LUX_VALUE_DP,
+    .Tuya_datapoint_type 				= TUYA_DP_TYPE_ENUM,
+    .Tuya_datapoint_name 	 			= "Lux threshold",
+    .Tuya_datapoint_description = "Enter numeric value:<br>"
+																	"0 => 10 lux<br>"
+																	"1 => 20 lux<br>"
+																	"2 => 50 lux<br>"
+																	"3 => 24h (ignore light)" },
+
+	{ .z2s_device_desc_id 	 			= Z2S_DEVICE_DESC_TUYA_PRESENCE_SENSOR_NEO_PS10B2,
+    .Tuya_datapoint_id 		 			= TUYA_PRESENCE_SENSOR_NEO_PS10B2_OUTPUT_TIME_DP,
+    .Tuya_datapoint_type 				= TUYA_DP_TYPE_VALUE,
+    .Tuya_datapoint_name 	 			= "Output time",
+    .Tuya_datapoint_description = "Enter numeric value: 10 - 1800 [s]" },
+
+	{ .z2s_device_desc_id 	 			= Z2S_DEVICE_DESC_TUYA_PRESENCE_SENSOR_NEO_PS10B2,
+    .Tuya_datapoint_id 		 			= TUYA_PRESENCE_SENSOR_NEO_PS10B2_OUTPUT_SWITCH_DP,
+    .Tuya_datapoint_type 				= TUYA_DP_TYPE_BOOL,
+    .Tuya_datapoint_name 	 			= "Output switch",
+    .Tuya_datapoint_description = "Enter numeric value:<br>"
+																	"0 => OFF<br>"
+																	"1 => ON" },
+
+	{ .z2s_device_desc_id 	 			= Z2S_DEVICE_DESC_TUYA_PRESENCE_SENSOR_NEO_PS10B2,
+    .Tuya_datapoint_id 		 			= TUYA_PRESENCE_SENSOR_NEO_PS10B2_LED_SWITCH_DP,
+    .Tuya_datapoint_type 				= TUYA_DP_TYPE_BOOL,
+    .Tuya_datapoint_name 	 			= "LED indicator",
+    .Tuya_datapoint_description = "Enter numeric value:<br>"
+																	"0 => OFF<br>"
+																	"1 => ON" },
+
 	{ .z2s_device_desc_id 	 			= Z2S_DEVICE_DESC_TUYA_PRESENCE_SENSOR_ZG205Z,
     .Tuya_datapoint_id 		 			= TUYA_PRESENCE_SENSOR_ZG205Z_NONE_DELAY_TIME_DP,
     .Tuya_datapoint_type 				= TUYA_DP_TYPE_VALUE,

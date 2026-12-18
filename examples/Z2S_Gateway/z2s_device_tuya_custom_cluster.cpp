@@ -2342,13 +2342,14 @@ void processTuyaPresenceSensorDataReport(
     } break;
 
 
+    case Z2S_DEVICE_DESC_TUYA_PRESENCE_SENSOR_NEO_PS10B2:
     case Z2S_DEVICE_DESC_TUYA_PRESENCE_SENSOR_NEO: {
 
       presence_dp_id = TUYA_PRESENCE_SENSOR_PRESENCE_DP;
       motion_state_dp_id = TUYA_PRESENCE_SENSOR_NEO_HUMAN_MOTION_STATE_DP;
       distance_dp_id = TUYA_PRESENCE_SENSOR_NEO_CURRENT_DISTANCE_DP;
 
-      presence_value_on = 0x00;
+      presence_value_on = 0x01; // Z2M neo.ts/tuya.ts: DP1 trueFalse1 (1 = presence)
     } break;
 
 
@@ -4342,6 +4343,7 @@ void processTuyaDataReport(
     case Z2S_DEVICE_DESC_TUYA_PRESENCE_SENSOR_4IN1:
     case Z2S_DEVICE_DESC_TUYA_PRESENCE_SENSOR_ZG204ZX:
     case Z2S_DEVICE_DESC_TUYA_PRESENCE_SENSOR_RELAY:
+    case Z2S_DEVICE_DESC_TUYA_PRESENCE_SENSOR_NEO_PS10B2:
     case Z2S_DEVICE_DESC_TUYA_PRESENCE_SENSOR_NEO:
     case Z2S_DEVICE_DESC_TUYA_PRESENCE_SENSOR_ZG205Z:
     case Z2S_DEVICE_DESC_TUYA_PRESENCE_SENSOR_ZG205ZA:
