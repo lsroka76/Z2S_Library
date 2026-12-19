@@ -303,7 +303,9 @@ void Z2S_LuaBridge::drainCommands() {
         break;
       case Z2S_LuaCmdType::SET_TEMPERATURE:
         execSetTemperature(cmd.channel, Z2S_luaSetpointHeat(cmd.arg_u32),
-                           Z2S_luaSetpointCool(cmd.arg_u32), cmd.sub_op == 1);
+                           Z2S_luaSetpointCool(cmd.arg_u32),
+                           (cmd.sub_op & 0x01) != 0,
+                           (cmd.sub_op & 0x02) != 0);
         break;
       case Z2S_LuaCmdType::WATCH:
         execWatch(cmd.channel, cmd.arg_u32);
@@ -322,6 +324,9 @@ void Z2S_LuaBridge::drainCommands() {
         break;
       case Z2S_LuaCmdType::SET_VALUE:
         execSetValue(cmd.channel, cmd.arg_u32);
+        break;
+      case Z2S_LuaCmdType::SET_HUMIDITY:
+        execSetHumidity(cmd.channel, cmd.arg_u32);
         break;
     }
   }
@@ -448,6 +453,36 @@ void Z2S_LuaBridge::execSetValue(uint8_t ch, uint32_t float_bits) {
   gpm->setValue(std::isnan(value) ? NAN : static_cast<double>(value));
 }
 
+// Local virtual thermhygrometer with no source channel: its values are set
+// only from Lua, so nothing overwrites them. With a source it copies that
+// channel, and a value set here would be replaced at the next refresh.
+static Supla::Sensor::LocalVirtualThermHygroMeter* luaFreeVirtualTH(
+    uint8_t ch) {
+  Supla::Element* el   = Z2S_Core::getSuplaElementByChannelNumber(ch);
+  Z2S_Core*       core = Z2S_Core::getZ2SCoreByChannelNumber(ch);
+  if (!el || !el->getChannel() || !core ||
+      (core->getZ2SLocalChannelType() !=
+       LOCAL_CHANNEL_TYPE_VIRTUAL_THERM_HYGRO_METER)) {
+    return nullptr;
+  }
+  auto* vth = static_cast<Supla::Sensor::LocalVirtualThermHygroMeter*>(el);
+  return vth->hasSourceChannel() ? nullptr : vth;
+}
+
+void Z2S_LuaBridge::execSetHumidity(uint8_t ch, uint32_t float_bits) {
+  auto* vth = luaFreeVirtualTH(ch);
+  if (!vth) {
+    log_w("[LUA] set_humidity ignored: ch %u is not a local virtual "
+          "thermhygrometer without a source", ch);
+    return;
+  }
+
+  float value;
+  memcpy(&value, &float_bits, sizeof(value));
+  vth->setValuesFromLua(NAN, std::isnan(value) ?
+                        HUMIDITY_NOT_AVAILABLE : static_cast<double>(value));
+}
+
 void Z2S_LuaBridge::execSetPosition(uint8_t ch, uint8_t pct) {
   if (pct > 100) pct = 100;
 
@@ -473,27 +508,51 @@ void Z2S_LuaBridge::execSetPosition(uint8_t ch, uint8_t pct) {
 //    program of the schedule) is left untouched. HvacBase has no public way
 //    to store a manual setpoint without switching on, so nothing is stored.
 void Z2S_LuaBridge::execSetTemperature(uint8_t ch, int16_t heat, int16_t cool,
-                                       bool keep_off) {
+                                       bool keep_off, bool setpoint_only) {
+  // z2s.set_temperature(): a local virtual thermhygrometer without a source
+  auto* vth = setpoint_only ? nullptr : luaFreeVirtualTH(ch);
+  if (vth) {
+    if (heat == INT16_MIN) {
+      log_w("[LUA] set_temperature ignored: ch %u needs a temperature", ch);
+      return;
+    }
+    vth->setValuesFromLua(heat / 100.0, NAN);
+    return;
+  }
+
   Supla::Element* el = Z2S_Core::getSuplaElementByChannelNumber(ch);
   if (!el || !el->getChannel() ||
       el->getChannel()->getChannelType() != SUPLA_CHANNELTYPE_HVAC) {
-    log_w("[LUA] set_temperature ignored: ch %u is not a thermostat", ch);
+    if (setpoint_only)
+      log_w("[LUA] set_setpoint ignored: ch %u is not a thermostat", ch);
+    else
+      log_w("[LUA] set_temperature ignored: ch %u is not a virtual "
+            "thermhygrometer without a source (thermostat: z2s.set_setpoint)",
+            ch);
     return;
+  }
+
+  // old scripts: z2s.set_temperature() on a thermostat still works
+  static bool deprecation_logged = false;
+  if (!setpoint_only && !deprecation_logged) {
+    deprecation_logged = true;
+    log_w("[LUA] z2s.set_temperature() on thermostat ch %u is deprecated, "
+          "use z2s.set_setpoint()", ch);
   }
 
   auto* hvac = static_cast<Supla::Control::HvacBase*>(el);
   if (hvac->isMasterThermostatSet()) {
-    log_w("[LUA] set_temperature ignored: ch %u follows a master thermostat", ch);
+    log_w("[LUA] set_setpoint ignored: ch %u follows a master thermostat", ch);
     return;
   }
 
   if (keep_off && hvac->getMode() == SUPLA_HVAC_MODE_OFF) {
-    log_i("[LUA] set_temperature skipped: ch %u is off (keep_off)", ch);
+    log_i("[LUA] set_setpoint skipped: ch %u is off (keep_off)", ch);
     return;
   }
 
   if (!hvac->applyNewRuntimeSettings(SUPLA_HVAC_MODE_NOT_SET, heat, cool, 0)) {
-    log_w("[LUA] set_temperature rejected by ch %u (heat=%d cool=%d)",
+    log_w("[LUA] set_setpoint rejected by ch %u (heat=%d cool=%d)",
           ch, heat, cool);
   }
 }
@@ -807,6 +866,29 @@ int Z2S_LuaBridge::l_set_value(lua_State* L) {
   return 1;
 }
 
+// z2s.set_humidity(ch, pct) - humidity of a Local virtual thermhygrometer
+// without a source channel; nil = not available.
+int Z2S_LuaBridge::l_set_humidity(lua_State* L) {
+  lua_Integer ch = luaL_checkinteger(L, 1);
+  luaL_argcheck(L, ch >= 0 && ch <= 254, 1, "channel out of range");
+
+  float value = NAN;
+  if (!lua_isnoneornil(L, 2)) {
+    lua_Number v = luaL_checknumber(L, 2);
+    luaL_argcheck(L, std::isfinite(v) && v >= 0.0 && v <= 100.0, 2,
+                  "humidity must be 0..100 (%)");
+    value = static_cast<float>(v);
+  }
+
+  Z2S_LuaCmd cmd{};
+  cmd.type    = Z2S_LuaCmdType::SET_HUMIDITY;
+  cmd.channel = static_cast<uint8_t>(ch);
+  memcpy(&cmd.arg_u32, &value, sizeof(value));
+
+  lua_pushboolean(L, instance().enqueueCmd(cmd) ? 1 : 0);
+  return 1;
+}
+
 // Optional setpoint argument in °C -> 0.01 °C, INT16_MIN when nil/absent
 static int16_t luaOptSetpoint(lua_State* L, int arg) {
   if (lua_isnoneornil(L, arg)) return INT16_MIN;
@@ -816,11 +898,15 @@ static int16_t luaOptSetpoint(lua_State* L, int arg) {
   return static_cast<int16_t>(std::lround(c * 100.0));
 }
 
-// z2s.set_temperature(ch, heat_c [, cool_c [, keep_off]])
+// z2s.set_setpoint(ch, heat_c [, cool_c [, keep_off]])
 // heat_c may be nil to change only the cooling setpoint.
 // keep_off = true: do nothing if the thermostat is off when the command runs
 // (checked in the main loop, so the return value still only means "queued").
-int Z2S_LuaBridge::l_set_temperature(lua_State* L) {
+// Shared with:
+// z2s.set_temperature(ch, temp_c) - a virtual thermhygrometer without a
+// source; on a thermostat it still sets the setpoint (deprecated, kept for
+// scripts written before z2s.set_setpoint()).
+int Z2S_LuaBridge::pushSetTemperature(lua_State* L, bool setpoint_only) {
   lua_Integer ch = luaL_checkinteger(L, 1);
   luaL_argcheck(L, ch >= 0 && ch <= 254, 1, "channel out of range");
 
@@ -840,11 +926,19 @@ int Z2S_LuaBridge::l_set_temperature(lua_State* L) {
   Z2S_LuaCmd cmd{};
   cmd.type    = Z2S_LuaCmdType::SET_TEMPERATURE;
   cmd.channel = static_cast<uint8_t>(ch);
-  cmd.sub_op  = keep_off ? 1 : 0;
+  cmd.sub_op  = (keep_off ? 0x01 : 0) | (setpoint_only ? 0x02 : 0);
   cmd.arg_u32 = Z2S_luaPackSetpoints(heat, cool);
 
   lua_pushboolean(L, instance().enqueueCmd(cmd) ? 1 : 0);
   return 1;
+}
+
+int Z2S_LuaBridge::l_set_temperature(lua_State* L) {
+  return pushSetTemperature(L, false);
+}
+
+int Z2S_LuaBridge::l_set_setpoint(lua_State* L) {
+  return pushSetTemperature(L, true);
 }
 
 int Z2S_LuaBridge::l_watch(lua_State* L) {
@@ -1171,10 +1265,12 @@ void Z2S_LuaBridge::registerBindings(lua_State* L) {
     {"set_brightness", l_set_brightness},
     {"set_position",   l_set_position},
     {"set_temperature", l_set_temperature},
+    {"set_setpoint",   l_set_setpoint},
     {"set_rgb",        l_set_rgb},
     {"set_color_brightness", l_set_color_brightness},
     {"set_cct",        l_set_cct},
     {"set_value",      l_set_value},
+    {"set_humidity",   l_set_humidity},
     {"watch",         l_watch},
     {"emit",           l_emit},
     {"status",         l_status},

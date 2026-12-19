@@ -177,7 +177,7 @@ local function apply()
   if fire == nil then return end                    -- state not known yet
   local t = fire and T_FIREPLACE or T_GAS
   for _, ch in ipairs(THERMOSTATS) do
-    z2s.set_temperature(ch, t, nil, true)           -- true: leave switched-off thermostats off
+    z2s.set_setpoint(ch, t, nil, true)              -- true: leave switched-off thermostats off
   end
 end
 
@@ -225,8 +225,11 @@ local function update()
 end
 
 z2s.on(z2s.GATEWAY, "script_started", update, "p_sea_start")
-z2s.on(z2s.GATEWAY, "tick60", update, "p_sea")
+z2s.on(P_ABS, "change", update, "p_sea_p")
+z2s.on(TEMP,  "change", update, "p_sea_t")
 ```
+
+`"change"` comes only when a reading really changes, so the value is recalculated on each new pressure or temperature, and once when the script starts.
 
 ## Notifications and maintenance
 

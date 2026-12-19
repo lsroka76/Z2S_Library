@@ -154,7 +154,7 @@ A gateway update from GitHub stops the script on a C6 and gives its memory back 
 
 ## Rules for writing scripts
 
-- **Commands take effect a moment later.** `z2s.action()`, `z2s.set_pin()`, `z2s.set_brightness()`, `z2s.set_rgb()`, `z2s.set_color_brightness()`, `z2s.set_cct()`, `z2s.set_position()`, `z2s.set_temperature()` and `z2s.set_value()` are queued and carried out on the gateway's next loop pass. A `z2s.get()` right after them still returns the old state.
+- **Commands take effect a moment later.** `z2s.action()`, `z2s.set_pin()`, `z2s.set_brightness()`, `z2s.set_rgb()`, `z2s.set_color_brightness()`, `z2s.set_cct()`, `z2s.set_position()`, `z2s.set_setpoint()`, `z2s.set_temperature()`, `z2s.set_value()` and `z2s.set_humidity()` are queued and carried out on the gateway's next loop pass. A `z2s.get()` right after them still returns the old state.
 - **Nothing may block.** There is no `delay()` or `sleep()`. Delays are built from events: remember a time with `z2s.uptime_s()` or `z2s.tick_ms()`, and check it on `"tick5"` or `"minute"`. See [Examples](lua-examples.md#turn-a-light-off-after-a-delay).
 - **Expect `nil`.** A sensor before its first report, an offline device, and `z2s.time()` or `z2s.sun()` before the clock is synchronised all return `nil`.
 - **Use Supla channel numbers.** The channel number is the one shown on the `Supla channels` tab (0–254), not the index in double brackets `[[...]]`.

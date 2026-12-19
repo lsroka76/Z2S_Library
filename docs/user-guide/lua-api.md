@@ -14,8 +14,10 @@ Everything the gateway adds to Lua lives in the `z2s` table. Channel numbers (`c
 | [`z2s.set_color_brightness(ch, pct)`](#lights) | `true` if queued |
 | [`z2s.set_cct(ch, pct)`](#lights) | `true` if queued |
 | [`z2s.set_position(ch, pct)`](#setting-values) | `true` if queued |
-| [`z2s.set_temperature(ch, heat_c [, cool_c [, keep_off]])`](#setting-values) | `true` if queued |
+| [`z2s.set_setpoint(ch, heat_c [, cool_c [, keep_off]])`](#setting-values) | `true` if queued |
+| [`z2s.set_temperature(ch, temp_c)`](#setting-values) | `true` if queued |
 | [`z2s.set_value(ch, value)`](#setting-values) | `true` if queued |
+| [`z2s.set_humidity(ch, pct)`](#setting-values) | `true` if queued |
 | [`z2s.get_pin(ch, pin)`, `z2s.set_pin(ch, pin [, state])`](#logic-gate-pins) | `boolean`/`nil`; `true` if queued |
 | [`z2s.watch(ch [, evt])`](#low-level-events) | `true` if subscribed |
 | [`z2s.time([field])`](#time-and-sun) | table, integer or `nil` |
@@ -170,16 +172,19 @@ z2s.tft_msg("Water leak in the bathroom!", "alert")
 | --- | --- |
 | `z2s.set_brightness(ch, pct)` | Sets the brightness or PWM level, 0–100 %, of a dimmer, an RGBCCT light or a [Local PWM](local-channels.md#local-pwm) |
 | `z2s.set_position(ch, pct)` | Moves a roller shutter to a position, 0–100 % (100 = closed) |
-| `z2s.set_temperature(ch, heat_c [, cool_c [, keep_off]])` | Sets a thermostat's temperature in °C |
+| `z2s.set_setpoint(ch, heat_c [, cool_c [, keep_off]])` | Sets a thermostat's setpoint in °C |
+| `z2s.set_temperature(ch, temp_c)` | Sets the temperature, °C, of a virtual thermhygrometer without a source |
 | `z2s.set_value(ch, value)` | Sets the value of a [Local virtual GPM](local-channels.md); `nil` clears it (no value) |
+| `z2s.set_humidity(ch, pct)` | Sets the humidity, 0–100 %, of a virtual thermhygrometer without a source; `nil` = not available |
 
-`z2s.set_temperature()` works like changing the temperature in the Supla app:
+`z2s.set_setpoint()` works like changing the temperature in the Supla app:
 
 - **Weekly schedule:** the new temperature overrides the current program until the next one starts. If the thermostat is set to switch to manual on a temperature change, it switches to manual instead.
 - **Manual mode:** the setpoint changes and the mode stays.
 - **Off (no schedule):** the thermostat switches on in its last manual mode. With `keep_off = true`, a thermostat that is off (by hand, or by an OFF program of its schedule) is left alone and nothing is stored.
-- `heat_c` may be `nil` to change only the cooling setpoint: `z2s.set_temperature(ch, nil, 24)`. Temperatures must be between -100 and 100, and the thermostat clamps them to its own range.
-- It does nothing when the channel follows a master thermostat. It was added in 1.7.115.
+- `heat_c` may be `nil` to change only the cooling setpoint: `z2s.set_setpoint(ch, nil, 24)`. Temperatures must be between -100 and 100, and the thermostat clamps them to its own range.
+- It does nothing when the channel follows a master thermostat.
+- Until 1.9.9 this function was called `z2s.set_temperature()`. Old scripts keep working: `z2s.set_temperature()` on a thermostat still sets the setpoint, and the gateway log shows once that it is deprecated. Use `z2s.set_setpoint()` in new scripts.
 
 `z2s.set_value()` lets a script publish a value it has computed, for example pressure reduced to sea level or a running average:
 
@@ -191,6 +196,18 @@ z2s.tft_msg("Water leak in the bathroom!", "alert")
 ```lua
 z2s.set_value(12, 1013.2)   -- channel 12 shows 1013.2
 z2s.set_value(12, nil)      -- no value
+```
+
+A **virtual thermhygrometer without a source** shows values set by a script as temperature and humidity in Supla:
+
+- Add it with `Add virtual thermhygrometer` and set its source (`PARAM(3)`) to `255`, or to any channel that is not a temperature and humidity channel. With a source it copies that channel, and `z2s.set_temperature()` and `z2s.set_humidity()` leave it alone (`ignored` in the gateway log).
+- `z2s.set_temperature(ch, temp_c)` sets the temperature (-100 to 100 °C, 0.01 °C steps).
+- `z2s.set_humidity(ch, pct)` sets the humidity. `nil` shows no humidity, which suits a channel used only as a thermometer.
+- The new value is sent at once, and it is kept over a planned restart. Added after 1.9.9.
+
+```lua
+z2s.set_temperature(30, 21.5)   -- channel 30: 21.5 °C
+z2s.set_humidity(30, 48)        --             48 %
 ```
 
 ## Lights

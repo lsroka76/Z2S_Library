@@ -555,7 +555,7 @@ static void execHvacTemp(uint8_t ch, int32_t value) {
     return;
   }
   const int16_t heat = static_cast<int16_t>(value);
-  // Same path as the Supla app and z2s.set_temperature()
+  // Same path as the Supla app and z2s.set_setpoint()
   if (!hvac->applyNewRuntimeSettings(SUPLA_HVAC_MODE_NOT_SET, heat, INT16_MIN, 0)) {
     log_w("[TFT] setpoint %d rejected by ch %u", heat, ch);
   }

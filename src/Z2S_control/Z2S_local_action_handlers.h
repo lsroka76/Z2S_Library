@@ -571,6 +571,24 @@ class LocalVirtualThermHygroMeter: public VirtualThermHygroMeter,
 
     void iterateAlways() override;
 
+    // true when the source channel is a T/H channel the values are copied
+    // from. Without one, the values come only from Lua (z2s.set_temperature,
+    // z2s.set_humidity) and the planned-restart snapshot.
+    bool hasSourceChannel() {
+      return (getSourceChannel() != channel.getChannelNumber()) &&
+        (getSuplaElementByChannelNumberAndType(
+           getSourceChannel(), SUPLA_CHANNELTYPE_HUMIDITYANDTEMPSENSOR) !=
+         nullptr);
+    }
+
+    // Lua: new values, sent at once (NAN = leave that value unchanged)
+    void setValuesFromLua(double temp, double humi) {
+      if (!isnan(temp)) setTemp(temp);
+      if (!isnan(humi)) setHumi(humi);
+      clearValueRestored();
+      channel.setNewValue(getTemp(), getHumi());
+    }
+
     // planned-restart snapshot (z2s_values_snapshot.cpp)
     void restoreValues(double temp, double humi) {
       setTemp(temp);

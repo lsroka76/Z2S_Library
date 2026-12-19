@@ -205,6 +205,14 @@ static bool fillRecord(Z2S_Core *core, z2s_values_snapshot_rec_t &rec) {
     case SnapshotKind::LOCAL_VIRTUAL_TH:
     case SnapshotKind::LOCAL_CALC_THERMO: {
 
+      // no source: values set only from Lua, age = downtime only
+      if ((kind == SnapshotKind::LOCAL_VIRTUAL_TH) &&
+          !static_cast<Supla::Sensor::LocalVirtualThermHygroMeter *>(
+            element)->hasSourceChannel()) {
+        rec.flags |= REC_FLAG_ONLINE;
+        break;
+      }
+
       // a derived value is as old as its (Zigbee) source
       Z2S_Core *source_core =
         Z2S_Core::getZ2SCoreByChannelNumber(core->getSourceChannel());

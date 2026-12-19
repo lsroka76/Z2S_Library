@@ -33,7 +33,7 @@ invent them.
 - Event-driven only. No delay(), sleep() or busy-waiting. Delays: store a deadline from
   z2s.uptime_s() (or z2s.tick_ms()) and check it in a "tick5" or "minute" handler.
 - Commands (z2s.action, set_brightness, set_rgb, set_color_brightness, set_cct, set_position,
-  set_temperature, set_value, set_pin) are queued and
+  set_setpoint, set_temperature, set_value, set_humidity, set_pin) are queued and
   run on the gateway's next loop pass: z2s.get() right after still returns the old state.
 - Check for nil: z2s.get() before a first reading or when offline, z2s.time()/z2s.sun()
   before clock sync or without a location.
@@ -112,12 +112,15 @@ z2s.set_rgb(ch, r, g, b [, pct])   Zigbee RGB/RGBCCT colour 0..255, colour brigh
 z2s.set_color_brightness(ch, pct)  0..100, 0 = colour off
 z2s.set_cct(ch, pct)          colour temperature 0 (warmest)..100; white off = stored for later
 z2s.set_position(ch, pct)     roller shutter, 0..100 (100 = closed)
-z2s.set_temperature(ch, heat_c [, cool_c [, keep_off]])
+z2s.set_setpoint(ch, heat_c [, cool_c [, keep_off]])
   thermostat, like a setpoint change in the Supla app (overrides the schedule program,
   switches an OFF thermostat on). heat_c may be nil. keep_off = true leaves an OFF
   thermostat untouched.
 z2s.set_value(ch, value)      Local virtual GPM only: publish a number (float, |v| <= 1e9);
   nil = no value. Unit/decimals are set in Supla Cloud.
+z2s.set_temperature(ch, temp_c) / z2s.set_humidity(ch, pct|nil)
+  NOT for thermostats (use set_setpoint). Set a local virtual thermhygrometer whose source (PARAM(3)) is 255 / not a T/H
+  channel; humidity 0..100, nil = not available
 z2s.get_pin(ch, pin) -> bool | nil;  z2s.set_pin(ch, pin [, state])
   logic gate inputs 0..31; state true/1/"set"/"on", false/0/"clear"/"off", "toggle" (default)
 z2s.watch(ch [, evt]) -> bool   (low level, for on_event)
