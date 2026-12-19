@@ -2054,6 +2054,16 @@ inline constexpr zigbee_attribute_t zigbee_attributes[] PROGMEM = {
 		.zigbee_attribute_datatype_id = ESP_ZB_ZCL_ATTR_TYPE_U8,
 		.zigbee_attribute_name = "POWER ON BEHAVIOR" },
 
+	{ .zigbee_attribute_id  = LUMI_CUSTOM_POWER_OUTAGE_MEMORY_ID, 
+		.zigbee_attribute_cluster_id = LUMI_CUSTOM_CLUSTER, 
+		.zigbee_attribute_datatype_id = ESP_ZB_ZCL_ATTR_TYPE_BOOL,
+		.zigbee_attribute_name = "POWER OUTAGE MEMORY" },
+
+	{ .zigbee_attribute_id  = LUMI_CUSTOM_FLIP_INDICATOR_LIGHT_ID, 
+		.zigbee_attribute_cluster_id = LUMI_CUSTOM_CLUSTER, 
+		.zigbee_attribute_datatype_id = ESP_ZB_ZCL_ATTR_TYPE_U8,
+		.zigbee_attribute_name = "FLIP INDICATOR LIGHT" },
+
     { .zigbee_attribute_id  = LUMI_CUSTOM_MINIMAL_DIMMING_RANGE_ID, 
 		.zigbee_attribute_cluster_id = LUMI_CUSTOM_CLUSTER, 
 		.zigbee_attribute_datatype_id = ESP_ZB_ZCL_ATTR_TYPE_U8,
@@ -2903,6 +2913,30 @@ inline constexpr zigbee_attribute_value_t zigbee_attribute_values [] PROGMEM = {
 		.zigbee_cluster_id = LUMI_CUSTOM_CLUSTER,
 		.zigbee_attribute_value_name = "INVERTED",
 		.zigbee_attribute_value = 0x03
+	},
+	{
+		.zigbee_attribute_id = LUMI_CUSTOM_POWER_OUTAGE_MEMORY_ID,
+		.zigbee_cluster_id = LUMI_CUSTOM_CLUSTER,
+		.zigbee_attribute_value_name = "ON",
+		.zigbee_attribute_value = 0x01
+	},
+	{
+		.zigbee_attribute_id = LUMI_CUSTOM_POWER_OUTAGE_MEMORY_ID,
+		.zigbee_cluster_id = LUMI_CUSTOM_CLUSTER,
+		.zigbee_attribute_value_name = "OFF",
+		.zigbee_attribute_value = 0x00
+	},
+	{
+		.zigbee_attribute_id = LUMI_CUSTOM_FLIP_INDICATOR_LIGHT_ID,
+		.zigbee_cluster_id = LUMI_CUSTOM_CLUSTER,
+		.zigbee_attribute_value_name = "ON",
+		.zigbee_attribute_value = 0x01
+	},
+	{
+		.zigbee_attribute_id = LUMI_CUSTOM_FLIP_INDICATOR_LIGHT_ID,
+		.zigbee_cluster_id = LUMI_CUSTOM_CLUSTER,
+		.zigbee_attribute_value_name = "OFF",
+		.zigbee_attribute_value = 0x00
 	},
 	{
 		.zigbee_attribute_id = LUMI_CUSTOM_LED_INDICATOR_ID,
