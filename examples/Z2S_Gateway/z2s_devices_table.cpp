@@ -3795,6 +3795,35 @@ void Z2S_onBasicReceive(
   switch (attribute->id) {
 
 
+    case LUMI_BASIC_PREVENT_RESET_ID: {
+
+      // Aqara E1 switches (lumi.switch.b1nc01/b1lc04/b2lc04...) periodically
+      // report genBasic 0xFFF0 = AA 10 05 41 87 ... and reset themselves if
+      // the hub never answers. Reply like Z2M lumiPreventReset does.
+      if (!attribute->data.value || (attribute->data.size < 5))
+        break;
+
+      static const uint8_t lumi_reset_probe[5] = {0xAA, 0x10, 0x05, 0x41, 0x87};
+      const uint8_t *data = (const uint8_t *)attribute->data.value;
+      uint16_t size = attribute->data.size;
+      // octet string may still carry its ZCL length prefix
+      if ((size > 5) && (data[0] == size - 1)) { data++; size--; }
+
+      if ((size >= 5) && (memcmp(data, lumi_reset_probe, 5) == 0)) {
+
+        uint8_t lumi_reset_reply[10] = {
+          9, 0xAA, 0x10, 0x05, 0x41, 0x47, 0x01, 0x01, 0x10, 0x01 };
+
+        log_i("LUMI prevent reset reply to 0x%04X", short_addr);
+        zbGateway.sendAttributeWrite(
+          short_addr, 1, ESP_ZB_ZCL_CLUSTER_ID_BASIC,
+          LUMI_BASIC_PREVENT_RESET_ID, ESP_ZB_ZCL_ATTR_TYPE_OCTET_STRING,
+          sizeof(lumi_reset_reply), lumi_reset_reply, false, 1,
+          LUMI_MANUFACTURER_CODE);
+      }
+    } break;
+
+
     case LUMI_ATTRIBUTE_CURTAIN_MOTOR_STATE_ID: {
 
       uint8_t motor_state = readAttr<uint8_t>(attribute);
