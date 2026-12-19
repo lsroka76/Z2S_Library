@@ -144,41 +144,36 @@ void Z2S_DevicesLock::unlock() {
 
 size_t mbstrnlen(const char *mb_str, size_t max_bytes) {
 
+	// Returns the byte length of the longest prefix of whole UTF-8 characters
+	// that fits in max_bytes. Stops (never hangs, never reads past '\0') at a
+	// stray continuation byte (0x80-0xBF), an invalid lead byte or a character
+	// cut short by an earlier byte-based truncation.
 	if (mb_str == nullptr)
 		return 0;
 
-	size_t mb_counter = 0;
-	size_t str_counter = 0;
-	while (*(mb_str + str_counter) != '\0') {
+	size_t i = 0;
 
-		uint8_t next_char = *(mb_str + str_counter);
-		if (next_char <= 0x7F)
-			str_counter++;
-		else 
-		if ((next_char >= 0xC0) && (next_char <= 0xDF))
-			str_counter += 2;
-		else 
-		if ((next_char >= 0xE0) && (next_char <= 0xEF))
-			str_counter += 3;
-		else 
-		if ((next_char >= 0xF0) && (next_char <= 0xF7)) 
-			str_counter += 4;
-	else 
-		if ((next_char >= 0xF8) && (next_char <= 0xFB))
-			str_counter += 5;
-	else 
-		if ((next_char >= 0xFC) && (next_char <= 0xFD)) 
-			str_counter += 6;
-	else 
-		if ((next_char >= 0xFE) && (next_char <= 0xFF)) 
-			return 0;
+	while (mb_str[i] != '\0') {
 
-	if (str_counter > max_bytes)
-		return mb_counter; 
-	else
-		mb_counter = str_counter;
+		uint8_t c = (uint8_t)mb_str[i];
+		size_t n = (c < 0x80) ? 1 :
+		           ((c >= 0xC0) && (c <= 0xDF)) ? 2 :
+		           ((c >= 0xE0) && (c <= 0xEF)) ? 3 :
+		           ((c >= 0xF0) && (c <= 0xF7)) ? 4 : 0;
+
+		if (n == 0)
+			break;
+
+		for (size_t k = 1; k < n; k++)	// '\0' fails this test too
+			if ((((uint8_t)mb_str[i + k]) & 0xC0) != 0x80)
+				return i;
+
+		if (i + n > max_bytes)
+			break;
+
+		i += n;
 	}
-	return mb_counter;
+	return i;
 }
 
 /*****************************************************************************/
