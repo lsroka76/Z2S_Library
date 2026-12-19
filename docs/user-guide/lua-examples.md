@@ -205,6 +205,29 @@ z2s.on(z2s.GATEWAY, "minute", function()
 end, "bath_fan")
 ```
 
+### Pressure reduced to sea level
+
+A Zigbee weather sensor reports absolute pressure. The script converts it to sea-level pressure and publishes it on a `Local virtual GPM` (set its unit to hPa in Supla Cloud).
+
+```lua
+local TEMP, P_ABS, P_SEA = 10, 11, 12   -- thermometer, pressure, virtual GPM
+local ALTITUDE = 128                    -- metres above sea level
+
+local function update()
+  local t = z2s.get(TEMP)     -- °C
+  local p = z2s.get(P_ABS)    -- hPa
+  if not t or not p then
+    z2s.set_value(P_SEA, nil)
+    return
+  end
+  local k = 0.0065 * ALTITUDE
+  z2s.set_value(P_SEA, p * (1 - k / (t + 273.15 + k)) ^ -5.257)
+end
+
+z2s.on(z2s.GATEWAY, "script_started", update, "p_sea_start")
+z2s.on(z2s.GATEWAY, "tick60", update, "p_sea")
+```
+
 ## Notifications and maintenance
 
 These send Pushover notifications: `z2s.notify()` with your own text, or a message set up on the `Pushover` tab (replace `1` with your message's number).

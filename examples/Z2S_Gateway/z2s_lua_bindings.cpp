@@ -320,6 +320,9 @@ void Z2S_LuaBridge::drainCommands() {
       case Z2S_LuaCmdType::SET_CCT:
         execSetCCT(cmd.channel, cmd.arg_u8);
         break;
+      case Z2S_LuaCmdType::SET_VALUE:
+        execSetValue(cmd.channel, cmd.arg_u32);
+        break;
     }
   }
 }
@@ -423,6 +426,26 @@ void Z2S_LuaBridge::execSetCCT(uint8_t ch, uint8_t pct) {
     return;
   }
   light->setColorTemperaturePct(pct > 100 ? 100 : pct);
+}
+
+// Only Local virtual GPM: its value is set by actions and never overwritten
+// by a device, so a value written here stays until the next one. Zigbee and
+// calculated GPMs are refused: their own readings would replace it.
+void Z2S_LuaBridge::execSetValue(uint8_t ch, uint32_t float_bits) {
+  Supla::Element* el   = Z2S_Core::getSuplaElementByChannelNumber(ch);
+  Z2S_Core*       core = Z2S_Core::getZ2SCoreByChannelNumber(ch);
+  if (!el || !el->getChannel() || !core ||
+      (core->getZ2SLocalChannelType() != LOCAL_CHANNEL_TYPE_VIRTUAL_GPM)) {
+    log_w("[LUA] set_value ignored: ch %u is not a local virtual GPM", ch);
+    return;
+  }
+
+  float value;
+  memcpy(&value, &float_bits, sizeof(value));
+
+  auto* gpm = static_cast<Supla::Sensor::LocalVirtualGPM*>(el);
+  gpm->clearValueRestored();
+  gpm->setValue(std::isnan(value) ? NAN : static_cast<double>(value));
 }
 
 void Z2S_LuaBridge::execSetPosition(uint8_t ch, uint8_t pct) {
@@ -756,6 +779,29 @@ int Z2S_LuaBridge::l_set_position(lua_State* L) {
   cmd.type    = Z2S_LuaCmdType::SET_POSITION;
   cmd.channel = static_cast<uint8_t>(ch);
   cmd.arg_u8  = static_cast<uint8_t>(pct);
+
+  lua_pushboolean(L, instance().enqueueCmd(cmd) ? 1 : 0);
+  return 1;
+}
+
+// z2s.set_value(ch, value) - value of a Local virtual GPM; nil = no value.
+// The value travels as a float (about 7 significant digits).
+int Z2S_LuaBridge::l_set_value(lua_State* L) {
+  lua_Integer ch = luaL_checkinteger(L, 1);
+  luaL_argcheck(L, ch >= 0 && ch <= 254, 1, "channel out of range");
+
+  float value = NAN;
+  if (!lua_isnoneornil(L, 2)) {
+    lua_Number v = luaL_checknumber(L, 2);
+    luaL_argcheck(L, std::isfinite(v) && std::fabs(v) <= 1.0e9, 2,
+                  "value must be a finite number (|value| <= 1e9)");
+    value = static_cast<float>(v);
+  }
+
+  Z2S_LuaCmd cmd{};
+  cmd.type    = Z2S_LuaCmdType::SET_VALUE;
+  cmd.channel = static_cast<uint8_t>(ch);
+  memcpy(&cmd.arg_u32, &value, sizeof(value));
 
   lua_pushboolean(L, instance().enqueueCmd(cmd) ? 1 : 0);
   return 1;
@@ -1128,6 +1174,7 @@ void Z2S_LuaBridge::registerBindings(lua_State* L) {
     {"set_rgb",        l_set_rgb},
     {"set_color_brightness", l_set_color_brightness},
     {"set_cct",        l_set_cct},
+    {"set_value",      l_set_value},
     {"watch",         l_watch},
     {"emit",           l_emit},
     {"status",         l_status},

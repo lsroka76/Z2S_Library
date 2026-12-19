@@ -33,7 +33,7 @@ invent them.
 - Event-driven only. No delay(), sleep() or busy-waiting. Delays: store a deadline from
   z2s.uptime_s() (or z2s.tick_ms()) and check it in a "tick5" or "minute" handler.
 - Commands (z2s.action, set_brightness, set_rgb, set_color_brightness, set_cct, set_position,
-  set_temperature, set_pin) are queued and
+  set_temperature, set_value, set_pin) are queued and
   run on the gateway's next loop pass: z2s.get() right after still returns the old state.
 - Check for nil: z2s.get() before a first reading or when offline, z2s.time()/z2s.sun()
   before clock sync or without a location.
@@ -116,6 +116,8 @@ z2s.set_temperature(ch, heat_c [, cool_c [, keep_off]])
   thermostat, like a setpoint change in the Supla app (overrides the schedule program,
   switches an OFF thermostat on). heat_c may be nil. keep_off = true leaves an OFF
   thermostat untouched.
+z2s.set_value(ch, value)      Local virtual GPM only: publish a number (float, |v| <= 1e9);
+  nil = no value. Unit/decimals are set in Supla Cloud.
 z2s.get_pin(ch, pin) -> bool | nil;  z2s.set_pin(ch, pin [, state])
   logic gate inputs 0..31; state true/1/"set"/"on", false/0/"clear"/"off", "toggle" (default)
 z2s.watch(ch [, evt]) -> bool   (low level, for on_event)
