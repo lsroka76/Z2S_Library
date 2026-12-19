@@ -711,7 +711,14 @@ constexpr LocalChannelDescriptor LOCAL_CHANNEL_REGISTRY[] = {
     SUPLA_CHANNELFNC_HUMIDITYANDTEMPERATURE,
     true,
     &defaultInitFn<Supla::Sensor::LocalVirtualThermHygroMeter>,
-    &defaultAddFn<Supla::Sensor::LocalVirtualThermHygroMeter>
+    [](uint8_t slot, const LocalChannelDescriptor& d, uint32_t func, uint8_t) {
+      // No source until the user enters one: the zeroed channel record
+      // would otherwise copy channel 0 if that is a T/H channel. Without a
+      // source the values come from Lua (z2s.set_temperature/set_humidity).
+      registerNewLocalChannel(
+        new Supla::Sensor::LocalVirtualThermHygroMeter(), slot, d, func,
+        nullptr, [](auto* vth) { vth->setSourceChannel(0xFF); });
+    }
   },
   {
     LOCAL_CHANNEL_TYPE_VIRTUAL_GPM,

@@ -200,7 +200,7 @@ z2s.set_value(12, nil)      -- no value
 
 A **virtual thermhygrometer without a source** shows values set by a script as temperature and humidity in Supla:
 
-- Add it with `Add virtual thermhygrometer` and set its source (`PARAM(3)`) to `255`, or to any channel that is not a temperature and humidity channel. With a source it copies that channel, and `z2s.set_temperature()` and `z2s.set_humidity()` leave it alone (`ignored` in the gateway log).
+- Add it with `Add virtual thermhygrometer`. A new one has no source (`PARAM(3)` = `255`). A channel added with older firmware shows `0` there: set it to `255`, or to any channel that is not a temperature and humidity channel. With a source it copies that channel, and `z2s.set_temperature()` and `z2s.set_humidity()` leave it alone (`ignored` in the gateway log).
 - `z2s.set_temperature(ch, temp_c)` sets the temperature (-100 to 100 °C, 0.01 °C steps).
 - `z2s.set_humidity(ch, pct)` sets the humidity. `nil` shows no humidity, which suits a channel used only as a thermometer.
 - The new value is sent at once, and it is kept over a planned restart. Added after 1.9.9.
