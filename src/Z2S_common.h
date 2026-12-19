@@ -174,6 +174,27 @@ size_t mbstrnlen(const char *mb_str, size_t max_bytes);
 
 /*****************************************************************************/
 
+// Gateway local mDNS name. The limit is in BYTES, not characters: other
+// gateways keep this name in their remote relays and remote thermometers
+// (temperature forwarding), so it must stay at 11 bytes. Polish letters take
+// 2 bytes each in UTF-8.
+#define Z2S_MDNS_NAME_MAX_BYTES 11
+
+typedef enum z2s_mdns_name_result_e : uint8_t {
+  Z2S_MDNS_NAME_OK        = 0, // taken as typed
+  Z2S_MDNS_NAME_TRIMMED   = 1, // spaces / trailing dots / ".local" removed
+  Z2S_MDNS_NAME_SHORTENED = 2, // cut to Z2S_MDNS_NAME_MAX_BYTES (never
+                               // inside a multi-byte character)
+  Z2S_MDNS_NAME_INVALID   = 3  // empty, forbidden character or bad UTF-8
+} z2s_mdns_name_result_t;
+
+// Cleans a user-typed mDNS name into out (out_size >= 12 for the full
+// limit). On Z2S_MDNS_NAME_INVALID out is empty.
+z2s_mdns_name_result_t Z2S_normalizeMDNSName(
+  const char *in, char *out, size_t out_size);
+
+/*****************************************************************************/
+
 namespace Supla {
 namespace Control {
 class Z2S_RemoteRelay;

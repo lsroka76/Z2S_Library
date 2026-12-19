@@ -1548,14 +1548,36 @@ void setup() {
     log_i("Status LED: GPIO%ld, type %d", (long)led_pin, led_type);
   }
 
-  if (Supla::Storage::ConfigInstance()->
-      getString(Z2S_GATEWAY_MDNS_LOCAL_NAME, GatewayMDNSLocalName, 12)) {
+  // Read into a bigger buffer: older firmware saved the name unchecked, and
+  // a name over 11 bytes used to fail here and silently fall back to the
+  // default after every restart (e.g. after each update).
+  char mdns_cfg_buf[64] = {};
 
-    log_i("Z2S_GATEWAY_MDNS_LOCAL_NAME = %s", GatewayMDNSLocalName);
+  if (Supla::Storage::ConfigInstance()->getString(
+        Z2S_GATEWAY_MDNS_LOCAL_NAME, mdns_cfg_buf, sizeof(mdns_cfg_buf))) {
+
+    char mdns_name[sizeof(GatewayMDNSLocalName)];
+    auto mdns_result = Z2S_normalizeMDNSName(
+      mdns_cfg_buf, mdns_name, sizeof(mdns_name));
+
+    if (mdns_result == Z2S_MDNS_NAME_INVALID) {
+
+      log_w("Z2S_GATEWAY_MDNS_LOCAL_NAME '%s' invalid - using default %s",
+            mdns_cfg_buf, GatewayMDNSLocalName);
+    } else {
+
+      snprintf(GatewayMDNSLocalName, sizeof(GatewayMDNSLocalName), "%s",
+               mdns_name);
+      if (mdns_result != Z2S_MDNS_NAME_OK)
+        log_w("Z2S_GATEWAY_MDNS_LOCAL_NAME '%s' used as '%s'",
+              mdns_cfg_buf, GatewayMDNSLocalName);
+      else
+        log_i("Z2S_GATEWAY_MDNS_LOCAL_NAME = %s", GatewayMDNSLocalName);
+    }
   } else {
 
-    log_i("Z2S_GATEWAY_MDNS_LOCAL_NAME not configured - using default");
-    //GatewayMDNSLocalName = "Z2S_gateway";
+    log_i("Z2S_GATEWAY_MDNS_LOCAL_NAME not configured (or over 63 bytes) - "
+          "using default %s", GatewayMDNSLocalName);
   }
 
   char solar_cfg_buf[40] = {};

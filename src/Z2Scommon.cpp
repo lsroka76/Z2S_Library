@@ -1,6 +1,7 @@
 /*****************************************************************************/
 
 #include <cstring>
+#include <strings.h>
 #include <Arduino.h>
 #include <Preferences.h>
 #include <ZigbeeGateway.h>
@@ -178,6 +179,90 @@ size_t mbstrnlen(const char *mb_str, size_t max_bytes) {
 		mb_counter = str_counter;
 	}
 	return mb_counter;
+}
+
+/*****************************************************************************/
+
+z2s_mdns_name_result_t Z2S_normalizeMDNSName(
+  const char *in, char *out, size_t out_size) {
+
+  if ((out == nullptr) || (out_size == 0))
+    return Z2S_MDNS_NAME_INVALID;
+  out[0] = '\0';
+  if (in == nullptr)
+    return Z2S_MDNS_NAME_INVALID;
+
+  bool trimmed = false;
+
+  while ((*in == ' ') || (*in == '\t')) {
+    in++;
+    trimmed = true;
+  }
+
+  size_t len = strlen(in);
+
+  while ((len > 0) &&
+         ((in[len - 1] == ' ') || (in[len - 1] == '\t') ||
+          (in[len - 1] == '.'))) {
+    len--;
+    trimmed = true;
+  }
+  // "name.local" -> "name"
+  if ((len > 6) && (strncasecmp(in + len - 6, ".local", 6) == 0)) {
+    len -= 6;
+    trimmed = true;
+    while ((len > 0) && (in[len - 1] == '.'))
+      len--;
+  }
+  if (len == 0)
+    return Z2S_MDNS_NAME_INVALID;
+
+  // Check the whole name: ASCII without separators / URL characters, or
+  // well-formed UTF-8 (so mbstrnlen() never meets a stray continuation byte).
+  for (size_t i = 0; i < len; ) {
+
+    uint8_t c = (uint8_t)in[i];
+
+    if (c < 0x80) {
+      if ((c < 0x20) || (c == 0x7F) || strchr(" ./\\:?#@%\"'<>&", c))
+        return Z2S_MDNS_NAME_INVALID;
+      i++;
+      continue;
+    }
+
+    size_t n = ((c >= 0xC2) && (c <= 0xDF)) ? 2 :
+               ((c >= 0xE0) && (c <= 0xEF)) ? 3 :
+               ((c >= 0xF0) && (c <= 0xF4)) ? 4 : 0;
+
+    if ((n == 0) || (i + n > len))
+      return Z2S_MDNS_NAME_INVALID;
+    for (size_t k = 1; k < n; k++)
+      if ((((uint8_t)in[i + k]) & 0xC0) != 0x80)
+        return Z2S_MDNS_NAME_INVALID;
+    i += n;
+  }
+
+  // mbstrnlen() needs a terminated string; the cut is at most 11 bytes, so
+  // 32 bytes of input are plenty.
+  char tmp[33];
+  size_t copy_len = (len < sizeof(tmp) - 1) ? len : sizeof(tmp) - 1;
+  memcpy(tmp, in, copy_len);
+  tmp[copy_len] = '\0';
+
+  size_t max_bytes = Z2S_MDNS_NAME_MAX_BYTES;
+  if (max_bytes > out_size - 1)
+    max_bytes = out_size - 1;
+
+  size_t cut = mbstrnlen(tmp, max_bytes);
+  if (cut == 0)
+    return Z2S_MDNS_NAME_INVALID;
+
+  memcpy(out, tmp, cut);
+  out[cut] = '\0';
+
+  if (cut < len)
+    return Z2S_MDNS_NAME_SHORTENED;
+  return trimmed ? Z2S_MDNS_NAME_TRIMMED : Z2S_MDNS_NAME_OK;
 }
 
 /*****************************************************************************/

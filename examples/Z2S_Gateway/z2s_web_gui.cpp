@@ -92,6 +92,9 @@ uint16_t force_config_switcher;
 uint16_t gui_start_delay_number;
 uint16_t auto_connection_reset_timeout_number;
 uint16_t gateway_mdns_name_text;
+static const char gateway_mdns_name_label[] =
+  "Gateway local mDNS name - max. 11 bytes (Polish letters take 2), "
+  "no spaces or dots";
 uint16_t gateway_extra_host_text;
 uint16_t identity_guid_text, identity_authkey_text, identity_confirm_text;
 uint16_t identity_result_label;
@@ -1806,7 +1809,7 @@ void buildGatewayTabGUI() {
 
 	gateway_mdns_name_text = ESPUI.addControl(
 	  Control::Type::Text,
-	  "Gateway local mDNS name - max. 11 characters, no spaces!", empty_str,
+	  gateway_mdns_name_label, empty_str,
 	  Control::Color::Dark, gateway_settings_label, generalCallback);
 
 	//ESPUI.getControl(gateway_mdns_name_text)->reserve(12);
@@ -12472,10 +12475,52 @@ void gatewayCallback(BasicControl *sender, int type, void *param) {
 
 		case GUI_CB_SAVE_MDNS_NAME_FLAG: {
 
-				if (Supla::Storage::ConfigInstance()->setString(
-							Z2S_GATEWAY_MDNS_LOCAL_NAME,
-				    	ESPUI.getControl(gateway_mdns_name_text)->getValueCstr()))
-					Supla::Storage::ConfigInstance()->commit();
+			char mdns_name[sizeof(GatewayMDNSLocalName)];
+			auto mdns_result = Z2S_normalizeMDNSName(
+				ESPUI.getControl(gateway_mdns_name_text)->getValueCstr(),
+				mdns_name, sizeof(mdns_name));
+
+			// static: updateControlLabel() keeps the pointer, it does not copy
+			static char mdns_label[sizeof(gateway_mdns_name_label) + 96];
+
+			if (mdns_result == Z2S_MDNS_NAME_INVALID) {
+
+				snprintf(mdns_label, sizeof(mdns_label),
+				         "%s. NOT SAVED: empty name or forbidden character "
+				         "(space, dot, slash, quotes, brackets, : ? # @ %%)",
+				         gateway_mdns_name_label);
+				ESPUI.updateControlLabel(gateway_mdns_name_text, mdns_label);
+				break;
+			}
+
+			if (!Supla::Storage::ConfigInstance()->setString(
+						Z2S_GATEWAY_MDNS_LOCAL_NAME, mdns_name) ||
+			    !Supla::Storage::ConfigInstance()->commit()) {
+
+				snprintf(mdns_label, sizeof(mdns_label),
+				         "%s. NOT SAVED: config write failed",
+				         gateway_mdns_name_label);
+				ESPUI.updateControlLabel(gateway_mdns_name_text, mdns_label);
+				break;
+			}
+
+			snprintf(GatewayMDNSLocalName, sizeof(GatewayMDNSLocalName), "%s",
+			         mdns_name);
+
+			// Applies at once when mDNS runs; otherwise MDNS.begin() picks the
+			// new name up when network services start.
+			esp_err_t mdns_err = mdns_hostname_set(GatewayMDNSLocalName);
+			log_i("mDNS name saved: %s (live update: %s)", GatewayMDNSLocalName,
+			      (mdns_err == ESP_OK) ? "OK" : esp_err_to_name(mdns_err));
+
+			Z2S_applyGuiHostNames();
+			ESPUI.updateText(gateway_mdns_name_text, GatewayMDNSLocalName);
+
+			snprintf(mdns_label, sizeof(mdns_label), "%s. Saved: %s.local%s",
+			         gateway_mdns_name_label, GatewayMDNSLocalName,
+			         (mdns_result == Z2S_MDNS_NAME_SHORTENED) ?
+			           " (shortened to 11 bytes)" : "");
+			ESPUI.updateControlLabel(gateway_mdns_name_text, mdns_label);
 		} break;
 
 
