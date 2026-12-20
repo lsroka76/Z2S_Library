@@ -153,6 +153,7 @@ class Z2S_LuaBridge {
   static int l_time(lua_State* L);
   static int l_sun(lua_State* L);
   static int l_set_location(lua_State* L);
+  static int l_location(lua_State* L);
   static int l_tick_ms(lua_State* L);
   static int l_elapsed_ms(lua_State* L);
   static int l_notify(lua_State* L);

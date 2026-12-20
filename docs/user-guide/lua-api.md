@@ -23,6 +23,7 @@ Everything the gateway adds to Lua lives in the `z2s` table. Channel numbers (`c
 | [`z2s.time([field])`](#time-and-sun) | table, integer or `nil` |
 | [`z2s.sun([field])`](#time-and-sun) | table, value or `nil` |
 | [`z2s.set_location(lat, lon [, tz_h [, eu_dst]])`](#time-and-sun) | `true` if valid |
+| [`z2s.location(["gateway"])`](#time-and-sun) | `lat, lon, tz_h, eu_dst` or `nil` |
 | [`z2s.uptime_s()`, `z2s.tick_ms()`, `z2s.elapsed_ms(ref)`](#timers) | integer |
 | [`z2s.status([field])`](#gateway-state) | table or value |
 | [`z2s.emit(n)`](#user-events) | `true` if queued |
@@ -326,6 +327,17 @@ if z2s.get(5, "mode") == 2 then z2s.action(5, "switch_white_rgb") end
 - With only `lat` and `lon`, the time zone is 1 with EU summer time.
 - If you give `tz_h`, also give `eu_dst` as **`true` or `false`**. Without it, summer time is off.
 - Don't write `1` or `0` for `eu_dst`: in Lua, `0` counts as true.
+
+`z2s.location()` returns the location this script uses: `lat, lon, tz_h, eu_dst` (degrees, standard UTC offset in hours, EU summer time on/off), or `nil` when no location is set. That's the `z2s.set_location()` override if the script set one, else the gateway's location (Gateway tab). `z2s.location("gateway")` always returns the gateway's.
+
+```lua
+local lat, lon = z2s.location()
+if lat then
+  local url = string.format(
+    "https://api.open-meteo.com/v1/forecast?latitude=%.4f&longitude=%.4f&current=temperature_2m",
+    lat, lon)
+end
+```
 
 ## Timers
 

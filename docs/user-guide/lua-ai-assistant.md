@@ -144,6 +144,8 @@ z2s.sun([field]) -> {sunrise, rise, sunset, set (minutes), rise_str, set_str ("H
   is_day} | value | nil
 z2s.set_location(lat, lon [, tz_h [, eu_dst]])  this script only; eu_dst must be true/false
   (0 is truthy in Lua); with tz_h given and eu_dst omitted, summer time is OFF.
+z2s.location(["gateway"]) -> lat, lon, tz_h, eu_dst | nil   (script override, else gateway's;
+  "gateway" = always the gateway's). Use it instead of hard-coded coordinates.
 z2s.uptime_s(), z2s.tick_ms() (wraps; only use with elapsed_ms), z2s.elapsed_ms(ref)
 z2s.status([field]) -> {supla (17 = ready), ready, zigbee, pairing, time, uptime, heap, block}
 z2s.emit(n) -> bool   raise gateway user event 1..8 (also seen by local actions)

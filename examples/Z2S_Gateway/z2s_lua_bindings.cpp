@@ -1189,6 +1189,33 @@ int Z2S_LuaBridge::l_set_location(lua_State* L) {
   return 1;
 }
 
+// z2s.location(["gateway"]) -> lat, lon, tz_h, eu_dst | nil
+// The location this script uses: its z2s.set_location() override if set,
+// else the gateway's (Gateway tab). "gateway" skips the override.
+int Z2S_LuaBridge::l_location(lua_State* L) {
+  Z2S_SolarConfig cfg{};
+  bool ok = false;
+  const char* which = luaL_optstring(L, 1, nullptr);
+  if (which && !fieldEq(which, "gateway")) {
+    return luaL_argerror(L, 1, "expected \"gateway\" or nothing");
+  }
+  if (!which) ok = Z2S_Solar::getLuaOverride(cfg);
+  if (!ok) ok = Z2S_Solar::getGatewayConfig(cfg);
+  if (!ok) {
+    lua_pushnil(L);
+    return 1;
+  }
+  // stored as float: round to 5 decimals (~1 m) so 50.06 prints as 50.06
+  auto round5 = [](float v) {
+    return static_cast<lua_Number>(lroundf(v * 100000.0f)) / 100000.0;
+  };
+  lua_pushnumber(L, round5(cfg.lat));
+  lua_pushnumber(L, round5(cfg.lon));
+  lua_pushnumber(L, round5(cfg.tz_h));
+  lua_pushboolean(L, cfg.eu_dst ? 1 : 0);
+  return 4;
+}
+
 int Z2S_LuaBridge::l_tick_ms(lua_State* L) {
   lua_pushinteger(L, static_cast<lua_Integer>(static_cast<int32_t>(millis())));
   return 1;
@@ -1279,6 +1306,7 @@ void Z2S_LuaBridge::registerBindings(lua_State* L) {
     {"time",           l_time},
     {"sun",            l_sun},
     {"set_location",   l_set_location},
+    {"location",       l_location},
     {"tick_ms",        l_tick_ms},
     {"elapsed_ms",     l_elapsed_ms},
     {"notify",         l_notify},

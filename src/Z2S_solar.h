@@ -79,6 +79,14 @@ class Z2S_Solar {
     return ok;
   }
 
+  static bool getLuaOverride(Z2S_SolarConfig& out) {
+    State& s = state();
+    taskENTER_CRITICAL(&s.mux);
+    out = s.lua;
+    taskEXIT_CRITICAL(&s.mux);
+    return out.valid;
+  }
+
   // Optional runtime-only Lua override (cleared automatically on every VM reset)
   static bool setLuaOverride(float lat, float lon, float tz_h, bool eu_dst) {
     if (!isValidCoords(lat, lon, tz_h)) return false;
