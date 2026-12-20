@@ -1872,6 +1872,7 @@ bool bcConsumer(void* ctx, Z2S_FsReadFn read, void* rctx, size_t size) {
 struct BcSaveCtx {
   lua_State* L;
   BcHeader   hdr;
+  bool       mem_fail;  // lua_dump ran out of Lua memory
 };
 
 struct BcDumpSink {
@@ -1885,11 +1886,41 @@ int bcDumpWriter(lua_State* L, const void* p, size_t size, void* ud) {
   return s->write(s->wctx, p, size) ? 0 : 1;
 }
 
+struct BcDumpCall {
+  BcDumpSink sink;
+  int        status;  // lua_dump result (writer error)
+};
+
+// Runs inside lua_pcall: args (light userdata BcDumpCall*, function).
+int bcDumpThunk(lua_State* L) {
+  BcDumpCall* d = static_cast<BcDumpCall*>(lua_touserdata(L, 1));
+  d->status = lua_dump(L, bcDumpWriter, &d->sink, 0 /* keep debug info */);
+  return 0;
+}
+
 bool bcProducer(void* ctx, Z2S_FsWriteFn write, void* wctx) {
   BcSaveCtx* c = static_cast<BcSaveCtx*>(ctx);
   if (!write(wctx, &c->hdr, sizeof(c->hdr))) return false;
-  BcDumpSink sink = {write, wctx};
-  return lua_dump(c->L, bcDumpWriter, &sink, 0 /* keep debug info */) == 0;
+  // Lua 5.5 lua_dump allocates (a table of the strings already written), so
+  // it can raise "not enough memory". Called bare, outside any pcall, that
+  // error has no handler and Lua calls abort() (device: crash right after a
+  // script edit, arena fragmented by the parser). Run it protected; the
+  // error then only unwinds the thunk, not this C++ frame with the open file.
+  BcDumpCall d = {{write, wctx}, 1};
+  lua_State* L = c->L;
+  if (!lua_checkstack(L, 3)) { c->mem_fail = true; return false; }
+  lua_pushcfunction(L, bcDumpThunk);
+  lua_pushlightuserdata(L, &d);
+  lua_pushvalue(L, -3);  // the compiled script
+  int st = lua_pcall(L, 2, 0, 0);
+  if (st != LUA_OK) {
+    c->mem_fail = (st == LUA_ERRMEM);
+    log_w("[LUA] bytecode cache dump failed: %s",
+          lua_isstring(L, -1) ? lua_tostring(L, -1) : "?");
+    lua_pop(L, 1);
+    return false;
+  }
+  return d.status == 0;
 }
 
 }  // namespace
@@ -1922,9 +1953,18 @@ int Z2S_LuaEngine::compileScript(const char* src, size_t len, const char* name) 
 
 #if Z2S_LUA_BYTECODE_CACHE
   if (status == LUA_OK) {
-    BcSaveCtx save = {_lua, makeBcHeader(src, len)};
-    if (!Z2S_saveFileWithCRCStream(kBytecodeCacheFile, bcProducer, &save)) {
-      log_w("[LUA] could not write bytecode cache");
+    BcSaveCtx save = {_lua, makeBcHeader(src, len), false};
+    bool saved = Z2S_saveFileWithCRCStream(kBytecodeCacheFile, bcProducer, &save);
+    if (!saved && save.mem_fail) {
+      // parser garbage still in the arena: collect it and try once more
+      lua_gc(_lua, LUA_GCCOLLECT);
+      save.mem_fail = false;
+      saved = Z2S_saveFileWithCRCStream(kBytecodeCacheFile, bcProducer, &save);
+    }
+    if (!saved) {
+      // the script still runs, from the source just compiled
+      log_w("[LUA] could not write bytecode cache%s - running from source",
+            save.mem_fail ? " (low Lua memory)" : "");
     } else {
       _bc_written = true;
     }

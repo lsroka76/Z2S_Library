@@ -403,7 +403,12 @@ Outcome exchange(const Req &q, uint8_t method, bool same_origin, const Url &u,
         // remembered only if the 16 KB attempt works (runRequest).
         return Outcome::RETRY_BIG;
       }
-      setErr(r, "TLS handshake with %s failed", u.host);
+      // A handshake that used up the whole time budget timed out (slow
+      // server), it didn't fail: say so instead of "failed".
+      if (remaining() <= 0)
+        setErr(r, "TLS handshake with %s timed out (%u s)", u.host, (unsigned)q.timeout_s);
+      else
+        setErr(r, "TLS handshake with %s failed", u.host);
       return Outcome::FAILED;
     }
     // (this BearSSL copy never reports a negotiated MFL: a server without

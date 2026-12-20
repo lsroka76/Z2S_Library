@@ -195,7 +195,7 @@ The callback gets one table:
 | --- | --- |
 | `r.ok` | `true` for an HTTP 2xx answer with no error. |
 | `r.status` | HTTP status code, `0` if there was no answer. |
-| `r.err` | Error text, or `nil`: `"timeout"`, `"no Wi-Fi"`, `"connect to host:port failed"`, `"TLS handshake with host failed"`, `"low memory (...)"`, `"json: ..."`, `"bad response: ..."`. |
+| `r.err` | Error text, or `nil`: `"timeout"`, `"no Wi-Fi"`, `"connect to host:port failed"`, `"TLS handshake with host failed"`, `"TLS handshake with host timed out (N s)"`, `"low memory (...)"`, `"json: ..."`, `"bad response: ..."`. |
 | `r.values` | With `json`: table of path → value (number, string, boolean). A missing value, `null`, an object or an array gives `nil`. |
 | `r.body` | The body (not with `json` unless `keep_body`). Up to 2 KB (C6) or 16 KB (S3). If the Lua memory has no free block that big (C6 with a full arena), `r.body` is `nil`, `r.ok` is `false` and `r.err` says "low Lua memory: body (N B) dropped". On C6 prefer `json` paths: their values are small. |
 | `r.truncated` | `true` if the body was longer than that. |
