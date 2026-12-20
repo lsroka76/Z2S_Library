@@ -6,12 +6,16 @@
 # Needs: g++/gcc with ASan, python3, openssl, go; Arduino libraries
 # ESP_SSLClient, ArduinoJson, supla-device in $ARDUINO_LIBS.
 # Usage: tools/http_host_test/sim/run_sim.sh [soak rounds]
+# DEVICE_CRYPTO=1: BearSSL with the 32-bit code paths the ESP32 uses
+# (poly1305_ctmul, chacha20_ct, no SSE2/AES-NI/int128), own work dir.
 set -e
 HERE=$(cd "$(dirname "$0")" && pwd)
 R=$(cd "$HERE/../../.." && pwd)
 G=$R/examples/Z2S_Gateway
 L=${ARDUINO_LIBS:-$HOME/Arduino/libraries}
-W=${TMPDIR:-/tmp}/z2s_http_sim
+W=${TMPDIR:-/tmp}/z2s_http_sim${DEVICE_CRYPTO:+_dev}
+BSSL_DEF=""
+[ -n "$DEVICE_CRYPTO" ] && BSSL_DEF="-DBR_INT128=0 -DBR_UMUL128=0 -DBR_SSE2=0 -DBR_AES_X86NI=0 -DBR_POWER8=0 -DBR_64=0"
 SOAK=${1:-50}
 mkdir -p "$W/obj/lua" "$W/srv" "$W/src"
 cp "$HERE"/src/* "$W/src/"
@@ -21,7 +25,7 @@ SAN="-O1 -g -fsanitize=address,undefined"
 if [ ! -f "$W/obj/libbssl.a" ]; then
   echo "building BearSSL..."
   for f in "$L"/ESP_SSLClient/src/bssl/*.c; do
-    gcc $SAN -DESP32 -c "$f" -I"$HERE/shim" -I"$L/ESP_SSLClient/src/bssl" -o "$W/obj/$(basename "$f" .c).o" &
+    gcc $SAN -DESP32 $BSSL_DEF -c "$f" -I"$HERE/shim" -I"$L/ESP_SSLClient/src/bssl" -o "$W/obj/$(basename "$f" .c).o" &
     while [ "$(jobs -r | wc -l)" -ge 4 ]; do sleep 0.2; done
   done; wait
   ar rcs "$W/obj/libbssl.a" "$W"/obj/*.o
@@ -48,7 +52,8 @@ python3 "$HERE/srv/server.py" 18443 rsa.crt rsa.key & P2=$!
 python3 "$HERE/srv/server.py" 18444 ec.crt ec.key & P3=$!
 ./tlsproxy 18445 rsa.crt rsa.key 18080 & P4=$!
 ./tlsproxy 18446 rsa.crt rsa.key rst & P5=$!
-trap 'kill $P1 $P2 $P3 $P4 $P5 2>/dev/null' EXIT
+python3 "$HERE/srv/server.py" 18447 rsa.crt rsa.key ECDHE+CHACHA20 & P6=$!
+trap 'kill $P1 $P2 $P3 $P4 $P5 $P6 2>/dev/null' EXIT
 sleep 1
 export UBSAN_OPTIONS=suppressions=$HERE/ubsan.supp
 echo "== transport (sim)"

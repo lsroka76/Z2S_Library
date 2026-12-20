@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Test HTTP server for the z2s.http host sim. Usage: server.py <port> [certfile keyfile]
+# Test HTTP server for the z2s.http host sim. Usage: server.py <port> [certfile keyfile [ciphers]]
 import json, ssl, sys, time, threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -109,6 +109,14 @@ def main():
     if len(sys.argv) > 3:
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         ctx.load_cert_chain(sys.argv[2], sys.argv[3])
+        # like servers with several sites: no/unknown SNI -> no handshake
+        def sni(sslobj, name, c):
+            if name != "localhost":
+                return ssl.ALERT_DESCRIPTION_UNRECOGNIZED_NAME
+        ctx.sni_callback = sni
+        if len(sys.argv) > 4:   # e.g. ECDHE+CHACHA20 (TLS 1.2 suites)
+            ctx.maximum_version = ssl.TLSVersion.TLSv1_2
+            ctx.set_ciphers(sys.argv[4])
         srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
     srv.serve_forever()
 

@@ -259,6 +259,15 @@ int main(int argc, char **argv) {
     r = run(spec("http://no-such-host.invalid/x"));
     CHECK(r && r->status == 0 && strstr(r->err, "connect"));
     Z2S_httpFreeResult(r);
+    {  // ChaCha20-Poly1305 suite (open-meteo picks it), small and big bodies
+      const char *paths[] = {"/notify", "/json", "/forecast", "/chunked-big"};
+      for (const char *v : paths) {
+        Z2S_HttpResult *rr = run(spec(std::string("https://localhost:18447") + v));
+        CHECK(rr && rr->status == 200 && !rr->err[0]);
+        if (rr && rr->err[0]) printf("  chacha %s: %s\n", v, rr->err);
+        Z2S_httpFreeResult(rr);
+      }
+    }
     {  // response + close_notify (+ FIN or RST) in one burst, like open-meteo
       const char *variants[] = {"/notify", "/notify?rst"};
       for (const char *v : variants) {

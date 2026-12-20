@@ -320,7 +320,7 @@ enum class Outcome : uint8_t { OK, RETRY_BIG, FAILED };
 
 // BearSSL error of a session whose handshake worked (the engine is only
 // freed by stop()), alert flags included
-int tlsError(ESP_SSLClient *ssl) {
+int tlsError(BSSL_SSLClient *ssl) {
   char msg[8];
   return ssl->getLastSSLError(msg, sizeof(msg));
 }
@@ -356,7 +356,7 @@ Outcome exchange(const Req &q, uint8_t method, bool same_origin, const Url &u,
   WiFiClient basic;
   TraceClient trace(basic);
   uint32_t hs_rx = 0, hs_tx = 0;  // raw bytes when the handshake ended
-  ESP_SSLClient *ssl = nullptr;
+  BSSL_SSLClient *ssl = nullptr;
   Client *c = &basic;
   Outcome out = Outcome::FAILED;
 
@@ -369,16 +369,21 @@ Outcome exchange(const Req &q, uint8_t method, bool same_origin, const Url &u,
   noteHeap();
 
   if (u.tls) {
-    ssl = new (std::nothrow) ESP_SSLClient();
+    // BSSL_SSLClient, not the ESP_SSLClient wrapper: the wrapper's
+    // connectSSL(host, port) ignores host and uses the one only connect()
+    // stores, so the handshake went out without SNI (or with heap garbage)
+    // and servers with several sites (api.open-meteo.com) hung up after the
+    // request. The wrapper's setTimeout() also takes seconds, not ms.
+    ssl = new (std::nothrow) BSSL_SSLClient();
     if (!ssl) { setErr(r, "low memory (tls)"); basic.stop(); return Outcome::FAILED; }
     ssl->setInsecure();
     ssl->setBufferSizes(big_tls ? TLS_RX_BIG : TLS_RX_SMALL, TLS_TX);
     ssl->setDebugLevel(0);
-    ssl->setClient(&trace);
+    ssl->setClient(&trace, true);
     left = remaining();
     ssl->setHandshakeTimeout(left > 0 ? (unsigned long)left : 1);
-    ssl->setTimeout(left > 0 ? (unsigned long)left : 1);
-    bool ok = ssl->connectSSL(u.host, u.port) != 0;
+    ssl->setTimeout(left > 0 ? (unsigned long)left : 1);   // ms
+    bool ok = ssl->connectSSL(u.host, u.port) != 0;  // u.host = SNI
     noteHeap();
     if (!ok) {
       ssl->stop();
@@ -425,7 +430,10 @@ Outcome exchange(const Req &q, uint8_t method, bool same_origin, const Url &u,
     if (same_origin) w.put(q.headers(), q.headers_len);
     w.put("\r\n");
     if (send_body && q.body_len) w.put(q.body(), q.body_len);
-    c->flush();
+    // Push the buffered request out. Not ssl->flush(): BSSL_SSLClient's
+    // flush() spins until response data arrives (busy loop, blind to a
+    // closed socket); available() sends pending records and returns.
+    if (ssl) (void)ssl->available();
     if (w.failed) {
       setErr(r, "sending the request failed");
       goto done;
