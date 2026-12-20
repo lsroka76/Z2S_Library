@@ -430,6 +430,12 @@ void Z2S_LuaEngine::writeAutostartPref(bool enabled) {
 // Private PSRAM TLSF Allocator & Uncatchable Watchdog
 /*****************************************************************************/
 
+namespace {
+constexpr uint32_t kSpillCaps      = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
+constexpr size_t   kSpillMaxBytes  = 24 * 1024;  // per dump (300 strings: 12 KB table + the 6 KB one it replaces)
+constexpr size_t   kSpillHeapKeep  = 32 * 1024;  // gateway heap left after a spill
+}  // namespace
+
 void* Z2S_LuaEngine::luaArenaAlloc(
     void* ud, void* ptr, size_t osize, size_t nsize) {
   auto* ctx = static_cast<SandboxCtx*>(ud);
@@ -439,6 +445,39 @@ void* Z2S_LuaEngine::luaArenaAlloc(
 
   // CRITICAL: When ptr == nullptr, Lua passes a type tag in osize, not byte count
   const size_t old_bytes = (ptr != nullptr) ? osize : 0;
+
+  // A block spilled to the gateway heap during a bytecode dump
+  const uint8_t* arena_lo = static_cast<const uint8_t*>(ctx->slab_ptr);
+  if (ptr != nullptr && (static_cast<const uint8_t*>(ptr) < arena_lo ||
+                         static_cast<const uint8_t*>(ptr) >= arena_lo + ctx->slab_bytes)) {
+    if (nsize == 0) {
+      heap_caps_free(ptr);
+      ctx->spill_bytes = (ctx->spill_bytes >= old_bytes) ? ctx->spill_bytes - old_bytes : 0;
+      return nullptr;
+    }
+    void* np = heap_caps_realloc(ptr, nsize, kSpillCaps);
+    if (!np) return (nsize <= old_bytes) ? ptr : nullptr;
+    ctx->spill_bytes = ctx->spill_bytes - old_bytes + nsize;
+    if (ctx->spill_bytes > ctx->spill_peak) ctx->spill_peak = ctx->spill_bytes;
+    return np;
+  }
+
+  // Arena can't give the block: during a dump, take it from the gateway heap
+  auto spill = [&]() -> void* {
+    if (!ctx->spill_ok || nsize <= old_bytes) return nullptr;
+    if (ctx->spill_bytes + nsize > kSpillMaxBytes) return nullptr;
+    if (heap_caps_get_free_size(kSpillCaps) < nsize + kSpillHeapKeep) return nullptr;
+    void* np = heap_caps_malloc(nsize, kSpillCaps);
+    if (!np) return nullptr;
+    if (ptr != nullptr) {
+      memcpy(np, ptr, old_bytes);
+      multi_heap_free(ctx->heap, ptr);
+      ctx->used_bytes = (ctx->used_bytes >= old_bytes) ? ctx->used_bytes - old_bytes : 0;
+    }
+    ctx->spill_bytes += nsize;
+    if (ctx->spill_bytes > ctx->spill_peak) ctx->spill_peak = ctx->spill_bytes;
+    return np;
+  };
 
   if (nsize == 0) {
     if (ptr != nullptr) {
@@ -453,6 +492,7 @@ void* Z2S_LuaEngine::luaArenaAlloc(
   if (nsize > old_bytes) {
     const size_t delta = nsize - old_bytes;
     if (delta > (ctx->soft_limit_bytes - ctx->used_bytes)) {
+      if (void* np = spill()) return np;
       ctx->last_fail_bytes = nsize;
       return nullptr;  // Triggers Lua emergency GC, then LUA_ERRMEM
     }
@@ -466,6 +506,7 @@ void* Z2S_LuaEngine::luaArenaAlloc(
     if (ptr != nullptr && nsize <= old_bytes) {
       return ptr;  // Lua contract: shrinking realloc must not fail
     }
+    if (void* np = spill()) return np;
     ctx->last_fail_bytes = nsize;
     return nullptr;
   }
@@ -1956,10 +1997,21 @@ int Z2S_LuaEngine::compileScript(const char* src, size_t len, const char* name) 
     BcSaveCtx save = {_lua, makeBcHeader(src, len), false};
     bool saved = Z2S_saveFileWithCRCStream(kBytecodeCacheFile, bcProducer, &save);
     if (!saved && save.mem_fail) {
-      // parser garbage still in the arena: collect it and try once more
+      // The parser left the arena fragmented and lua_dump wants one block
+      // for its string table (24 B per string, rounded up to a power of
+      // two: 6 KB for 200 strings, plus the old table while it grows). Collect, then let the dump borrow what
+      // the arena can't give from the gateway heap (freed again when this
+      // VM is replaced by the one loaded from the new cache, just below).
       lua_gc(_lua, LUA_GCCOLLECT);
-      save.mem_fail = false;
+      save.mem_fail     = false;
+      _ctx.spill_peak   = 0;
+      _ctx.spill_ok     = true;
       saved = Z2S_saveFileWithCRCStream(kBytecodeCacheFile, bcProducer, &save);
+      _ctx.spill_ok     = false;
+      lua_gc(_lua, LUA_GCCOLLECT);  // the dump's table: spilled blocks go back now
+      log_i("[LUA] bytecode cache retry %s (borrowed %u B from the gateway heap, %u B still out)",
+            saved ? "OK" : "failed", static_cast<unsigned>(_ctx.spill_peak),
+            static_cast<unsigned>(_ctx.spill_bytes));
     }
     if (!saved) {
       // the script still runs, from the source just compiled

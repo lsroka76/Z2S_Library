@@ -188,6 +188,11 @@ class Z2S_LuaEngine {
     size_t              used_bytes       = 0;
     size_t              peak_bytes       = 0;
     size_t              last_fail_bytes  = 0;  // size of the last refused allocation
+    // Bytecode cache dump only: blocks the arena can't give may come from
+    // the gateway heap (outside the arena, freed by address range).
+    bool                spill_ok         = false;
+    size_t              spill_bytes      = 0;  // live bytes outside the arena
+    size_t              spill_peak       = 0;
 
     int64_t       deadline_us      = 0;
     uint32_t      instr_executed   = 0;
