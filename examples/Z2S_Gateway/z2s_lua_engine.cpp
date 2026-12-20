@@ -434,6 +434,7 @@ namespace {
 constexpr uint32_t kSpillCaps      = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
 constexpr size_t   kSpillMaxBytes  = 24 * 1024;  // per dump (300 strings: 12 KB table + the 6 KB one it replaces)
 constexpr size_t   kSpillHeapKeep  = 32 * 1024;  // gateway heap left after a spill
+constexpr size_t   kSpillMinBlock  = 1024;       // smaller blocks stay in the arena
 }  // namespace
 
 void* Z2S_LuaEngine::luaArenaAlloc(
@@ -464,7 +465,9 @@ void* Z2S_LuaEngine::luaArenaAlloc(
 
   // Arena can't give the block: during a dump, take it from the gateway heap
   auto spill = [&]() -> void* {
-    if (!ctx->spill_ok || nsize <= old_bytes) return nullptr;
+    // only the big ones (the dump's string table): small blocks such as
+    // strings or a call frame never leave the arena
+    if (!ctx->spill_ok || nsize <= old_bytes || nsize < kSpillMinBlock) return nullptr;
     if (ctx->spill_bytes + nsize > kSpillMaxBytes) return nullptr;
     if (heap_caps_get_free_size(kSpillCaps) < nsize + kSpillHeapKeep) return nullptr;
     void* np = heap_caps_malloc(nsize, kSpillCaps);
@@ -1993,15 +1996,17 @@ int Z2S_LuaEngine::compileScript(const char* src, size_t len, const char* name) 
   int status = luaL_loadbufferx(_lua, src, len, name, "t");
 
 #if Z2S_LUA_BYTECODE_CACHE
-  if (status == LUA_OK) {
+  if (status == LUA_OK && !_bc_skip_save) {
     BcSaveCtx save = {_lua, makeBcHeader(src, len), false};
     bool saved = Z2S_saveFileWithCRCStream(kBytecodeCacheFile, bcProducer, &save);
     if (!saved && save.mem_fail) {
       // The parser left the arena fragmented and lua_dump wants one block
       // for its string table (24 B per string, rounded up to a power of
-      // two: 6 KB for 200 strings, plus the old table while it grows). Collect, then let the dump borrow what
-      // the arena can't give from the gateway heap (freed again when this
-      // VM is replaced by the one loaded from the new cache, just below).
+      // two: 6 KB for 200 strings, plus the old table while it grows).
+      // Collect, then let the dump borrow what the arena can't give from
+      // the gateway heap. loadScriptChunk() then replaces this VM (from the
+      // new cache, or from source if the write failed), so nothing borrowed
+      // outlives the save.
       lua_gc(_lua, LUA_GCCOLLECT);
       save.mem_fail     = false;
       _ctx.spill_peak   = 0;
@@ -2047,6 +2052,24 @@ bool Z2S_LuaEngine::loadScriptChunk(
     markExecExit();
     log_i("[LUA] restarted from the new bytecode cache (VM heap=%u B)",
           static_cast<unsigned>(_ctx.used_bytes));
+  }
+#endif
+#if Z2S_LUA_BYTECODE_CACHE
+  if (status == LUA_OK && _ctx.spill_bytes > 0) {
+    // Gateway heap borrowed by the cache dump is still held (e.g. a Lua stack
+    // resize during the dump) and this VM was not replaced above (write
+    // failed, or no lean restart). Rebuild the VM so no borrowed block stays
+    // out while the script runs: from the cache if it was written, else from
+    // source, without another cache attempt.
+    log_w("[LUA] %u B borrowed for the cache write still held - rebuilding the VM",
+          static_cast<unsigned>(_ctx.spill_bytes));
+    lua_pop(_lua, 1);
+    if (!resetVM()) return false;
+    _bc_skip_save = true;
+    markExecEnter();
+    status = compileScript(src, len, name);
+    markExecExit();
+    _bc_skip_save = false;
   }
 #endif
   if (status != LUA_OK) {

@@ -253,6 +253,7 @@ class Z2S_LuaEngine {
 
   int  compileScript(const char* src, size_t len, const char* name);
   bool _bc_written = false;  // last compileScript() parsed the source and wrote the cache
+  bool _bc_skip_save = false;  // compileScript(): don't write the cache (rebuild after a failed write)
 
   bool        loadScriptChunk(const char* src, size_t len, const char* name);
   void        captureLuaError(const char* stage);
