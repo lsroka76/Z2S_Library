@@ -51,8 +51,13 @@ public:
         _password = password;
     }
 
+    // onUpdateBegin may refuse an upload with a readable reason
+    void setUpdaterError(const char *msg) { _updaterError = msg; }
+
 protected:
     void _setUpdaterError();
+    void _abortUpload(const char *reason);
+    void _finishStats(bool ok);
 
 private:
     AsyncWebServer *_server;
@@ -62,6 +67,18 @@ private:
     String _updaterError;
     UpdateType _updateType;
     int _updateResult;
+
+    // The upload in progress. A request that stops before its last chunk
+    // (closed tab, Wi-Fi drop) must abort the Update session, otherwise
+    // every later Update.begin() fails with "No Error" until a restart.
+    AsyncWebServerRequest *_uploadRequest = nullptr;
+    bool _uploadActive = false;
+    uint32_t _uploadStartMs = 0;
+    size_t _uploadBytes = 0;
+    uint32_t _uploadChunks = 0;
+    uint32_t _uploadMaxWriteMs = 0;
+    uint32_t _uploadWriteMs = 0;
+    uint32_t _uploadMinHeap = 0;
 };
 
 #endif

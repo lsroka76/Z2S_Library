@@ -6457,6 +6457,9 @@ void Z2S_startWebGUI() {
 			  ZbOtaUploadState *st = static_cast<ZbOtaUploadState *>(request->_tempObject);
 
 			  if (index == 0 && st == nullptr) {
+				  // the server's 3 s receive timeout would cut the upload during
+				  // a LittleFS block erase or a Wi-Fi retransmit
+				  request->client()->setRxTimeout(30);
 				  // freed by the request destructor (free(_tempObject))
 				  st = static_cast<ZbOtaUploadState *>(calloc(1, sizeof(ZbOtaUploadState)));
 				  request->_tempObject = st;
@@ -6732,9 +6735,31 @@ bool Z2S_isGUIBuilt() {
 
 /*****************************************************************************/
 
+#if Z2S_ENABLE_LUA
+static bool s_http_ota_lua_paused = false;
+#endif
+
 void onUpdateBegin(const UpdateType type, int &result) {
 
+	if (Z2S_otaIsBusy()) {
+		// the GitHub update owns the flash update session
+		log_w("HTTP OTA refused - a GitHub update is running");
+		updateServer.setUpdaterError("a GitHub update is running - wait for it to finish");
+		result = UpdateResult::UPDATE_ERROR;
+		return;
+	}
+
 	Z2S_rgbLedOverride(255, 0, 255);
+
+#if Z2S_ENABLE_LUA
+	// as for the GitHub update: on the C6 the Lua arena holds the memory
+	// that Wi-Fi receive buffers and the upload need
+	s_http_ota_lua_paused = false;
+	if (type == UpdateType::FIRMWARE) {
+		s_http_ota_lua_paused = Z2S_LuaEngine::instance().pauseForUpdate();
+		if (s_http_ota_lua_paused) log_i("HTTP OTA: Lua stopped, arena freed");
+	}
+#endif
 
 	if (type == UpdateType::FILE_SYSTEM) {
 		log_i("Filesystem OTA begin - locking and unmounting LittleFS");
@@ -6750,6 +6775,13 @@ void onUpdateBegin(const UpdateType type, int &result) {
 void onUpdateEnd(const UpdateType type, int &result) {
 
 	Z2S_rgbLedRelease();
+
+#if Z2S_ENABLE_LUA
+	if (result != UpdateResult::UPDATE_OK && s_http_ota_lua_paused) {
+		s_http_ota_lua_paused = false;
+		Z2S_LuaEngine::instance().resumeAfterUpdate();
+	}
+#endif
 
 	if (result == UpdateResult::UPDATE_OK) {
 		log_i("HTTP OTA finished successfully - scheduling clean soft restart");
