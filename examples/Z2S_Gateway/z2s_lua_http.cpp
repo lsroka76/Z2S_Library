@@ -206,6 +206,26 @@ int Z2S_luaHttp(lua_State* L) {
   return 1;
 }
 
+// r.body is the one big allocation of a result (up to 2 KB on C6, 16 KB on
+// S3). Pushed in a protected call: if it doesn't fit (fragmented lean arena)
+// the callback still runs, with ok = false and err saying why.
+static int pushBodyP(lua_State* L) {
+  auto* r = static_cast<Z2S_HttpResult*>(lua_touserdata(L, 1));
+  lua_pushlstring(L, r->body, r->body_len);
+  return 1;
+}
+
+static bool pushBody(lua_State* L, Z2S_HttpResult* r) {
+  for (int attempt = 0; attempt < 2; attempt++) {
+    lua_pushcfunction(L, pushBodyP);
+    lua_pushlightuserdata(L, r);
+    if (lua_pcall(L, 1, 1, 0) == LUA_OK) return true;
+    lua_pop(L, 1);                          // error object
+    if (attempt == 0) lua_gc(L, LUA_GCCOLLECT);
+  }
+  return false;
+}
+
 bool Z2S_luaHttpDispatch(lua_State* L, uint8_t id, Z2S_HttpResult** result) {
   // The caller owns *result until the box below holds it: an out-of-memory
   // error before that leaves it to the caller, after that to the GC.
@@ -242,8 +262,14 @@ bool Z2S_luaHttpDispatch(lua_State* L, uint8_t id, Z2S_HttpResult** result) {
   lua_pushinteger(L, (lua_Integer)r->ms); lua_setfield(L, -2, "ms");
   lua_pushboolean(L, r->tls);       lua_setfield(L, -2, "tls");
   if (r->body) {
-    lua_pushlstring(L, r->body, r->body_len); lua_setfield(L, -2, "body");
-    lua_pushboolean(L, r->truncated);         lua_setfield(L, -2, "truncated");
+    if (pushBody(L, r)) {
+      lua_setfield(L, -2, "body");
+      lua_pushboolean(L, r->truncated);     lua_setfield(L, -2, "truncated");
+    } else {
+      lua_pushboolean(L, false);            lua_setfield(L, -2, "ok");
+      lua_pushfstring(L, "low Lua memory: body (%d B) dropped", (int)r->body_len);
+      lua_setfield(L, -2, "err");
+    }
   }
   if (r->nvals && r->vals && r->paths) {
     lua_createtable(L, 0, r->nvals);

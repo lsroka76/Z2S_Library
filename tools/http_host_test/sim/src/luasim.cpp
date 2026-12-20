@@ -21,9 +21,11 @@ static int g_fail = 0, g_checks = 0;
 // arena-like allocator with a failure switch
 static size_t g_lua_used = 0, g_lua_peak = 0;
 static long g_fail_after = -1;   // allocations left before failing, -1 = never
+static size_t g_fail_size = 0;   // fail blocks this big or bigger (fragmented arena), 0 = off
 static void *luaAlloc(void *, void *ptr, size_t osize, size_t nsize) {
   if (nsize == 0) { if (ptr) g_lua_used -= osize; free(ptr); return nullptr; }
   if (g_fail_after == 0) return nullptr;
+  if (g_fail_size && nsize >= g_fail_size) return nullptr;
   if (g_fail_after > 0) g_fail_after--;
   void *p = realloc(ptr, nsize);
   if (p) { g_lua_used += nsize - (ptr ? osize : 0); if (g_lua_used > g_lua_peak) g_lua_peak = g_lua_used; }
@@ -191,6 +193,21 @@ int main(int argc, char **argv) {
     CHECK(ran == 40);
     Z2S_HttpStats st; Z2S_httpGetStats(st);
     CHECK(st.pending == 0);
+  }
+
+  printf("-- body does not fit (fragmented arena): callback still runs\n");
+  {
+    CHECK(runLua(L, "R.frag = nil; z2s.http(P..'/big', function(r) R.frag = r end)"));
+    uint32_t t0 = millis();
+    while (Z2S_LuaEngine::instance().events.empty() && millis() - t0 < 5000) delay(5);
+    g_fail_size = 1500;
+    CHECK(pump(L, 3000, 1) == 1);
+    g_fail_size = 0;
+    CHECK(runLua(L, R"(
+      local r = R.frag
+      assert(r and r.status == 200 and r.ok == false and r.body == nil, "frag result")
+      assert(r.err and r.err:find("body %(2048 B%) dropped"), tostring(r.err))
+    )"));
   }
 
   printf("-- stale callbacks are purged\n");
