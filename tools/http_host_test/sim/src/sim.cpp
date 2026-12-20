@@ -311,7 +311,11 @@ int main(int argc, char **argv) {
     CHECK(r && r->status == 200);
     if (r && r->status != 200) printf("  S small with 10K block: %s\n", r->err);
     Z2S_httpFreeResult(r);
-    r = run(spec(G + "/json"));
+    r = run(spec(G + "/json"));   // host remembered as 16 KB, no block for it: tries 1 KB
+    CHECK(r && r->status == 200 && r->tls_rx == 1024 && !r->err[0]);
+    if (r && r->err[0]) printf("  remembered host, no 16 KB block: %s\n", r->err);
+    Z2S_httpFreeResult(r);
+    r = run(spec(G + "/big"));    // ...but a big record still needs 16 KB
     CHECK(r && strstr(r->err, "low memory"));
     if (r) printf("  no block for 16 KB: %s\n", r->err);
     Z2S_httpFreeResult(r);

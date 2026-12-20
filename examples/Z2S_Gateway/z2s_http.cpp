@@ -316,6 +316,21 @@ class TraceClient : public Client {
   WiFiClient &_c;
 };
 
+// Memory for one exchange: keep the Lua guard's free heap + what the
+// request needs (TLS context and the 1 KB or 16 KB record buffer).
+bool memoryFor(bool tls, bool big_tls, size_t &need_free, size_t &need_block,
+               size_t &free_now, size_t &largest) {
+  need_free = luaGuardBytes() + 8192;
+  need_block = 2048;
+  if (tls) {
+    need_free += TLS_CTX_BYTES + (big_tls ? TLS_BIG_BLOCK : TLS_SMALL_BLOCK) + 4096;
+    need_block = big_tls ? TLS_BIG_BLOCK : TLS_CTX_BYTES;
+  }
+  free_now = internalFree();
+  largest = internalLargest();
+  return free_now >= need_free && largest >= need_block;
+}
+
 enum class Outcome : uint8_t { OK, RETRY_BIG, FAILED };
 
 // BearSSL error of a session whose handshake worked (the engine is only
@@ -338,15 +353,8 @@ Outcome exchange(const Req &q, uint8_t method, bool same_origin, const Url &u,
   auto remaining = [&]() -> int32_t { return (int32_t)(deadline_ms - millis()); };
   const uint32_t started_ms = millis();
 
-  // Memory: keep the Lua guard's free heap + what this request needs
-  size_t need_free = luaGuardBytes() + 8192;
-  size_t need_block = 2048;
-  if (u.tls) {
-    need_free += TLS_CTX_BYTES + (big_tls ? TLS_BIG_BLOCK : TLS_SMALL_BLOCK) + 4096;
-    need_block = big_tls ? TLS_BIG_BLOCK : TLS_CTX_BYTES;
-  }
-  size_t free_now = internalFree(), largest = internalLargest();
-  if (free_now < need_free || largest < need_block) {
+  size_t need_free, need_block, free_now, largest;
+  if (!memoryFor(u.tls, big_tls, need_free, need_block, free_now, largest)) {
     setErr(r, "low memory (free %u, block %u, need %u/%u)",
            (unsigned)free_now, (unsigned)largest,
            (unsigned)need_free, (unsigned)need_block);
@@ -533,6 +541,17 @@ void runRequest(const Req &q, Z2S_HttpResult *r) {
     ResponseParser *parser = nullptr;
     BodyBuffer *bodyp = nullptr;
     bool big = u.tls && bigHostKnown(u);
+    if (big) {
+      // The host once sent a record > 1 KB (often only for big bodies; small
+      // answers fit). Without memory for 16 KB, try 1 KB rather than refuse:
+      // if a big record comes, the 16 KB retry still reports low memory.
+      size_t nf, nb, fr, lg;
+      if (!memoryFor(true, true, nf, nb, fr, lg) && memoryFor(true, false, nf, nb, fr, lg)) {
+        log_i("HTTP #%u: no memory for 16 KB TLS (free %u, block %u), trying 1 KB",
+              q.id, (unsigned)fr, (unsigned)lg);
+        big = false;
+      }
+    }
     Outcome o = Outcome::RETRY_BIG;
     for (int attempt = 0; attempt < 2 && o == Outcome::RETRY_BIG; attempt++) {
       delete parser;
