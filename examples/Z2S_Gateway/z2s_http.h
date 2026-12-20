@@ -1,0 +1,104 @@
+#pragma once
+
+// HTTP/HTTPS client for Lua (z2s.http).
+//
+// Lua queues a request and gets an id at once. One worker task (created on
+// demand, like the Pushover sender) runs the requests one at a time and
+// stores the result; the Lua engine then gets the gateway event
+// Z2S_SUPLA_EVENT_ON_HTTP_DONE with the id in watch_slot and runs the
+// script's callback (z2s_lua_bindings.cpp).
+//
+// HTTPS uses ESP_SSLClient (BearSSL, half duplex) with a 1 KB receive buffer
+// (TLS max fragment length 1024), and a 16 KB one for servers that do not
+// negotiate MFL (remembered per host). Certificates are NOT verified
+// (SSLCLIENT_INSECURE_ONLY, the same as Pushover and the GitHub check).
+
+#include <Arduino.h>
+#include <Z2S_Lua_Config.h>
+
+#if Z2S_ENABLE_LUA
+
+#if CONFIG_SPIRAM
+#define Z2S_HTTP_BIG 1
+#else
+#define Z2S_HTTP_BIG 0
+#endif
+
+constexpr uint8_t  Z2S_HTTP_MAX_PENDING   = 4;    // queued + running + not yet delivered
+constexpr uint8_t  Z2S_HTTP_MAX_PATHS     = 8;    // json = {...}
+constexpr size_t   Z2S_HTTP_URL_MAX       = 384;
+constexpr size_t   Z2S_HTTP_HEADERS_MAX   = 768;  // user headers, formatted
+constexpr size_t   Z2S_HTTP_REQ_BODY_MAX  = Z2S_HTTP_BIG ? 8192 : 2048;
+constexpr size_t   Z2S_HTTP_BODY_MAX      = Z2S_HTTP_BIG ? 16384 : 2048;   // r.body
+constexpr size_t   Z2S_HTTP_JSON_SRC_MAX  = Z2S_HTTP_BIG ? 49152 : 8192;   // parsed for json
+constexpr size_t   Z2S_HTTP_STR_VALUE_MAX = 256;  // string values in r.values
+constexpr uint16_t Z2S_HTTP_TIMEOUT_DEF_S = 10;
+constexpr uint16_t Z2S_HTTP_TIMEOUT_MAX_S = 30;
+constexpr uint32_t Z2S_HTTP_RESULT_TTL_MS = 60000; // undelivered results are dropped
+
+struct Z2S_HttpSpec {
+  const char *url;
+  uint8_t     method;        // z2s_http::Method
+  const char *headers;       // "Name: value\r\n"..., may be nullptr
+  size_t      headers_len;
+  const char *body;          // may be nullptr
+  size_t      body_len;
+  uint16_t    timeout_s;
+  const char *paths;         // "a.b\0c\0" (npaths entries), may be nullptr
+  size_t      paths_len;
+  uint8_t     npaths;
+  bool        keep_body;     // with json paths: also return r.body
+};
+
+enum class Z2S_HttpValType : uint8_t { NIL = 0, BOOL, INT, NUMBER, STRING };
+
+struct Z2S_HttpVal {
+  Z2S_HttpValType type;
+  bool            b;
+  int32_t         i;
+  double          f;
+  const char     *s;         // into the result's strings block
+};
+
+struct Z2S_HttpResult {
+  uint8_t      id;
+  int16_t      status;       // 0 = no HTTP response
+  bool         truncated;    // body cut at Z2S_HTTP_BODY_MAX
+  bool         tls;
+  uint16_t     tls_rx;       // 0, 1024 or 16384
+  uint32_t     ms;           // duration
+  uint32_t     body_total;   // bytes of body received
+  char         err[64];      // "" = no error
+  char        *body;         // nullptr when not kept
+  size_t       body_len;
+  uint8_t      nvals;
+  const char  *paths;        // copy of the request paths (nvals entries)
+  Z2S_HttpVal *vals;
+};
+
+// Lua worker task: validates and queues. Returns the id (1..255) or 0 with
+// *err set (busy, no memory, bad request).
+uint8_t Z2S_httpSubmit(const Z2S_HttpSpec &spec, const char **err);
+
+// Lua worker task: takes the result of id (nullptr if gone). Free it with
+// Z2S_httpFreeResult().
+Z2S_HttpResult *Z2S_httpTake(uint8_t id);
+void Z2S_httpFreeResult(Z2S_HttpResult *r);
+
+// True while id is queued, running or waiting for delivery.
+bool Z2S_httpPending(uint8_t id);
+
+// Lua VM closed or replaced: results of its requests are dropped.
+void Z2S_httpNewGeneration();
+
+// Stats for the Lua tab / telnet: requests done, failed, worker stack min
+// free (B, 0 = never ran).
+struct Z2S_HttpStats {
+  uint32_t done, failed, dropped;
+  uint32_t stack_min_free;
+  uint32_t heap_min_free;     // lowest internal free heap seen during a request
+  uint8_t  pending;
+};
+void Z2S_httpGetStats(Z2S_HttpStats &out);
+
+#endif  // Z2S_ENABLE_LUA

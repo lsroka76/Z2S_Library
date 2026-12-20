@@ -106,6 +106,14 @@ z2s.tft_msg(text [, level [, ttl_s]]) -> bool   line on the TFT "Lua" page (S3 T
   false and no-op elsewhere). level "info"|"warn"|"alert" or 0..2; alert wakes the display
   and shows a banner. ttl_s > 0 hides it after that many seconds. Max 95 bytes, newest 32 kept.
 z2s.tft_clear()               removes all TFT messages
+z2s.http(url | {url=, method=, headers={}, body=, json={paths}, keep_body=, timeout=}, [cb])
+  -> id | nil, err. Async: cb(r) runs later as an event. r.ok (2xx, no error), r.status
+  (0 = no answer), r.err, r.values (json paths -> number/string/bool, nil if missing),
+  r.body (not with json unless keep_body; C6 2 KB, S3 16 KB), r.truncated, r.ms.
+  json paths like "main.temp", "list.0.dt" (array index from 0), max 8. Max 4 requests
+  pending ("busy"), timeout 1..30 s (default 10), body max 2 KB C6 / 8 KB S3, JSON answer
+  max 8 KB C6 / 48 KB S3. HTTPS without certificate check. Never call it on every tick1.
+z2s.urlencode(s) -> string     percent-encodes a value for a URL query
 z2s.set_brightness(ch, pct)   dimmer, RGBCCT (white part) or Local PWM, 0..100
 z2s.set_rgb(ch, r, g, b [, pct])   Zigbee RGB/RGBCCT colour 0..255, colour brightness 1..100
   (nil = keep / last); switches white off

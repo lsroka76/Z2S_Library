@@ -1,0 +1,2 @@
+# BearSSL unaligned word access helpers (upstream library code)
+alignment:inner.h

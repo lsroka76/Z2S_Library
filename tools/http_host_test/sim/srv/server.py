@@ -1,0 +1,98 @@
+#!/usr/bin/env python3
+# Test HTTP server for the z2s.http host sim. Usage: server.py <port> [certfile keyfile]
+import json, ssl, sys, time, threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+BIG = ("x" * 1000 + "\n") * 100   # ~100 KB
+OWM = json.dumps({"coord": {"lon": 19.94, "lat": 50.06},
+                  "weather": [{"id": 800, "main": "Clear"}],
+                  "main": {"temp": -2.5, "humidity": 86, "pressure": 1021},
+                  "name": "Krak\u00f3w", "ok": True, "none": None})
+FORECAST = json.dumps({"list": [{"dt": 1700000000 + k * 3600, "main": {"temp": k + 0.5}}
+                                for k in range(60)], "city": {"name": "Krakow"}})
+
+class H(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    def log_message(self, *a): pass
+
+    def send(self, code, body, ctype="application/json", extra=None):
+        b = body.encode() if isinstance(body, str) else body
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(b)))
+        for k, v in (extra or {}).items(): self.send_header(k, v)
+        self.end_headers()
+        if self.command != "HEAD": self.wfile.write(b)
+
+    def chunked(self, body, sizes=(1, 7, 100, 4096)):
+        b = body.encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Transfer-Encoding", "chunked")
+        self.end_headers()
+        i, k = 0, 0
+        while i < len(b):
+            n = sizes[k % len(sizes)]; k += 1
+            part = b[i:i + n]; i += n
+            self.wfile.write(b"%x;ext=1\r\n" % len(part) + part + b"\r\n")
+            self.wfile.flush()
+        self.wfile.write(b"0\r\nX-Trailer: yes\r\n\r\n")
+
+    def route(self):
+        p = self.path.split("?")[0]
+        q = self.path.split("?")[1] if "?" in self.path else ""
+        n = int(self.headers.get("Content-Length") or 0)
+        body = self.rfile.read(n) if n else b""
+        if p == "/json": return self.send(200, OWM)
+        if p == "/forecast": return self.send(200, FORECAST)
+        if p == "/chunked": return self.chunked(OWM)
+        if p == "/chunked-big": return self.chunked(BIG, (4096, 3000, 17))
+        if p == "/close":
+            self.wfile.write(b"HTTP/1.0 200 OK\r\nContent-Type: text/plain\r\n\r\nclose-delimited body")
+            self.close_connection = True; return
+        if p == "/big": return self.send(200, BIG, "text/plain")
+        if p == "/html": return self.send(200, "<html><body>hi</body></html>", "text/html")
+        if p == "/redirect": return self.send(302, "", extra={"Location": "/json"})
+        if p == "/redirect-abs":
+            host = self.headers.get("Host")
+            return self.send(301, "", extra={"Location": "http://%s/json" % host})
+        if p == "/redirect-to": return self.send(302, "", extra={"Location": q})
+        if p == "/see-other": return self.send(303, "", extra={"Location": "/echo"})
+        if p == "/loop": return self.send(302, "", extra={"Location": "/loop"})
+        if p == "/slow": time.sleep(float(q or 3)); return self.send(200, '{"slow":true}')
+        if p == "/trickle":
+            self.send_response(200); self.send_header("Content-Length", "20"); self.end_headers()
+            for c in b"abcdefghijklmnopqrst":
+                self.wfile.write(bytes([c])); self.wfile.flush(); time.sleep(0.05)
+            return
+        if p == "/hang": time.sleep(60); return
+        if p == "/status": return self.send(int(q), '{"status":%s}' % q)
+        if p == "/echo":
+            return self.send(200, json.dumps({
+                "method": self.command, "body": body.decode(errors="replace"),
+                "ctype": self.headers.get("Content-Type"),
+                "auth": self.headers.get("Authorization"),
+                "xnum": self.headers.get("X-Num"),
+                "host": self.headers.get("Host"), "ua": self.headers.get("User-Agent"),
+                "path": self.path}))
+        if p == "/empty": return self.send(200, "", "text/plain")
+        if p == "/badcl":
+            self.wfile.write(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nshort")
+            self.close_connection = True; return
+        if p == "/garbage":
+            self.wfile.write(b"\x16\x03\x01garbage\r\n\r\n"); self.close_connection = True; return
+        return self.send(404, '{"err":"not found"}')
+
+    do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = do_HEAD = route
+
+def main():
+    port = int(sys.argv[1])
+    srv = ThreadingHTTPServer(("127.0.0.1", port), H)
+    srv.daemon_threads = True
+    if len(sys.argv) > 3:
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.load_cert_chain(sys.argv[2], sys.argv[3])
+        srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
+    srv.serve_forever()
+
+main()

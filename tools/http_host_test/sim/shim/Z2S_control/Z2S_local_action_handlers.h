@@ -1,0 +1,2 @@
+#pragma once
+#define GATEWAY_EVENTS_CHANNEL_NUMBER 0xFE

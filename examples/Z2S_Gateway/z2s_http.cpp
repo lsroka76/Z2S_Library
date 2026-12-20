@@ -1,0 +1,804 @@
+#include "z2s_http.h"
+
+#if Z2S_ENABLE_LUA
+
+#include <esp_heap_caps.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
+
+#include <WiFi.h>
+
+// Must match z2s_pushover.cpp, z2s_version_info.cpp, z2s_supla_tls_client.cpp
+// and Z2S_local_action_handlers.cpp: these macros change the layout of
+// ESP_SSLClient's classes, and two layouts in one program corrupt memory.
+#define SSLCLIENT_INSECURE_ONLY
+#define SSLCLIENT_HALF_DUPLEX
+#include <ESP_SSLClient.h>
+
+#include <ArduinoJson.h>
+
+#include <Z2S_custom_actions_events.h>
+#include <Z2S_control/Z2S_local_action_handlers.h>
+
+#include "z2s_http_core.h"
+#include "z2s_lua_engine.h"
+
+using namespace z2s_http;
+
+/*****************************************************************************/
+
+namespace {
+
+constexpr uint32_t WORKER_STACK      = 8192;
+constexpr uint16_t TLS_RX_SMALL      = 1024;
+constexpr uint16_t TLS_RX_BIG        = 16384;
+constexpr uint16_t TLS_TX            = 512;
+// BearSSL half duplex: one buffer of max(rx, tx) + 325 B, + engine ~3.4 KB
+constexpr size_t   TLS_SMALL_BLOCK   = TLS_RX_SMALL + 325 + 64;
+constexpr size_t   TLS_BIG_BLOCK     = TLS_RX_BIG + 325 + 64;
+constexpr size_t   TLS_CTX_BYTES     = 4096;
+constexpr uint8_t  MAX_REDIRECTS     = 3;
+constexpr uint8_t  BIG_HOSTS         = 4;
+
+struct Req {
+  uint8_t  id;
+  uint8_t  gen;
+  uint8_t  method;
+  uint8_t  npaths;
+  bool     keep_body;
+  uint16_t timeout_s;
+  uint16_t url_len, headers_len, body_len, paths_len;
+  char     data[1];   // url \0 headers body paths (allocated longer)
+
+  const char *url() const     { return data; }
+  const char *headers() const { return data + url_len + 1; }
+  const char *body() const    { return headers() + headers_len; }
+  const char *paths() const   { return body() + body_len; }
+};
+
+portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
+
+Req            *s_queue[Z2S_HTTP_MAX_PENDING];
+uint8_t         s_q_head = 0, s_q_count = 0;
+uint8_t         s_running_id = 0;          // 0 = none
+Z2S_HttpResult *s_results[Z2S_HTTP_MAX_PENDING];
+uint32_t        s_result_ms[Z2S_HTTP_MAX_PENDING];
+uint8_t         s_result_gen[Z2S_HTTP_MAX_PENDING];
+bool            s_worker_running = false;
+uint8_t         s_next_id = 1;
+volatile uint8_t s_gen = 0;
+
+uint32_t        s_big_hosts[BIG_HOSTS];   // FNV-1a of host:port, servers without MFL
+uint8_t         s_big_next = 0;
+
+Z2S_HttpStats   s_stats = {};
+
+void *bigAlloc(size_t n) {
+#if CONFIG_SPIRAM
+  void *p = heap_caps_malloc(n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  if (p) return p;
+#endif
+  return malloc(n);
+}
+
+void *bigRealloc(void *old, size_t n) {
+#if CONFIG_SPIRAM
+  // heap_caps_realloc keeps PSRAM blocks in PSRAM; a first block may come
+  // from either heap, plain realloc() of a PSRAM block is fine too
+  if (!old) return bigAlloc(n);
+  return heap_caps_realloc(old, n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+#else
+  return realloc(old, n);
+#endif
+}
+
+#if CONFIG_SPIRAM
+struct PsramAllocator : ArduinoJson::Allocator {
+  void *allocate(size_t n) override { return bigAlloc(n); }
+  void deallocate(void *p) override { free(p); }
+  void *reallocate(void *p, size_t n) override { return bigRealloc(p, n); }
+  static Allocator *instance() { static PsramAllocator a; return &a; }
+};
+#define Z2S_JSON_ALLOC PsramAllocator::instance()
+#else
+#define Z2S_JSON_ALLOC ArduinoJson::detail::DefaultAllocator::instance()
+#endif
+
+size_t internalFree()    { return heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT); }
+size_t internalLargest() { return heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT); }
+
+void noteHeap() {
+  uint32_t f = (uint32_t)internalFree();
+  taskENTER_CRITICAL(&s_mux);
+  if (!s_stats.heap_min_free || f < s_stats.heap_min_free) s_stats.heap_min_free = f;
+  taskEXIT_CRITICAL(&s_mux);
+}
+
+// Free heap the Lua heap guard needs (lean), so a request never makes it
+// stop the script.
+size_t luaGuardBytes() {
+#if Z2S_LUA_LEAN
+  Z2S_LuaMemSettings ms{};
+  Z2S_LuaEngine::instance().getMemSettings(ms);
+  return (size_t)ms.guard_free_kb * 1024;
+#else
+  return 0;
+#endif
+}
+
+uint32_t hostKey(const Url &u) {
+  uint32_t h = 2166136261u;
+  for (const char *p = u.host; *p; p++) h = (h ^ (uint8_t)*p) * 16777619u;
+  h = (h ^ (u.port & 0xFF)) * 16777619u;
+  h = (h ^ (u.port >> 8)) * 16777619u;
+  return h ? h : 1;
+}
+
+bool bigHostKnown(const Url &u) {
+  uint32_t k = hostKey(u);
+  for (uint32_t h : s_big_hosts) if (h == k) return true;
+  return false;
+}
+
+void bigHostAdd(const Url &u) {
+  if (bigHostKnown(u)) return;
+  s_big_hosts[s_big_next] = hostKey(u);
+  s_big_next = (s_big_next + 1) % BIG_HOSTS;
+}
+
+uint8_t pendingLocked() {
+  uint8_t n = s_q_count + (s_running_id ? 1 : 0);
+  for (auto *r : s_results) if (r) n++;
+  return n;
+}
+
+/*****************************************************************************/
+// Result helpers
+
+Z2S_HttpResult *newResult(const Req &q) {
+  auto *r = static_cast<Z2S_HttpResult *>(bigAlloc(sizeof(Z2S_HttpResult)));
+  if (!r) return nullptr;
+  memset(r, 0, sizeof(*r));
+  r->id = q.id;
+  return r;
+}
+
+void setErr(Z2S_HttpResult *r, const char *fmt, ...) {
+  if (r->err[0]) return;  // keep the first error
+  va_list ap;
+  va_start(ap, fmt);
+  vsnprintf(r->err, sizeof(r->err), fmt, ap);
+  va_end(ap);
+}
+
+// Fills r->vals from the JSON body. Strings are copied into one block
+// after the values array.
+void extractJson(const Req &q, const char *src, size_t len, Z2S_HttpResult *r) {
+
+  if (!jsonStartsLikeJson(src, len)) {
+    setErr(r, "json: the response is not JSON");
+    return;
+  }
+#if !CONFIG_SPIRAM
+  // with an array index in a path the filter keeps that field of every
+  // element: the document can get about as big as the response
+  size_t need = luaGuardBytes() + 2 * len + 4096;
+  if (internalFree() < need) {
+    setErr(r, "json: low memory (free %u, need %u)", (unsigned)internalFree(), (unsigned)need);
+    return;
+  }
+#endif
+
+  JsonDocument filter(Z2S_JSON_ALLOC);
+  const char *p = q.paths();
+  for (uint8_t k = 0; k < q.npaths; k++) {
+    jsonFilterAdd(filter, p);
+    p += strlen(p) + 1;
+  }
+  if (filter.overflowed()) { setErr(r, "json: out of memory"); return; }
+
+  JsonDocument doc(Z2S_JSON_ALLOC);
+  DeserializationError de = deserializeJson(
+    doc, src, len, DeserializationOption::Filter(filter),
+    DeserializationOption::NestingLimit(16));
+  filter.clear();
+  if (de) {
+    setErr(r, "json: %s", de.c_str());
+    return;
+  }
+
+  // pass 1: size of the strings
+  size_t str_bytes = 0;
+  p = q.paths();
+  for (uint8_t k = 0; k < q.npaths; k++) {
+    JsonVariantConst v = jsonGet(doc.as<JsonVariantConst>(), p);
+    if (v.is<const char *>()) {
+      size_t n = strlen(v.as<const char *>());
+      str_bytes += (n < Z2S_HTTP_STR_VALUE_MAX ? n : Z2S_HTTP_STR_VALUE_MAX) + 1;
+    }
+    p += strlen(p) + 1;
+  }
+
+  size_t vals_bytes = sizeof(Z2S_HttpVal) * q.npaths;
+  auto *vals = static_cast<Z2S_HttpVal *>(bigAlloc(vals_bytes + str_bytes));
+  if (!vals) { setErr(r, "json: out of memory"); return; }
+  memset(vals, 0, vals_bytes);
+  char *strs = reinterpret_cast<char *>(vals) + vals_bytes;
+
+  p = q.paths();
+  for (uint8_t k = 0; k < q.npaths; k++) {
+    JsonVariantConst v = jsonGet(doc.as<JsonVariantConst>(), p);
+    Z2S_HttpVal &o = vals[k];
+    if (v.is<bool>()) {
+      o.type = Z2S_HttpValType::BOOL; o.b = v.as<bool>();
+    } else if (v.is<int32_t>()) {
+      o.type = Z2S_HttpValType::INT; o.i = v.as<int32_t>();
+    } else if (v.is<double>()) {
+      o.type = Z2S_HttpValType::NUMBER; o.f = v.as<double>();
+    } else if (v.is<const char *>()) {
+      const char *s = v.as<const char *>();
+      size_t n = strlen(s);
+      if (n > Z2S_HTTP_STR_VALUE_MAX) n = Z2S_HTTP_STR_VALUE_MAX;
+      memcpy(strs, s, n);
+      strs[n] = '\0';
+      o.type = Z2S_HttpValType::STRING; o.s = strs;
+      strs += n + 1;
+    } else {
+      o.type = Z2S_HttpValType::NIL;   // missing, null, object or array
+    }
+    p += strlen(p) + 1;
+  }
+  r->vals = vals;
+  r->nvals = q.npaths;
+
+  auto *paths = static_cast<char *>(bigAlloc(q.paths_len));
+  if (paths) {
+    memcpy(paths, q.paths(), q.paths_len);
+    r->paths = paths;
+  } else {
+    free(vals);
+    r->vals = nullptr;
+    r->nvals = 0;
+    setErr(r, "json: out of memory");
+  }
+}
+
+/*****************************************************************************/
+// One HTTP exchange
+
+struct Writer {
+  Client *c;
+  bool    failed = false;
+  void put(const char *s, size_t n) {
+    while (n && !failed) {
+      size_t w = c->write(reinterpret_cast<const uint8_t *>(s), n);
+      if (w == 0) { failed = true; break; }
+      s += w; n -= w;
+    }
+  }
+  void put(const char *s) { put(s, strlen(s)); }
+};
+
+enum class Outcome : uint8_t { OK, RETRY_BIG, FAILED };
+
+bool tlsTooLarge(ESP_SSLClient *ssl) {
+  char msg[8];
+  return ssl->getLastSSLError(msg, sizeof(msg)) == BR_ERR_TOO_LARGE;
+}
+
+// One request/response on one connection. RETRY_BIG: try again with a
+// 16 KB TLS buffer.
+// method: the request's, or GET after a redirect (then no body is sent).
+// same_origin: false after a redirect to another host/port/scheme - the
+// script's headers (Authorization, API keys) are not sent there.
+Outcome exchange(const Req &q, uint8_t method, bool same_origin, const Url &u,
+                 uint32_t deadline_ms, bool big_tls,
+                 BodyBuffer &body, ResponseParser &parser,
+                 Z2S_HttpResult *r) {
+
+  auto remaining = [&]() -> int32_t { return (int32_t)(deadline_ms - millis()); };
+
+  // Memory: keep the Lua guard's free heap + what this request needs
+  size_t need_free = luaGuardBytes() + 8192;
+  size_t need_block = 2048;
+  if (u.tls) {
+    need_free += TLS_CTX_BYTES + (big_tls ? TLS_BIG_BLOCK : TLS_SMALL_BLOCK) + 4096;
+    need_block = big_tls ? TLS_BIG_BLOCK : TLS_CTX_BYTES;
+  }
+  size_t free_now = internalFree(), largest = internalLargest();
+  if (free_now < need_free || largest < need_block) {
+    setErr(r, "low memory (free %u, block %u, need %u/%u)",
+           (unsigned)free_now, (unsigned)largest,
+           (unsigned)need_free, (unsigned)need_block);
+    return Outcome::FAILED;
+  }
+
+  WiFiClient basic;
+  ESP_SSLClient *ssl = nullptr;
+  Client *c = &basic;
+  Outcome out = Outcome::FAILED;
+
+  int32_t left = remaining();
+  if (left <= 0) { setErr(r, "timeout"); return Outcome::FAILED; }
+  if (!basic.connect(u.host, u.port, left > 10000 ? 10000 : left)) {
+    setErr(r, "connect to %s:%u failed", u.host, (unsigned)u.port);
+    return Outcome::FAILED;
+  }
+  noteHeap();
+
+  if (u.tls) {
+    ssl = new (std::nothrow) ESP_SSLClient();
+    if (!ssl) { setErr(r, "low memory (tls)"); basic.stop(); return Outcome::FAILED; }
+    ssl->setInsecure();
+    ssl->setBufferSizes(big_tls ? TLS_RX_BIG : TLS_RX_SMALL, TLS_TX);
+    ssl->setDebugLevel(0);
+    ssl->setClient(&basic);
+    left = remaining();
+    ssl->setHandshakeTimeout(left > 0 ? (unsigned long)left : 1);
+    ssl->setTimeout(left > 0 ? (unsigned long)left : 1);
+    bool ok = ssl->connectSSL(u.host, u.port) != 0;
+    noteHeap();
+    if (!ok) {
+      ssl->stop();
+      delete ssl;
+      basic.stop();
+      if (!big_tls && remaining() > 0) {
+        // BearSSL can't take a record larger than its buffer: a server that
+        // ignores MFL fails the handshake (certificates > 1 KB). The host is
+        // remembered only if the 16 KB attempt works (runRequest).
+        return Outcome::RETRY_BIG;
+      }
+      setErr(r, "TLS handshake with %s failed", u.host);
+      return Outcome::FAILED;
+    }
+    // (this BearSSL copy never reports a negotiated MFL: a server without
+    // MFL whose certificates fit in 1 KB is caught below at the first big
+    // record, BR_ERR_TOO_LARGE)
+    c = ssl;
+    r->tls = true;
+    r->tls_rx = big_tls ? TLS_RX_BIG : TLS_RX_SMALL;
+  }
+
+  // Request
+  {
+    Writer w{c};
+    char line[96];
+    const bool own_body = (method == q.method);
+    w.put(methodName(method));
+    w.put(" ");
+    if (u.path[0] == '?') w.put("/");
+    w.put(u.path, pathLen(u.path));
+    w.put(" HTTP/1.1\r\nHost: ");
+    w.put(u.host);
+    bool default_port = (u.tls && u.port == 443) || (!u.tls && u.port == 80);
+    if (!default_port) { snprintf(line, sizeof(line), ":%u", (unsigned)u.port); w.put(line); }
+    w.put("\r\nUser-Agent: Z2S-Gateway\r\nAccept-Encoding: identity\r\nConnection: close\r\n");
+    bool send_body = own_body &&
+                     (q.body_len > 0 || method == POST || method == PUT || method == PATCH);
+    if (send_body) {
+      snprintf(line, sizeof(line), "Content-Length: %u\r\n", (unsigned)q.body_len);
+      w.put(line);
+    }
+    if (same_origin) w.put(q.headers(), q.headers_len);
+    w.put("\r\n");
+    if (send_body && q.body_len) w.put(q.body(), q.body_len);
+    c->flush();
+    if (w.failed) {
+      setErr(r, "sending the request failed");
+      goto done;
+    }
+  }
+
+  // Response
+  {
+    uint8_t buf[512];
+    while (true) {
+      if (remaining() <= 0) { setErr(r, "timeout"); break; }
+      int avail = c->available();
+      if (avail > 0) {
+        int n = c->read(buf, avail > (int)sizeof(buf) ? sizeof(buf) : (size_t)avail);
+        if (n <= 0) continue;
+        if (!parser.feed(buf, (size_t)n, body)) {
+          setErr(r, "bad response: %s", parser.error());
+          break;
+        }
+        if (parser.done()) { out = Outcome::OK; break; }
+        if (body.oom()) { setErr(r, "low memory (body)"); break; }
+      } else if (!c->connected()) {
+        if (ssl && !big_tls && tlsTooLarge(ssl)) {
+          // server ignored MFL: use 16 KB for this host from now on
+          bigHostAdd(u);
+          if (method == GET || method == HEAD || method == PUT || method == DEL) {
+            out = Outcome::RETRY_BIG;
+          } else {
+            setErr(r, "server needs 16 KB TLS records (request not repeated, next one will work)");
+          }
+          break;
+        }
+        if (parser.finish()) out = Outcome::OK;
+        else setErr(r, "%s", parser.error());
+        break;
+      } else {
+        vTaskDelay(pdMS_TO_TICKS(5));
+      }
+    }
+    noteHeap();
+  }
+
+done:
+  if (ssl) { ssl->stop(); delete ssl; }
+  basic.stop();
+  return out;
+}
+
+void runRequest(const Req &q, Z2S_HttpResult *r) {
+
+  uint32_t start = millis();
+  uint32_t deadline = start + (uint32_t)q.timeout_s * 1000;
+
+  if (WiFi.status() != WL_CONNECTED) { setErr(r, "no Wi-Fi"); return; }
+
+  char *url = static_cast<char *>(malloc(Z2S_HTTP_URL_MAX));
+  if (!url) { setErr(r, "low memory"); return; }
+  strncpy(url, q.url(), Z2S_HTTP_URL_MAX - 1);
+  url[Z2S_HTTP_URL_MAX - 1] = '\0';
+
+  const bool want_json = q.npaths > 0;
+  const size_t cap = want_json ? Z2S_HTTP_JSON_SRC_MAX : Z2S_HTTP_BODY_MAX;
+  uint8_t method = q.method;
+
+  Url first;
+  bool same_origin = true;
+  for (uint8_t hop = 0; ; hop++) {
+    Url u;
+    const char *perr;
+    if (!parseUrl(url, u, &perr)) { setErr(r, "%s", perr); break; }
+    if (hop == 0) first = u;
+    else same_origin = same_origin && u.tls == first.tls && u.port == first.port &&
+                       strcasecmp(u.host, first.host) == 0;
+
+    // the parser holds 512 B of line buffers: keep it off the 8 KB stack
+    ResponseParser *parser = nullptr;
+    BodyBuffer *bodyp = nullptr;
+    bool big = u.tls && bigHostKnown(u);
+    Outcome o = Outcome::RETRY_BIG;
+    for (int attempt = 0; attempt < 2 && o == Outcome::RETRY_BIG; attempt++) {
+      delete parser;
+      delete bodyp;
+      parser = new (std::nothrow) ResponseParser(method == HEAD);
+      bodyp  = new (std::nothrow) BodyBuffer(cap, bigRealloc);
+      if (!parser || !bodyp) { setErr(r, "low memory"); o = Outcome::FAILED; break; }
+      o = exchange(q, method, same_origin, u, deadline, big || attempt > 0, *bodyp, *parser, r);
+      if (attempt > 0 && o == Outcome::OK) bigHostAdd(u);
+    }
+    if (o == Outcome::RETRY_BIG) o = Outcome::FAILED;
+    if (!parser || !bodyp) { delete parser; delete bodyp; break; }
+    BodyBuffer &body = *bodyp;
+
+    r->status = (int16_t)parser->status();
+    if (o == Outcome::OK && isRedirect(parser->status()) && parser->location()[0] &&
+        hop < MAX_REDIRECTS && (method == GET || method == HEAD || parser->status() == 303)) {
+      char *next = static_cast<char *>(malloc(Z2S_HTTP_URL_MAX));
+      bool ok = next && resolveRedirect(u, parser->location(), next, Z2S_HTTP_URL_MAX);
+      if (ok) {
+        delete parser;
+        delete bodyp;
+        free(url);
+        url = next;
+        if (method != HEAD) method = GET;   // 303 (and old 301/302 behaviour)
+        r->err[0] = '\0';
+        r->tls = false;
+        r->tls_rx = 0;
+        continue;
+      }
+      free(next);
+      // not followed: keep the 3xx (and its body) as the result
+    }
+    delete parser;
+
+    if (o == Outcome::OK || body.size()) {
+      r->body_total = (uint32_t)body.total();
+      if (want_json && o == Outcome::OK) {
+        if (body.truncated())
+          setErr(r, "json: response larger than %u B", (unsigned)Z2S_HTTP_JSON_SRC_MAX);
+        else
+          extractJson(q, body.data(), body.size(), r);
+      }
+      if (!want_json || q.keep_body) {
+        size_t keep = body.size() < Z2S_HTTP_BODY_MAX ? body.size() : Z2S_HTTP_BODY_MAX;
+        r->truncated = body.truncated() || keep < body.size();
+        char *b = body.release();
+        if (b) {
+          b[keep] = '\0';   // keep <= size, the buffer has size + 1
+          if (keep < body.size()) {   // json source buffer: give back the rest
+            char *s2 = static_cast<char *>(bigRealloc(b, keep + 1));
+            if (s2) b = s2;
+          }
+        }
+        r->body = b;
+        r->body_len = keep;
+      }
+    }
+    delete bodyp;
+    break;
+  }
+  free(url);
+  r->ms = millis() - start;
+}
+
+/*****************************************************************************/
+// Queue / worker
+
+Req *popReq(uint8_t &gen_out) {
+  Req *q = nullptr;
+  taskENTER_CRITICAL(&s_mux);
+  if (s_q_count) {
+    q = s_queue[s_q_head];
+    s_queue[s_q_head] = nullptr;
+    s_q_head = (s_q_head + 1) % Z2S_HTTP_MAX_PENDING;
+    s_q_count--;
+    s_running_id = q->id;
+  } else {
+    s_worker_running = false;
+  }
+  gen_out = s_gen;
+  taskEXIT_CRITICAL(&s_mux);
+  return q;
+}
+
+void storeResult(Z2S_HttpResult *r, uint8_t gen) {
+  bool stored = false;
+  taskENTER_CRITICAL(&s_mux);
+  s_running_id = 0;
+  if (gen == s_gen) {
+    for (uint8_t k = 0; k < Z2S_HTTP_MAX_PENDING; k++) {
+      if (!s_results[k]) {
+        s_results[k] = r;
+        s_result_ms[k] = millis();
+        s_result_gen[k] = gen;
+        stored = true;
+        break;
+      }
+    }
+  }
+  taskEXIT_CRITICAL(&s_mux);
+  if (!stored) {
+    Z2S_httpFreeResult(r);
+    return;
+  }
+
+  Z2S_LuaEvent ev{};
+  ev.channel    = GATEWAY_EVENTS_CHANNEL_NUMBER;
+  ev.watch_slot = r->id;
+  ev.event_id   = Z2S_SUPLA_EVENT_ON_HTTP_DONE;
+  // the Lua queue may be full for a moment (burst of Zigbee reports)
+  for (int t = 0; t < 40; t++) {
+    if (Z2S_LuaEngine::instance().enqueueEvent(ev)) return;
+    vTaskDelay(pdMS_TO_TICKS(50));
+  }
+  log_w("HTTP #%u: Lua event queue full, result dropped", r->id);
+  Z2S_HttpResult *mine = Z2S_httpTake(r->id);
+  if (mine) Z2S_httpFreeResult(mine);
+  taskENTER_CRITICAL(&s_mux);
+  s_stats.dropped++;
+  taskEXIT_CRITICAL(&s_mux);
+}
+
+void expireResults() {
+  Z2S_HttpResult *old[Z2S_HTTP_MAX_PENDING] = {};
+  uint32_t now = millis();
+  taskENTER_CRITICAL(&s_mux);
+  for (uint8_t k = 0; k < Z2S_HTTP_MAX_PENDING; k++) {
+    if (s_results[k] && (now - s_result_ms[k] > Z2S_HTTP_RESULT_TTL_MS ||
+                         s_result_gen[k] != s_gen)) {
+      old[k] = s_results[k];
+      s_results[k] = nullptr;
+      s_stats.dropped++;
+    }
+  }
+  taskEXIT_CRITICAL(&s_mux);
+  for (auto *r : old) if (r) Z2S_httpFreeResult(r);
+}
+
+// Path without the query string: queries often carry API keys
+void logLine(const Req &q, const Z2S_HttpResult *r) {
+  Url u;
+  const char *e;
+  char path[64] = "?";
+  if (parseUrl(q.url(), u, &e)) {
+    size_t n = strcspn(u.path, "?#");
+    if (n >= sizeof(path)) n = sizeof(path) - 1;
+    memcpy(path, u.path, n);
+    path[n] = '\0';
+  }
+  UBaseType_t hw = uxTaskGetStackHighWaterMark(nullptr) * sizeof(StackType_t);
+  if (r->err[0])
+    log_w("HTTP #%u %s %s%s -> %d, %s (%lu ms, stack min %u)", r->id,
+          methodName(q.method), u.host, path, r->status, r->err,
+          (unsigned long)r->ms, (unsigned)hw);
+  else
+    log_i("HTTP #%u %s %s%s -> %d (%lu B, %lu ms, tls %u, stack min %u)", r->id,
+          methodName(q.method), u.host, path, r->status,
+          (unsigned long)r->body_total, (unsigned long)r->ms,
+          (unsigned)r->tls_rx, (unsigned)hw);
+}
+
+void worker(void *) {
+  uint8_t gen;
+  while (Req *q = popReq(gen)) {
+    expireResults();
+    Z2S_HttpResult *r = newResult(*q);
+    if (!r) {
+      log_e("HTTP #%u: out of memory", q->id);
+      taskENTER_CRITICAL(&s_mux);
+      s_running_id = 0;
+      s_stats.failed++;
+      taskEXIT_CRITICAL(&s_mux);
+      free(q);
+      continue;
+    }
+    runRequest(*q, r);
+    logLine(*q, r);
+
+    uint32_t hw = uxTaskGetStackHighWaterMark(nullptr) * sizeof(StackType_t);
+    taskENTER_CRITICAL(&s_mux);
+    if (r->err[0]) s_stats.failed++; else s_stats.done++;
+    if (!s_stats.stack_min_free || hw < s_stats.stack_min_free) s_stats.stack_min_free = hw;
+    taskEXIT_CRITICAL(&s_mux);
+
+    free(q);
+    storeResult(r, gen);
+  }
+  vTaskDelete(nullptr);
+}
+
+}  // namespace
+
+/*****************************************************************************/
+// Public API
+
+uint8_t Z2S_httpSubmit(const Z2S_HttpSpec &s, const char **err) {
+
+  *err = nullptr;
+  size_t url_len = strlen(s.url);
+  if (url_len >= Z2S_HTTP_URL_MAX) { *err = "URL too long"; return 0; }
+  Url u;
+  if (!parseUrl(s.url, u, err)) return 0;
+  if (s.headers_len > Z2S_HTTP_HEADERS_MAX) { *err = "headers too long"; return 0; }
+  if (s.body_len > Z2S_HTTP_REQ_BODY_MAX) { *err = "request body too long"; return 0; }
+  if (s.method >= METHOD_COUNT) { *err = "bad method"; return 0; }
+
+  expireResults();
+
+  size_t total = sizeof(Req) + url_len + 1 + s.headers_len + s.body_len + s.paths_len;
+  auto *q = static_cast<Req *>(bigAlloc(total));
+  if (!q) { *err = "out of memory"; return 0; }
+  q->method      = s.method;
+  q->npaths      = s.npaths;
+  q->keep_body   = s.keep_body;
+  q->timeout_s   = s.timeout_s;
+  q->url_len     = (uint16_t)url_len;
+  q->headers_len = (uint16_t)s.headers_len;
+  q->body_len    = (uint16_t)s.body_len;
+  q->paths_len   = (uint16_t)s.paths_len;
+  memcpy(q->data, s.url, url_len + 1);
+  if (s.headers_len) memcpy((char *)q->headers(), s.headers, s.headers_len);
+  if (s.body_len)    memcpy((char *)q->body(), s.body, s.body_len);
+  if (s.paths_len)   memcpy((char *)q->paths(), s.paths, s.paths_len);
+
+  bool queued = false, start = false;
+  taskENTER_CRITICAL(&s_mux);
+  if (pendingLocked() < Z2S_HTTP_MAX_PENDING) {
+    // next id that is not in use
+    for (int tries = 0; tries < 255; tries++) {
+      uint8_t id = s_next_id;
+      s_next_id = (uint8_t)(s_next_id == 255 ? 1 : s_next_id + 1);
+      bool used = (id == s_running_id);
+      for (uint8_t k = 0; k < s_q_count && !used; k++)
+        used = s_queue[(s_q_head + k) % Z2S_HTTP_MAX_PENDING]->id == id;
+      for (auto *r : s_results) if (r && r->id == id) used = true;
+      if (!used) { q->id = id; break; }
+    }
+    q->gen = s_gen;
+    s_queue[(s_q_head + s_q_count) % Z2S_HTTP_MAX_PENDING] = q;
+    s_q_count++;
+    queued = true;
+    if (!s_worker_running) { s_worker_running = true; start = true; }
+  }
+  taskEXIT_CRITICAL(&s_mux);
+
+  if (!queued) {
+    free(q);
+    *err = "busy";
+    return 0;
+  }
+  uint8_t id = q->id;   // q may be freed by the worker from here on
+  if (start &&
+      xTaskCreate(worker, "z2s_http", WORKER_STACK, nullptr, 1, nullptr) != pdPASS) {
+    // take it back out of the queue
+    taskENTER_CRITICAL(&s_mux);
+    s_worker_running = false;
+    Req *mine = nullptr;
+    if (s_q_count) {
+      uint8_t last = (s_q_head + s_q_count - 1) % Z2S_HTTP_MAX_PENDING;
+      if (s_queue[last] && s_queue[last]->id == id) {
+        mine = s_queue[last];
+        s_queue[last] = nullptr;
+        s_q_count--;
+      }
+    }
+    taskEXIT_CRITICAL(&s_mux);
+    free(mine);
+    *err = "could not start the HTTP task (low memory)";
+    return 0;
+  }
+  return id;
+}
+
+Z2S_HttpResult *Z2S_httpTake(uint8_t id) {
+  Z2S_HttpResult *r = nullptr;
+  taskENTER_CRITICAL(&s_mux);
+  for (uint8_t k = 0; k < Z2S_HTTP_MAX_PENDING; k++) {
+    if (s_results[k] && s_results[k]->id == id) {
+      if (s_result_gen[k] == s_gen) r = s_results[k];
+      else s_stats.dropped++;
+      if (!r) {
+        // old VM's result with a reused id: drop it after the lock
+        Z2S_HttpResult *old = s_results[k];
+        s_results[k] = nullptr;
+        taskEXIT_CRITICAL(&s_mux);
+        Z2S_httpFreeResult(old);
+        return nullptr;
+      }
+      s_results[k] = nullptr;
+      break;
+    }
+  }
+  taskEXIT_CRITICAL(&s_mux);
+  return r;
+}
+
+void Z2S_httpFreeResult(Z2S_HttpResult *r) {
+  if (!r) return;
+  free(r->body);
+  free(r->vals);
+  free(const_cast<char *>(r->paths));
+  free(r);
+}
+
+bool Z2S_httpPending(uint8_t id) {
+  bool p = false;
+  taskENTER_CRITICAL(&s_mux);
+  if (id == s_running_id) p = true;
+  for (uint8_t k = 0; k < s_q_count && !p; k++)
+    p = s_queue[(s_q_head + k) % Z2S_HTTP_MAX_PENDING]->id == id;
+  for (auto *r : s_results) if (r && r->id == id) p = true;
+  taskEXIT_CRITICAL(&s_mux);
+  return p;
+}
+
+void Z2S_httpNewGeneration() {
+  // queued requests of the old VM are dropped, a running one finishes and
+  // its result is thrown away
+  Req *drop[Z2S_HTTP_MAX_PENDING] = {};
+  taskENTER_CRITICAL(&s_mux);
+  s_gen++;
+  for (uint8_t k = 0; k < s_q_count; k++) {
+    uint8_t i = (s_q_head + k) % Z2S_HTTP_MAX_PENDING;
+    drop[k] = s_queue[i];
+    s_queue[i] = nullptr;
+  }
+  s_q_count = 0;
+  taskEXIT_CRITICAL(&s_mux);
+  for (auto *q : drop) free(q);
+  expireResults();
+}
+
+void Z2S_httpGetStats(Z2S_HttpStats &out) {
+  taskENTER_CRITICAL(&s_mux);
+  out = s_stats;
+  out.pending = pendingLocked();
+  taskEXIT_CRITICAL(&s_mux);
+}
+
+#endif  // Z2S_ENABLE_LUA

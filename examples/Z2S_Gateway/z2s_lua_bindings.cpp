@@ -24,6 +24,7 @@
 #include "z2s_devices_table.h"
 #include "z2s_channel_value.h"
 #include "z2s_pushover.h"
+#include "z2s_lua_http.h"
 
 #if defined(USE_TFT_DISPLAY)
 #include "src/tft/tft_lua.h"
@@ -1283,6 +1284,8 @@ void Z2S_LuaBridge::registerBindings(lua_State* L) {
     {"notify",         l_notify},
     {"tft_msg",        l_tft_msg},
     {"tft_clear",      l_tft_clear},
+    {"http",           Z2S_luaHttp},
+    {"urlencode",      Z2S_luaUrlencode},
     {nullptr,          nullptr}
   };
 #if Z2S_LUA_LAZY_LIBS

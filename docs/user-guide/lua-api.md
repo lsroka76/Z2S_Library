@@ -26,6 +26,8 @@ Everything the gateway adds to Lua lives in the `z2s` table. Channel numbers (`c
 | [`z2s.uptime_s()`, `z2s.tick_ms()`, `z2s.elapsed_ms(ref)`](#timers) | integer |
 | [`z2s.status([field])`](#gateway-state) | table or value |
 | [`z2s.emit(n)`](#user-events) | `true` if queued |
+| [`z2s.http(request [, callback])`](#http-requests) | request id, or `nil, error` |
+| [`z2s.urlencode(text)`](#http-requests) | string |
 | `print(...)` | Writes to the `Lua Console Output` and the gateway log |
 | `z2s.GATEWAY` | The gateway's own events channel (254) |
 
@@ -165,6 +167,70 @@ z2s.tft_msg("Heating on")
 z2s.tft_msg(string.format("Bathroom humidity %.0f %%", z2s.get(21, "humi")), "warn", 600)
 z2s.tft_msg("Water leak in the bathroom!", "alert")
 ```
+
+## HTTP requests
+
+```lua
+z2s.http(url | request [, callback]) -> id | nil, error
+z2s.urlencode(text) -> string
+```
+
+Sends an HTTP or HTTPS request and returns at once with the request's id. When the answer arrives, `callback(r)` runs like any other event handler. The request itself runs in its own task, so a slow server never blocks the script or the gateway.
+
+`request` is a URL string (a `GET`) or a table:
+
+| Field | Meaning |
+| --- | --- |
+| `url` | `http://` or `https://` URL, required. Up to 383 characters, no spaces (use `z2s.urlencode()` for values). |
+| `method` | `"GET"` (default), `"POST"` (default when `body` is set), `"PUT"`, `"PATCH"`, `"DELETE"` or `"HEAD"`. |
+| `headers` | Table of `name = value`, e.g. `{Authorization = "Bearer abc"}`. Up to 768 bytes. `Host`, `Content-Length`, `Connection` and similar are set by the gateway. |
+| `body` | String sent as the request body. Up to 2 KB (C6) or 8 KB (S3). Set `Content-Type` in `headers` yourself. |
+| `json` | A path or a list of up to 8 paths to read from a JSON answer, e.g. `{"main.temp", "weather.0.main"}`. A number in a path is an array index, counted from 0. |
+| `keep_body` | With `json`: also return the raw body. |
+| `timeout` | Seconds for the whole request, 1–30 (default 10). |
+
+The callback gets one table:
+
+| Field | Meaning |
+| --- | --- |
+| `r.ok` | `true` for an HTTP 2xx answer with no error. |
+| `r.status` | HTTP status code, `0` if there was no answer. |
+| `r.err` | Error text, or `nil`: `"timeout"`, `"no Wi-Fi"`, `"connect to host:port failed"`, `"TLS handshake with host failed"`, `"low memory (...)"`, `"json: ..."`, `"bad response: ..."`. |
+| `r.values` | With `json`: table of path → value (number, string, boolean). A missing value, `null`, an object or an array gives `nil`. |
+| `r.body` | The body (not with `json` unless `keep_body`). Up to 2 KB (C6) or 16 KB (S3). |
+| `r.truncated` | `true` if the body was longer than that. |
+| `r.ms`, `r.tls`, `r.id` | Duration, `true` for HTTPS, the request's id. |
+
+```lua
+-- Outdoor temperature from a weather service into a virtual GPM (channel 40)
+local URL = "https://api.open-meteo.com/v1/forecast?latitude=50.06&longitude=19.94&current=temperature_2m"
+
+z2s.on(z2s.GATEWAY, "minute", function()
+  if (z2s.time("minute") or 0) % 15 ~= 0 then return end   -- every 15 min
+  z2s.http({url = URL, json = "current.temperature_2m"}, function(r)
+    if r.ok then
+      z2s.set_value(40, r.values["current.temperature_2m"])
+    else
+      print("weather: " .. (r.err or r.status))
+    end
+  end)
+end)
+
+-- A Shelly plug on the LAN, and a webhook
+z2s.http("http://192.168.1.50/rpc/Switch.Set?id=0&on=true")
+z2s.http({url = "https://example.com/hook", body = '{"event":"door"}',
+          headers = {["Content-Type"] = "application/json"}})
+```
+
+Good to know:
+
+- **Up to 4 requests** can be queued, running or waiting for their callback. Beyond that `z2s.http()` returns `nil, "busy"`. Requests run one at a time.
+- **HTTPS does not check the server's certificate** (the same as Pushover). The connection is encrypted, but a device that takes over your network could read it. Don't send passwords you also use elsewhere.
+- Redirects are followed up to 3 times for `GET` and `HEAD` (and after `303`). Your `headers` are only sent to the same host and port, not to a redirect target elsewhere.
+- **Memory (C6):** HTTPS uses a 1 KB TLS buffer when the server supports small TLS records (Pushover, Supla, most home servers) and 16 KB for servers that don't (many big clouds); the gateway remembers which. A request is refused with `"low memory"` rather than starve the gateway or trip the Lua memory guard. A JSON answer can be up to 8 KB on the C6 (48 KB on the S3); prefer APIs that let you pick fields. With `json`, only the values you ask for enter the script's memory.
+- Lua numbers on the gateway are 32-bit: about 7 significant digits, integers up to ±2147483647.
+- An argument error (bad URL, unknown method, bad header) stops the script with an error, like any other wrong call. Network problems never do: they come back in `r.err`.
+- The gateway log shows each request with its host and path, without the query string (it often holds API keys), e.g. `HTTP #3 GET api.open-meteo.com/v1/forecast -> 200 (412 B, 820 ms, tls 1024, stack min 2900)`.
 
 ## Setting values
 

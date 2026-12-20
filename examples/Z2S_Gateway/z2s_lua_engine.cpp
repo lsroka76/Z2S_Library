@@ -19,6 +19,8 @@
 #include <Z2S_custom_actions_events.h>
 #include <Z2S_control/Z2S_local_action_handlers.h>  // GATEWAY_EVENTS_CHANNEL_NUMBER
 #include "z2s_little_fs.h"
+#include "z2s_http.h"
+#include "z2s_lua_http.h"
 
 /*****************************************************************************/
 // RTC_NOINIT_ATTR Boot-Loop Guard, Syntax Validator & Dispatch Trampoline
@@ -91,6 +93,7 @@ static bool isAbnormalReset(esp_reset_reason_t reason) {
 struct DispatchArgs {
   const Z2S_LuaEvent* ev;
   bool                invoked;
+  Z2S_HttpResult*     http;      // z2s.http result taken for this event
 };
 
 static void pushEventArgs(lua_State* L, const Z2S_LuaEvent* ev) {
@@ -107,6 +110,13 @@ static void pushEventArgs(lua_State* L, const Z2S_LuaEvent* ev) {
 static int dispatchEventTrampoline(lua_State* L) {
   auto* args = static_cast<DispatchArgs*>(lua_touserdata(L, 1));
   if (!args || !args->ev) return 0;
+
+  // z2s.http result: only the request's own callback runs
+  if (args->ev->event_id == Z2S_SUPLA_EVENT_ON_HTTP_DONE &&
+      args->ev->channel == GATEWAY_EVENTS_CHANNEL_NUMBER) {
+    args->invoked = Z2S_luaHttpDispatch(L, args->ev->watch_slot, &args->http);
+    return 0;
+  }
 
   // 1. Built-in prelude router (z2s.on / z2s.window / z2s.at)
   lua_getglobal(L, "z2s");
@@ -1468,6 +1478,7 @@ void Z2S_LuaEngine::closeVM(bool keep_arena) {
   if (_lua) {
     lua_close(_lua);
     _lua = nullptr;
+    Z2S_httpNewGeneration();   // results of this VM's z2s.http requests are dropped
   }
   _ctx.heap       = nullptr;
   _ctx.used_bytes = 0;
@@ -1993,6 +2004,18 @@ void Z2S_LuaEngine::collectIfHigh(bool force) {
 }
 
 void Z2S_LuaEngine::handleEvent(const Z2S_LuaEvent& ev) {
+  // z2s.http result: taken here, outside Lua, so it is freed whatever
+  // happens (script stopped, out of memory in the dispatch)
+  Z2S_HttpResult* http = nullptr;
+  if (ev.event_id == Z2S_SUPLA_EVENT_ON_HTTP_DONE &&
+      ev.channel == GATEWAY_EVENTS_CHANNEL_NUMBER) {
+    http = Z2S_httpTake(ev.watch_slot);
+  }
+  struct HttpGuard {
+    Z2S_HttpResult*& r;
+    ~HttpGuard() { Z2S_httpFreeResult(r); }
+  } http_guard{http};
+
   if (!_lua || _state != Z2S_LuaState::RUNNING || _ctx.force_abort) {
     return;
   }
@@ -2000,7 +2023,8 @@ void Z2S_LuaEngine::handleEvent(const Z2S_LuaEvent& ev) {
   // Watches created at runtime (z2s.on inside a handler) may be pending
   Z2S_LuaBridge::instance().flushPendingWatches(0);
 
-  DispatchArgs args{&ev, false};
+  DispatchArgs args{&ev, false, http};
+  http = nullptr;   // owned by args now
 
   lua_pushcfunction(_lua, dispatchEventTrampoline);
   lua_pushlightuserdata(_lua, &args);
@@ -2008,6 +2032,7 @@ void Z2S_LuaEngine::handleEvent(const Z2S_LuaEvent& ev) {
   armWatchdog(_lua, _ctx, EVENT_MAX_INSTR, EVENT_MAX_WALL_US);
   markExecEnter();
   int status = lua_pcall(_lua, 1, 0, 0);
+  http = args.http;   // set if the dispatch failed before taking it over
   markExecExit();
   lua_sethook(_lua, nullptr, 0, 0);
 
