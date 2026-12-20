@@ -458,24 +458,20 @@ Outcome exchange(const Req &q, uint8_t method, bool same_origin, const Url &u,
       } else if (!c->connected()) {
         if (parser.finish()) { out = Outcome::OK; break; }
         int ssl_err = ssl ? tlsError(ssl) : 0;
-        if (ssl && !big_tls) {
-          // Most likely a record bigger than the 1 KB buffer (server ignored
-          // MFL): BR_ERR_TOO_LARGE, or the server dropped the connection.
-          // Try once more with 16 KB; the host is remembered if that works.
-          const bool too_large = (ssl_err & 0xFF) == BR_ERR_TOO_LARGE;
-          if (too_large) bigHostAdd(u);
+        // Only BR_ERR_TOO_LARGE means "the 1 KB buffer was too small" (the
+        // server ignored MFL and sent a bigger record): retry with 16 KB and
+        // remember the host. A close without it (ssl err 0) is the server's
+        // doing, and 16 KB would fail the same way: no retry.
+        if (ssl && !big_tls && (ssl_err & 0xFF) == BR_ERR_TOO_LARGE) {
+          bigHostAdd(u);
           if (method == GET || method == HEAD || method == PUT || method == DEL) {
-            log_i("HTTP #%u: %s with 1 KB TLS buffer (ssl err %d, app %u B, after handshake "
-                  "rx %u tx %u B, errno %d), retrying with 16 KB",
-                  q.id, parser.error(), ssl_err, (unsigned)parser.received(),
-                  (unsigned)(trace.rx - hs_rx), (unsigned)(trace.tx - hs_tx), trace.down_errno);
+            log_i("HTTP #%u: TLS record larger than 1 KB (%u B app data), retrying with 16 KB",
+                  q.id, (unsigned)parser.received());
             out = Outcome::RETRY_BIG;
             break;
           }
-          if (too_large) {
-            setErr(r, "server needs 16 KB TLS records (request not repeated, next one will work)");
-            break;
-          }
+          setErr(r, "server needs 16 KB TLS records (request not repeated, next one will work)");
+          break;
         }
         if (ssl) {
           // ssl: BearSSL error (+256 = alert received, +512 = alert sent);

@@ -280,7 +280,7 @@ int main(int argc, char **argv) {
     {  // server resets TCP after reading the request: clean error with diagnostics
       Z2S_HttpResult *rr = run(spec("https://localhost:18446/json"));
       CHECK(rr && rr->status == 0 && strstr(rr->err, "closed before the response headers"));
-      CHECK(rr && strstr(rr->err, "tls 16K") && strstr(rr->err, "e 104"));
+      CHECK(rr && strstr(rr->err, "tls 1K") && strstr(rr->err, "e 104"));  // no 16 KB retry
       if (rr) printf("  rst: %s\n", rr->err);
       Z2S_httpFreeResult(rr);
     }
