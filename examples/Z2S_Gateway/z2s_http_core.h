@@ -218,6 +218,7 @@ class ResponseParser {
   // Feeds bytes; body bytes go to sink. Returns false once the response is
   // malformed (error() says why). Bytes after DONE are ignored.
   bool feed(const uint8_t *data, size_t n, BodySink &sink) {
+    _received += n;
     size_t i = 0;
     while (i < n) {
       switch (_state) {
@@ -289,6 +290,7 @@ class ResponseParser {
   }
 
   bool done() const { return _state == State::DONE; }
+  size_t received() const { return _received; }  // raw bytes fed
   bool failed() const { return _state == State::FAILED; }
   bool headersDone() const { return _state > State::HEADERS; }
   int  status() const { return _status; }
@@ -449,6 +451,7 @@ class ResponseParser {
   size_t   _line_len = 0;
   size_t   _line_total = 0;
   const char *_error = nullptr;
+  size_t _received = 0;
   char     _line[LINE_CAP] = {};
   char     _location[LOCATION_MAX] = {};
 };

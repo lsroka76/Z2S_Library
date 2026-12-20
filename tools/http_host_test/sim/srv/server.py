@@ -50,6 +50,23 @@ class H(BaseHTTPRequestHandler):
         if p == "/close":
             self.wfile.write(b"HTTP/1.0 200 OK\r\nContent-Type: text/plain\r\n\r\nclose-delimited body")
             self.close_connection = True; return
+        if p == "/notify":
+            # like api.open-meteo.com: chunked response, then close_notify and
+            # FIN (or RST with ?rst) right behind it, in one burst
+            b = OWM.encode()
+            msg = (b"HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8\r\n"
+                   b"Transfer-Encoding: chunked\r\nConnection: close\r\n\r\n" +
+                   b"%x\r\n" % len(b) + b + b"\r\n0\r\n\r\n")
+            c = self.connection
+            if q == "rst":
+                import socket, struct
+                c.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+            c.sendall(msg)
+            if hasattr(c, "unwrap"):
+                c.settimeout(0.3)
+                try: c.unwrap()
+                except Exception: pass
+            self.close_connection = True; return
         if p == "/big": return self.send(200, BIG, "text/plain")
         if p == "/html": return self.send(200, "<html><body>hi</body></html>", "text/html")
         if p == "/redirect": return self.send(302, "", extra={"Location": "/json"})

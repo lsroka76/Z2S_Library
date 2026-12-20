@@ -68,7 +68,7 @@ struct Z2S_HttpResult {
   uint16_t     tls_rx;       // 0, 1024 or 16384
   uint32_t     ms;           // duration
   uint32_t     body_total;   // bytes of body received
-  char         err[64];      // "" = no error
+  char         err[96];      // "" = no error
   char        *body;         // nullptr when not kept
   size_t       body_len;
   uint8_t      nvals;

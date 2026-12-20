@@ -259,6 +259,22 @@ int main(int argc, char **argv) {
     r = run(spec("http://no-such-host.invalid/x"));
     CHECK(r && r->status == 0 && strstr(r->err, "connect"));
     Z2S_httpFreeResult(r);
+    {  // response + close_notify (+ FIN or RST) in one burst, like open-meteo
+      const char *variants[] = {"/notify", "/notify?rst"};
+      for (const char *v : variants) {
+        Z2S_HttpResult *rr = run(jsonSpec(S + v, {"main.temp"}));
+        CHECK(rr && rr->status == 200 && !rr->err[0] && rr->nvals == 1);
+        if (rr && rr->err[0]) printf("  %s: %s\n", v, rr->err);
+        Z2S_httpFreeResult(rr);
+      }
+    }
+    {  // server resets TCP after reading the request: clean error with diagnostics
+      Z2S_HttpResult *rr = run(spec("https://localhost:18446/json"));
+      CHECK(rr && rr->status == 0 && strstr(rr->err, "closed before the response headers"));
+      CHECK(rr && strstr(rr->err, "tls 16K") && strstr(rr->err, "e 104"));
+      if (rr) printf("  rst: %s\n", rr->err);
+      Z2S_httpFreeResult(rr);
+    }
     r = run(spec(std::string("https://127.0.0.1:") + argv[1] + "/json"));   // TLS to a plain port
     CHECK(r && r->status == 0 && strstr(r->err, "TLS"));
     if (r) printf("  tls->plain: %s (%u ms)\n", r->err, r->ms);

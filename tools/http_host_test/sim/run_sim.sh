@@ -42,12 +42,13 @@ g++ -std=gnu++17 $SAN -w $DEF $INC "$W/src/luasim.cpp" "$W/src/z2s_lua_http.cpp"
 cd "$W/srv"
 [ -f rsa.crt ] || openssl req -x509 -newkey rsa:2048 -nodes -keyout rsa.key -out rsa.crt -days 30 -subj "/CN=localhost" 2>/dev/null
 [ -f ec.crt ] || openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout ec.key -out ec.crt -days 30 -subj "/CN=localhost" 2>/dev/null
-[ -f tlsproxy ] || (cp "$HERE/srv/tlsproxy.go" . && go build -o tlsproxy tlsproxy.go)
+{ cmp -s "$HERE/srv/tlsproxy.go" tlsproxy.go && [ -f tlsproxy ]; } || (cp "$HERE/srv/tlsproxy.go" . && go build -o tlsproxy tlsproxy.go)
 python3 "$HERE/srv/server.py" 18080 & P1=$!
 python3 "$HERE/srv/server.py" 18443 rsa.crt rsa.key & P2=$!
 python3 "$HERE/srv/server.py" 18444 ec.crt ec.key & P3=$!
 ./tlsproxy 18445 rsa.crt rsa.key 18080 & P4=$!
-trap 'kill $P1 $P2 $P3 $P4 2>/dev/null' EXIT
+./tlsproxy 18446 rsa.crt rsa.key rst & P5=$!
+trap 'kill $P1 $P2 $P3 $P4 $P5 2>/dev/null' EXIT
 sleep 1
 export UBSAN_OPTIONS=suppressions=$HERE/ubsan.supp
 echo "== transport (sim)"

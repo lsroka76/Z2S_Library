@@ -65,7 +65,8 @@ class WiFiClient : public Client {
     return (int)k;
   }
   int peek() override { fill(); return _len ? _buf[_pos] : -1; }
-  void flush() override {}
+  // like arduino-esp32 3.x NetworkClient::flush(): drops buffered rx data
+  void flush() override { _len = 0; _pos = 0; }
   void stop() override { if (_fd >= 0) { ::close(_fd); _fd = -1; } _len = 0; }
   uint8_t connected() override { fill(); return _fd >= 0 && (!_eof || _len); }
   operator bool() override { return _fd >= 0; }

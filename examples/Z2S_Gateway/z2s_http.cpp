@@ -7,6 +7,7 @@
 #include <freertos/task.h>
 
 #include <WiFi.h>
+#include <errno.h>
 
 // Must match z2s_pushover.cpp, z2s_version_info.cpp, z2s_supla_tls_client.cpp
 // and Z2S_local_action_handlers.cpp: these macros change the layout of
@@ -279,6 +280,42 @@ struct Writer {
   void put(const char *s) { put(s, strlen(s)); }
 };
 
+// Pass-through to the TCP socket that counts raw bytes and keeps the errno
+// seen when the socket went down (diagnostics for "connection closed").
+class TraceClient : public Client {
+ public:
+  explicit TraceClient(WiFiClient &c) : _c(c) {}
+  int connect(IPAddress ip, uint16_t port) override { return _c.connect(ip, port); }
+  int connect(const char *h, uint16_t port) override { return _c.connect(h, port); }
+  size_t write(uint8_t b) override { return write(&b, 1); }
+  size_t write(const uint8_t *b, size_t n) override {
+    size_t w = _c.write(b, n);
+    tx += w;
+    if (w < n && _c.getWriteError()) setWriteError(_c.getWriteError());
+    return w;
+  }
+  int available() override { return _c.available(); }
+  int read() override { int v = _c.read(); if (v >= 0) rx++; return v; }
+  int read(uint8_t *b, size_t n) override {
+    int k = _c.read(b, n);
+    if (k > 0) rx += (uint32_t)k;
+    return k;
+  }
+  int peek() override { return _c.peek(); }
+  void flush() override { _c.flush(); }
+  void stop() override { _c.stop(); }
+  uint8_t connected() override {
+    uint8_t k = _c.connected();
+    if (!k && !down_errno) down_errno = errno ? errno : -1;
+    return k;
+  }
+  operator bool() override { return (bool)_c; }
+  uint32_t rx = 0, tx = 0;
+  int down_errno = 0;  // 104 = reset by the server, 128 = not connected
+ private:
+  WiFiClient &_c;
+};
+
 enum class Outcome : uint8_t { OK, RETRY_BIG, FAILED };
 
 // BearSSL error of a session whose handshake worked (the engine is only
@@ -299,6 +336,7 @@ Outcome exchange(const Req &q, uint8_t method, bool same_origin, const Url &u,
                  Z2S_HttpResult *r) {
 
   auto remaining = [&]() -> int32_t { return (int32_t)(deadline_ms - millis()); };
+  const uint32_t started_ms = millis();
 
   // Memory: keep the Lua guard's free heap + what this request needs
   size_t need_free = luaGuardBytes() + 8192;
@@ -316,6 +354,8 @@ Outcome exchange(const Req &q, uint8_t method, bool same_origin, const Url &u,
   }
 
   WiFiClient basic;
+  TraceClient trace(basic);
+  uint32_t hs_rx = 0, hs_tx = 0;  // raw bytes when the handshake ended
   ESP_SSLClient *ssl = nullptr;
   Client *c = &basic;
   Outcome out = Outcome::FAILED;
@@ -334,7 +374,7 @@ Outcome exchange(const Req &q, uint8_t method, bool same_origin, const Url &u,
     ssl->setInsecure();
     ssl->setBufferSizes(big_tls ? TLS_RX_BIG : TLS_RX_SMALL, TLS_TX);
     ssl->setDebugLevel(0);
-    ssl->setClient(&basic);
+    ssl->setClient(&trace);
     left = remaining();
     ssl->setHandshakeTimeout(left > 0 ? (unsigned long)left : 1);
     ssl->setTimeout(left > 0 ? (unsigned long)left : 1);
@@ -356,6 +396,7 @@ Outcome exchange(const Req &q, uint8_t method, bool same_origin, const Url &u,
     // (this BearSSL copy never reports a negotiated MFL: a server without
     // MFL whose certificates fit in 1 KB is caught below at the first big
     // record, BR_ERR_TOO_LARGE)
+    hs_rx = trace.rx; hs_tx = trace.tx;
     c = ssl;
     r->tls = true;
     r->tls_rx = big_tls ? TLS_RX_BIG : TLS_RX_SMALL;
@@ -416,8 +457,10 @@ Outcome exchange(const Req &q, uint8_t method, bool same_origin, const Url &u,
           const bool too_large = (ssl_err & 0xFF) == BR_ERR_TOO_LARGE;
           if (too_large) bigHostAdd(u);
           if (method == GET || method == HEAD || method == PUT || method == DEL) {
-            log_i("HTTP #%u: %s with 1 KB TLS buffer (ssl err %d, %u B), retrying with 16 KB",
-                  q.id, parser.error(), ssl_err, (unsigned)body.total());
+            log_i("HTTP #%u: %s with 1 KB TLS buffer (ssl err %d, app %u B, after handshake "
+                  "rx %u tx %u B, errno %d), retrying with 16 KB",
+                  q.id, parser.error(), ssl_err, (unsigned)parser.received(),
+                  (unsigned)(trace.rx - hs_rx), (unsigned)(trace.tx - hs_tx), trace.down_errno);
             out = Outcome::RETRY_BIG;
             break;
           }
@@ -426,9 +469,20 @@ Outcome exchange(const Req &q, uint8_t method, bool same_origin, const Url &u,
             break;
           }
         }
-        if (ssl)
-          setErr(r, "%s (tls %u, ssl err %d)", parser.error(),
-                 (unsigned)(big_tls ? TLS_RX_BIG : TLS_RX_SMALL), ssl_err);
+        if (ssl) {
+          // ssl: BearSSL error (+256 = alert received, +512 = alert sent);
+          // rx/tx: raw TCP bytes after the handshake; e: errno when the socket
+          // went down (104 = reset by the server), 0 = TLS engine closed
+          const unsigned rx = trace.rx - hs_rx, tx = trace.tx - hs_tx;
+          log_w("HTTP #%u: %s, tls %u, ssl err %d, after handshake rx %u tx %u B, "
+                "errno %d, app %u B, %u ms (handshake rx %u B)",
+                q.id, parser.error(), (unsigned)(big_tls ? TLS_RX_BIG : TLS_RX_SMALL),
+                ssl_err, rx, tx, trace.down_errno, (unsigned)parser.received(),
+                (unsigned)(millis() - started_ms), (unsigned)hs_rx);
+          setErr(r, "%s (tls %uK, ssl %d, rx %u tx %u, e %d)", parser.error(),
+                 (unsigned)(big_tls ? TLS_RX_BIG : TLS_RX_SMALL) / 1024, ssl_err,
+                 rx, tx, trace.down_errno);
+        }
         else
           setErr(r, "%s", parser.error());
         break;
