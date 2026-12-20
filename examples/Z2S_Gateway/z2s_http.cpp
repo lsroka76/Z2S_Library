@@ -281,9 +281,11 @@ struct Writer {
 
 enum class Outcome : uint8_t { OK, RETRY_BIG, FAILED };
 
-bool tlsTooLarge(ESP_SSLClient *ssl) {
+// BearSSL error of a session whose handshake worked (the engine is only
+// freed by stop()), alert flags included
+int tlsError(ESP_SSLClient *ssl) {
   char msg[8];
-  return ssl->getLastSSLError(msg, sizeof(msg)) == BR_ERR_TOO_LARGE;
+  return ssl->getLastSSLError(msg, sizeof(msg));
 }
 
 // One request/response on one connection. RETRY_BIG: try again with a
@@ -405,18 +407,30 @@ Outcome exchange(const Req &q, uint8_t method, bool same_origin, const Url &u,
         if (parser.done()) { out = Outcome::OK; break; }
         if (body.oom()) { setErr(r, "low memory (body)"); break; }
       } else if (!c->connected()) {
-        if (ssl && !big_tls && tlsTooLarge(ssl)) {
-          // server ignored MFL: use 16 KB for this host from now on
-          bigHostAdd(u);
+        if (parser.finish()) { out = Outcome::OK; break; }
+        int ssl_err = ssl ? tlsError(ssl) : 0;
+        if (ssl && !big_tls) {
+          // Most likely a record bigger than the 1 KB buffer (server ignored
+          // MFL): BR_ERR_TOO_LARGE, or the server dropped the connection.
+          // Try once more with 16 KB; the host is remembered if that works.
+          const bool too_large = (ssl_err & 0xFF) == BR_ERR_TOO_LARGE;
+          if (too_large) bigHostAdd(u);
           if (method == GET || method == HEAD || method == PUT || method == DEL) {
+            log_i("HTTP #%u: %s with 1 KB TLS buffer (ssl err %d, %u B), retrying with 16 KB",
+                  q.id, parser.error(), ssl_err, (unsigned)body.total());
             out = Outcome::RETRY_BIG;
-          } else {
-            setErr(r, "server needs 16 KB TLS records (request not repeated, next one will work)");
+            break;
           }
-          break;
+          if (too_large) {
+            setErr(r, "server needs 16 KB TLS records (request not repeated, next one will work)");
+            break;
+          }
         }
-        if (parser.finish()) out = Outcome::OK;
-        else setErr(r, "%s", parser.error());
+        if (ssl)
+          setErr(r, "%s (tls %u, ssl err %d)", parser.error(),
+                 (unsigned)(big_tls ? TLS_RX_BIG : TLS_RX_SMALL), ssl_err);
+        else
+          setErr(r, "%s", parser.error());
         break;
       } else {
         vTaskDelay(pdMS_TO_TICKS(5));
