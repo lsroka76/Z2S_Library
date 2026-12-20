@@ -187,6 +187,7 @@ class Z2S_LuaEngine {
     size_t              soft_limit_bytes = 0;
     size_t              used_bytes       = 0;
     size_t              peak_bytes       = 0;
+    size_t              last_fail_bytes  = 0;  // size of the last refused allocation
 
     int64_t       deadline_us      = 0;
     uint32_t      instr_executed   = 0;
@@ -246,6 +247,7 @@ class Z2S_LuaEngine {
   void        publishHeapSnapshot();
 
   int  compileScript(const char* src, size_t len, const char* name);
+  bool _bc_written = false;  // last compileScript() parsed the source and wrote the cache
 
   bool        loadScriptChunk(const char* src, size_t len, const char* name);
   void        captureLuaError(const char* stage);

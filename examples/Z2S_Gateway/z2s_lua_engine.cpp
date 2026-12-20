@@ -453,6 +453,7 @@ void* Z2S_LuaEngine::luaArenaAlloc(
   if (nsize > old_bytes) {
     const size_t delta = nsize - old_bytes;
     if (delta > (ctx->soft_limit_bytes - ctx->used_bytes)) {
+      ctx->last_fail_bytes = nsize;
       return nullptr;  // Triggers Lua emergency GC, then LUA_ERRMEM
     }
   }
@@ -465,6 +466,7 @@ void* Z2S_LuaEngine::luaArenaAlloc(
     if (ptr != nullptr && nsize <= old_bytes) {
       return ptr;  // Lua contract: shrinking realloc must not fail
     }
+    ctx->last_fail_bytes = nsize;
     return nullptr;
   }
 
@@ -1895,6 +1897,7 @@ bool bcProducer(void* ctx, Z2S_FsWriteFn write, void* wctx) {
 // Leaves the compiled script on the Lua stack and returns LUA_OK, or an
 // error status with the message on the stack (like luaL_loadbufferx).
 int Z2S_LuaEngine::compileScript(const char* src, size_t len, const char* name) {
+  _bc_written = false;
 #if Z2S_LUA_BYTECODE_CACHE
   s_bc_load.L         = _lua;
   s_bc_load.want      = makeBcHeader(src, len);
@@ -1922,6 +1925,8 @@ int Z2S_LuaEngine::compileScript(const char* src, size_t len, const char* name) 
     BcSaveCtx save = {_lua, makeBcHeader(src, len)};
     if (!Z2S_saveFileWithCRCStream(kBytecodeCacheFile, bcProducer, &save)) {
       log_w("[LUA] could not write bytecode cache");
+    } else {
+      _bc_written = true;
     }
   }
 #endif
@@ -1936,6 +1941,22 @@ bool Z2S_LuaEngine::loadScriptChunk(
   markExecEnter();
   int status = compileScript(src, len, name);
   markExecExit();
+#if Z2S_LUA_LEAN && Z2S_LUA_BYTECODE_CACHE
+  if (status == LUA_OK && _bc_written) {
+    // First start after a save: the parser's temporary blocks were freed
+    // between the script's functions and left the 32 KB arena fragmented
+    // (device: largest free block 2 KB of 14 KB free, "not enough memory"
+    // in the 2nd HTTP callback). Start again in a fresh VM from the bytecode
+    // just written: the same compact layout as after a reboot.
+    lua_pop(_lua, 1);
+    if (!resetVM()) return false;
+    markExecEnter();
+    status = compileScript(src, len, name);
+    markExecExit();
+    log_i("[LUA] restarted from the new bytecode cache (VM heap=%u B)",
+          static_cast<unsigned>(_ctx.used_bytes));
+  }
+#endif
   if (status != LUA_OK) {
     captureLuaError("compile");
     return false;
@@ -2065,10 +2086,11 @@ void Z2S_LuaEngine::handleEvent(const Z2S_LuaEvent& ev) {
       taskENTER_CRITICAL(&_stats_mux);
       size_t l = strnlen(_last_error, sizeof(_last_error));
       snprintf(_last_error + l, sizeof(_last_error) - l,
-               " (used %u B, live %u B, largest free %u B)",
+               " (used %u B, live %u B, largest free %u B, refused %u B)",
                static_cast<unsigned>(used_before),
                static_cast<unsigned>(_gc_live_bytes),
-               static_cast<unsigned>(largest));
+               static_cast<unsigned>(largest),
+               static_cast<unsigned>(_ctx.last_fail_bytes));
       taskEXIT_CRITICAL(&_stats_mux);
     }
     return;
