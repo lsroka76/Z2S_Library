@@ -1,5 +1,6 @@
 #include "z2s_channels_export.h"
 
+#include <cctype>
 #include <cstring>
 #include <memory>
 
@@ -283,7 +284,9 @@ void buildHeaderLine(RowWriter &w, uint8_t line, bool &more) {
   switch (line) {
     case 0:
       w.raw("\xEF\xBB\xBF");  // UTF-8 BOM: Polish names show right in Excel
-      w.raw("# Z2S gateway channel list, firmware " Z2S_VERSION);
+      w.raw("# Z2S gateway channel list, gateway \"");
+      w.raw(GatewayMDNSLocalName);
+      w.raw("\", firmware " Z2S_VERSION);
 #if defined(USE_GEMINI_PROTOCOL_HOST)
       w.raw(" (ESP32-S3 host)");
 #elif defined(CONFIG_IDF_TARGET_ESP32C6)
@@ -432,8 +435,30 @@ void Z2S_registerChannelsExportRoute(AsyncWebServer *server) {
         return out;  // 0 = end of file
       });
 
-    response->addHeader("Content-Disposition",
-                        "attachment; filename=z2s_channels.csv");
+    // File name with the gateway's mDNS name. filename= is ASCII only
+    // (other bytes -> '_'); filename* (RFC 5987) keeps Polish letters.
+    char ascii_name[sizeof(GatewayMDNSLocalName)];
+    char utf8_pct[3 * sizeof(GatewayMDNSLocalName)];
+    size_t a = 0, u = 0;
+    for (const char *p = GatewayMDNSLocalName;
+         *p && (a + 1 < sizeof(ascii_name)); p++) {
+      uint8_t c = (uint8_t)*p;
+      bool safe = isalnum(c) || (c == '-') || (c == '_');
+      ascii_name[a++] = safe ? (char)c : '_';
+      if (safe)
+        utf8_pct[u++] = (char)c;
+      else
+        u += snprintf(utf8_pct + u, sizeof(utf8_pct) - u, "%%%02X", c);
+    }
+    ascii_name[a] = 0;
+    utf8_pct[u]   = 0;
+
+    char disp_hdr[128];
+    snprintf(disp_hdr, sizeof(disp_hdr),
+             "attachment; filename=\"z2s_channels_%s.csv\"; "
+             "filename*=UTF-8''z2s_channels_%s.csv",
+             ascii_name, utf8_pct);
+    response->addHeader("Content-Disposition", disp_hdr);
     response->addHeader("Cache-Control", "no-store");
     request->send(response);
   });
