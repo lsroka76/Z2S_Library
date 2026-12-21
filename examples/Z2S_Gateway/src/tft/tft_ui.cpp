@@ -714,6 +714,7 @@ void tftUiTick50ms() {
       default: break;
     }
     luaGlobalPoll();
+    lpageGlobalPoll();
     if (modalIsOpen()) modalPoll();
   }
   if (s_tick >= 20U) {                  // 1 s

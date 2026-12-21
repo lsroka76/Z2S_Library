@@ -90,6 +90,12 @@ void tftConfigCopyDisplayOut(TftDisplaySettings& out) {
   CFG_UNLOCK();
 }
 
+uint8_t tftConfigPageTemplate(uint8_t page_index) {
+  // one byte: no lock needed
+  return (page_index < TFT_MAX_PAGES) ? s_live_cfg.pages[page_index].template_id
+                                      : static_cast<uint8_t>(TFT_TPL_DISABLED);
+}
+
 static void setLive(const TftConfigFile& cfg) {
   CFG_LOCK();
   memcpy(&s_live_cfg, &cfg, sizeof(cfg));

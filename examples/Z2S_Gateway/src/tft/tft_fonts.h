@@ -17,7 +17,7 @@ extern const lv_font_t z2s_font_14;
 extern const lv_font_t z2s_font_16;
 extern const lv_font_t z2s_font_22;
 extern const lv_font_t z2s_font_28;
-extern const lv_font_t z2s_font_48;  // "0123456789:.-+%° CF"
+extern const lv_font_t z2s_font_48;  // "0123456789:.-+%° CF,"
 extern const lv_font_t z2s_font_72;  // "0123456789:"
 
 // Extra FontAwesome 5 glyphs (UTF-8) present in z2s_font_14..28

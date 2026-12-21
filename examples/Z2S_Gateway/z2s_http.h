@@ -32,6 +32,7 @@ constexpr size_t   Z2S_HTTP_REQ_BODY_MAX  = Z2S_HTTP_BIG ? 8192 : 2048;
 constexpr size_t   Z2S_HTTP_BODY_MAX      = Z2S_HTTP_BIG ? 16384 : 2048;   // r.body
 constexpr size_t   Z2S_HTTP_JSON_SRC_MAX  = Z2S_HTTP_BIG ? 49152 : 8192;   // parsed for json
 constexpr size_t   Z2S_HTTP_STR_VALUE_MAX = 256;  // string values in r.values
+constexpr uint16_t Z2S_HTTP_ARRAY_MAX     = Z2S_HTTP_BIG ? 384 : 64;  // elements of an array value
 constexpr uint16_t Z2S_HTTP_TIMEOUT_DEF_S = 10;
 constexpr uint16_t Z2S_HTTP_TIMEOUT_MAX_S = 30;
 constexpr uint32_t Z2S_HTTP_RESULT_TTL_MS = 60000; // undelivered results are dropped
@@ -50,14 +51,27 @@ struct Z2S_HttpSpec {
   bool        keep_body;     // with json paths: also return r.body
 };
 
-enum class Z2S_HttpValType : uint8_t { NIL = 0, BOOL, INT, NUMBER, STRING };
+enum class Z2S_HttpValType : uint8_t { NIL = 0, BOOL, INT, NUMBER, STRING, ARRAY };
+
+// Element of an array value (8 bytes; Lua numbers are 32-bit anyway)
+struct Z2S_HttpItem {
+  Z2S_HttpValType type;      // NIL = null, object or array
+  union {
+    bool        b;
+    int32_t     i;
+    float       f;
+    const char *s;
+  };
+};
 
 struct Z2S_HttpVal {
   Z2S_HttpValType type;
   bool            b;
+  uint16_t        n;         // ARRAY: number of items
   int32_t         i;
   double          f;
   const char     *s;         // into the result's strings block
+  const Z2S_HttpItem *items; // ARRAY: into the same block
 };
 
 struct Z2S_HttpResult {

@@ -21,6 +21,7 @@
 #include "z2s_little_fs.h"
 #include "z2s_http.h"
 #include "z2s_lua_http.h"
+#include "z2s_lua_tft.h"
 
 /*****************************************************************************/
 // RTC_NOINIT_ATTR Boot-Loop Guard, Syntax Validator & Dispatch Trampoline
@@ -115,6 +116,13 @@ static int dispatchEventTrampoline(lua_State* L) {
   if (args->ev->event_id == Z2S_SUPLA_EVENT_ON_HTTP_DONE &&
       args->ev->channel == GATEWAY_EVENTS_CHANNEL_NUMBER) {
     args->invoked = Z2S_luaHttpDispatch(L, args->ev->watch_slot, &args->http);
+    return 0;
+  }
+
+  // tap on a Lua page of the TFT: only the z2s.on_tap() handler runs
+  if (args->ev->event_id == Z2S_SUPLA_EVENT_ON_TFT_TAP &&
+      args->ev->channel == GATEWAY_EVENTS_CHANNEL_NUMBER) {
+    args->invoked = Z2S_luaTftTapDispatch(L, args->ev->watch_slot);
     return 0;
   }
 
@@ -1525,6 +1533,7 @@ void Z2S_LuaEngine::closeVM(bool keep_arena) {
     lua_close(_lua);
     _lua = nullptr;
     Z2S_httpNewGeneration();   // results of this VM's z2s.http requests are dropped
+    Z2S_luaTftVmClosed();      // the TFT keeps the pages but takes no more taps
   }
   _ctx.heap       = nullptr;
   _ctx.used_bytes = 0;
@@ -1591,6 +1600,7 @@ void Z2S_LuaEngine::freeArena() {
 
 bool Z2S_LuaEngine::resetVM() {
   closeVM(/*keep_arena=*/true);
+  Z2S_luaTftClearPages();      // the new script draws its own TFT pages
   Z2S_Solar::clearLuaOverride();
 
   if (!allocArena(/*check_heap=*/true)) {
@@ -1689,6 +1699,7 @@ void Z2S_LuaEngine::handleClearScript() {
   flushStaleEvents();
   _ctx.force_abort = false;
   closeVM();
+  Z2S_luaTftClearPages();
   freeArena();  // lean: no script left, give the arena back
   disarmAutoRestart();
 

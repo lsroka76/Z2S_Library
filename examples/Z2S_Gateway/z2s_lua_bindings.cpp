@@ -25,6 +25,7 @@
 #include "z2s_channel_value.h"
 #include "z2s_pushover.h"
 #include "z2s_lua_http.h"
+#include "z2s_lua_tft.h"
 
 #if defined(USE_TFT_DISPLAY)
 #include "src/tft/tft_lua.h"
@@ -1314,6 +1315,10 @@ const luaL_Reg* Z2S_LuaBridge::bindingsTable() {
     {"notify",         l_notify},
     {"tft_msg",        l_tft_msg},
     {"tft_clear",      l_tft_clear},
+    {"tft_page",       Z2S_luaTftPage},
+    {"tft_set",        Z2S_luaTftSet},
+    {"tft_show",       Z2S_luaTftShow},
+    {"on_tap",         Z2S_luaOnTap},
     {"http",           Z2S_luaHttp},
     {"urlencode",      Z2S_luaUrlencode},
     {nullptr,          nullptr}

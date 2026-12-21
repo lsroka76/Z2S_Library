@@ -116,9 +116,26 @@ z2s.tft_msg(text [, level [, ttl_s]]) -> bool   line on the TFT "Lua" page (S3 T
   false and no-op elsewhere). level "info"|"warn"|"alert" or 0..2; alert wakes the display
   and shows a banner. ttl_s > 0 hides it after that many seconds. Max 95 bytes, newest 32 kept.
 z2s.tft_clear()               removes all TFT messages
+z2s.tft_page(page 1..6, {title=, blocks={{id=, type=, at={col,row,w,h}, title=, stale=s, ...}}})
+  -> true | false, err. Fills a TFT page set to "Lua page" in the TFT editor. Max 12 blocks
+  on a 4x4 grid, no overlap. Call once at top level. z2s.tft_page(page) clears it.
+  type fields: value: value, change ("+1%"/"-1%"), sub, sub2, icon, color;
+  list: rows={{label,value,color=}} (8); cards: cards={{title=,value=,value2=,sub=,icon=,color=}} (8);
+  chart: series={{data={},kind="line"|"bar",name=,color=,colors={},min=,max=}} (2 series, 96
+  points, false = gap), x={}, icons={} (48), mark=index, note=; text: items={"..",{text=,time=,color=}} (6);
+  icon: icon, sub, color. Unknown fields, colours or icons raise an error.
+  colors: blue green amber red violet pink teal white orange grey "#RRGGBB".
+  icons: WMO weather code (+100 = night), "wind:<deg>", sun moon partly partly-night cloudy fog
+  drizzle rain sleet snow showers thunder hail wind sunrise sunset humidity thermometer umbrella;
+  symbols: bolt bulb fire water plug clock walk door-open door-closed chip home bell warning
+  ok close wifi battery up down refresh envelope trash list power charge.
+z2s.tft_set(page, id, {field=value}) -> true | false, err   changes given fields only, false clears
+z2s.tft_show(page [, wake]) -> true | false, err            opens the page on the display
+z2s.on_tap([page,] fn(page, id, item, hold))   taps on Lua pages; item = row/card number or nil
 z2s.http(url | {url=, method=, headers={}, body=, json={paths}, keep_body=, timeout=}, [cb])
   -> id | nil, err. Async: cb(r) runs later as an event. r.ok (2xx, no error), r.status
-  (0 = no answer), r.err, r.values (json paths -> number/string/bool, nil if missing),
+  (0 = no answer), r.err, r.values (json paths -> number/string/bool, nil if missing;
+  path to an array -> Lua list from 1, null inside = false, max 384 S3 / 64 C6),
   r.body (not with json unless keep_body; C6 2 KB, S3 16 KB), r.truncated, r.ms.
   json paths like "main.temp", "list.0.dt" (array index from 0), max 8. Max 4 requests
   pending ("busy"), timeout 1..30 s (default 10), body max 2 KB C6 / 8 KB S3, JSON answer

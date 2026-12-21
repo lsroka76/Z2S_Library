@@ -1,0 +1,859 @@
+// ============================================================================
+// Z2S TFT - pages filled by the Lua script (z2s.tft_page): value, list,
+// cards, chart, text and icon blocks on a 4 x 4 grid. UI task only; the data
+// comes from tft_pages.h.
+//
+// A page is rebuilt when the script describes it again; after z2s.tft_set()
+// only that block is drawn again.
+// ============================================================================
+
+#include "tft_config.h"
+
+#if defined(USE_TFT_DISPLAY)
+
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+#include "tft_ui_internal.h"
+#include "tft_pages.h"
+
+namespace tftui {
+
+namespace {
+
+// Grid: 4 columns of 110 px and 4 rows of 51 px, 8 px apart
+constexpr int32_t CELL_W = 110, CELL_H = 51, GAP = 8;
+constexpr int32_t PAD    = 10;
+
+struct BlockUi {
+  lv_obj_t* obj    = nullptr;
+  uint32_t  rev    = 0;
+  uint8_t   type   = 0;
+  int32_t   w      = 0, h = 0;
+  bool      stale  = false;
+  char      id[TFT_LP_ID_LEN] = {};
+  // tappable parts (rows, cards, headlines), relative to the block
+  uint8_t   items  = 0;
+  bool      items_x = false;         // side by side (cards), else stacked
+  int16_t   from[TFT_LP_CARDS] = {}, to[TFT_LP_CARDS] = {};
+};
+
+BlockUi     s_b[TFT_LP_BLOCKS];
+uint8_t     s_n          = 0;
+uint8_t     s_page       = 0;        // 1..6
+uint32_t    s_layout_rev = 0;
+uint32_t    s_changes    = 0;
+uint8_t     s_tap_mask   = 0;
+lv_obj_t*   s_parent     = nullptr;
+TftLpBlock* s_data       = nullptr;  // copy of the block being drawn (LVGL pool)
+
+uint32_t rgb(uint32_t color, uint32_t fallback) {
+  return color ? (color & 0xFFFFFFUL) : fallback;
+}
+
+int32_t textW(const lv_font_t* font, const char* s) {
+  lv_point_t p;
+  lv_text_get_size(&p, s, font, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+  return p.x;
+}
+
+int32_t lineH(const lv_font_t* font) { return lv_font_get_line_height(font); }
+
+bool fontHas(const lv_font_t* font, const char* s) {
+  uint32_t i = 0;
+  while (s[i]) {
+    // '\0'-terminated UTF-8, cleaned by tftLpCopyText()
+    const unsigned char c = static_cast<unsigned char>(s[i]);
+    uint32_t cp; uint8_t n;
+    if (c < 0x80)      { cp = c;        n = 1; }
+    else if (c < 0xE0) { cp = c & 0x1F; n = 2; }
+    else if (c < 0xF0) { cp = c & 0x0F; n = 3; }
+    else               { cp = c & 0x07; n = 4; }
+    for (uint8_t k = 1; k < n && s[i + k]; ++k) cp = (cp << 6) | (s[i + k] & 0x3F);
+    lv_font_glyph_dsc_t g;
+    if (!lv_font_get_glyph_dsc(font, &g, cp, 0)) return false;
+    i += n;
+  }
+  return true;
+}
+
+// Largest font that fits; the 48 px one has digits only
+const lv_font_t* fitFont(const char* s, int32_t w, int32_t h, const lv_font_t* largest) {
+  static const lv_font_t* const F[] = {&z2s_font_48, &z2s_font_28, &z2s_font_22, &z2s_font_16};
+  bool on = false;
+  for (const lv_font_t* f : F) {
+    if (f == largest) on = true;
+    if (!on) continue;
+    if (lineH(f) <= h && fontHas(f, s) && textW(f, s) <= w) return f;
+  }
+  return &z2s_font_14;
+}
+
+lv_obj_t* label(lv_obj_t* p, const lv_font_t* f, uint32_t color, const char* text,
+                int32_t x, int32_t y, int32_t w, lv_text_align_t align = LV_TEXT_ALIGN_LEFT) {
+  lv_obj_t* l = mkLabel(p, f, color, text);
+  setOneLine(l, w);
+  if (f == &z2s_font_48) lv_obj_set_height(l, lineH(f) + 8);   // room for the comma's tail
+  lv_obj_set_pos(l, x, y);
+  if (align != LV_TEXT_ALIGN_LEFT) lv_obj_set_style_text_align(l, align, 0);
+  return l;
+}
+
+// Draws the icon centred in a size x size box; returns false without one
+bool icon(lv_obj_t* p, uint16_t id, int32_t x, int32_t y, int32_t size, uint32_t color) {
+  if (const lv_image_dsc_t* img = iconImage(id, size)) {
+    lv_obj_t* o = lv_image_create(p);
+    lv_image_set_src(o, img);
+    const int32_t s = img->header.w;
+    lv_obj_set_pos(o, x + (size - s) / 2, y + (size - s) / 2);
+    return true;
+  }
+  if (const char* sym = iconSymbol(id)) {
+    const lv_font_t* f = (size >= 40) ? &z2s_font_28 : &z2s_font_16;
+    lv_obj_t* l = mkLabel(p, f, color, sym);
+    lv_obj_set_width(l, size);
+    lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_pos(l, x, y + (size - lineH(f)) / 2);
+    return true;
+  }
+  return false;
+}
+
+uint32_t changeColor(const char* s) {
+  if (s[0] == '-') return COL_ALERT;
+  if (s[0] == '+') return COL_ON;
+  return COL_MUTED;
+}
+
+// "+1.2%" -> arrow and text, right-aligned at x + w
+void changeLabel(lv_obj_t* p, const char* s, int32_t x, int32_t y, int32_t w) {
+  char buf[32];
+  snprintf(buf, sizeof(buf), "%s%s", (s[0] == '-') ? LV_SYMBOL_DOWN " " :
+                                     (s[0] == '+') ? LV_SYMBOL_UP " " : "", s);
+  label(p, &z2s_font_14, changeColor(s), buf, x, y, w, LV_TEXT_ALIGN_RIGHT);
+}
+
+// Title line at the top; returns the y below it
+int32_t titleLine(BlockUi& b, const char* title) {
+  if (!title[0]) return 8;
+  label(b.obj, &z2s_font_14, COL_MUTED, title, PAD, 5, b.w - 2 * PAD);
+  return 5 + lineH(&z2s_font_14) + 3;
+}
+
+void addItem(BlockUi& b, int32_t from, int32_t to) {
+  if (b.items >= TFT_LP_CARDS) return;
+  b.from[b.items] = static_cast<int16_t>(from);
+  b.to[b.items]   = static_cast<int16_t>(to);
+  b.items++;
+}
+
+// ---------------------------------------------------------------------------
+// value
+// ---------------------------------------------------------------------------
+void drawValue(BlockUi& b, const TftLpBlock& d) {
+  const TftLpValue& v = d.u.value;
+  const uint32_t color = rgb(v.color, COL_TEXT);
+  const int32_t h14 = lineH(&z2s_font_14);
+  const char* val = v.value[0] ? v.value : "--";
+  const int32_t iw = b.w - 2 * PAD;
+
+  if (b.h < 80 && b.w >= 200) {
+    // one row high: icon | title / sub | value (and change)
+    int32_t x = PAD;
+    if (v.icon && icon(b.obj, v.icon, 8, (b.h - 40) / 2, 40, color)) x = 54;
+    const int32_t vh = v.change[0] ? b.h - h14 - 8 : b.h;
+    const lv_font_t* f = fitFont(val, (b.w - x) * 3 / 5, vh, &z2s_font_28);
+    const char* top = d.title[0] ? d.title : v.sub;
+    const char* low = d.title[0] ? v.sub : v.sub2;
+    int32_t vw, tw;
+    for (;;) {
+      vw = LV_MAX(textW(f, val), v.change[0] ? 70 : 0) + 2;
+      tw = b.w - PAD - vw - 8 - x;
+      if (f != &z2s_font_28 || (textW(&z2s_font_16, top) <= tw && textW(&z2s_font_14, low) <= tw)) break;
+      f = &z2s_font_22;                                // more room for the text
+    }
+    const lv_font_t* tf = (textW(&z2s_font_16, top) <= tw) ? &z2s_font_16 : &z2s_font_14;
+    label(b.obj, f, color, val, b.w - PAD - vw, v.change[0] ? 5 : (b.h - lineH(f)) / 2, vw,
+          LV_TEXT_ALIGN_RIGHT);
+    if (v.change[0]) changeLabel(b.obj, v.change, b.w - PAD - vw - 20, b.h - h14 - 5, vw + 20);
+    label(b.obj, tf, COL_TEXT, top, x, low[0] ? 5 : (b.h - lineH(tf)) / 2, tw);
+    if (low[0]) label(b.obj, &z2s_font_14, COL_MUTED, low, x, b.h - h14 - 5, tw - (v.change[0] ? 20 : 0));
+    return;
+  }
+
+  if (b.h < 80) {
+    // a single cell: title over value
+    int32_t x = 8;
+    if (v.icon && icon(b.obj, v.icon, 5, (b.h - 24) / 2, 24, color)) x = 33;
+    const int32_t w = b.w - x - 6;
+    if (d.title[0] || v.change[0]) {
+      if (d.title[0]) label(b.obj, &z2s_font_14, COL_MUTED, d.title, x, 4, w);
+      else            changeLabel(b.obj, v.change, x, 4, w);
+      const lv_font_t* f = fitFont(val, w, b.h - h14 - 4, &z2s_font_22);
+      label(b.obj, f, color, val, x, b.h - lineH(f) - 3, w);
+    } else {
+      const lv_font_t* f = fitFont(val, w, b.h, &z2s_font_28);
+      label(b.obj, f, color, val, x, (b.h - lineH(f)) / 2, w);
+    }
+    return;
+  }
+
+  // lines at the bottom
+  int32_t bottom = b.h - 7;
+  const char* subs[2] = {v.sub, v.sub2};
+
+  if (b.w < 200) {
+    // narrow: everything centred
+    int32_t y = titleLine(b, d.title);
+    for (int i = 1; i >= 0; --i) {
+      if (!subs[i][0]) continue;
+      bottom -= h14;
+      label(b.obj, &z2s_font_14, COL_MUTED, subs[i], 6, bottom, b.w - 12, LV_TEXT_ALIGN_CENTER);
+    }
+    if (v.change[0]) {
+      bottom -= h14;
+      label(b.obj, &z2s_font_14, changeColor(v.change), v.change, 6, bottom, b.w - 12,
+            LV_TEXT_ALIGN_CENTER);
+    }
+    // the value comes first: no icon when it would only fit in a small font
+    const int32_t room = bottom - y, h28 = lineH(&z2s_font_28);
+    if (v.icon && (room >= 24 + h28 || room < h28)) {
+      const int32_t s = (bottom - y >= 64 + 32) ? 64 : (bottom - y >= 40 + 24) ? 40 : 24;
+      if (icon(b.obj, v.icon, (b.w - s) / 2, y, s, color)) y += s;
+    }
+    const lv_font_t* f = fitFont(val, b.w - 12, bottom - y, &z2s_font_48);
+    label(b.obj, f, color, val, 6, y + (bottom - y - lineH(f)) / 2, b.w - 12, LV_TEXT_ALIGN_CENTER);
+    return;
+  }
+
+  // normal: title and change on top, icon | value, lines below
+  int32_t y = 8;
+  if (d.title[0] || v.change[0]) {
+    const int32_t cw = v.change[0] ? textW(&z2s_font_14, v.change) + 26 : 0;
+    if (d.title[0]) label(b.obj, &z2s_font_14, COL_MUTED, d.title, PAD, 5, iw - cw);
+    if (v.change[0]) changeLabel(b.obj, v.change, b.w - PAD - cw, 5, cw);
+    y = 5 + h14 + 3;
+  }
+  int32_t x = PAD;
+  if (v.icon) {
+    const int32_t s = (b.h - y >= 70) ? 64 : 40;
+    // the icon stands beside the value and the lines below it
+    if (icon(b.obj, v.icon, 6, y + (b.h - 6 - y - s) / 2, s, color)) x = 6 + s + 8;
+  }
+  const int32_t w = b.w - x - PAD;
+  for (int i = 1; i >= 0; --i) {
+    if (!subs[i][0]) continue;
+    // the first line gets the larger font when there is room for it
+    const lv_font_t* f = (i == 0 && bottom - y >= 72) ? &z2s_font_16 : &z2s_font_14;
+    bottom -= lineH(f) + 1;
+    label(b.obj, f, i == 0 ? 0xCBD5E1 : COL_MUTED, subs[i], x, bottom, w);
+  }
+  const lv_font_t* f = fitFont(val, w, bottom - y, &z2s_font_48);
+  label(b.obj, f, color, val, x, y + LV_MAX((bottom - y - lineH(f)) / 2 - 2, 0), w);
+}
+
+// ---------------------------------------------------------------------------
+// icon
+// ---------------------------------------------------------------------------
+void drawIcon(BlockUi& b, const TftLpBlock& d) {
+  const TftLpValue& v = d.u.value;
+  int32_t y = d.title[0] ? titleLine(b, d.title) : 4;
+  int32_t bottom = b.h - 4;
+  if (v.sub[0]) {
+    bottom -= lineH(&z2s_font_14) + 2;
+    label(b.obj, &z2s_font_14, COL_TEXT, v.sub, 6, bottom, b.w - 12, LV_TEXT_ALIGN_CENTER);
+  }
+  const int32_t room = LV_MIN(bottom - y, b.w - 8);
+  const int32_t s = (room >= 64) ? 64 : (room >= 40) ? 40 : 24;
+  icon(b.obj, v.icon, (b.w - s) / 2, y + (bottom - y - s) / 2, s, rgb(v.color, COL_TEXT));
+}
+
+// ---------------------------------------------------------------------------
+// list
+// ---------------------------------------------------------------------------
+void drawList(BlockUi& b, const TftLpBlock& d) {
+  const TftLpList& l = d.u.list;
+  const int32_t top = d.title[0] ? titleLine(b, d.title) : 6;
+  const int32_t room = b.h - 6 - top;
+  const int32_t min_h = lineH(&z2s_font_16);
+  int32_t n = LV_MIN(static_cast<int32_t>(l.n), room / min_h);
+  if (n <= 0) return;
+  const int32_t rh = LV_MIN(room / n, 34);
+  const int32_t y0 = top + (d.title[0] ? 0 : (room - rh * n) / 2);
+  for (int32_t i = 0; i < n; ++i) {
+    const TftLpRow& r = l.rows[i];
+    const int32_t y = y0 + i * rh;
+    const int32_t vw = LV_MIN(textW(&z2s_font_16, r.value) + 2, (b.w - 2 * PAD) * 2 / 3);
+    label(b.obj, &z2s_font_14, COL_MUTED, r.label, PAD, y + (rh - lineH(&z2s_font_14)) / 2,
+          b.w - 2 * PAD - vw - 6);
+    label(b.obj, &z2s_font_16, rgb(r.color, COL_TEXT), r.value, b.w - PAD - vw,
+          y + (rh - lineH(&z2s_font_16)) / 2, vw, LV_TEXT_ALIGN_RIGHT);
+    addItem(b, y, y + rh);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// cards
+// ---------------------------------------------------------------------------
+void drawCards(BlockUi& b, const TftLpBlock& d) {
+  const TftLpCards& c = d.u.cards;
+  if (!c.n) return;
+  const int32_t cw = (b.w + 6) / c.n - 6;
+  const int32_t h14 = lineH(&z2s_font_14), h16 = lineH(&z2s_font_16);
+  int32_t top = 0;
+  if (d.title[0]) {
+    label(b.obj, &z2s_font_14, COL_MUTED, d.title, 2, 0, b.w - 4);
+    top = h14 + 2;
+  }
+  const int32_t ch = b.h - top;
+  b.items_x = true;
+
+  // what fits: value first, then title, icon, last line
+  bool any_icon = false, any_sub = false, any_title = false;
+  for (uint8_t i = 0; i < c.n; ++i) {
+    any_icon  |= c.cards[i].icon != 0;
+    any_sub   |= c.cards[i].sub[0] != '\0';
+    any_title |= c.cards[i].title[0] != '\0';
+  }
+  int32_t left = ch - 6 - h16;
+  const bool title = any_title && left >= h14;
+  if (title) left -= h14;
+  int32_t is = 0;
+  if (any_icon && cw >= 24) {
+    if (left >= 64 + (any_sub ? h14 : 0) && cw >= 68) is = 64;
+    else if (left >= 40 && cw >= 40)                  is = 40;
+    else if (left >= 24)                              is = 24;
+  }
+  left -= is;
+  const bool sub = any_sub && left >= h14 - 2;
+  if (sub) left -= h14;
+  const int32_t parts = 1 + (title ? 1 : 0) + (is ? 1 : 0) + (sub ? 1 : 0);
+  const int32_t gap = LV_MAX(left, 0) / (parts + 1);
+
+  for (uint8_t i = 0; i < c.n; ++i) {
+    const TftLpCard& k = c.cards[i];
+    const int32_t x = i * (cw + 6);
+    lv_obj_t* o = mkPanel(b.obj, x, top, cw, ch);
+    lv_obj_remove_flag(o, LV_OBJ_FLAG_CLICKABLE);     // the block takes the tap
+    lv_obj_set_style_bg_color(o, lv_color_hex(COL_PANEL), 0);
+    const int32_t w = cw - 4;
+    int32_t y = 2 + gap;
+    if (title) {
+      label(o, &z2s_font_14, COL_MUTED, k.title, 1, y, w, LV_TEXT_ALIGN_CENTER);
+      y += h14 + gap;
+    }
+    if (is) {
+      icon(o, k.icon, (cw - 2 - is) / 2, y, is, rgb(k.color, COL_TEXT));
+      y += is + gap;
+    }
+    const uint32_t vc = rgb(k.color, COL_TEXT);
+    if (k.value2[0]) {
+      // both values as one centred group
+      const lv_font_t* f = (textW(&z2s_font_16, k.value) + textW(&z2s_font_16, k.value2) + 7 <= w)
+                           ? &z2s_font_16 : &z2s_font_14;
+      const int32_t w1 = textW(f, k.value) + 1, w2 = textW(f, k.value2) + 1;
+      const int32_t x0 = LV_MAX((cw - 2 - w1 - 6 - w2) / 2, 0);
+      const int32_t dy = (h16 - lineH(f)) / 2;
+      label(o, f, vc, k.value, x0, y + dy, w1);
+      label(o, f, COL_COOL, k.value2, x0 + w1 + 6, y + dy, w2);
+    } else {
+      const lv_font_t* f = fitFont(k.value, w, h16, &z2s_font_16);
+      label(o, f, vc, k.value, 1, y + (h16 - lineH(f)) / 2, w, LV_TEXT_ALIGN_CENTER);
+    }
+    y += h16 + gap;
+    if (sub) label(o, &z2s_font_14, COL_MUTED, k.sub, 1, y, w, LV_TEXT_ALIGN_CENTER);
+    addItem(b, x, x + cw);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// text
+// ---------------------------------------------------------------------------
+void drawText(BlockUi& b, const TftLpBlock& d) {
+  const TftLpText& t = d.u.text;
+  int32_t y = d.title[0] ? titleLine(b, d.title) : 7;
+  const lv_font_t* f = &z2s_font_16;
+  int32_t tw = 0;                                      // time column
+  for (uint8_t i = 0; i < t.n; ++i) tw = LV_MAX(tw, textW(&z2s_font_14, t.items[i].time));
+  if (tw) tw = LV_MIN(tw, b.w / 3) + 8;
+  const int32_t w = b.w - 2 * PAD - tw;
+  const int32_t lh = lineH(f);
+  for (uint8_t i = 0; i < t.n; ++i) {
+    const TftLpItem& it = t.items[i];
+    const int32_t lines = (b.h - 5 - y) / lh;
+    if (lines < 1) break;
+    if (it.time[0]) {
+      label(b.obj, &z2s_font_14, COL_MUTED, it.time, PAD, y + (lh - lineH(&z2s_font_14)) / 2, tw - 6);
+    }
+    lv_point_t sz;
+    lv_text_get_size(&sz, it.text, f, 0, 0, w, LV_TEXT_FLAG_NONE);
+    const int32_t h = LV_MIN(static_cast<int32_t>(sz.y), lines * lh);
+    lv_obj_t* l = mkLabel(b.obj, f, rgb(it.color, COL_TEXT), it.text);
+    lv_label_set_long_mode(l, LV_LABEL_LONG_DOT);      // cuts what does not fit
+    lv_obj_set_style_text_line_space(l, 0, 0);
+    lv_obj_set_size(l, w, h);
+    lv_obj_set_pos(l, PAD + tw, y);
+    addItem(b, y - 2, y + h + 2);
+    y += h + 6;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// chart: bars and lines are drawn straight into the layer, no objects
+// ---------------------------------------------------------------------------
+struct Scale { float lo, hi, step; };
+
+struct ChartUi {
+  uint8_t  n;                       // points across
+  uint8_t  mark;
+  uint8_t  grid;                    // horizontal lines
+  int16_t  grid_y[7];
+  struct { uint8_t n; bool bars; uint32_t color; int16_t zero;
+           int16_t y[TFT_LP_POINTS]; uint32_t colors[TFT_LP_POINTS]; } s[TFT_LP_SERIES];
+};
+constexpr int16_t Y_GAP = INT16_MIN;
+
+Scale niceScale(const TftLpSeries& s, bool with_line) {
+  float lo = INFINITY, hi = -INFINITY;
+  for (uint8_t i = 0; i < s.n; ++i) {
+    if (isnan(s.v[i])) continue;
+    lo = fminf(lo, s.v[i]);
+    hi = fmaxf(hi, s.v[i]);
+  }
+  if (lo > hi) { lo = 0; hi = 1; }
+  if (s.bars) {
+    lo = fminf(lo, 0);
+    hi = fmaxf(hi, 0);
+    // bars under a line keep to the lower half
+    if (with_line && hi > 0 && !s.has_max) hi *= 1.9f;
+  }
+  if (s.has_min) lo = s.min;
+  if (s.has_max) hi = s.max;
+  if (!(hi - lo > fmaxf(fabsf(hi), fabsf(lo)) * 1e-5f)) {   // flat
+    const float d = s.bars ? 1.0f : fmaxf(fabsf(hi) * 0.01f, 0.5f);
+    hi = lo + d;
+    if (!s.bars) lo -= d;
+  }
+  const float raw = (hi - lo) / 4.0f;
+  const float p = powf(10.0f, floorf(log10f(raw)));
+  const float m = raw / p;
+  const float step = p * (m <= 1.0f ? 1.0f : m <= 2.0f ? 2.0f : m <= 2.5f ? 2.5f : m <= 5.0f ? 5.0f : 10.0f);
+  Scale r;
+  r.step = step;
+  r.lo = s.has_min ? lo : floorf(lo / step + 1e-3f) * step;
+  r.hi = s.has_max ? hi : ceilf(hi / step - 1e-3f) * step;
+  return r;
+}
+
+void fmtTick(char* buf, size_t n, float v, float step) {
+  int prec = 0;
+  float s = step;
+  while (prec < 4 && fabsf(s - roundf(s)) > 1e-3f * fmaxf(s, 1e-3f)) { s *= 10.0f; ++prec; }
+  if (fabsf(v) < step * 1e-3f) v = 0;            // no "-0"
+  snprintf(buf, n, "%.*f", prec, static_cast<double>(v));
+}
+
+void chartDrawCb(lv_event_t* e) {
+  const ChartUi* c = static_cast<const ChartUi*>(lv_event_get_user_data(e));
+  lv_obj_t* o = lv_event_get_target_obj(e);
+  lv_layer_t* layer = lv_event_get_layer(e);
+  if (!c || !layer || !c->n) return;
+  lv_area_t a;
+  lv_obj_get_coords(o, &a);
+  const int32_t w = lv_area_get_width(&a);
+  const lv_opa_t opa = lv_obj_get_style_opa_recursive(o, LV_PART_MAIN);
+  // centre of point i, in 1/1 px
+  auto px = [&](int32_t i) { return a.x1 + ((2 * i + 1) * w) / (2 * c->n); };
+
+  lv_draw_rect_dsc_t r;
+  lv_draw_rect_dsc_init(&r);
+  r.bg_opa = opa;
+  r.bg_color = lv_color_hex(COL_BORDER);
+  for (uint8_t g = 0; g < c->grid; ++g) {
+    lv_area_t l = {a.x1, a.y1 + c->grid_y[g], a.x2, a.y1 + c->grid_y[g]};
+    lv_draw_rect(layer, &r, &l);
+  }
+
+  // the marked point of a line chart: a thin upright line
+  bool any_bars = false;
+  for (const auto& s : c->s) any_bars |= s.n && s.bars;
+  if (c->mark && c->mark <= c->n && !any_bars) {
+    r.bg_color = lv_color_hex(COL_DIM);
+    const int32_t x = px(c->mark - 1);
+    lv_area_t l = {x, a.y1, x, a.y2};
+    lv_draw_rect(layer, &r, &l);
+  }
+
+  // bars first, lines over them
+  for (const auto& s : c->s) {
+    if (!s.n || !s.bars) continue;
+    const int32_t slot = w / c->n;
+    const int32_t bw = LV_CLAMP(1, slot - LV_CLAMP(1, slot / 4, 6), 40);
+    r.radius = (bw >= 8) ? 3 : 0;
+    for (uint8_t i = 0; i < s.n && i < c->n; ++i) {
+      if (s.y[i] == Y_GAP || s.y[i] == s.zero) continue;
+      const int32_t x = px(i) - bw / 2;
+      lv_area_t b = {x, a.y1 + LV_MIN(s.y[i], s.zero), x + bw - 1, a.y1 + LV_MAX(s.y[i], s.zero) - 1};
+      const bool marked = (c->mark == i + 1);
+      r.bg_color = lv_color_hex(marked ? COL_TEXT : (s.colors[i] ? s.colors[i] & 0xFFFFFFUL : s.color));
+      lv_draw_rect(layer, &r, &b);
+    }
+  }
+  for (const auto& s : c->s) {
+    if (!s.n || s.bars) continue;
+    lv_draw_line_dsc_t l;
+    lv_draw_line_dsc_init(&l);
+    l.color = lv_color_hex(s.color);
+    l.width = 3;
+    l.opa = opa;
+    l.round_start = 1;
+    l.round_end = 1;
+    for (uint8_t i = 0; i < s.n && i < c->n; ++i) {
+      if (s.y[i] == Y_GAP) continue;
+      const bool next = i + 1 < s.n && i + 1 < c->n && s.y[i + 1] != Y_GAP;
+      if (next) {
+        l.p1.x = px(i);     l.p1.y = a.y1 + s.y[i];
+        l.p2.x = px(i + 1); l.p2.y = a.y1 + s.y[i + 1];
+        lv_draw_line(layer, &l);
+      } else if (i == 0 || s.y[i - 1] == Y_GAP) {      // a point on its own
+        r.radius = LV_RADIUS_CIRCLE;
+        r.bg_color = l.color;
+        lv_area_t d = {px(i) - 2, a.y1 + s.y[i] - 2, px(i) + 2, a.y1 + s.y[i] + 2};
+        lv_draw_rect(layer, &r, &d);
+      }
+    }
+  }
+}
+
+void chartFreeCb(lv_event_t* e) { lv_free(lv_event_get_user_data(e)); }
+
+void drawChart(BlockUi& b, const TftLpBlock& d) {
+  const TftLpChart& c = d.u.chart;
+  const int32_t h14 = lineH(&z2s_font_14);
+  int32_t top = 8;
+
+  // ---- first line: title or series names, note on the right ------------
+  bool names = false;
+  for (uint8_t i = 0; i < c.ns; ++i) names |= c.s[i].name[0] != '\0';
+  auto seriesColor = [&](uint8_t i) {
+    return rgb(c.s[i].color, c.s[i].bars ? 0x2F74C0 : COL_HEAT);
+  };
+  if (d.title[0] || names || c.note[0]) {
+    int32_t nx = b.w - PAD;
+    if (c.note[0]) {
+      const int32_t nw = LV_MIN(textW(&z2s_font_14, c.note) + 2, b.w / 2);
+      nx -= nw;
+      label(b.obj, &z2s_font_14, COL_MUTED, c.note, nx, 5, nw, LV_TEXT_ALIGN_RIGHT);
+    }
+    int32_t x = PAD;
+    if (d.title[0]) {
+      const int32_t tw = LV_MIN(textW(&z2s_font_14, d.title) + 2, LV_MAX(nx - x - 6, 10));
+      label(b.obj, &z2s_font_14, COL_TEXT, d.title, x, 5, tw);
+      x += tw + 14;
+    }
+    for (uint8_t i = 0; i < c.ns; ++i) {
+      if (!c.s[i].name[0] || nx - x < 40) continue;
+      lv_obj_t* m = lv_obj_create(b.obj);
+      lv_obj_remove_style_all(m);
+      lv_obj_set_pos(m, x, 5 + (h14 - 10) / 2);
+      lv_obj_set_size(m, 10, 10);
+      lv_obj_set_style_radius(m, c.s[i].bars ? 2 : 5, 0);
+      lv_obj_set_style_bg_color(m, lv_color_hex(seriesColor(i)), 0);
+      lv_obj_set_style_bg_opa(m, LV_OPA_COVER, 0);
+      lv_obj_remove_flag(m, LV_OBJ_FLAG_CLICKABLE);
+      const int32_t tw = LV_MIN(textW(&z2s_font_14, c.s[i].name) + 2, nx - x - 20);
+      label(b.obj, &z2s_font_14, COL_MUTED, c.s[i].name, x + 15, 5, tw);
+      x += 15 + tw + 14;
+    }
+    top = 5 + h14 + 5;
+  }
+
+  uint8_t n = 0;
+  bool has_line = false;
+  for (uint8_t i = 0; i < c.ns; ++i) {
+    n = LV_MAX(n, c.s[i].n);
+    has_line |= !c.s[i].bars && c.s[i].n;
+  }
+  if (!n) {
+    label(b.obj, &z2s_font_14, COL_DIM, "no data", PAD, (b.h - h14) / 2, b.w - 2 * PAD,
+          LV_TEXT_ALIGN_CENTER);
+    return;
+  }
+
+  // ---- layout ----------------------------------------------------------
+  const int32_t is = c.ni ? ((b.h - top >= 140) ? 40 : 24) : 0;
+  const bool icons = is && b.h - top - is >= 60;
+  const int32_t py = top + (icons ? is + 4 : 0) + 4;
+  const bool xlab = c.nx && b.h - py >= 50;
+  const int32_t ph = b.h - py - (xlab ? h14 + 6 : 8);
+  if (ph < 16) return;
+
+  Scale sc[TFT_LP_SERIES] = {};
+  int8_t axis_l = -1, axis_r = -1;
+  for (uint8_t i = 0; i < c.ns; ++i) {
+    if (!c.s[i].n) continue;
+    sc[i] = niceScale(c.s[i], has_line);
+    if (axis_l < 0) axis_l = i;
+    else if (b.w >= 300) axis_r = i;
+  }
+
+  ChartUi* u = static_cast<ChartUi*>(lv_malloc_zeroed(sizeof(ChartUi)));
+  if (!u) return;
+  u->n = n;
+  u->mark = c.mark;
+  auto yOf = [&](uint8_t i, float v) {
+    const float k = (sc[i].hi - v) / (sc[i].hi - sc[i].lo);
+    return static_cast<int16_t>(lroundf(LV_CLAMP(0.0f, k, 1.0f) * (ph - 1)));
+  };
+
+  // axis numbers; thinned when the lines are too close together
+  char buf[16];
+  const float span = sc[axis_l].hi - sc[axis_l].lo;
+  float step = sc[axis_l].step;
+  while (step * ph / span < h14 + 1 && step < span) step *= 2;
+  int32_t lw = 0, rw = 0;
+  uint8_t ng = 0;
+  float tick[7];
+  const float first = ceilf(sc[axis_l].lo / step - 1e-3f) * step;
+  for (; ng < 7; ++ng) {
+    const float v = first + ng * step;
+    if (v > sc[axis_l].hi + step * 1e-3f) break;
+    tick[ng] = v;
+    u->grid_y[ng] = yOf(axis_l, v);
+    fmtTick(buf, sizeof(buf), v, step);
+    lw = LV_MAX(lw, textW(&z2s_font_14, buf));
+  }
+  u->grid = ng;
+  // the second scale: its top value only, the bars show the rest
+  char rtop[16] = "";
+  float rmax = -INFINITY;
+  if (axis_r >= 0) {
+    for (uint8_t k = 0; k < c.s[axis_r].n; ++k)
+      if (!isnan(c.s[axis_r].v[k])) rmax = fmaxf(rmax, c.s[axis_r].v[k]);
+    if (rmax > 0) {
+      snprintf(rtop, sizeof(rtop), "%.*f", rmax < 10 ? 1 : 0, static_cast<double>(rmax));
+      rw = textW(&z2s_font_14, rtop);
+    }
+  }
+  const int32_t px = PAD + lw + 6;
+  const int32_t pw = b.w - px - PAD - (rw ? rw + 6 : 0);
+  if (pw < 40) { lv_free(u); return; }
+  for (uint8_t g = 0; g < ng; ++g) {
+    fmtTick(buf, sizeof(buf), tick[g], step);
+    label(b.obj, &z2s_font_14, COL_MUTED, buf, PAD, py + u->grid_y[g] - h14 / 2, lw + 1,
+          LV_TEXT_ALIGN_RIGHT);
+  }
+  if (rw) {
+    label(b.obj, &z2s_font_14, seriesColor(axis_r), rtop, px + pw + 5,
+          py + yOf(axis_r, rmax) - h14 / 2, rw + 2);
+  }
+
+  for (uint8_t i = 0; i < c.ns; ++i) {
+    auto& s = u->s[i];
+    s.n = c.s[i].n;
+    s.bars = c.s[i].bars;
+    s.color = seriesColor(i);
+    if (!s.n) continue;
+    s.zero = yOf(i, LV_CLAMP(sc[i].lo, 0.0f, sc[i].hi)) + (sc[i].lo >= 0 ? 1 : 0);
+    memcpy(s.colors, c.s[i].colors, sizeof(s.colors));
+    for (uint8_t k = 0; k < s.n; ++k) {
+      const float v = c.s[i].v[k];
+      s.y[k] = (isnan(v) || (s.bars && v == 0)) ? Y_GAP : yOf(i, v);
+    }
+  }
+
+  // ---- plot ------------------------------------------------------------
+  lv_obj_t* plot = lv_obj_create(b.obj);
+  lv_obj_remove_style_all(plot);
+  lv_obj_set_pos(plot, px, py);
+  lv_obj_set_size(plot, pw, ph + 1);
+  lv_obj_remove_flag(plot, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_remove_flag(plot, LV_OBJ_FLAG_SCROLLABLE);
+  lv_obj_add_event_cb(plot, chartDrawCb, LV_EVENT_DRAW_MAIN, u);
+  lv_obj_add_event_cb(plot, chartFreeCb, LV_EVENT_DELETE, u);
+
+  // ---- icons and x labels, thinned to what fits ------------------------
+  int32_t istep = 0;
+  if (icons) {
+    istep = 1;
+    while (istep * pw / c.ni < is + 4 && istep < c.ni) ++istep;
+    for (int32_t i = 0; i < c.ni; i += istep) {
+      const int32_t cx = px + ((2 * i + 1) * pw) / (2 * c.ni);
+      if (cx + is / 2 > b.w) break;
+      icon(b.obj, c.icons[i], cx - is / 2, top, is, COL_TEXT);
+    }
+  }
+  if (xlab) {
+    int32_t mw = 0;
+    for (uint8_t i = 0; i < c.nx; ++i) mw = LV_MAX(mw, textW(&z2s_font_14, c.x[i]));
+    int32_t st = (istep && c.ni == n) ? istep : 1;    // under the icons
+    const int32_t base = st;
+    while (st * pw / n < mw + 8 && st < n) st += base;
+    for (int32_t i = 0; i < c.nx && i < n; i += st) {
+      const int32_t cx = px + ((2 * i + 1) * pw) / (2 * n);
+      if (!c.x[i][0]) continue;
+      const int32_t w = mw + 4;
+      if (cx + mw / 2 > b.w - 2) break;
+      label(b.obj, &z2s_font_14, (c.mark == i + 1) ? COL_TEXT : COL_MUTED, c.x[i], cx - w / 2,
+            py + ph + 4, w, LV_TEXT_ALIGN_CENTER);
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Touch
+// ---------------------------------------------------------------------------
+void blockEventCb(lv_event_t* e) {
+  const uint8_t i = static_cast<uint8_t>(reinterpret_cast<uintptr_t>(lv_event_get_user_data(e)));
+  if (i >= s_n) return;
+  const BlockUi& b = s_b[i];
+  const lv_event_code_t code = lv_event_get_code(e);
+  if (code != LV_EVENT_SHORT_CLICKED && code != LV_EVENT_LONG_PRESSED) return;
+
+  TftLpTap t = {};
+  t.page = s_page;
+  t.hold = (code == LV_EVENT_LONG_PRESSED);
+  memcpy(t.id, b.id, sizeof(t.id));
+  if (b.items) {
+    lv_point_t p = {0, 0};
+    if (lv_indev_t* in = lv_indev_active()) lv_indev_get_point(in, &p);
+    lv_area_t a;
+    lv_obj_get_coords(b.obj, &a);
+    const int32_t at = b.items_x ? p.x - a.x1 : p.y - a.y1;
+    for (uint8_t k = 0; k < b.items; ++k) {
+      if (at >= b.from[k] && at < b.to[k]) { t.item = static_cast<uint8_t>(k + 1); break; }
+    }
+  }
+  if (!tftLpPostTap(t)) toast("Script is not ready - try again");
+}
+
+void applyTapMask() {
+  s_tap_mask = tftLpTapMask();
+  const bool on = (s_tap_mask & (1U << s_page)) != 0;
+  for (uint8_t i = 0; i < s_n; ++i) {
+    if (!s_b[i].obj) continue;
+    if (on) lv_obj_add_flag(s_b[i].obj, LV_OBJ_FLAG_CLICKABLE);
+    else    lv_obj_remove_flag(s_b[i].obj, LV_OBJ_FLAG_CLICKABLE);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Build
+// ---------------------------------------------------------------------------
+void setStale(BlockUi& b, bool stale) {
+  if (b.stale == stale) return;
+  b.stale = stale;
+  lv_obj_set_style_opa(b.obj, stale ? LV_OPA_40 : LV_OPA_COVER, 0);
+}
+
+void drawBlock(uint8_t i) {
+  BlockUi& b = s_b[i];
+  if (!tftLpCopyBlock(s_page, i, *s_data)) return;
+  const TftLpBlock& d = *s_data;
+  if (!b.obj) {
+    b.type = d.type;
+    memcpy(b.id, d.id, sizeof(b.id));
+    b.w = d.w * (CELL_W + GAP) - GAP;
+    b.h = d.h * (CELL_H + GAP) - GAP;
+    b.obj = mkPanel(s_parent, GAP + d.col * (CELL_W + GAP), GAP + d.row * (CELL_H + GAP), b.w, b.h);
+    if (d.type == TFT_LP_CARD_ROW) {                 // the cards are the panels
+      lv_obj_set_style_bg_opa(b.obj, LV_OPA_TRANSP, 0);
+      lv_obj_set_style_border_width(b.obj, 0, 0);
+    } else {
+      lv_obj_set_style_bg_color(b.obj, lv_color_hex(COL_PANEL_HI), LV_STATE_PRESSED);
+    }
+    void* ud = reinterpret_cast<void*>(static_cast<uintptr_t>(i));
+    lv_obj_add_event_cb(b.obj, blockEventCb, LV_EVENT_SHORT_CLICKED, ud);
+    lv_obj_add_event_cb(b.obj, blockEventCb, LV_EVENT_LONG_PRESSED, ud);
+  } else {
+    lv_obj_clean(b.obj);
+  }
+  b.rev = d.rev;
+  b.items = 0;
+  switch (d.type) {
+    case TFT_LP_VALUE:    drawValue(b, d); break;
+    case TFT_LP_LIST:     drawList(b, d);  break;
+    case TFT_LP_CARD_ROW: drawCards(b, d); break;
+    case TFT_LP_CHART:    drawChart(b, d); break;
+    case TFT_LP_TEXT:     drawText(b, d);  break;
+    case TFT_LP_ICON:     drawIcon(b, d);  break;
+    default: break;
+  }
+}
+
+void buildAll() {
+  lv_obj_clean(s_parent);
+  for (auto& b : s_b) b = BlockUi();
+  s_n = 0;
+  s_layout_rev = tftLpLayoutRev(s_page);
+
+  char title[TFT_LP_TITLE_LEN];
+  uint8_t n = 0;
+  const bool have = tftLpPageInfo(s_page, title, sizeof(title), n);
+  if (!title[0]) {
+    const char* t = layout().pages[s_page - 1].title;
+    if (t[0]) snprintf(title, sizeof(title), "%s", t);
+    else      snprintf(title, sizeof(title), "Page %u", s_page);
+  }
+  topBarSetTitle(title);
+
+  if (!s_data) s_data = static_cast<TftLpBlock*>(lv_malloc_zeroed(sizeof(TftLpBlock)));
+  if (!have || !s_data) {
+    char msg[96];
+    snprintf(msg, sizeof(msg), "Waiting for the Lua script.\nIt fills this page with z2s.tft_page(%u, ...).",
+             s_page);
+    lv_obj_t* l = mkLabel(s_parent, &z2s_font_16, COL_MUTED, msg);
+    lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_center(l);
+    return;
+  }
+  for (uint8_t i = 0; i < n; ++i) {
+    s_n = i + 1;
+    drawBlock(i);
+  }
+  applyTapMask();
+}
+
+}  // namespace
+
+// ============================================================================
+// Public (tft_ui_internal.h)
+// ============================================================================
+void lpageBuild(lv_obj_t* parent, uint8_t page_index) {
+  s_parent  = parent;
+  s_page    = page_index + 1;
+  s_changes = tftLpChangeCount();
+  buildAll();
+  lpageTick1s();                     // old data is grey from the start
+}
+
+void lpagePoll() {
+  if (tftLpTapMask() != s_tap_mask) applyTapMask();
+  const uint32_t c = tftLpChangeCount();
+  if (c == s_changes) return;
+  s_changes = c;
+  if (tftLpLayoutRev(s_page) != s_layout_rev) { buildAll(); return; }
+  for (uint8_t i = 0; i < s_n; ++i) {
+    const uint32_t r = tftLpBlockRev(s_page, i, nullptr, nullptr);
+    if (r && r != s_b[i].rev) { drawBlock(i); setStale(s_b[i], false); }
+  }
+}
+
+void lpageTick1s() {
+  for (uint8_t i = 0; i < s_n; ++i) {
+    uint32_t age = 0;
+    uint16_t limit = 0;
+    if (tftLpBlockRev(s_page, i, &age, &limit)) setStale(s_b[i], limit && age > limit);
+  }
+}
+
+void lpageGlobalPoll() {
+  const uint8_t p = tftLpTakeShow();
+  if (!p || !tftLpPageEnabled(p)) return;
+  modalClose();
+  showView(VIEW_PAGE, p - 1);
+}
+
+}  // namespace tftui
+
+#endif  // USE_TFT_DISPLAY

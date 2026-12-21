@@ -281,6 +281,21 @@ bool Z2S_luaHttpDispatch(lua_State* L, uint8_t id, Z2S_HttpResult** result) {
         case Z2S_HttpValType::INT:    lua_pushinteger(L, v.i); break;
         case Z2S_HttpValType::NUMBER: lua_pushnumber(L, (lua_Number)v.f); break;
         case Z2S_HttpValType::STRING: lua_pushstring(L, v.s); break;
+        case Z2S_HttpValType::ARRAY:
+          lua_createtable(L, v.n, 0);
+          for (uint16_t m = 0; m < v.n; m++) {
+            const Z2S_HttpItem& t = v.items[m];
+            switch (t.type) {
+              case Z2S_HttpValType::BOOL:   lua_pushboolean(L, t.b); break;
+              case Z2S_HttpValType::INT:    lua_pushinteger(L, t.i); break;
+              case Z2S_HttpValType::NUMBER: lua_pushnumber(L, (lua_Number)t.f); break;
+              case Z2S_HttpValType::STRING: lua_pushstring(L, t.s); break;
+              // null: false, so the list has no holes and #list is right
+              default:                      lua_pushboolean(L, 0); break;
+            }
+            lua_rawseti(L, -2, m + 1);
+          }
+          break;
         default:                      lua_pushnil(L); break;
       }
       lua_setfield(L, -2, p);

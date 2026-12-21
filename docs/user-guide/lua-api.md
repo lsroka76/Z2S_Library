@@ -27,6 +27,9 @@ Everything the gateway adds to Lua lives in the `z2s` table. Channel numbers (`c
 | [`z2s.uptime_s()`, `z2s.tick_ms()`, `z2s.elapsed_ms(ref)`](#timers) | integer |
 | [`z2s.status([field])`](#gateway-state) | table or value |
 | [`z2s.emit(n)`](#user-events) | `true` if queued |
+| [`z2s.tft_page(page, {...})`, `z2s.tft_set(page, id, {...})`](#pages-on-the-tft-display) | `true`, or `false, error` |
+| [`z2s.tft_show(page [, wake])`](#pages-on-the-tft-display) | `true`, or `false, error` |
+| [`z2s.on_tap([page,] fn)`](#pages-on-the-tft-display) | `true`, or `false, error` |
 | [`z2s.http(request [, callback])`](#http-requests) | request id, or `nil, error` |
 | [`z2s.urlencode(text)`](#http-requests) | string |
 | `print(...)` | Writes to the `Lua Console Output` and the gateway log |
@@ -171,6 +174,80 @@ z2s.tft_msg(string.format("Bathroom humidity %.0f %%", z2s.get(21, "humi")), "wa
 z2s.tft_msg("Water leak in the bathroom!", "alert")
 ```
 
+## Pages on the TFT display
+
+A script can fill whole pages of the 3.5" TFT display: weather, energy prices, stock quotes, news, or your own channels. The script sends only the data; the gateway draws it.
+
+First give the page to the script: open `TFT Display` in the web GUI (or `http://<gateway>/tft`), choose a page and set its layout to **Lua page**. Page numbers in Lua are the page numbers in that editor, 1–6. Any of them can also be the start page.
+
+```lua
+z2s.tft_page(page, {title = "...", blocks = {block, ...}}) -> true | false, error
+z2s.tft_page(page)                          -- clears the page
+z2s.tft_set(page, id, {field = value, ...}) -> true | false, error
+z2s.tft_show(page [, wake])                 -> true | false, error
+z2s.on_tap([page,] fn)                      -> true | false, error
+```
+
+- `z2s.tft_page()` describes the page: a title and up to 12 blocks. Call it once, at the top of the script.
+- `z2s.tft_set()` changes one block. Only the fields you give change; `false` clears a field. Lists (`rows`, `cards`, `items`, `series`, `x`, `icons`) are always replaced as a whole.
+- `z2s.tft_show()` opens a page on the display. With `wake = true` it also wakes a dimmed or sleeping display, if "wake on alert" is set in the TFT settings.
+- Without a display, all of them return `false, "no display"`, so one script runs on every gateway. For a page that isn't set to **Lua page** they return `false` and a hint; the data is kept and shows up when you change the layout.
+- A wrong field, colour or icon name stops with an error that names it.
+- The pages are emptied when a new script starts.
+
+```lua
+z2s.tft_page(1, {title = "Home", blocks = {
+  {id = "out",  type = "value", at = {1, 1, 2, 2}, title = "Outside", icon = "thermometer"},
+  {id = "list", type = "list",  at = {3, 1, 2, 2}, title = "Rooms"},
+}})
+
+z2s.on(10, "change", function()
+  z2s.tft_set(1, "out", {value = string.format("%.1f°C", z2s.get(10) or 0)})
+end)
+```
+
+### Blocks
+
+Every block has:
+
+| Field | Meaning |
+| --- | --- |
+| `id` | Your name for the block, up to 15 characters |
+| `type` | `"value"`, `"list"`, `"cards"`, `"chart"`, `"text"` or `"icon"` |
+| `at` | `{column, row, width, height}` on a 4 × 4 grid. `{1, 1, 4, 4}` is the whole page, `{3, 1, 2, 2}` the top right quarter. Blocks can't overlap. |
+| `title` | Optional small heading |
+| `stale` | Optional: the block turns grey when it wasn't updated for this many seconds |
+
+And the fields of its type (all optional):
+
+| Type | Fields |
+| --- | --- |
+| `value` | `value`, `change` (`"+1.2%"` is green with an arrow up, `"-3"` red with an arrow down), `sub` and `sub2` (small lines), `icon`, `color` |
+| `list` | `rows = {{"label", "value", color = "green"}, ...}`, up to 8 |
+| `cards` | `cards = {{title=, value=, value2=, sub=, icon=, color=}, ...}`, up to 8 side by side |
+| `chart` | `series = {{data = {...}, kind = "line" or "bar", name=, color=, colors = {...}, min=, max=}, ...}` (1 or 2 series, 96 points each), `x = {"00", "01", ...}`, `icons = {...}` (up to 48, drawn above the chart), `mark` (point to highlight), `note` (text on the right) |
+| `text` | `items = {"text", {text=, time=, color=}, ...}`, up to 6; long texts wrap |
+| `icon` | `icon`, `sub`, `color` |
+
+- Texts and numbers are both fine as values. Format numbers yourself: `string.format("%.1f°C", t)`.
+- The font grows with the block, and rows that don't fit are left out. A list in a 2 × 2 block shows 4 rows (3 with a title).
+- In a chart, each series has its own scale. `false` in `data` leaves a gap. `colors` gives single bars their own colour.
+- **Colours:** `"blue"`, `"green"`, `"amber"`, `"red"`, `"violet"`, `"pink"`, `"teal"`, `"white"`, `"orange"`, `"grey"` or `"#RRGGBB"`.
+- **Weather icons:** `"sun"`, `"moon"`, `"partly"`, `"partly-night"`, `"cloudy"`, `"fog"`, `"drizzle"`, `"rain"`, `"sleet"`, `"snow"`, `"showers"`, `"showers-night"`, `"snow-showers"`, `"snow-showers-night"`, `"thunder"`, `"hail"`, `"wind"`, `"sunrise"`, `"sunset"`, `"humidity"`, `"thermometer"`, `"umbrella"`. Instead of a name you can give a WMO weather code (what Open-Meteo sends in `weather_code`); add 100 for the night version.
+- **Wind direction:** `"wind:230"`, the direction in degrees the wind comes from. The arrow points where it blows.
+- **Symbols, drawn in `color`:** `"bolt"`, `"bulb"`, `"fire"`, `"water"`, `"plug"`, `"clock"`, `"walk"`, `"door-open"`, `"door-closed"`, `"chip"`, `"home"`, `"bell"`, `"warning"`, `"ok"`, `"close"`, `"wifi"`, `"battery"`, `"up"`, `"down"`, `"refresh"`, `"envelope"`, `"trash"`, `"list"`, `"power"`, `"charge"`.
+
+### Taps
+
+```lua
+z2s.on_tap(function(page, id, item, hold) ... end)      -- every Lua page
+z2s.on_tap(2, function(page, id, item, hold) ... end)   -- only page 2, wins over the general one
+```
+
+The handler gets the page, the `id` of the block, `item` (number of the row, card or news item under the finger, or `nil`) and `hold` (`true` for a long press). What happens next is up to the script: refresh, open another page, switch a channel. `z2s.on_tap(nil)` removes the handler.
+
+See the [weather forecast](lua-examples.md#weather-forecast) and [own channels](lua-examples.md#power-chart-and-a-switch-by-touch) examples.
+
 ## HTTP requests
 
 ```lua
@@ -199,7 +276,7 @@ The callback gets one table:
 | `r.ok` | `true` for an HTTP 2xx answer with no error. |
 | `r.status` | HTTP status code, `0` if there was no answer. |
 | `r.err` | Error text, or `nil`: `"timeout"`, `"no Wi-Fi"`, `"connect to host:port failed"`, `"TLS handshake with host failed"`, `"TLS handshake with host timed out (N s)"`, `"low memory (...)"`, `"json: ..."`, `"bad response: ..."`. |
-| `r.values` | With `json`: table of path → value (number, string, boolean). A missing value, `null`, an object or an array gives `nil`. |
+| `r.values` | With `json`: table of path → value (number, string, boolean, or a list). A missing value, `null` or an object gives `nil`. A path to an array gives a Lua list, counted from 1: `r.values["hourly.temperature_2m"][1]`. A `null`, object or array inside the list becomes `false`, so the positions stay right. Longer lists are cut at 384 elements (S3) or 64 (C6). |
 | `r.body` | The body (not with `json` unless `keep_body`). Up to 2 KB (C6) or 16 KB (S3). If the Lua memory has no free block that big (C6 with a full arena), `r.body` is `nil`, `r.ok` is `false` and `r.err` says "low Lua memory: body (N B) dropped". On C6 prefer `json` paths: their values are small. |
 | `r.truncated` | `true` if the body was longer than that. |
 | `r.ms`, `r.tls`, `r.id` | Duration, `true` for HTTPS, the request's id. |

@@ -71,7 +71,7 @@ an 8 MB image. It is not in `full_release` yet.
 
 ### ESP32-S3 N8R2 (8 MB flash, 2 MB quad PSRAM): no-OTA build
 
-The TFT + Lua image (about 3.3 MB with logs) does not fit two OTA slots in 8 MB,
+The TFT + Lua image (about 3.6 MB with logs) does not fit two OTA slots in 8 MB,
 so N8R2 gets a single 5 MB app slot: board menu entry `z2s_s3_8MB_noota`,
 table `partitions/z2s_s3_8MB_noota.csv`:
 
@@ -139,6 +139,9 @@ empty polls), so I2C hiccups do not cut taps.
 | `tft_driver.h/.cpp`, `tft_lgfx.h` | LovyanGFX panel + touch, LVGL display, UI task, queues | UI task (core 1) |
 | `tft_ui*.cpp`, `tft_power.cpp` | LVGL screens, modals, backlight, night clock | UI task |
 | `tft_lua.h/.cpp` | Lua page data: `z2s.tft_msg()` ring (PSRAM), script status, print() console | writes: Lua task, reads: UI |
+| `tft_pages.h/.cpp` | store of the Lua-filled pages (`z2s.tft_page()`), taps on their way to the script, icon names | writes: Lua task, reads: UI |
+| `tft_ui_lpage.cpp` | draws the blocks of a Lua page | UI task |
+| `tft_icons.h/.cpp` | weather icons 24 / 40 / 64 px (generated, 455 KB of flash) | - |
 | `tft_web.h/.cpp`, `tft_web_assets.h` | `/tft` editor, `/api/tft/*`, ESPUI tab | async_tcp |
 | `tft_font_*.cpp`, `tft_fonts.h` | Montserrat + Font Awesome subsets with Polish letters | - |
 
@@ -150,6 +153,10 @@ Rules the code follows:
   (about 3.5 KB, allocated on the first message) under a spinlock, plus a change
   counter the UI reads every 250 ms. The Lua task never touches LVGL, and a script
   that posts in a loop only overwrites the oldest entries.
+* Lua pages work the same way: `../../z2s_lua_tft.cpp` checks the script's tables and
+  copies them into `tft_pages.cpp` (30 KB PSRAM per page in use, plus 32 KB of work
+  buffers, under a mutex); the UI polls a change counter and redraws only the block that
+  changed. A tap is stored in an 8-slot ring and reaches the script as a gateway event.
 * `tftGatewayLoop()` runs the commands on loopTask, next to `SuplaDevice.iterate()`
   and the Lua commands, with the same element calls as the Lua bridge
   (toggle, `setDimmerBrightness`, `setTargetPosition`, `applyNewRuntimeSettings`, ...).
@@ -193,7 +200,8 @@ nothing. Simulator: `z2s_tft_sim <dir> nozb`.
 * **Home**: big clock, date, C6 / Supla / IP status, two pinned channels
   (or shortcuts to pairing and the channel list when none are pinned).
 * **Pages**: up to 6 custom pages; the Pages button cycles through the enabled ones.
-  Templates 2x2, 3x2, hero + 2, 4-row list. Tiles: switch, sensor, thermostat,
+  Templates 2x2, 3x2, hero + 2, 4-row list, and "Lua page" (filled by a script on a
+  4 x 4 grid: value, list, cards, chart, text and icon blocks). Tiles: switch, sensor, thermostat,
   slider, binary, clock, gateway action (permit join, reboot with double tap).
 * **Devices**: paged device list (battery, RSSI), channels of a device, all channels.
   Tapping a channel row controls it like a tile.
@@ -233,7 +241,13 @@ git clone -b v9.3.0 --depth 1 https://github.com/lvgl/lvgl.git /tmp/lvgl
 cd extras/tft/sim
 make LVGL=/tmp/lvgl
 ./out/z2s_tft_sim out        # out/NN_name.ppm, 480x320
+./out/z2s_tft_sim out lua    # pages filled by Lua scripts
 ```
+
+The `lua` run uses the real Lua 5.5, the real `z2s_lua_tft.cpp` and the example scripts
+in `extras/tft/lua/`; only the web answers, the clock and the channels are made up
+(`sim/lua/host.lua`). `sim/lua/blocks.lua` holds more pages and wrong calls. It prints
+the instructions every event used (limit on the gateway: 25,000).
 
 It compiles the real UI files with `-DTFT_HOST_SIM=1`, a fake gateway with a
 dozen channels, scripted taps and a fake clock, and prints the commands the UI
@@ -244,9 +258,21 @@ sent. Use it to check layout changes without flashing.
 Generated with lv_font_conv 1.5.3 from LVGL's Montserrat-Medium and Font Awesome 5:
 ASCII, Latin-1, Latin Extended-A (Polish), en dash, bullet, LVGL symbols and the
 extra icons in `tft_fonts.h`. Sizes 14 / 16 / 22 / 28 full set, 48 digits and
-units, 72 clock digits only. Each file is wrapped in `#if defined(USE_TFT_DISPLAY)`.
+units, 72 clock digits only. The 48 px one also has the comma (prices). Each file is wrapped in `#if defined(USE_TFT_DISPLAY)`.
+
+## Weather icons
+
+`tft_icons.cpp` is generated from [Meteocons](https://github.com/basmilius/meteocons)
+(Bas Milius, MIT licence), npm package `@meteocons/svg-static` 0.1.0:
+
+```
+npm install @resvg/resvg-js @meteocons/svg-static@0.1.0      # in any folder
+NODE_PATH=<that folder>/node_modules node extras/tft/tools/gen_icons.mjs
+```
 
 ## Not done yet
+
+* Lua pages: checked in the simulator only, not on hardware yet (21 Dec 2026).
 
 * N8R2 build: first CI build and test on hardware.
 * Pushing changes from the gateway (`tftMarkChannelDirty()` is in place but no

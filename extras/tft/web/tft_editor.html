@@ -62,7 +62,7 @@ button:disabled{opacity:.5;cursor:default}
 <script>
 "use strict";
 const SZ=1296,MAGIC=0x54465431,VER=1,NP=6,NS=6,PG=24,PGS=212,SL=20,SLS=32;
-const TPL=["Disabled","Grid 2x2","Grid 3x2","Hero + 2","List (4 rows)"],TPLN=[0,4,6,3,4];
+const TPL=["Disabled","Grid 2x2","Grid 3x2","Hero + 2","List (4 rows)","Lua page"],TPLN=[0,4,6,3,4,0];
 const TILE=["Auto","Switch","Sensor","Thermostat","Slider","Binary","Clock","Gateway action"];
 const TAP=["Auto","Toggle","Open control","Ignore","Gateway action"];
 const FLD={0:"Main value",1:"2nd value",2:"3rd value",3:"4th value",4:"Battery",5:"RSSI",15:"Nothing"};
@@ -117,6 +117,7 @@ function drawTabs(){const t=$("tabs");t.innerHTML="";for(let p=0;p<NP;p++){const
 
 function drawPreview(){const pv=$("prev");if(!pv)return;pv.innerHTML="";const o=PG+curPage*PGS,tp=u8(o);
  if(!tp){pv.append(el("div",{style:"left:120px;top:100px;width:240px;height:40px;text-align:center",textContent:"Page disabled"}));return}
+ if(tp==5){pv.append(el("div",{style:"left:80px;top:90px;width:320px;height:64px;text-align:center;cursor:default"},el("b",{textContent:"Filled by the Lua script"}),"z2s.tft_page("+(curPage+1)+", {...})"));return}
  GEO[tp].forEach((g,s)=>{const b=so(curPage,s),ch=u8(b),kind=u8(b+2),lab=rstr(b+12,20);
   let n=lab||chName(ch);if(kind==6)n=n||"Clock";if(kind==7)n=n||SYS[u8(b+9)]||"Action";
   const d=el("div",{className:s==curSlot?"sel":"",style:`left:${g[0]}px;top:${g[1]}px;width:${g[2]}px;height:${g[3]}px`,on:{click:()=>{curSlot=s;drawPage()}}},
@@ -147,10 +148,10 @@ function drawPage(){const o=PG+curPage*PGS,tp=u8(o),p=$("page");p.innerHTML="";
  const top=el("div",{className:"page-top"});
  const f=el("div",{className:"grid",style:"flex:1;min-width:220px"});
  f.append(el("label",null,"Layout",sel(TPL.map((t,i)=>[i,t]),tp,v=>{w8(o,v);curSlot=0;drawTabs();drawPage()})));
- const ti=txt(rstr(o+4,16),16,v=>{wstr(o+4,16,v);drawTabs()});ti.placeholder="Page "+(curPage+1);
+ const ti=txt(rstr(o+4,16),16,v=>{wstr(o+4,16,v);drawTabs()});ti.placeholder="Page "+(curPage+1);if(tp==5)ti.title="Used when the script gives no title";
  f.append(el("label",null,"Title (max 15 bytes)",ti));
  top.append(el("div",{className:"prev",id:"prev"}),f);p.append(top);drawPreview();
- if(tp){if(curSlot>=TPLN[tp])curSlot=0;p.append(drawSlot(curSlot))}}
+ if(TPLN[tp]){if(curSlot>=TPLN[tp])curSlot=0;p.append(drawSlot(curSlot))}}
 
 function drawAll(){drawDisplay();drawTabs();drawPage()}
 function setBuf(ab){if(ab.byteLength!=SZ)throw"size "+ab.byteLength;const v=new DataView(ab);

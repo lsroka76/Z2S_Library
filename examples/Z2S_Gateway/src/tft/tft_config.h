@@ -56,6 +56,7 @@ enum TftTemplate : uint8_t {
   TFT_TPL_GRID_3X2  = 2, // 6 tiles: 149x110 px (slots 0..5)
   TFT_TPL_SPLIT_1_2 = 3, // 3 tiles: Slot 0 Hero 228x228, Slots 1..2 228x110
   TFT_TPL_LIST_4    = 4, // 4 rows:  464x51 px  (slots 0..3)
+  TFT_TPL_LUA       = 5, // filled by the script (z2s.tft_page), slots unused
   TFT_TPL_COUNT
 };
 
@@ -222,6 +223,7 @@ uint8_t tftTemplateSlotCount(uint8_t template_id);
 // ----------------------------------------------------------------------------
 void tftConfigCopyOut(TftConfigFile& out);
 void tftConfigCopyDisplayOut(TftDisplaySettings& out);
+uint8_t tftConfigPageTemplate(uint8_t page_index);   // any task
 
 // Loads tft_cfg_v1.z2s (or .bak, or defaults) into the live layout
 void tftConfigLoad();

@@ -5,23 +5,32 @@
 #   git clone -b v9.3.0 --depth 1 https://github.com/lvgl/lvgl.git /tmp/lvgl
 #   make LVGL=/tmp/lvgl          (from extras/tft/sim)
 #   ./out/z2s_tft_sim out        (writes out/*.ppm, then png.py converts)
+#   ./out/z2s_tft_sim out lua    (pages filled by Lua scripts, see lua/ and ../lua/)
 #
 # Needs g++ / gcc (C++17). python3 + Pillow only for the PNG conversion.
 
 LVGL   ?= /tmp/lvgl
 BUILD  ?= out
-TFT    := ../../../examples/Z2S_Gateway/src/tft
+ROOT   := ../../..
+GW     := $(ROOT)/examples/Z2S_Gateway
+TFT    := $(GW)/src/tft
+LUA    := $(ROOT)/extras/lua55
 
 CFLAGS_COMMON := -O1 -g -Wall -Wno-unused-function -DUSE_TFT_DISPLAY=1 -DTFT_HOST_SIM=1 \
                  -DLV_CONF_INCLUDE_SIMPLE -I$(BUILD) -I$(LVGL) -I$(LVGL)/.. -I$(TFT)
 CFLAGS   := $(CFLAGS_COMMON) -std=c11
-CXXFLAGS := $(CFLAGS_COMMON) -std=gnu++17 -Wextra -Wno-unused-parameter -Wno-missing-field-initializers
+CXXFLAGS := $(CFLAGS_COMMON) -std=gnu++17 -Wextra -Wno-unused-parameter -Wno-missing-field-initializers \
+            -I$(GW) -I$(ROOT)/src -DZ2S_ENABLE_LUA=1
 
 LV_SRC  := $(shell find $(LVGL)/src -name '*.c')
 LV_OBJ  := $(patsubst $(LVGL)/%.c,$(BUILD)/lv/%.o,$(LV_SRC))
 UI_SRC  := $(wildcard $(TFT)/tft_ui*.cpp) $(TFT)/tft_power.cpp $(TFT)/tft_config.cpp $(TFT)/tft_lua.cpp \
-           $(wildcard $(TFT)/tft_font_*.cpp)
+           $(TFT)/tft_pages.cpp $(TFT)/tft_icons.cpp $(wildcard $(TFT)/tft_font_*.cpp)
 UI_OBJ  := $(patsubst $(TFT)/%.cpp,$(BUILD)/ui/%.o,$(UI_SRC))
+# Lua 5.5 as in the firmware (32-bit numbers), the real z2s.tft_page() code
+LUA_OBJ := $(patsubst %,$(BUILD)/lua/%.o,lapi lcode lctype ldebug ldo ldump lfunc lgc llex lmem lobject \
+           lopcodes lparser lstate lstring ltable ltm lundump lvm lzio lauxlib lbaselib lstrlib ltablib lmathlib)
+SIM_OBJ := $(BUILD)/sim_main.o $(BUILD)/sim_lua.o $(BUILD)/z2s_lua_tft.o
 
 all: $(BUILD)/z2s_tft_sim
 
@@ -38,10 +47,17 @@ $(BUILD)/ui/%.o: $(TFT)/%.cpp $(BUILD)/lv_conf.h $(wildcard $(TFT)/*.h)
 	@mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
-$(BUILD)/sim_main.o: sim_main.cpp $(BUILD)/lv_conf.h $(wildcard $(TFT)/*.h)
+$(BUILD)/lua/%.o: $(LUA)/%.c
+	@mkdir -p $(dir $@)
+	@$(CC) -O1 -g -w -c $< -o $@
+
+$(BUILD)/z2s_lua_tft.o: $(GW)/z2s_lua_tft.cpp $(BUILD)/lv_conf.h $(wildcard $(TFT)/*.h)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
-$(BUILD)/z2s_tft_sim: $(LV_OBJ) $(UI_OBJ) $(BUILD)/sim_main.o
+$(BUILD)/sim_%.o: sim_%.cpp sim_lua.h $(BUILD)/lv_conf.h $(wildcard $(TFT)/*.h)
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+$(BUILD)/z2s_tft_sim: $(LV_OBJ) $(UI_OBJ) $(LUA_OBJ) $(SIM_OBJ)
 	$(CXX) -o $@ $^ -lm -lpthread
 
 clean:

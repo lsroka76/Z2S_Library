@@ -20,6 +20,8 @@
 #include "tft_ui.h"
 #include "tft_z2s_bridge.h"
 #include "tft_lua.h"
+#include "tft_pages.h"
+#include "sim_lua.h"
 
 // ---------------------------------------------------------------------------
 // fake gateway
@@ -286,10 +288,13 @@ static int32_t  s_tx = 0, s_ty = 0;
 static uint32_t simMs() { return s_ms; }
 static uint32_t tickCb() { return s_ms; }
 
+// The display takes byte-swapped RGB565 and LVGL renders that directly
 static void flushCb(lv_display_t* d, const lv_area_t* a, uint8_t* px) {
   const uint16_t* src = reinterpret_cast<const uint16_t*>(px);
   for (int32_t y = a->y1; y <= a->y2; y++) {
-    for (int32_t x = a->x1; x <= a->x2; x++) s_fb[y * W + x] = *src++;
+    for (int32_t x = a->x1; x <= a->x2; x++, src++) {
+      s_fb[y * W + x] = static_cast<uint16_t>((*src << 8) | (*src >> 8));
+    }
   }
   lv_display_flush_ready(d);
 }
@@ -309,6 +314,7 @@ static void run(uint32_t ms) {
       tftUiTick50ms();
     }
     lv_timer_handler();
+    simLuaTaps();
   }
 }
 
@@ -398,6 +404,46 @@ static void demoLayout() {
 // nav buttons (bottom bar, 5 x 96 px)
 static void nav(int i) { tap(48 + i * 96, 298); }
 
+// Pages filled by Lua scripts (z2s.tft_page): "./z2s_tft_sim out lua"
+static int luaPages(const char* dir) {
+  auto page = [](uint8_t n) { tftLpRequestShow(n, true); run(600); };
+  TftConfigFile c;
+  tftConfigSetDefaults(c);
+  for (int p = 0; p < TFT_MAX_PAGES; ++p) c.pages[p].template_id = TFT_TPL_LUA;
+  strcpy(c.pages[1].title, "Nazwa z edytora");
+  tftConfigCommit(c);
+  run(600);
+
+  nav(1);  shot(dir, "waiting");
+  simLuaLoad("../lua/weather.lua");
+  run(300); shot(dir, "weather_no_data");
+  simLuaRunHttp();
+  run(300); shot(dir, "weather");
+  tap(100, 100); run(300); shot(dir, "weather_24h");
+  tap(240, 150); run(300); shot(dir, "weather_back");
+  tap(100, 100, 900);                                  // hold: refresh, the web fails
+  simLuaSet("http_fail", "timeout");
+  simLuaRunHttp();
+  run(7300 * 1000UL); tap(240, 160); page(1); shot(dir, "weather_stale");
+
+  simLuaLoad("../lua/channels.lua");
+  page(3);
+  for (int i = 0; i < 45; ++i) {
+    setV(1, 0, i == 20 ? 1980.0f : 80.0f + 9.0f * (i % 7));
+    simLuaEvent("tick60");
+  }
+  run(300); shot(dir, "channels");
+  tap(360, 32 + 8 + 59 + 25); run(300); shot(dir, "channels_tapped");
+
+  simLuaLoad("lua/blocks.lua");
+  page(4); shot(dir, "stocks");
+  page(5); shot(dir, "news");
+  page(6); shot(dir, "energy");
+
+  printf("\nLua errors: %d\n", simLuaErrors());
+  return simLuaErrors() ? 1 : 0;
+}
+
 int main(int argc, char** argv) {
   const char* dir = argc > 1 ? argv[1] : ".";
   g_zb_disabled = (argc > 2 && strcmp(argv[2], "nozb") == 0);
@@ -406,7 +452,7 @@ int main(int argc, char** argv) {
   lv_init();
   lv_tick_set_cb(tickCb);
   lv_display_t* disp = lv_display_create(W, H);
-  lv_display_set_color_format(disp, LV_COLOR_FORMAT_RGB565);
+  lv_display_set_color_format(disp, LV_COLOR_FORMAT_RGB565_SWAPPED);
   lv_display_set_buffers(disp, s_draw_buf, nullptr, sizeof(s_draw_buf),
                          LV_DISPLAY_RENDER_MODE_PARTIAL);
   lv_display_set_flush_cb(disp, flushCb);
@@ -418,6 +464,8 @@ int main(int argc, char** argv) {
   tftUiInit(disp);
   run(1200);
   shot(dir, "home_defaults");
+
+  if (argc > 2 && strcmp(argv[2], "lua") == 0) return luaPages(dir);
 
   if (g_zb_disabled) {          // no-Zigbee mode: only the screens that differ
     nav(2);  shot(dir, "nozb_devices");

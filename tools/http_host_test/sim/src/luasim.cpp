@@ -116,6 +116,27 @@ int main(int argc, char **argv) {
     assert(type(a.ms) == "number" and a.id > 0)
   )"));
 
+  printf("-- array values\n");
+  CHECK(runLua(L, R"(
+    z2s.http({url=P.."/hourly", json={"hourly.time","hourly.t","hourly.code","hourly.none","hourly.t.2"}},
+             function(r) R.arr = r end)
+  )"));
+  CHECK(pump(L, 5000, 1) == 1);
+  CHECK(runLua(L, R"(
+    local r = R.arr
+    assert(r.ok, tostring(r.err))
+    local v = r.values
+    -- cut at 64 elements on the C6
+    assert(#v["hourly.time"] == 64 and v["hourly.time"][64] == "2026-12-21T15:00")
+    assert(#v["hourly.t"] == 64 and v["hourly.t"][1] == -0.5 and v["hourly.t"][64] == 62.5)
+    local c = v["hourly.code"]
+    assert(#c == 6 and c[1] == 3 and c[2] == false and c[3] == 71 and c[4] == true and c[5] == false and c[6] == false)
+    assert(math.type(c[1]) == "integer")
+    assert(type(v["hourly.none"]) == "table" and #v["hourly.none"] == 0)
+    assert(v["hourly.t.2"] == 1.5, tostring(v["hourly.t.2"]))
+    R.arr = nil
+  )"));
+
   printf("-- argument errors (script bugs raise errors)\n");
   CHECK(runLua(L, R"(
     local function bad(...) local ok, e = pcall(z2s.http, ...) assert(not ok, "no error") return e end
@@ -181,7 +202,7 @@ int main(int argc, char **argv) {
   {
     int ran = 0;
     for (long k = 0; k < 40; k++) {
-      CHECK(runLua(L, "z2s.http({url=P..'/json', json={'main.temp','name'}, keep_body=true}, function(r) R.oom = r end)"));
+      CHECK(runLua(L, "z2s.http({url=P..'/json', json={'main.temp','name','weather'}, keep_body=true}, function(r) R.oom = r end)"));
       // wait for the event without delivering it
       uint32_t t0 = millis();
       while (Z2S_LuaEngine::instance().events.empty() && millis() - t0 < 5000) delay(5);

@@ -112,6 +112,19 @@ uint8_t enabledPageCount();
 int8_t  nextEnabledPage(int8_t after);       // -1 = none
 
 // ---------------------------------------------------------------------------
+// Pages filled by the Lua script (tft_ui_lpage.cpp); used by the custom pages
+// ---------------------------------------------------------------------------
+void lpageBuild(lv_obj_t* parent, uint8_t page_index);
+void lpagePoll();               // 250 ms while the page is shown
+void lpageTick1s();
+void lpageGlobalPoll();         // 250 ms on every view: z2s.tft_show()
+
+// Icons (tft_icons.cpp, generated): the largest image not over size px, or
+// nullptr; a font symbol, or nullptr
+const lv_image_dsc_t* iconImage(uint16_t id, int32_t size);
+const char* iconSymbol(uint16_t id);
+
+// ---------------------------------------------------------------------------
 // Modals (tft_ui_modals.cpp) - one shared thermostat and one slider overlay
 // ---------------------------------------------------------------------------
 void modalsInit();

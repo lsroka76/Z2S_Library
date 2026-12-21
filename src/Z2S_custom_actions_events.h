@@ -299,6 +299,8 @@
 #define Z2S_SUPLA_EVENT_ON_LUA_SCRIPT_STARTED                                 0x4050
 //z2s.http result ready (Lua only, request id in Z2S_LuaEvent.watch_slot)
 #define Z2S_SUPLA_EVENT_ON_HTTP_DONE                                          0x4060
+//tap on a Lua page of the TFT (Lua only, tap slot in Z2S_LuaEvent.watch_slot)
+#define Z2S_SUPLA_EVENT_ON_TFT_TAP                                            0x4061
 
 #define Z2S_SUPLA_EVENT_ON_EVERY_5_SECONDS                                    0x4100
 #define Z2S_SUPLA_EVENT_ON_EVERY_30_SECONDS                                   0x4101

@@ -41,6 +41,7 @@ struct Tile {
 Tile    s_tiles[TFT_MAX_SLOTS];
 uint8_t s_tile_count = 0;
 uint8_t s_page_idx   = 0;
+bool    s_lua        = false;        // the page on screen is filled by the script
 
 // ---------------------------------------------------------------------------
 // Geometry: content area is 480 x 244
@@ -451,6 +452,8 @@ void pageBuild(lv_obj_t* parent, uint8_t page_index) {
   s_page_idx   = page_index;
   s_tile_count = 0;
   const TftPageConfig& pg = layout().pages[page_index];
+  s_lua = (pg.template_id == TFT_TPL_LUA);
+  if (s_lua) { lpageBuild(parent, page_index); return; }
   const uint8_t n = tftTemplateSlotCount(pg.template_id);
   for (uint8_t i = 0; i < n; ++i) {
     s_tile_count = i + 1;   // callbacks of earlier tiles see a valid count
@@ -459,6 +462,7 @@ void pageBuild(lv_obj_t* parent, uint8_t page_index) {
 }
 
 void pagePoll() {
+  if (s_lua) { lpagePoll(); return; }
   for (uint8_t i = 0; i < s_tile_count; ++i) {
     Tile& t = s_tiles[i];
     if (!t.card) continue;
@@ -469,6 +473,7 @@ void pagePoll() {
 }
 
 void pageTick1s() {
+  if (s_lua) { lpageTick1s(); return; }
   for (uint8_t i = 0; i < s_tile_count; ++i) {
     Tile& t = s_tiles[i];
     if (t.card && (t.kind == TFT_TILE_CLOCK || t.kind == TFT_TILE_SYS_ACTION)) {

@@ -11,6 +11,10 @@ OWM = json.dumps({"coord": {"lon": 19.94, "lat": 50.06},
 FORECAST = json.dumps({"list": [{"dt": 1700000000 + k * 3600, "main": {"temp": k + 0.5}}
                                 for k in range(60)], "city": {"name": "Krakow"}})
 
+HOURLY = json.dumps({"hourly": {"time": ["2026-12-21T%02d:00" % (k % 24) for k in range(90)],
+                                "t": [k - 0.5 for k in range(90)],
+                                "code": [3, None, 71, True, {"a": 1}, [1]], "none": []}})
+
 class H(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     def log_message(self, *a): pass
@@ -45,6 +49,7 @@ class H(BaseHTTPRequestHandler):
         body = self.rfile.read(n) if n else b""
         if p == "/json": return self.send(200, OWM)
         if p == "/forecast": return self.send(200, FORECAST)
+        if p == "/hourly": return self.send(200, HOURLY)
         if p == "/chunked": return self.chunked(OWM)
         if p == "/chunked-big": return self.chunked(BIG, (4096, 3000, 17))
         if p == "/close":

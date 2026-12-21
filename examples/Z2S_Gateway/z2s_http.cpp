@@ -172,8 +172,23 @@ void setErr(Z2S_HttpResult *r, const char *fmt, ...) {
   va_end(ap);
 }
 
-// Fills r->vals from the JSON body. Strings are copied into one block
-// after the values array.
+size_t jsonStrBytes(JsonVariantConst v) {
+  if (!v.is<const char *>()) return 0;
+  size_t n = strlen(v.as<const char *>());
+  return (n < Z2S_HTTP_STR_VALUE_MAX ? n : Z2S_HTTP_STR_VALUE_MAX) + 1;
+}
+
+const char *jsonCopyStr(JsonVariantConst v, char *&strs) {
+  const size_t n = jsonStrBytes(v) - 1;
+  char *d = strs;
+  memcpy(d, v.as<const char *>(), n);
+  d[n] = '\0';
+  strs += n + 1;
+  return d;
+}
+
+// Fills r->vals from the JSON body. Array elements and strings are copied
+// into one block after the values.
 void extractJson(const Req &q, const char *src, size_t len, Z2S_HttpResult *r) {
 
   if (!jsonStartsLikeJson(src, len)) {
@@ -208,23 +223,32 @@ void extractJson(const Req &q, const char *src, size_t len, Z2S_HttpResult *r) {
     return;
   }
 
-  // pass 1: size of the strings
+  // pass 1: size of the strings and arrays
   size_t str_bytes = 0;
+  size_t nitems = 0;
   p = q.paths();
   for (uint8_t k = 0; k < q.npaths; k++) {
     JsonVariantConst v = jsonGet(doc.as<JsonVariantConst>(), p);
-    if (v.is<const char *>()) {
-      size_t n = strlen(v.as<const char *>());
-      str_bytes += (n < Z2S_HTTP_STR_VALUE_MAX ? n : Z2S_HTTP_STR_VALUE_MAX) + 1;
+    if (v.is<JsonArrayConst>()) {
+      uint16_t n = 0;
+      for (JsonVariantConst e : v.as<JsonArrayConst>()) {
+        if (n++ >= Z2S_HTTP_ARRAY_MAX) break;
+        nitems++;
+        str_bytes += jsonStrBytes(e);
+      }
+    } else {
+      str_bytes += jsonStrBytes(v);
     }
     p += strlen(p) + 1;
   }
 
-  size_t vals_bytes = sizeof(Z2S_HttpVal) * q.npaths;
-  auto *vals = static_cast<Z2S_HttpVal *>(bigAlloc(vals_bytes + str_bytes));
+  const size_t vals_bytes = sizeof(Z2S_HttpVal) * q.npaths;
+  const size_t items_bytes = sizeof(Z2S_HttpItem) * nitems;
+  auto *vals = static_cast<Z2S_HttpVal *>(bigAlloc(vals_bytes + items_bytes + str_bytes));
   if (!vals) { setErr(r, "json: out of memory"); return; }
-  memset(vals, 0, vals_bytes);
-  char *strs = reinterpret_cast<char *>(vals) + vals_bytes;
+  memset(vals, 0, vals_bytes + items_bytes);
+  auto *items = reinterpret_cast<Z2S_HttpItem *>(vals + q.npaths);
+  char *strs = reinterpret_cast<char *>(items + nitems);
 
   p = q.paths();
   for (uint8_t k = 0; k < q.npaths; k++) {
@@ -237,15 +261,20 @@ void extractJson(const Req &q, const char *src, size_t len, Z2S_HttpResult *r) {
     } else if (v.is<double>()) {
       o.type = Z2S_HttpValType::NUMBER; o.f = v.as<double>();
     } else if (v.is<const char *>()) {
-      const char *s = v.as<const char *>();
-      size_t n = strlen(s);
-      if (n > Z2S_HTTP_STR_VALUE_MAX) n = Z2S_HTTP_STR_VALUE_MAX;
-      memcpy(strs, s, n);
-      strs[n] = '\0';
-      o.type = Z2S_HttpValType::STRING; o.s = strs;
-      strs += n + 1;
+      o.type = Z2S_HttpValType::STRING; o.s = jsonCopyStr(v, strs);
+    } else if (v.is<JsonArrayConst>()) {
+      o.type = Z2S_HttpValType::ARRAY; o.items = items;
+      for (JsonVariantConst e : v.as<JsonArrayConst>()) {
+        if (o.n >= Z2S_HTTP_ARRAY_MAX) break;
+        Z2S_HttpItem &t = *items++;
+        o.n++;
+        if (e.is<bool>())              { t.type = Z2S_HttpValType::BOOL;   t.b = e.as<bool>(); }
+        else if (e.is<int32_t>())      { t.type = Z2S_HttpValType::INT;    t.i = e.as<int32_t>(); }
+        else if (e.is<float>())        { t.type = Z2S_HttpValType::NUMBER; t.f = e.as<float>(); }
+        else if (e.is<const char *>()) { t.type = Z2S_HttpValType::STRING; t.s = jsonCopyStr(e, strs); }
+      }
     } else {
-      o.type = Z2S_HttpValType::NIL;   // missing, null, object or array
+      o.type = Z2S_HttpValType::NIL;   // missing, null or an object
     }
     p += strlen(p) + 1;
   }
