@@ -68,6 +68,8 @@ z2s.get(ch [, field [, phase]])
 
 Reads a channel's current state. It returns `nil` when the channel doesn't exist or has no valid reading yet.
 
+The `Download channels list (CSV)` link on the `Supla channels` tab lists every channel with its number, type and the current result of `z2s.get(ch)` (see [Writing scripts with an AI assistant](lua-ai-assistant.md#your-channel-list)).
+
 | Channel | Default value | Other fields |
 | --- | --- | --- |
 | Any channel | (below) | `"online"` (boolean), `"battery"` (0–100 %), `"rssi"` (dBm, Zigbee devices) |

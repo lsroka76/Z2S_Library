@@ -82,6 +82,10 @@ class Z2S_LuaBridge {
   // Register global `z2s` table inside a fresh lua_State (worker task only)
   static void registerBindings(lua_State* L);
 
+  // Name of the i-th built-in z2s.* function, nullptr past the end. Read
+  // from the same table registerBindings() uses (GUI channel list header).
+  static const char* functionName(size_t i);
+
   static const char* eventAlias(uint16_t supla_evt);
 
   // Queue an UNWATCH_ALL command (called by worker before reload/stop).
@@ -132,6 +136,8 @@ class Z2S_LuaBridge {
   };
 
   // Lua C bindings (called from Core 1 Lua worker task)
+  static const luaL_Reg* bindingsTable();
+
   static int l_get(lua_State* L);
   static int l_get_pin(lua_State* L);
   static int l_set_pin(lua_State* L);

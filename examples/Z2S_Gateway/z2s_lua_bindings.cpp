@@ -1284,7 +1284,9 @@ int Z2S_LuaBridge::l_tft_clear(lua_State* L) {
   return 0;
 }
 
-void Z2S_LuaBridge::registerBindings(lua_State* L) {
+// The z2s.* function table, kept in flash. Shared by registerBindings() and
+// functionName() so the GUI channel list always matches the firmware.
+const luaL_Reg* Z2S_LuaBridge::bindingsTable() {
   static constexpr luaL_Reg funcs[] = {
     {"get",            l_get},
     {"get_pin",        l_get_pin},
@@ -1316,12 +1318,29 @@ void Z2S_LuaBridge::registerBindings(lua_State* L) {
     {"urlencode",      Z2S_luaUrlencode},
     {nullptr,          nullptr}
   };
+  return funcs;
+}
+
+const char* Z2S_LuaBridge::functionName(size_t i) {
+  const luaL_Reg* funcs = bindingsTable();
+  for (size_t n = 0; funcs[n].name; n++) {
+    if (n == i) return funcs[n].name;
+  }
+  return nullptr;
+}
+
+void Z2S_LuaBridge::registerBindings(lua_State* L) {
+  const luaL_Reg* funcs = bindingsTable();
 #if Z2S_LUA_LAZY_LIBS
   // functions looked up in 'funcs' (flash) on use; GATEWAY + the prelude's
   // z2s.on/window/at are stored in the table
   z2s_lua_lazy_newlib(L, funcs, 4);
 #else
-  luaL_newlib(L, funcs);
+  size_t nfuncs = 0;
+  while (funcs[nfuncs].name) nfuncs++;
+  luaL_checkversion(L);
+  lua_createtable(L, 0, static_cast<int>(nfuncs));
+  luaL_setfuncs(L, funcs, 0);
 #endif
 
   lua_pushinteger(L, GATEWAY_EVENTS_CHANNEL_NUMBER);

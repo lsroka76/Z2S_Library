@@ -1,6 +1,14 @@
 # Writing scripts with an AI assistant
 
-General-purpose chatbots know Lua, but not this gateway: they invent functions, write blocking loops or forget the memory and time limits. Paste the instruction below at the start of a conversation (or into a custom assistant's instructions). Then describe what you want and list your channels: number, name and type, as shown on the `Supla channels` tab.
+General-purpose chatbots know Lua, but not this gateway: they invent functions, write blocking loops or forget the memory and time limits. Paste the instruction below at the start of a conversation (or into a custom assistant's instructions). Then describe what you want and give it your channel list.
+
+## Your channel list
+
+On the `Supla channels` tab, click `Download channels list (CSV)` (firmware 1.9.25 or later). The file `z2s_channels.csv` has one row per channel: the Supla channel number to use in `z2s.get()` and `z2s.on()`, its name, type and function, the current reading with its unit, and the device it comes from. The header lines give the firmware version and the `z2s.*` functions this firmware has. Attach the file to the conversation, or paste its contents, together with the instruction below. On older firmware, list the channels by hand: number, name and type, as shown on the `Supla channels` tab.
+
+The readings are from the moment of the download. They help the assistant choose sensible thresholds, but they are not live.
+
+## The instruction
 
 Always read the script before you use it, test it with `Autostart on Boot` turned off, and watch the `Lua Console Output`.
 
@@ -39,6 +47,8 @@ invent them.
   before clock sync or without a location.
 - Channel numbers are SUPLA channel numbers (0..254) from the "Supla channels" tab, not the
   [[index]].
+- If the user attaches z2s_channels.csv (from the gateway), take channel numbers from its
+  "channel" column and types/units from it. Only use z2s.* functions listed in its header.
 - Use z2s.on / z2s.window / z2s.at. Only use z2s.watch + global on_event(ch, evt) if asked.
 - Errors inside z2s.on/window/at callbacks are caught per rule and printed as
   "[ERR name] ..."; give rules a name. Errors at top level stop the whole script.

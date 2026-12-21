@@ -39,6 +39,7 @@
 #include "z2s_web_assets.h"
 
 #include "z2s_lua_web_gui.h"
+#include "z2s_channels_export.h"
 
 #if defined(USE_TFT_DISPLAY)
 #include "src/tft/tft_web.h"   // TFT: "TFT Display" tab + /tft editor routes
@@ -2697,6 +2698,16 @@ void buildChannelsTabGUI() {
 	  Control::noParent, onChannelsTabCallback);
 
 	rebuildChannelsSelector(false, channelstab);
+
+	// Plain link: an ESPUI button cannot start a browser download
+	auto channels_download_label = ESPUI.addControl(
+	  Control::Type::Label, "Channel list",
+	  "<a href=\"/channels.csv\" download style=\"color:white;\">"
+	  "Download channels list (CSV)</a> - numbers, names, types and current "
+	  "values of all channels, e.g. for writing Lua scripts with an AI assistant",
+	  Control::Color::Dark, channelstab);
+	ESPUI.setElementStyle(channels_download_label, clearLabelStyle);
+	ESPUI.setPanelWide(channels_download_label, true);
 
 	zb_channel_info_label = ESPUI.addControl(
 	  Control::Type::Label, "Channel information", empty_str,
@@ -6606,6 +6617,9 @@ void Z2S_startWebGUI() {
 
 			  Z2S_unlockFs();
 		  });
+
+		// channel list for writing Lua scripts (Supla channels tab link)
+		Z2S_registerChannelsExportRoute(server);
 
 		server->on("/partition", HTTP_GET, [](AsyncWebServerRequest *request) {
 			const AsyncWebParameter *pLabel = request->getParam("label");

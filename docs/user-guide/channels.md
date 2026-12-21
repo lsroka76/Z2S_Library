@@ -2,6 +2,8 @@
 
 Each paired device gets one or more Supla channels. The `Supla channels` tab sets how each channel behaves.
 
+The `Download channels list (CSV)` link at the top of the tab saves a list of all channels (number, name, type, function, current value, source device), for example for [writing Lua scripts with an AI assistant](lua-ai-assistant.md#your-channel-list).
+
 !!! note "This page is still being written"
     It will cover:
 
