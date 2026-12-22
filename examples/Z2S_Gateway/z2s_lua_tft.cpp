@@ -312,7 +312,7 @@ void readChart(lua_State* L, int t, TftLpChart& c) {
     for (int i = 1; i <= n; ++i) {
       TftLpSeries& s = c.s[i - 1];
       const int e = pushRow(L, i, "series");
-      checkKeys(L, e, "a chart series", "data|kind|name|color|colors|min|max");
+      checkKeys(L, e, "a chart series", "data|kind|name|color|colors|min|max|axis_step|axis_decimals|axis_labels");
       getText(L, e, "name", s.name, sizeof(s.name));
       getColor(L, e, s.color);
       char kind[8] = "line";
@@ -322,6 +322,15 @@ void readChart(lua_State* L, int t, TftLpChart& c) {
         luaL_error(L, "tft: kind must be \"line\" or \"bar\"");
       s.has_min = getScaleEnd(L, e, "min", s.min);
       s.has_max = getScaleEnd(L, e, "max", s.max);
+      if (getScaleEnd(L, e, "axis_step", s.axis_step) && s.axis_step <= 0)
+        luaL_error(L, "tft: axis_step must be above 0");
+      float dec;
+      if (getScaleEnd(L, e, "axis_decimals", dec)) {
+        if (!(dec >= 0 && dec <= 4)) luaL_error(L, "tft: axis_decimals must be 0..4");
+        s.axis_dec = static_cast<uint8_t>(dec) + 1;
+      }
+      s.axis_hide = lua_getfield(L, e, "axis_labels") == LUA_TBOOLEAN && !lua_toboolean(L, -1);
+      lua_pop(L, 1);
       int m;
       if (pushArray(L, e, "data", TFT_LP_POINTS, m)) {
         for (int k = 1; k <= m; ++k) {

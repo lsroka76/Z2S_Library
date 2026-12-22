@@ -82,6 +82,9 @@ struct TftLpSeries {
   bool     bars;                     // false = line
   bool     has_min, has_max;
   float    min, max;                 // fixed scale ends
+  float    axis_step;                // between axis labels, 0 = automatic
+  uint8_t  axis_dec;                 // decimals of the labels + 1, 0 = automatic
+  bool     axis_hide;                // no axis labels
   uint32_t color;
   char     name[24];
   float    v[TFT_LP_POINTS];         // NaN = gap
