@@ -224,7 +224,10 @@ bool isHardwareCapableOfOta() {
   const esp_partition_t* update_partition =
     esp_ota_get_next_update_partition(nullptr);
 
-  if (update_partition == nullptr) {
+  // with a single app slot (S3 8 MB TFT build) the IDF returns the running
+  // slot as the "next" one
+  if (update_partition == nullptr ||
+      update_partition == esp_ota_get_running_partition()) {
 
     log_e("OTA Error: No alternate OTA partition found.");
 
