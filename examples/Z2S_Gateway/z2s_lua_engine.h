@@ -60,10 +60,10 @@ class Z2S_LuaEngine {
   // headroom kept free inside the arena for TLSF block headers
   static constexpr size_t   SOFT_LIMIT_BYTES         = ARENA_BYTES - (LEAN ? 3 : 16) * 1024;
   // lean: byte cap of the temporary syntax-check VM (internal heap, freed after)
-  // S3 (PSRAM, freed after): the parser needs 4-4.5 x the script size, so keep
-  // this at 6 x MAX_SCRIPT_BYTES (64 KB rejected a 16 KB script: "not enough memory")
+  // S3 (PSRAM, freed after): the parser needs 4-4.5 x the script size, so it
+  // gets 6 x the size of the script, but at least SYNTAX_CHECK_ARENA_BYTES
   static constexpr size_t   SYNTAX_CHECK_ARENA_BYTES = (LEAN ? 24 : 192) * 1024;
-  static constexpr size_t   MAX_SCRIPT_BYTES         = (LEAN ? 8 : 32) * 1024;
+  static constexpr size_t   MAX_SCRIPT_BYTES         = (LEAN ? 8 : 64) * 1024;
   static constexpr size_t   MSG_QUEUE_DEPTH          = LEAN ? 16 : 32;
   static constexpr size_t   CONSOLE_BUF_SIZE         = LEAN ? 768 : 1024;
   // S3 scripts used 2.4-4 KB of 12 KB; LUAI_MAXCCALLS 32 bounds C recursion
@@ -279,7 +279,7 @@ class Z2S_LuaEngine {
   SandboxCtx _ctx        = {};
   size_t     _gc_live_bytes = 0;
   bool       _syntax_stopped_vm = false;
-  size_t     _arena_bytes     = ARENA_BYTES;  // lean: from NVS (loadMemSettings)
+  size_t     _arena_bytes     = ARENA_BYTES;  // lean: from NVS (loadMemSettings), S3: by PSRAM size (begin)
   volatile size_t _guard_min_free  = Z2S_LUA_GUARD_MIN_FREE;
   volatile size_t _guard_min_block = Z2S_LUA_GUARD_MIN_BLOCK;
   bool       _mem_loaded      = false;
@@ -296,7 +296,7 @@ class Z2S_LuaEngine {
   uint32_t   _auto_ok_since_ms = 0;      // heap good since (0 = not good)
   uint32_t   _auto_window_ms   = 0;      // start of the 24 h window (0 = none)
   uint32_t   _auto_last_ms     = 0;      // last sample      // consecutive low samples  // lean: syntax check closed the VM   // VM heap right after the last full collect
-  char*      _script_buf = nullptr;  // S3: 32 KB + 1 in PSRAM, allocated once; lean: only while loading
+  char*      _script_buf = nullptr;  // S3: 64 KB + 1 in PSRAM, allocated once; lean: only while loading
 
   // Synchronized status & console telemetry
   portMUX_TYPE  _stats_mux          = portMUX_INITIALIZER_UNLOCKED;

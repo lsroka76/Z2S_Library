@@ -655,8 +655,14 @@ bool Z2S_LuaEngine::begin() {
     return false;
   }
 #else
+  // a board with 2 MB of PSRAM shares it with the TFT: smaller arena
+  if (heap_caps_get_total_size(MALLOC_CAP_SPIRAM) < 4U * 1024U * 1024U) {
+    _arena_bytes = Z2S_LUA_ARENA_SMALL_KB * 1024U;
+  }
+  _ctx.slab_bytes       = _arena_bytes;
+  _ctx.soft_limit_bytes = softLimitFor(_arena_bytes);
   _ctx.slab_ptr = heap_caps_aligned_alloc(
-      8, ARENA_BYTES, Z2S_LUA_MALLOC_CAPS);
+      8, _arena_bytes, Z2S_LUA_MALLOC_CAPS);
   _script_buf = static_cast<char*>(heap_caps_malloc(
       MAX_SCRIPT_BYTES + 1, Z2S_LUA_MALLOC_CAPS));
 
@@ -858,8 +864,10 @@ bool Z2S_LuaEngine::runValidateSyntax(
     return false;
   }
 #else
-  void* arena = heap_caps_aligned_alloc(
-      8, SYNTAX_CHECK_ARENA_BYTES, Z2S_LUA_MALLOC_CAPS);
+  const size_t arena_bytes = (6 * len > SYNTAX_CHECK_ARENA_BYTES)
+                                 ? ((6 * len + 7) & ~static_cast<size_t>(7))
+                                 : SYNTAX_CHECK_ARENA_BYTES;
+  void* arena = heap_caps_aligned_alloc(8, arena_bytes, Z2S_LUA_MALLOC_CAPS);
   if (!arena) {
     if (err_out && err_cap > 0) {
       snprintf(err_out, err_cap, "Syntax check OOM (PSRAM)");
@@ -867,7 +875,7 @@ bool Z2S_LuaEngine::runValidateSyntax(
     return false;
   }
 
-  multi_heap_handle_t heap = multi_heap_register(arena, SYNTAX_CHECK_ARENA_BYTES);
+  multi_heap_handle_t heap = multi_heap_register(arena, arena_bytes);
   if (!heap) {
     heap_caps_free(arena);
     if (err_out && err_cap > 0) {
@@ -964,7 +972,7 @@ bool Z2S_LuaEngine::saveAndReload(const char* src, size_t len) {
   if (!src && len > 0) return false;
   if (len > MAX_SCRIPT_BYTES) {
     setErrorStatus(Z2S_LuaState::ERROR,
-                   LEAN ? "script exceeds 8 KB limit" : "script exceeds 32 KB limit");
+                   LEAN ? "script exceeds 8 KB limit" : "script exceeds 64 KB limit");
     return false;
   }
 

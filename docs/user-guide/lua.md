@@ -64,10 +64,10 @@ The editor's buttons:
 ## How the engine keeps the gateway safe
 
 - **One script.** The gateway keeps a single script (`lua_script_v1.z2s` in its file system, with a checksum and a `.bak` copy). Put all your automations in that one file.
-- **Size:** at most **32 KB** (32,768 bytes) on an S3, **8 KB** (8,192 bytes) on a C6. The built-in helpers (`z2s.on`, `z2s.window`, `z2s.at`) are stored in the firmware and don't count towards this limit.
+- **Size:** at most **64 KB** (65,536 bytes) on an S3 (32 KB before firmware 1.9.43), **8 KB** (8,192 bytes) on a C6. The built-in helpers (`z2s.on`, `z2s.window`, `z2s.at`) are stored in the firmware and don't count towards this limit.
 - **Compiled copy:** after a script has started once, the gateway keeps a compiled copy (`lua_script_v1.bc`). Later starts load that copy instead of compiling the script again, which is faster and needs less memory. Saving a new script or installing new firmware makes a fresh copy by itself.
 - **Own memory:** the engine runs in a separate block of memory, its *arena*. A script that runs out of memory gets an error; the gateway keeps working.
-    - S3: 256 KB of PSRAM, with a soft limit of 240 KB. It never takes the internal RAM that Wi-Fi, Supla, Zigbee and TLS need.
+    - S3: 512 KB of PSRAM, or 384 KB on a board with 2 MB of PSRAM. The last 16 KB are kept free. It never takes the internal RAM that Wi-Fi, Supla, Zigbee and TLS need.
     - C6: 32 KB of internal RAM by default (24–48 KB), taken only while a script is loaded. A guard stops the script when the gateway itself runs short of memory; see [Limits on a C6](#limits-on-a-c6).
 - **Own task:** scripts run in their own low-priority task, on the S3's second core (the C6 has only one core). Together with the time limits below, a script can't hold up the gateway for long.
 - **Time limits:**
@@ -93,8 +93,8 @@ A C6 has 512 KB of RAM in total, and no PSRAM. It holds everything: Wi-Fi, the S
 
 | | S3 host | C6 |
 | --- | --- | --- |
-| Script size | 32 KB | 8 KB |
-| Engine memory (arena) | 256 KB of PSRAM, always reserved | 32 KB of internal RAM (24–48 KB), only while a script is loaded |
+| Script size | 64 KB | 8 KB |
+| Engine memory (arena) | 512 KB of PSRAM (384 KB on a board with 2 MB), always reserved | 32 KB of internal RAM (24–48 KB), only while a script is loaded |
 | Events waiting for the script | 32 | 16 |
 | Console | 1 KB | 768 bytes |
 | Web GUI windows at the same time | 5 | 1 while a script is loaded, otherwise 2 |
