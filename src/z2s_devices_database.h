@@ -830,6 +830,11 @@
 
 
 
+// endpoints reporting rocker presses of Aqara wall switches (multistate input)
+#define LUMI_SWITCH_LEFT_PRESS_EP                           41
+#define LUMI_SWITCH_RIGHT_PRESS_EP                          42
+#define LUMI_SWITCH_BOTH_PRESS_EP                           51
+
 #define LUMI_DOUBLE_SWITCH_LEFT_PRESSED_SID                 0x00
 #define LUMI_DOUBLE_SWITCH_LEFT_DOUBLE_PRESSED_SID          0x01
 #define LUMI_DOUBLE_SWITCH_RIGHT_PRESSED_SID                0x02

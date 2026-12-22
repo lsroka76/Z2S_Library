@@ -4921,6 +4921,92 @@ void Z2S_onBinaryInputReceive(
 
 /******************************************************************************/
 
+// Aqara wall switches (LUMI_SWITCH / LUMI_DOUBLE_SWITCH) report rocker presses
+// from their own endpoints: 41 left, 42 right, 51 both; value 1 single press,
+// 2 double press. No channel lives there, so - like for a detached SONOFF
+// relay - the press becomes an event of the relay channel:
+//   left (ep 1), right (ep 2): ON_CLICK_1 single, ON_CLICK_2 double
+//   both (ep 1):               ON_CLICK_3 single, ON_CLICK_4 double
+// LUMI_DOUBLE_SWITCH has action triggers as well.
+// Returns false if it isn't such a press.
+
+static bool Z2S_onLumiSwitchPress(
+  uint16_t short_addr, uint16_t endpoint,
+  const esp_zb_zcl_attribute_t *attribute) {
+
+  if ((endpoint != LUMI_SWITCH_LEFT_PRESS_EP) &&
+      (endpoint != LUMI_SWITCH_RIGHT_PRESS_EP) &&
+      (endpoint != LUMI_SWITCH_BOTH_PRESS_EP))
+    return false;
+
+  uint8_t relay_endpoint = (endpoint == LUMI_SWITCH_RIGHT_PRESS_EP) ? 2 : 1;
+
+  // endpoint 1 tells the driver: endpoint 2 may be a plain RELAY_1
+  Z2S_Core *z2s_core = Z2S_findZ2SCore(
+    short_addr, 1, ESP_ZB_ZCL_CLUSTER_ID_ON_OFF, SUPLA_CHANNELTYPE_RELAY,
+    NO_CUSTOM_CMD_SID);
+
+  if (!z2s_core)
+    return false;
+
+  uint32_t model_id = z2s_core->getChannelModelId();
+
+  if ((model_id != Z2S_DEVICE_DESC_LUMI_SWITCH) &&
+      (model_id != Z2S_DEVICE_DESC_LUMI_DOUBLE_SWITCH))
+    return false;
+
+  if ((attribute->id != ESP_ZB_ZCL_ATTR_MULTI_VALUE_PRESENT_VALUE_ID) ||
+      (attribute->data.value == nullptr))
+    return true;
+
+  uint16_t present_value = readAttr<uint16_t>(attribute);
+
+  log_i(
+    "LUMI switch press: endpoint %u, value %u", endpoint, present_value);
+
+  if ((present_value != 1) && (present_value != 2))
+    return true;
+
+  bool is_double = (present_value == 2);
+  uint32_t click_event = is_double ? Supla::ON_CLICK_2 : Supla::ON_CLICK_1;
+  int8_t sub_id = is_double ? LUMI_DOUBLE_SWITCH_LEFT_DOUBLE_PRESSED_SID :
+                              LUMI_DOUBLE_SWITCH_LEFT_PRESSED_SID;
+
+  if (endpoint == LUMI_SWITCH_RIGHT_PRESS_EP)
+    sub_id = is_double ? LUMI_DOUBLE_SWITCH_RIGHT_DOUBLE_PRESSED_SID :
+                         LUMI_DOUBLE_SWITCH_RIGHT_PRESSED_SID;
+
+  if (endpoint == LUMI_SWITCH_BOTH_PRESS_EP) {
+
+    click_event = is_double ? Supla::ON_CLICK_4 : Supla::ON_CLICK_3;
+    sub_id = is_double ? LUMI_DOUBLE_SWITCH_BOTH_DOUBLE_PRESSED_SID :
+                         LUMI_DOUBLE_SWITCH_BOTH_PRESSED_SID;
+  }
+
+  Supla::Element *element = Z2S_findZ2SElement(
+    short_addr, relay_endpoint, ESP_ZB_ZCL_CLUSTER_ID_ON_OFF,
+    SUPLA_CHANNELTYPE_RELAY, NO_CUSTOM_CMD_SID);
+
+  if (element)
+    msgZ2SDeviceVirtualRelayValue(element, VRV_ACTION_ID, click_event);
+  else
+    no_channel_found_error_func(short_addr);
+
+  if (model_id == Z2S_DEVICE_DESC_LUMI_DOUBLE_SWITCH) {
+
+    z2s_core = Z2S_findZ2SCore(
+      short_addr, relay_endpoint, ESP_ZB_ZCL_CLUSTER_ID_ON_OFF,
+      SUPLA_CHANNELTYPE_ACTIONTRIGGER, sub_id);
+
+    if (z2s_core)
+      msgZ2SDeviceActionTriggerV2(
+        z2s_core->getZ2SElementPtr(), z2s_core->isActionTriggerV2(), sub_id);
+  }
+  return true;
+}
+
+/*****************************************************************************/
+
 void Z2S_onMultistateInputReceive(
   uint16_t short_addr, uint16_t endpoint, uint16_t cluster, 
   const esp_zb_zcl_attribute_t *attribute, bool reporting) {
@@ -4929,6 +5015,10 @@ void Z2S_onMultistateInputReceive(
   log_i(
     "short address 0x%04X, endpoint 0x%02X, attribute id 0x%04X, size %u", 
     short_addr, endpoint, attribute->id, attribute->data.size);
+
+  // reports only: a read answer repeats the last press
+  if (reporting && Z2S_onLumiSwitchPress(short_addr, endpoint, attribute))
+    return;
 
   Z2S_Core *z2s_core = Z2S_findZ2SCore(
     short_addr, endpoint, cluster, ALL_SUPLA_CHANNEL_TYPES, NO_CUSTOM_CMD_SID);
