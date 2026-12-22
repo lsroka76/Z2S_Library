@@ -830,6 +830,11 @@
 
 
 
+// endpoints reporting rocker presses of Aqara wall switches (multistate input)
+#define LUMI_SWITCH_LEFT_PRESS_EP                           41
+#define LUMI_SWITCH_RIGHT_PRESS_EP                          42
+#define LUMI_SWITCH_BOTH_PRESS_EP                           51
+
 #define LUMI_DOUBLE_SWITCH_LEFT_PRESSED_SID                 0x00
 #define LUMI_DOUBLE_SWITCH_LEFT_DOUBLE_PRESSED_SID          0x01
 #define LUMI_DOUBLE_SWITCH_RIGHT_PRESSED_SID                0x02
@@ -5753,6 +5758,14 @@ inline constexpr z2s_device_entity_t Z2S_DEVICES_LIST[] PROGMEM = {
     .z2s_device_uid = 11210,
 	  .z2s_device_desc_id = Z2S_DEVICE_DESC_LUMI_SWITCH,
 	  .z2s_device_endpoints_count = 1},
+
+  {	.manufacturer_name = "LUMI", .model_name = "lumi.switch.b2nc01",
+    .z2s_device_uid = 11215,
+	  .z2s_device_desc_id = Z2S_DEVICE_DESC_LUMI_DOUBLE_RELAY,
+	  .z2s_device_endpoints_count = 2,
+    .z2s_device_endpoints = {
+      { 1, 0, 0, Z2S_DEVICE_DESC_LUMI_SWITCH },
+      { 2, 0, 0, Z2S_DEVICE_DESC_RELAY_1 }}},
 
   {	.manufacturer_name = "IKEA of Sweden", .model_name = "TRADFRI control outlet",
     .z2s_device_uid = 11300,
