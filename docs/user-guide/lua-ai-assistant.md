@@ -122,7 +122,8 @@ z2s.tft_page(page 1..12, {title=, blocks={{id=, type=, at={col,row,w,h}, title=,
   type fields: value: value, change ("+1%"/"-1%"), sub, sub2, icon, color;
   list: rows={{label,value,color=}} (8); cards: cards={{title=,value=,value2=,sub=,icon=,color=}} (8);
   chart: series={{data={},kind="line"|"bar",name=,color=,colors={},min=,max=}} (2 series, 96
-  points, false = gap), x={}, icons={} (48), mark=index, note=; text: items={"..",{text=,time=,color=}} (6);
+  points, false = gap), x={}, icons={} (48), mark=index, note=; text: items={"..",{text=,time=,color=}} (6),
+  font=14|16|22|28 (default 16);
   icon: icon, sub, color. Unknown fields, colours or icons raise an error.
   colors: blue green amber red violet pink teal white orange grey "#RRGGBB".
   icons: WMO weather code (+100 = night), "wind:<deg>", sun moon partly partly-night cloudy fog

@@ -369,10 +369,19 @@ void drawCards(BlockUi& b, const TftLpBlock& d) {
 // ---------------------------------------------------------------------------
 // text
 // ---------------------------------------------------------------------------
+const lv_font_t* textFont(uint8_t size) {
+  switch (size) {
+    case 14: return &z2s_font_14;
+    case 22: return &z2s_font_22;
+    case 28: return &z2s_font_28;
+    default: return &z2s_font_16;
+  }
+}
+
 void drawText(BlockUi& b, const TftLpBlock& d) {
   const TftLpText& t = d.u.text;
   int32_t y = d.title[0] ? titleLine(b, d.title) : 7;
-  const lv_font_t* f = &z2s_font_16;
+  const lv_font_t* f = textFont(t.font);
   int32_t tw = 0;                                      // time column
   for (uint8_t i = 0; i < t.n; ++i) tw = LV_MAX(tw, textW(&z2s_font_14, t.items[i].time));
   if (tw) tw = LV_MIN(tw, b.w / 3) + 8;
