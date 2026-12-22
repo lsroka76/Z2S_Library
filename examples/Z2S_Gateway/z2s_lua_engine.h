@@ -90,7 +90,9 @@ class Z2S_LuaEngine {
   // C6 keeps 30 ms: no TFT, scripts up to 8 KB, one core shared with everything.
   static constexpr int64_t  INIT_MAX_WALL_US  = LEAN ? 30000 : 500000;
   static constexpr uint32_t EVENT_MAX_INSTR   = 25000;
-  static constexpr int64_t  EVENT_MAX_WALL_US = 20000;
+  // S3: the clock also runs while the TFT task (same core, higher priority)
+  // redraws; sending one page takes ~47 ms. C6 has no TFT and keeps 20 ms.
+  static constexpr int64_t  EVENT_MAX_WALL_US = LEAN ? 20000 : 200000;
 
   static constexpr const char* SCRIPT_FILE     = "lua_script_v1.z2s";
   static constexpr const char* SCRIPT_BAK_FILE = "lua_script_v1.bak";
