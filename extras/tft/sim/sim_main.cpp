@@ -158,6 +158,25 @@ void tftBridgeReadSys(TftSysSnap& s, bool) {
   strcpy(s.last_joined, "Drzwi wejściowe");
 }
 
+// Online update: the state the Update Center's JSON would give, set by the
+// "ota" scenario. Commands are only logged, like a busy loopTask, until
+// the scenario raises cmd_seq.
+static TftOtaSnap g_ota;
+static bool g_ota_supported = true;
+bool tftBridgeOtaSupported() { return g_ota_supported; }
+bool tftBridgeOtaBusy() { return g_ota.busy; }
+void tftBridgeReadOta(TftOtaSnap& o) { o = g_ota; }
+
+static void otaJob(uint8_t job, uint8_t state, const char* msg, uint32_t cur = 0,
+                   uint32_t total = 0) {
+  g_ota.job = job;
+  g_ota.state = state;
+  g_ota.busy = (state == TFT_OTA_RUNNING);
+  g_ota.cur = cur;
+  g_ota.total = total;
+  snprintf(g_ota.msg, sizeof(g_ota.msg), "%s", msg);
+}
+
 uint16_t tftBridgeDeviceCount() { return g_dev.size(); }
 
 uint8_t tftBridgeListDevices(uint16_t first, TftDevSnap* out, uint8_t max) {
@@ -477,8 +496,98 @@ static int luaPages(const char* dir) {
   return simLuaErrors() ? 1 : 0;
 }
 
+// Online update: "./z2s_tft_sim out ota"
+static int otaScreens(const char* dir) {
+  const int CHECK_X = 8 + 10 + 46, UPDATE_X = 8 + 108 + 51, BTN_Y = 32 + 8 + 98 + 38 + 20;
+  int errors = 0;
+  auto expect = [&](const char* what, bool ok) {
+    printf("  %s: %s\n", ok ? "ok" : "FAILED", what);
+    if (!ok) errors++;
+  };
+  auto installs = []() {
+    int n = 0;
+    for (auto& l : g_log) if (l.find("action=8 ") != std::string::npos) n++;
+    return n;
+  };
+  auto update2 = [&]() { tap(UPDATE_X, BTN_Y); tap(UPDATE_X, BTN_Y); };
+
+  nav(3); shot(dir, "ota_not_checked");
+  update2();
+  expect("Update is off before a check", installs() == 0);
+  tap(CHECK_X, BTN_Y); shot(dir, "ota_checking");
+  g_ota.cmd_seq++;
+  otaJob(TFT_OTA_JOB_CHECK, TFT_OTA_RUNNING, "Checking GitHub..."); run(500);
+  g_ota.checked = true;
+  strcpy(g_ota.check_err, "GitHub connection failed");
+  otaJob(TFT_OTA_JOB_CHECK, TFT_OTA_FAILED, "Check failed: GitHub connection failed"); run(500);
+  shot(dir, "ota_check_failed");
+  g_ota.check_ok = true; g_ota.check_err[0] = 0;
+  strcpy(g_ota.gw_latest, "v1.9.39"); strcpy(g_ota.ncp_latest, "ncp-v1.4.2");
+  otaJob(TFT_OTA_JOB_CHECK, TFT_OTA_SUCCESS, "Everything is up to date"); run(3000);
+  shot(dir, "ota_up_to_date");
+  update2();
+  expect("Update is off when up to date", installs() == 0);
+  strcpy(g_ota.gw_latest, "v1.9.40"); strcpy(g_ota.ncp_latest, "ncp-v1.4.3");
+  g_ota.gw_newer = g_ota.ncp_newer = true; run(500);
+  shot(dir, "ota_both_newer");
+
+  tap(UPDATE_X, BTN_Y); shot(dir, "ota_tap_again");
+  run(4500);
+  tap(UPDATE_X, BTN_Y);
+  expect("a late second tap only arms again", installs() == 0);
+  tap(UPDATE_X, BTN_Y); shot(dir, "ota_starting");
+  expect("two taps send one install", installs() == 1);
+
+  const size_t sent = g_log.size();
+  g_ota.cmd_seq++;
+  otaJob(TFT_OTA_JOB_NCP, TFT_OTA_RUNNING, "Updating C6 NCP...", 310000, 720000); run(500);
+  shot(dir, "ota_c6");
+  nav(0); tap(100, 60);
+  expect("taps do nothing while updating", g_log.size() == sent);
+  otaJob(TFT_OTA_JOB_GATEWAY, TFT_OTA_RUNNING, "Starting gateway update..."); run(500);
+  shot(dir, "ota_connecting");
+  otaJob(TFT_OTA_JOB_GATEWAY, TFT_OTA_RUNNING, "Updating gateway...", 2411724, 3862528); run(500);
+  shot(dir, "ota_gateway");
+  run(400 * 1000UL); shot(dir, "ota_gateway_still_awake");
+  const TftOtaSnap running = g_ota;
+  otaJob(TFT_OTA_JOB_GATEWAY, TFT_OTA_FAILED, "Gateway update failed (-104): File Not Found (404)"); run(500);
+  shot(dir, "ota_failed_after_c6");
+  tap(130, 274); run(300); shot(dir, "ota_closed");
+
+  // gateway only: the old failure must not show before the command is handled
+  g_ota.ncp_newer = false; run(500);
+  shot(dir, "ota_gw_newer");
+  update2(); run(1000); shot(dir, "ota_retry_starting");
+  g_ota.cmd_seq++;
+  g_ota.job = running.job; g_ota.state = running.state; g_ota.busy = true; run(500);
+  otaJob(TFT_OTA_JOB_GATEWAY, TFT_OTA_FAILED, "Gateway update failed (-104): File Not Found (404)"); run(500);
+  shot(dir, "ota_failed_404");
+  tap(240, 274); run(300);
+  update2(); run(16000); shot(dir, "ota_no_answer");
+  tap(240, 274); run(300);
+  // refused, a check was running
+  update2(); g_ota.cmd_seq++;
+  otaJob(TFT_OTA_JOB_CHECK, TFT_OTA_RUNNING, "Checking GitHub..."); run(500);
+  shot(dir, "ota_refused");
+
+  // started from the web page, on another view
+  nav(0);
+  otaJob(TFT_OTA_JOB_GATEWAY, TFT_OTA_RUNNING, "Updating gateway...", 100000, 3862528); run(500);
+  shot(dir, "ota_from_web");
+  otaJob(TFT_OTA_JOB_GATEWAY, TFT_OTA_SUCCESS, "Gateway updated - restarting..."); run(500);
+  shot(dir, "ota_done");
+  run(31000); shot(dir, "ota_done_no_restart");
+  tap(340, 274);
+  expect("Reboot sends one reboot", !g_log.empty() && g_log.back().find("action=6 ") != std::string::npos);
+  printf("\nupdate errors: %d\n", errors);
+  return errors ? 1 : 0;
+}
+
 int main(int argc, char** argv) {
   const char* dir = argc > 1 ? argv[1] : ".";
+  g_ota_supported = !(argc > 2 && strcmp(argv[2], "noota") == 0);
+  strcpy(g_ota.gw_cur, "Z2S-1.9.39-22/12/26");
+  strcpy(g_ota.ncp_cur, "NCP-1.4.2-30/1 R1 U5");
   g_zb_disabled = (argc > 2 && strcmp(argv[2], "nozb") == 0);
   buildFakeGateway();
 
@@ -499,6 +608,12 @@ int main(int argc, char** argv) {
   shot(dir, "home_defaults");
 
   if (argc > 2 && strcmp(argv[2], "lua") == 0) return luaPages(dir);
+
+  if (argc > 2 && strcmp(argv[2], "ota") == 0) return otaScreens(dir);
+  if (!g_ota_supported) {       // one app slot: the System view without the update part
+    nav(3); shot(dir, "system_no_ota");
+    return 0;
+  }
 
   if (g_zb_disabled) {          // no-Zigbee mode: only the screens that differ
     nav(2);  shot(dir, "nozb_devices");

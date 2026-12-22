@@ -5,6 +5,7 @@
 #   git clone -b v9.3.0 --depth 1 https://github.com/lvgl/lvgl.git /tmp/lvgl
 #   make LVGL=/tmp/lvgl          (from extras/tft/sim)
 #   ./out/z2s_tft_sim out        (writes out/*.ppm, then png.py converts)
+#   ./out/z2s_tft_sim out ota    (online update states; "noota": a board without it)
 #   ./out/z2s_tft_sim out lua    (pages filled by Lua scripts, see lua/ and ../lua/)
 #
 # Needs g++ / gcc (C++17). python3 + Pillow only for the PNG conversion.

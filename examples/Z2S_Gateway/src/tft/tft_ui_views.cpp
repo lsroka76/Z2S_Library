@@ -454,7 +454,7 @@ void systemRefresh() {
   }
   setText(s_s_pair_lbl, buf);
 
-  if (sy.zb_disabled)    snprintf(buf, sizeof(buf), "No Zigbee coprocessor. Local channels only.");
+  if (sy.zb_disabled)    snprintf(buf, sizeof(buf), "Local channels only");
   else if (sy.last_joined[0]) snprintf(buf, sizeof(buf), "Last joined: %s", sy.last_joined);
   else if (!sy.zb_ready) snprintf(buf, sizeof(buf), LV_SYMBOL_WARNING " Zigbee not ready");
   else                   snprintf(buf, sizeof(buf), "Put the device in pairing mode");
@@ -598,14 +598,17 @@ void browserPoll() {
 void systemBuild(lv_obj_t* parent) {
   lv_obj_t* left = mkPanel(parent, 8, 8, 222, 228, COL_PANEL);
 
-  s_s_pair_btn = mkButton(left, 10, 10, 200, 64, nullptr, &z2s_font_16, COL_PANEL_HI,
-                          pairCb, nullptr);
+  // boards that can update themselves get the firmware part in between
+  const bool ota = tftBridgeOtaSupported();
+
+  s_s_pair_btn = mkButton(left, 10, ota ? 8 : 10, 200, ota ? 42 : 64, nullptr,
+                          &z2s_font_16, COL_PANEL_HI, pairCb, nullptr);
   s_s_pair_lbl = mkLabel(s_s_pair_btn, &z2s_font_16, COL_TEXT, "");
   lv_obj_center(s_s_pair_lbl);
 
   s_s_pair_bar = lv_bar_create(left);
   lv_obj_set_size(s_s_pair_bar, 200, 6);
-  lv_obj_set_pos(s_s_pair_bar, 10, 82);
+  lv_obj_set_pos(s_s_pair_bar, 10, ota ? 53 : 82);
   lv_bar_set_range(s_s_pair_bar, 0, 100);
   lv_obj_set_style_bg_color(s_s_pair_bar, lv_color_hex(COL_BORDER), LV_PART_MAIN);
   lv_obj_set_style_bg_color(s_s_pair_bar, lv_color_hex(COL_ON), LV_PART_INDICATOR);
@@ -613,10 +616,14 @@ void systemBuild(lv_obj_t* parent) {
   s_s_pair_info = mkLabel(left, &z2s_font_14, COL_MUTED, "");
   lv_label_set_long_mode(s_s_pair_info, LV_LABEL_LONG_WRAP);
   lv_obj_set_width(s_s_pair_info, 200);
-  lv_obj_set_pos(s_s_pair_info, 10, 96);
+  lv_obj_set_pos(s_s_pair_info, 10, ota ? 61 : 96);
+  if (ota) {
+    setOneLine(s_s_pair_info, 204);
+    otaSectionBuild(left, 92);
+  }
 
-  s_s_reboot = mkButton(left, 10, 164, 200, 52, LV_SYMBOL_REFRESH "  Reboot Gateway",
-                        &z2s_font_16, COL_PANEL_HI, rebootCb, nullptr);
+  s_s_reboot = mkButton(left, 10, ota ? 178 : 164, 200, ota ? 40 : 52,
+                        LV_SYMBOL_REFRESH "  Reboot Gateway", &z2s_font_16, COL_PANEL_HI, rebootCb, nullptr);
   s_s_reboot_armed = 0;
 
   lv_obj_t* right = mkPanel(parent, 238, 8, 234, 228, COL_PANEL);

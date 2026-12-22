@@ -152,6 +152,13 @@ void systemBuild(lv_obj_t* parent);
 void systemTick1s();
 
 // ---------------------------------------------------------------------------
+// Online update (tft_ui_ota.cpp)
+// ---------------------------------------------------------------------------
+void otaSectionBuild(lv_obj_t* parent, int32_t y);   // part of the System view, 78 px high
+void otaSectionRefresh();
+void otaGlobalPoll();           // 250 ms on every view: section, "Updating" view
+
+// ---------------------------------------------------------------------------
 // Lua page, alert banner, nav badge (tft_ui_lua.cpp)
 // ---------------------------------------------------------------------------
 void luaBuild(lv_obj_t* parent);

@@ -738,6 +738,7 @@ void tftUiTick50ms() {
     }
     luaGlobalPoll();
     lpageGlobalPoll();
+    otaGlobalPoll();
     if (modalIsOpen()) modalPoll();
   }
   if (s_tick >= 20U) {                  // 1 s

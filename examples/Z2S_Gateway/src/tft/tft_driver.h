@@ -21,6 +21,8 @@ enum TftUiAction : uint8_t {
   TFT_ACT_SET_HVAC_MODE = 4, // value = SUPLA_HVAC_MODE_OFF / _CMD_SWITCH_TO_MANUAL / _CMD_WEEKLY_SCHEDULE
   TFT_ACT_PERMIT_JOIN   = 5, // value = duration seconds (0 = close)
   TFT_ACT_REBOOT        = 6,
+  TFT_ACT_OTA_CHECK     = 7, // online update: look for new versions on GitHub
+  TFT_ACT_OTA_INSTALL   = 8, // online update: install everything newer (C6 first)
   TFT_ACT_COUNT
 };
 

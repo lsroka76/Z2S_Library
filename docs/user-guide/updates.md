@@ -16,6 +16,12 @@ Before an update starts, the Update Center asks whether to back up first: `Backu
 <!-- TODO(vajera): describe the order and restarts of "Update all", and what to do if an
      update fails. -->
 
+## Update from the TFT display
+
+On a gateway with the touch display and 16 MB of flash, the `System` page shows the installed and the latest version. Tap `Check`, then `Update` twice. The gateway installs everything that is newer, the C6 coprocessor first, shows the progress and restarts.
+
+There is no backup step on the display. Make one in the [Update Center](#update-center) first. The 8 MB display board can't update itself, so it doesn't show these buttons; update it over USB.
+
 ## What a restart keeps
 
 Devices, channels, local actions, the Lua script and the Zigbee network are stored in flash and survive any restart. Relay states, counters and thermostat settings are restored from Supla's saved channel states; the `Saved channel states` line in the [status panel](web-gui.md#general-information-and-status) tells you whether that worked.
