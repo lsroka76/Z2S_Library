@@ -288,6 +288,9 @@
 #define Z2S_SUPLA_EVENT_ON_SUPLA_INITIALIZED                                  0x4009
 #define Z2S_SUPLA_EVENT_ON_SUPLA_REGISTERED_AND_READY                         0x4010
 #define Z2S_SUPLA_EVENT_ON_SUPLA_CONNECTION_LOST                              0x4011
+//Wi-Fi has an address / lost it (Lua only)
+#define Z2S_SUPLA_EVENT_ON_NETWORK_READY                                      0x4012
+#define Z2S_SUPLA_EVENT_ON_NETWORK_LOST                                       0x4013
 #define Z2S_SUPLA_EVENT_ON_ZIGBEE_STARTED                                     0x4020
 #define Z2S_SUPLA_EVENT_ON_ZIGBEE_OPEN_NETWORK                                0x4021
 #define Z2S_SUPLA_EVENT_ON_ZIGBEE_CLOSE_NETWORK                               0x4022

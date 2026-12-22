@@ -555,11 +555,20 @@ inline bool jsonStartsLikeJson(const char *src, size_t len) {
   return i < len && (src[i] == '{' || src[i] == '[');
 }
 
+// The first "*" that is a whole path segment, nullptr without one
+inline const char *jsonStar(const char *path) {
+  for (const char *p = path; (p = strchr(p, '*')) != nullptr; p++) {
+    if ((p == path || p[-1] == '.') && (p[1] == '.' || p[1] == '\0')) return p;
+  }
+  return nullptr;
+}
+
 inline bool jsonPathOk(const char *path) {
   size_t n = strlen(path);
   if (n == 0 || n >= JSON_PATH_MAX) return false;
   if (path[0] == '.' || path[n - 1] == '.' || strstr(path, "..")) return false;
-  return true;
+  const char *star = jsonStar(path);
+  return !star || !jsonStar(star + 1);       // one list, not a list of lists
 }
 
 }  // namespace z2s_http
@@ -567,6 +576,8 @@ inline bool jsonPathOk(const char *path) {
 /*****************************************************************************/
 // JSON paths (ArduinoJson): "main.temp", "list.0.dt", "a.b.2"
 //
+// A "*" segment takes every element of an array: "news.*.title" is the list
+// of all titles (one star per path).
 // A path segment that is all digits indexes an array (or a numeric key of
 // an object). The filter keeps only the requested leaves, so a 20 KB
 // response parses into a few hundred bytes.
@@ -592,7 +603,8 @@ inline bool jsonFilterAdd(JsonDocument &filter, const char *path) {
     size_t idx;
     bool last = (dot == nullptr);
     JsonVariant next;
-    if (segmentIsIndex(seg, n, idx) && (cur.is<JsonArray>() || cur.isNull())) {
+    const bool star = (n == 1 && seg[0] == '*');
+    if ((star || segmentIsIndex(seg, n, idx)) && (cur.is<JsonArray>() || cur.isNull())) {
       // keep both readings: array element and object key "3"
       JsonArray arr = cur.is<JsonArray>() ? cur.as<JsonArray>() : cur.to<JsonArray>();
       if (arr.size() == 0) arr.add<JsonVariant>();
@@ -638,6 +650,32 @@ inline JsonVariantConst jsonGet(JsonVariantConst root, const char *path) {
     if (cur.isNull() || !dot) return cur;
     p = dot + 1;
   }
+}
+
+// Calls f(element) for every element of the list a path gives: the array it
+// points to, or with "*" the rest of the path read from each element (null
+// where it is missing, so lists of the same array stay in step). f returns
+// false to stop. False when the path gives no list.
+template <typename F>
+inline bool jsonEach(JsonVariantConst root, const char *path, F f) {
+  const char *star = jsonStar(path);
+  JsonVariantConst v = root;
+  if (!star) {
+    v = jsonGet(root, path);
+  } else if (star != path) {
+    char head[JSON_PATH_MAX];
+    const size_t n = (size_t)(star - path) - 1;   // without the dot
+    if (n >= sizeof(head)) return false;
+    memcpy(head, path, n);
+    head[n] = '\0';
+    v = jsonGet(root, head);
+  }
+  if (!v.is<JsonArrayConst>()) return false;
+  const char *rest = (star && star[1] == '.') ? star + 2 : nullptr;
+  for (JsonVariantConst e : v.as<JsonArrayConst>()) {
+    if (!f(rest ? jsonGet(e, rest) : e)) break;
+  }
+  return true;
 }
 
 }  // namespace z2s_http

@@ -116,14 +116,14 @@ z2s.tft_msg(text [, level [, ttl_s]]) -> bool   line on the TFT "Lua" page (S3 T
   false and no-op elsewhere). level "info"|"warn"|"alert" or 0..2; alert wakes the display
   and shows a banner. ttl_s > 0 hides it after that many seconds. Max 95 bytes, newest 32 kept.
 z2s.tft_clear()               removes all TFT messages
-z2s.tft_page(page 1..12, {title=, blocks={{id=, type=, at={col,row,w,h}, title=, stale=s, ...}}})
+z2s.tft_page(page 1..12, {title=, title_color=, blocks={{id=, type=, at={col,row,w,h}, title=, stale=s, ...}}})
   -> true | false, err. Fills a TFT page set to "Lua page" in the TFT editor. Max 12 blocks
   on a 4x4 grid, no overlap. Call once at top level. z2s.tft_page(page) clears it.
   type fields: value: value, change ("+1%"/"-1%"), sub, sub2, icon, color;
   list: rows={{label,value,color=}} (8); cards: cards={{title=,value=,value2=,sub=,icon=,color=}} (8);
   chart: series={{data={},kind="line"|"bar",name=,color=,colors={},min=,max=}} (2 series, 96
-  points, false = gap), x={}, icons={} (48), mark=index, note=; text: items={"..",{text=,time=,color=}} (6),
-  font=14|16|22|28 (default 16);
+  points, false = gap), x={}, icons={} (48), mark=index, note=; text: items={"..",{text=,time=,color=,time_color=}}
+  (6), font=14|16|22|28 (default 16);
   icon: icon, sub, color. Unknown fields, colours or icons raise an error.
   colors: blue green amber red violet pink teal white orange grey "#RRGGBB".
   icons: WMO weather code (+100 = night), "wind:<deg>", sun moon partly partly-night cloudy fog
@@ -138,9 +138,10 @@ z2s.http(url | {url=, method=, headers={}, body=, json={paths}, keep_body=, time
   (0 = no answer), r.err, r.values (json paths -> number/string/bool, nil if missing;
   path to an array -> Lua list from 1, null inside = false, max 384 S3 / 64 C6),
   r.body (not with json unless keep_body; C6 2 KB, S3 16 KB), r.truncated, r.ms.
-  json paths like "main.temp", "list.0.dt" (array index from 0), max 8. Max 8 requests
-  pending, C6 4 ("busy"), timeout 1..30 s (default 10), body max 2 KB C6 / 8 KB S3, JSON answer
-  max 8 KB C6 / 48 KB S3. HTTPS without certificate check. Never call it on every tick1.
+  json paths like "main.temp", "list.0.dt" (array index from 0), max 16, C6 8;
+  "news.*.title" -> list with that field of every element (false = missing), one * per path.
+  Texts cut at 512 B S3 / 256 C6. Max 8 requests pending, C6 4 ("busy"),
+  timeout 1..30 s (default 10), body max 2 KB C6 / 8 KB S3, JSON answer max 8 KB C6 / 48 KB S3. HTTPS without certificate check. Never call it on every tick1.
 z2s.urlencode(s) -> string     percent-encodes a value for a URL query
 z2s.set_brightness(ch, pct)   dimmer, RGBCCT (white part) or Local PWM, 0..100
 z2s.set_rgb(ch, r, g, b [, pct])   Zigbee RGB/RGBCCT colour 0..255, colour brightness 1..100
@@ -163,7 +164,8 @@ z2s.watch(ch [, evt]) -> bool   (low level, for on_event)
 Events: "change","on","off","open","close","press","release","hold","hold_release",
   "click1".."click5","online","offline","hvac_heating","hvac_cooling","hvac_standby";
   gateway (z2s.GATEWAY): "tick1","tick5","tick30","tick60","tick24h","minute","hour","midnight",
-  "sunrise","sunset","time_synced","script_started","supla_ready","supla_lost",
+  "sunrise","sunset","time_synced","script_started","network_ready",
+  "network_lost","supla_ready","supla_lost",
   "zigbee_started","pairing_on","pairing_off","gui_started","click2".."click4" (gateway
   button), "user1".."user8". Binary sensors send "on"/"off" and "change".
   "script_started" is the first event after every (re)load; boot events may come before it.
@@ -175,7 +177,8 @@ z2s.set_location(lat, lon [, tz_h [, eu_dst]])  this script only; eu_dst must be
 z2s.location(["gateway"]) -> lat, lon, tz_h, eu_dst | nil   (script override, else gateway's;
   "gateway" = always the gateway's). Use it instead of hard-coded coordinates.
 z2s.uptime_s(), z2s.tick_ms() (wraps; only use with elapsed_ms), z2s.elapsed_ms(ref)
-z2s.status([field]) -> {supla (17 = ready), ready, zigbee, pairing, time, uptime, heap, block}
+z2s.status([field]) -> {supla (17 = ready), ready, network, http (requests
+  pending), http_free, zigbee, pairing, time, uptime, heap, block}
 z2s.emit(n) -> bool   raise gateway user event 1..8 (also seen by local actions)
 z2s.GATEWAY = 254;  print(...) writes to the Lua console.
 ```

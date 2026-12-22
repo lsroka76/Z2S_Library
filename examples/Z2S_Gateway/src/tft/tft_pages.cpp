@@ -85,6 +85,7 @@ bool tftLpStorePage(uint8_t page, const TftLpPage& p) {
   TftLpPage& d = *s_pages[page - 1];
   const uint8_t n = (p.n > TFT_LP_BLOCKS) ? TFT_LP_BLOCKS : p.n;
   memcpy(d.title, p.title, sizeof(d.title));
+  d.title_color = p.title_color;
   memcpy(d.b, p.b, sizeof(TftLpBlock) * n);
   d.n = n;
   const uint32_t now = tftLuaUptimeS();
@@ -155,8 +156,9 @@ uint32_t tftLpLayoutRev(uint8_t page) {
   return r;
 }
 
-bool tftLpPageInfo(uint8_t page, char* title, size_t cap, uint8_t& n) {
+bool tftLpPageInfo(uint8_t page, char* title, size_t cap, uint8_t& n, uint32_t* title_color) {
   n = 0;
+  if (title_color) *title_color = 0;
   if (cap) title[0] = '\0';
   if (!pageOk(page) || !LP_LOCK()) return false;
   const TftLpPage* p = s_pages[page - 1];
@@ -165,6 +167,7 @@ bool tftLpPageInfo(uint8_t page, char* title, size_t cap, uint8_t& n) {
     strncpy(title, p->title, cap - 1);
     title[cap - 1] = '\0';
     n = p->n;
+    if (title_color) *title_color = p->title_color;
   }
   LP_UNLOCK();
   return ok;

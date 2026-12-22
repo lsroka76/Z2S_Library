@@ -228,16 +228,14 @@ void extractJson(const Req &q, const char *src, size_t len, Z2S_HttpResult *r) {
   size_t nitems = 0;
   p = q.paths();
   for (uint8_t k = 0; k < q.npaths; k++) {
-    JsonVariantConst v = jsonGet(doc.as<JsonVariantConst>(), p);
-    if (v.is<JsonArrayConst>()) {
-      uint16_t n = 0;
-      for (JsonVariantConst e : v.as<JsonArrayConst>()) {
-        if (n++ >= Z2S_HTTP_ARRAY_MAX) break;
-        nitems++;
-        str_bytes += jsonStrBytes(e);
-      }
-    } else {
-      str_bytes += jsonStrBytes(v);
+    uint16_t n = 0;
+    if (!jsonEach(doc.as<JsonVariantConst>(), p, [&](JsonVariantConst e) {
+          if (n++ >= Z2S_HTTP_ARRAY_MAX) return false;
+          nitems++;
+          str_bytes += jsonStrBytes(e);
+          return true;
+        })) {
+      str_bytes += jsonStrBytes(jsonGet(doc.as<JsonVariantConst>(), p));
     }
     p += strlen(p) + 1;
   }
@@ -252,9 +250,22 @@ void extractJson(const Req &q, const char *src, size_t len, Z2S_HttpResult *r) {
 
   p = q.paths();
   for (uint8_t k = 0; k < q.npaths; k++) {
-    JsonVariantConst v = jsonGet(doc.as<JsonVariantConst>(), p);
     Z2S_HttpVal &o = vals[k];
-    if (v.is<bool>()) {
+    const Z2S_HttpItem *first = items;
+    const bool list = jsonEach(doc.as<JsonVariantConst>(), p, [&](JsonVariantConst e) {
+      if (o.n >= Z2S_HTTP_ARRAY_MAX) return false;
+      Z2S_HttpItem &t = *items++;
+      o.n++;
+      if (e.is<bool>())              { t.type = Z2S_HttpValType::BOOL;   t.b = e.as<bool>(); }
+      else if (e.is<int32_t>())      { t.type = Z2S_HttpValType::INT;    t.i = e.as<int32_t>(); }
+      else if (e.is<float>())        { t.type = Z2S_HttpValType::NUMBER; t.f = e.as<float>(); }
+      else if (e.is<const char *>()) { t.type = Z2S_HttpValType::STRING; t.s = jsonCopyStr(e, strs); }
+      return true;
+    });
+    JsonVariantConst v = jsonGet(doc.as<JsonVariantConst>(), p);
+    if (list) {
+      o.type = Z2S_HttpValType::ARRAY; o.items = first;
+    } else if (v.is<bool>()) {
       o.type = Z2S_HttpValType::BOOL; o.b = v.as<bool>();
     } else if (v.is<int32_t>()) {
       o.type = Z2S_HttpValType::INT; o.i = v.as<int32_t>();
@@ -262,17 +273,6 @@ void extractJson(const Req &q, const char *src, size_t len, Z2S_HttpResult *r) {
       o.type = Z2S_HttpValType::NUMBER; o.f = v.as<double>();
     } else if (v.is<const char *>()) {
       o.type = Z2S_HttpValType::STRING; o.s = jsonCopyStr(v, strs);
-    } else if (v.is<JsonArrayConst>()) {
-      o.type = Z2S_HttpValType::ARRAY; o.items = items;
-      for (JsonVariantConst e : v.as<JsonArrayConst>()) {
-        if (o.n >= Z2S_HTTP_ARRAY_MAX) break;
-        Z2S_HttpItem &t = *items++;
-        o.n++;
-        if (e.is<bool>())              { t.type = Z2S_HttpValType::BOOL;   t.b = e.as<bool>(); }
-        else if (e.is<int32_t>())      { t.type = Z2S_HttpValType::INT;    t.i = e.as<int32_t>(); }
-        else if (e.is<float>())        { t.type = Z2S_HttpValType::NUMBER; t.f = e.as<float>(); }
-        else if (e.is<const char *>()) { t.type = Z2S_HttpValType::STRING; t.s = jsonCopyStr(e, strs); }
-      }
     } else {
       o.type = Z2S_HttpValType::NIL;   // missing, null or an object
     }

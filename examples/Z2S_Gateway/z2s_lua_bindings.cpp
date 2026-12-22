@@ -3,6 +3,7 @@
 #if Z2S_ENABLE_LUA
 
 #include <Arduino.h>
+#include <WiFi.h>
 #include <cmath>
 #include <cstring>
 #include <ctime>
@@ -24,6 +25,7 @@
 #include "z2s_devices_table.h"
 #include "z2s_channel_value.h"
 #include "z2s_pushover.h"
+#include "z2s_http.h"
 #include "z2s_lua_http.h"
 #include "z2s_lua_tft.h"
 
@@ -127,6 +129,8 @@ static constexpr NameIdEntry EVENT_ALIASES[] = {
   // gateway state (z2s.GATEWAY)
   {"supla_ready",   Z2S_SUPLA_EVENT_ON_SUPLA_REGISTERED_AND_READY},
   {"supla_lost",    Z2S_SUPLA_EVENT_ON_SUPLA_CONNECTION_LOST},
+  {"network_ready", Z2S_SUPLA_EVENT_ON_NETWORK_READY},
+  {"network_lost",  Z2S_SUPLA_EVENT_ON_NETWORK_LOST},
   {"zigbee_started", Z2S_SUPLA_EVENT_ON_ZIGBEE_STARTED},
   {"pairing_on",    Z2S_SUPLA_EVENT_ON_ZIGBEE_OPEN_NETWORK},
   {"pairing_off",   Z2S_SUPLA_EVENT_ON_ZIGBEE_CLOSE_NETWORK},
@@ -1026,8 +1030,14 @@ int Z2S_LuaBridge::l_emit(lua_State* L) {
 // Plain reads only - safe from the Lua task.
 int Z2S_LuaBridge::l_status(lua_State* L) {
   const int8_t supla = SuplaDevice.getCurrentStatus();
-  lua_createtable(L, 0, 8);
+  lua_createtable(L, 0, 11);
   luaSetIntField(L, "supla", supla);
+  lua_pushboolean(L, WiFi.status() == WL_CONNECTED);
+  lua_setfield(L, -2, "network");
+  Z2S_HttpStats http{};
+  Z2S_httpGetStats(http);
+  luaSetIntField(L, "http", http.pending);
+  luaSetIntField(L, "http_free", Z2S_HTTP_MAX_PENDING - http.pending);
   lua_pushboolean(L, supla == STATUS_REGISTERED_AND_READY);
   lua_setfield(L, -2, "ready");
   lua_pushboolean(L, Zigbee.started());

@@ -11,10 +11,10 @@ z2s.tft_page(4, {title = "Giełda", blocks = {
              2419, 2424, 2420, 2417, 2418.55}, color = "teal"}}},
 }})
 
-z2s.tft_page(5, {title = "Wiadomości", blocks = {
+z2s.tft_page(5, {title = "Wiadomości", title_color = "blue", blocks = {
   {id = "news", type = "text", at = {1, 1, 4, 3}, items = {
     {time = "20:10", text = "Śnieżyca na południu kraju: zamknięte trzy przejścia graniczne, kierowcy czekają nawet 6 godzin", color = "amber"},
-    {time = "19:42", text = "„Cytat” – rząd przyjął projekt… budżet 12 mld €"},
+    {time = "19:42", time_color = "teal", text = "„Cytat” – rząd przyjął projekt… budżet 12 mld €"},
     {time = "18:55", text = "Skoki narciarskie: drugie miejsce w drużynie"},
     "Wiersz bez godziny"}},
   {id = "a", type = "value", at = {1, 4, 1, 1}, title = "PM2.5", value = 38, color = "amber"},
@@ -53,6 +53,8 @@ bad("overlap", 6, {blocks = {{id = "a", type = "text", at = {1, 1, 2, 2}}, {id =
 bad("same id", 6, {blocks = {{id = "a", type = "text", at = {1, 1, 1, 1}}, {id = "a", type = "text", at = {2, 2, 1, 1}}}})
 bad("field", 6, {blocks = {{id = "a", type = "value", at = {1, 1, 1, 1}, colour = "red"}}})
 bad("color", 6, {blocks = {{id = "a", type = "value", at = {1, 1, 1, 1}, color = "#12"}}})
+bad("time_color", 6, {blocks = {{id = "a", type = "text", at = {1, 1, 1, 1}, items = {{text = "x", time_color = "sky"}}}}})
+bad("title_color", 6, {title_color = "sky", blocks = {{id = "a", type = "text", at = {1, 1, 1, 1}}}})
 bad("icon", 6, {blocks = {{id = "a", type = "icon", at = {1, 1, 1, 1}, icon = "sunny"}}})
 bad("font", 6, {blocks = {{id = "a", type = "text", at = {1, 1, 4, 4}, font = 15}}})
 bad("kind", 6, {blocks = {{id = "a", type = "chart", at = {1, 1, 4, 4}, series = {{data = {1}, kind = "pie"}}}}})

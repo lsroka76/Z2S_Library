@@ -25,13 +25,13 @@
 #endif
 
 constexpr uint8_t  Z2S_HTTP_MAX_PENDING   = Z2S_HTTP_BIG ? 8 : 4;    // queued + running + not yet delivered
-constexpr uint8_t  Z2S_HTTP_MAX_PATHS     = 8;    // json = {...}
+constexpr uint8_t  Z2S_HTTP_MAX_PATHS     = Z2S_HTTP_BIG ? 16 : 8;    // json = {...}
 constexpr size_t   Z2S_HTTP_URL_MAX       = 384;
 constexpr size_t   Z2S_HTTP_HEADERS_MAX   = 768;  // user headers, formatted
 constexpr size_t   Z2S_HTTP_REQ_BODY_MAX  = Z2S_HTTP_BIG ? 8192 : 2048;
 constexpr size_t   Z2S_HTTP_BODY_MAX      = Z2S_HTTP_BIG ? 16384 : 2048;   // r.body
 constexpr size_t   Z2S_HTTP_JSON_SRC_MAX  = Z2S_HTTP_BIG ? 49152 : 8192;   // parsed for json
-constexpr size_t   Z2S_HTTP_STR_VALUE_MAX = 256;  // string values in r.values
+constexpr size_t   Z2S_HTTP_STR_VALUE_MAX = Z2S_HTTP_BIG ? 512 : 256;  // string values in r.values
 constexpr uint16_t Z2S_HTTP_ARRAY_MAX     = Z2S_HTTP_BIG ? 384 : 64;  // elements of an array value
 constexpr uint16_t Z2S_HTTP_TIMEOUT_DEF_S = 10;
 constexpr uint16_t Z2S_HTTP_TIMEOUT_MAX_S = 30;

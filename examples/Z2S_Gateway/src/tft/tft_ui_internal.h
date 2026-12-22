@@ -99,7 +99,7 @@ bool sendCmd(uint8_t ch, uint8_t action, int32_t value, int16_t param = 0);
 // ---------------------------------------------------------------------------
 // Frame (tft_ui.cpp)
 // ---------------------------------------------------------------------------
-void topBarSetTitle(const char* title);
+void topBarSetTitle(const char* title, uint32_t color = COL_TEXT);
 // Small counter on a nav button; count 0 hides it
 void navBadge(uint8_t nav_id, uint8_t count, uint32_t color);
 

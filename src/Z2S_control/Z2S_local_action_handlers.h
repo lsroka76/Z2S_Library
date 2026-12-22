@@ -298,6 +298,7 @@ class GatewayEvents: public LocalActionHandler {
     uint32_t  _cyclic_event_ms = 0;
     uint32_t  _cyclic_event_counter = 0;
     uint32_t  _wall_clock_ms = 0;
+    bool      _network_up = false;
     uint32_t  _last_wall_ymd = 0;
     uint32_t  _last_sunrise_ymd = 0;
     uint32_t  _last_sunset_ymd = 0;
