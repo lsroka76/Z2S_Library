@@ -85,7 +85,9 @@ class Z2S_LuaEngine {
   static constexpr uint32_t STABILITY_HEAL_MS = 60000;
   static constexpr int      HOOK_STEP_INSTR   = 512;
   static constexpr uint32_t INIT_MAX_INSTR    = 40000;
-  static constexpr int64_t  INIT_MAX_WALL_US  = 30000;
+  // Was 30 ms: a 31 KB script that builds 10 TFT pages did not fit (z2s.tft_page()
+  // copies up to ~30 KB of PSRAM per page). INIT_MAX_INSTR still stops Lua loops.
+  static constexpr int64_t  INIT_MAX_WALL_US  = 500000;
   static constexpr uint32_t EVENT_MAX_INSTR   = 25000;
   static constexpr int64_t  EVENT_MAX_WALL_US = 20000;
 
