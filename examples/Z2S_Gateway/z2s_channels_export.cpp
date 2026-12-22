@@ -399,6 +399,37 @@ bool buildNextRow(ExportState &st) {
 
 /*****************************************************************************/
 
+void Z2S_addDownloadName(AsyncWebServerResponse *response, const char *prefix,
+                         const char *extension) {
+
+  // filename= is ASCII only (other bytes -> '_'); filename* (RFC 5987) keeps
+  // Polish letters.
+  char ascii_name[sizeof(GatewayMDNSLocalName)];
+  char utf8_pct[3 * sizeof(GatewayMDNSLocalName)];
+  size_t a = 0, u = 0;
+  for (const char *p = GatewayMDNSLocalName;
+       *p && (a + 1 < sizeof(ascii_name)); p++) {
+    uint8_t c = (uint8_t)*p;
+    bool safe = isalnum(c) || (c == '-') || (c == '_');
+    ascii_name[a++] = safe ? (char)c : '_';
+    if (safe)
+      utf8_pct[u++] = (char)c;
+    else
+      u += snprintf(utf8_pct + u, sizeof(utf8_pct) - u, "%%%02X", c);
+  }
+  ascii_name[a] = 0;
+  utf8_pct[u]   = 0;
+
+  char disp_hdr[128];
+  snprintf(disp_hdr, sizeof(disp_hdr),
+           "attachment; filename=\"%s%s%s\"; filename*=UTF-8''%s%s%s",
+           prefix, ascii_name, extension, prefix, utf8_pct, extension);
+  response->addHeader("Content-Disposition", disp_hdr);
+  response->addHeader("Cache-Control", "no-store");
+}
+
+/*****************************************************************************/
+
 void Z2S_registerChannelsExportRoute(AsyncWebServer *server) {
 
   server->on("/channels.csv", HTTP_GET, [](AsyncWebServerRequest *request) {
@@ -435,31 +466,7 @@ void Z2S_registerChannelsExportRoute(AsyncWebServer *server) {
         return out;  // 0 = end of file
       });
 
-    // File name with the gateway's mDNS name. filename= is ASCII only
-    // (other bytes -> '_'); filename* (RFC 5987) keeps Polish letters.
-    char ascii_name[sizeof(GatewayMDNSLocalName)];
-    char utf8_pct[3 * sizeof(GatewayMDNSLocalName)];
-    size_t a = 0, u = 0;
-    for (const char *p = GatewayMDNSLocalName;
-         *p && (a + 1 < sizeof(ascii_name)); p++) {
-      uint8_t c = (uint8_t)*p;
-      bool safe = isalnum(c) || (c == '-') || (c == '_');
-      ascii_name[a++] = safe ? (char)c : '_';
-      if (safe)
-        utf8_pct[u++] = (char)c;
-      else
-        u += snprintf(utf8_pct + u, sizeof(utf8_pct) - u, "%%%02X", c);
-    }
-    ascii_name[a] = 0;
-    utf8_pct[u]   = 0;
-
-    char disp_hdr[128];
-    snprintf(disp_hdr, sizeof(disp_hdr),
-             "attachment; filename=\"z2s_channels_%s.csv\"; "
-             "filename*=UTF-8''z2s_channels_%s.csv",
-             ascii_name, utf8_pct);
-    response->addHeader("Content-Disposition", disp_hdr);
-    response->addHeader("Cache-Control", "no-store");
+    Z2S_addDownloadName(response, "z2s_channels_", ".csv");
     request->send(response);
   });
 }

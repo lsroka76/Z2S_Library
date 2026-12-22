@@ -44,4 +44,4 @@ After changing a page or the prelude, run the command and commit the header with
     - The custom `boards.txt` and partition files from `partitions/`
     - The libraries and their versions
     - The build flags for each variant (`-DUSE_GEMINI_PROTOCOL=1` and others)
-    - `examples/Z2S_Gateway/build_opt.h` (`-fno-exceptions`, which saves about 270 KB of flash on the C6); the Arduino IDE picks it up by itself
+    - `examples/Z2S_Gateway/build_opt.h` (`-fno-exceptions`, which saves about 270 KB of flash on the C6, and `-DSUPLA_INSECURE_DEBUG_INTERFACE=1`, which lets diagnostic mode receive the log lines of the Supla library; it opens no port); the Arduino IDE picks it up by itself

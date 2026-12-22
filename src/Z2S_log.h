@@ -20,6 +20,7 @@
 // stay as the core defines them (empty).
 // Define Z2S_LOG_CORE_FORMAT to get the core's format back.
 
+#include <stdarg.h>
 #include "esp32-hal-log.h"
 
 #ifdef __cplusplus
@@ -28,6 +29,14 @@ extern "C" {
 void z2s_log_write(char level, const char *file, unsigned line,
                    const char *format, ...)
     __attribute__((format(printf, 4, 5)));
+
+#if ARDUHAL_LOG_LEVEL >= ARDUHAL_LOG_LEVEL_INFO
+// Second receiver of every line (diagnostic mode, z2s_diag.cpp), called in
+// the task that logs. It must not log itself. nullptr = none.
+typedef void (*z2s_log_hook_t)(char level, const char *file, unsigned line,
+                               const char *format, va_list arg);
+extern volatile z2s_log_hook_t z2s_log_hook;
+#endif
 #ifdef __cplusplus
 }
 #endif

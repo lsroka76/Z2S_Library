@@ -77,6 +77,7 @@
 #include "web_gui_templates.h"
 #include "z2s_little_fs.h"
 #include "z2s_values_snapshot.h"
+#include "z2s_diag.h"
 #include "z2s_device_tuya_custom_cluster.h"
 #include "SalusIt600.h"
 #include "task_info.h"
@@ -386,6 +387,10 @@ void supla_callback_bridge(int event, int action) {
 
 #if Z2S_ENABLE_LUA
         Z2S_LuaEngine::instance().requestStop();
+#endif
+
+#if Z2S_DIAG_ENABLED
+        Z2S_diagFlushForRestart();
 #endif
 
         // not Z2S_endLittleFs(true): SuplaDevice saves its config after this
@@ -1058,6 +1063,11 @@ void setup() {
   Serial.begin(115200);
 #endif
 
+#if Z2S_DIAG_ENABLED
+  // before the first log line: a recording goes on after a restart
+  Z2S_diagEarlyBegin();
+#endif
+
   // before Wi-Fi and the first TLS connection
   Z2S_tlsUsePsram();
 
@@ -1127,6 +1137,10 @@ void setup() {
   auto cfg = Supla::Storage::ConfigInstance();
 
   cfg->commit();
+
+#if Z2S_DIAG_ENABLED
+  Z2S_diagStartWriter();
+#endif
 
 #ifdef USE_TELNET_CONSOLE
 
@@ -1966,6 +1980,11 @@ void loop() {
   if (is_Telnet_server) telnet.loop();
 
 #endif //USE_TELNET_CONSOLE
+
+#if Z2S_DIAG_ENABLED
+  if (Z2S_diagLoop() && Z2S_isGUIStarted())
+    Z2S_updateDiagGUI();
+#endif
 
 
   Z2S_startNetworkServices();
