@@ -304,7 +304,7 @@ z2s.http({url = "https://example.com/hook", body = '{"event":"door"}',
 
 Good to know:
 
-- **Up to 4 requests** can be queued, running or waiting for their callback. Beyond that `z2s.http()` returns `nil, "busy"`. Requests run one at a time.
+- **Up to 8 requests** (4 on a C6 gateway) can be queued, running or waiting for their callback. Beyond that `z2s.http()` returns `nil, "busy"`. Requests run one at a time.
 - **HTTPS does not check the server's certificate** (the same as Pushover). The connection is encrypted, but a device that takes over your network could read it. Don't send passwords you also use elsewhere.
 - Redirects are followed up to 3 times for `GET` and `HEAD` (and after `303`). Your `headers` are only sent to the same host and port, not to a redirect target elsewhere.
 - **Memory (C6):** HTTPS uses a 1 KB TLS buffer when the server supports small TLS records (Pushover, Supla, most home servers) and 16 KB for servers that don't (many big clouds); the gateway remembers which. A request is refused with `"low memory"` rather than starve the gateway or trip the Lua memory guard. A JSON answer can be up to 8 KB on the C6 (48 KB on the S3); prefer APIs that let you pick fields. With `json`, only the values you ask for enter the script's memory.

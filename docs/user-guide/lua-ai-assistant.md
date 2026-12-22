@@ -137,8 +137,8 @@ z2s.http(url | {url=, method=, headers={}, body=, json={paths}, keep_body=, time
   (0 = no answer), r.err, r.values (json paths -> number/string/bool, nil if missing;
   path to an array -> Lua list from 1, null inside = false, max 384 S3 / 64 C6),
   r.body (not with json unless keep_body; C6 2 KB, S3 16 KB), r.truncated, r.ms.
-  json paths like "main.temp", "list.0.dt" (array index from 0), max 8. Max 4 requests
-  pending ("busy"), timeout 1..30 s (default 10), body max 2 KB C6 / 8 KB S3, JSON answer
+  json paths like "main.temp", "list.0.dt" (array index from 0), max 8. Max 8 requests
+  pending, C6 4 ("busy"), timeout 1..30 s (default 10), body max 2 KB C6 / 8 KB S3, JSON answer
   max 8 KB C6 / 48 KB S3. HTTPS without certificate check. Never call it on every tick1.
 z2s.urlencode(s) -> string     percent-encodes a value for a URL query
 z2s.set_brightness(ch, pct)   dimmer, RGBCCT (white part) or Local PWM, 0..100
