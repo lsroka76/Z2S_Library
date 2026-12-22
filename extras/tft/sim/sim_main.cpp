@@ -280,7 +280,7 @@ void tftLuaReadStatus(TftLuaStatus& st) {
   st.available = true;
   st.state = 2;  // RUNNING
   st.used_bytes = 41 * 1024 + 300;
-  st.arena_bytes = 256 * 1024;
+  st.arena_bytes = 512 * 1024;
   st.events = 1234;
   st.dropped = 0;
   st.script_size = 2140;

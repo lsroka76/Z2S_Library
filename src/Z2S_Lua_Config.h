@@ -32,14 +32,18 @@
       #define Z2S_LUA_LEAN 1
     #endif
   #endif
-  /* VM arena size in KB (S3 256; lean default 32 with the precompiled
+  /* VM arena size in KB (S3 512, or 384 with less than 4 MB of PSRAM - the
+   * parser needs up to 4.5 x the script size in it; lean default 32 with the precompiled
    * prelude, changeable in the Lua tab, stored in NVS) */
   #ifndef Z2S_LUA_ARENA_KB
     #if Z2S_LUA_LEAN
       #define Z2S_LUA_ARENA_KB 32   /* default; Lua tab setting 24..48 */
     #else
-      #define Z2S_LUA_ARENA_KB 256
+      #define Z2S_LUA_ARENA_KB 512
     #endif
+  #endif
+  #ifndef Z2S_LUA_ARENA_SMALL_KB
+    #define Z2S_LUA_ARENA_SMALL_KB 384   /* S3 with 2 MB of PSRAM */
   #endif
   /* Lean low-heap guard: Lua stops and frees its arena when the gateway's
    * internal heap stays below these for 3 s (TLS needs ~16.7 KB blocks). */

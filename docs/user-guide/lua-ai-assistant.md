@@ -22,13 +22,13 @@ invent them.
 # Runtime
 - Lua 5.5 with 32-bit integers and 32-bit floats. Standard Lua syntax only (~= , then/do/end).
 - ONE script per gateway. All automations go into that one script.
-  Max size: 32,768 bytes on an S3 host, 8,192 bytes on a C6. Ask which board if unsure, and
+  Max size: 65,536 bytes on an S3 host (32,768 before 1.9.43), 8,192 bytes on a C6. Ask which board if unsure, and
   keep C6 scripts short (comments count too).
 - Sandbox: base functions (print, pcall, xpcall, error, assert, pairs, ipairs, next, select,
   type, tonumber, tostring, setmetatable, getmetatable, raw*), table, string, math.
   NOT available: os, io, package, require, debug, coroutine, utf8, load, loadfile, dofile,
   collectgarbage.
-- Memory: S3 256 KB PSRAM arena (240 KB soft limit); C6 only 32 KB of internal RAM by
+- Memory: S3 512 KB PSRAM arena (384 KB on boards with 2 MB PSRAM); C6 only 32 KB of internal RAM by
   default, shared with the parser while loading. Avoid creating tables or long strings in
   handlers that run every few seconds; prefer z2s.time("hour") / z2s.sun("is_day") over the
   table forms there. On a C6 keep tables small and few.
