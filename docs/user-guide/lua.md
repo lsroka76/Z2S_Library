@@ -64,7 +64,7 @@ The editor's buttons:
 ## How the engine keeps the gateway safe
 
 - **One script.** The gateway keeps a single script (`lua_script_v1.z2s` in its file system, with a checksum and a `.bak` copy). Put all your automations in that one file.
-- **Size:** at most **64 KB** (65,536 bytes) on an S3 (32 KB before firmware 1.9.43), **8 KB** (8,192 bytes) on a C6. The built-in helpers (`z2s.on`, `z2s.window`, `z2s.at`) are stored in the firmware and don't count towards this limit.
+- **Size:** at most **64 KB** (65,536 bytes) on an S3 (32 KB before firmware 1.9.42), **8 KB** (8,192 bytes) on a C6. The built-in helpers (`z2s.on`, `z2s.window`, `z2s.at`) are stored in the firmware and don't count towards this limit.
 - **Compiled copy:** after a script has started once, the gateway keeps a compiled copy (`lua_script_v1.bc`). Later starts load that copy instead of compiling the script again, which is faster and needs less memory. Saving a new script or installing new firmware makes a fresh copy by itself.
 - **Own memory:** the engine runs in a separate block of memory, its *arena*. A script that runs out of memory gets an error; the gateway keeps working.
     - S3: 512 KB of PSRAM, or 384 KB on a board with 2 MB of PSRAM. The last 16 KB are kept free. It never takes the internal RAM that Wi-Fi, Supla, Zigbee and TLS need.
