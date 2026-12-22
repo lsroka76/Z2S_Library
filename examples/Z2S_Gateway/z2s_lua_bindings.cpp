@@ -24,6 +24,7 @@
 
 #include "z2s_devices_table.h"
 #include "z2s_channel_value.h"
+#include "z2s_clock.h"
 #include "z2s_pushover.h"
 #include "z2s_http.h"
 #include "z2s_lua_http.h"
@@ -1059,7 +1060,8 @@ int Z2S_LuaBridge::l_status(lua_State* L) {
 }
 
 int Z2S_LuaBridge::l_time(lua_State* L) {
-  time_t now = time(nullptr);
+  time_t now, now_utc;
+  Z2S_Clock::now(now, now_utc);
   if (now < Z2S_LUA_MIN_VALID_TIME) {
     lua_pushnil(L);
     return 1;
@@ -1092,7 +1094,7 @@ int Z2S_LuaBridge::l_time(lua_State* L) {
     } else if (fieldEq(field, "year")) {
       lua_pushinteger(L, tm_local.tm_year + 1900);
     } else if (fieldEq(field, "unix")) {
-      lua_pushinteger(L, static_cast<lua_Integer>(now));
+      lua_pushinteger(L, static_cast<lua_Integer>(now_utc));
     } else {
       lua_pushnil(L);
     }
@@ -1107,7 +1109,7 @@ int Z2S_LuaBridge::l_time(lua_State* L) {
   luaSetIntField(L, "day",     tm_local.tm_mday);
   luaSetIntField(L, "month",   tm_local.tm_mon + 1);
   luaSetIntField(L, "year",    tm_local.tm_year + 1900);
-  luaSetIntField(L, "unix",    static_cast<lua_Integer>(now));
+  luaSetIntField(L, "unix",    static_cast<lua_Integer>(now_utc));
   return 1;
 }
 

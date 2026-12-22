@@ -173,6 +173,7 @@ Events: "change","on","off","open","close","press","release","hold","hold_releas
   button), "user1".."user8". Binary sensors send "on"/"off" and "change".
   "script_started" is the first event after every (re)load; boot events may come before it.
 z2s.time([field]) -> {hour, minute, second, weekday(1=Mon), day, month, year, unix} | value | nil
+  Fields are local time; unix is real UTC Unix time.
 z2s.sun([field]) -> {sunrise, rise, sunset, set (minutes), rise_str, set_str ("HH:MM"),
   is_day} | value | nil
 z2s.set_location(lat, lon [, tz_h [, eu_dst]])  this script only; eu_dst must be true/false
