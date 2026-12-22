@@ -116,7 +116,7 @@ z2s.tft_msg(text [, level [, ttl_s]]) -> bool   line on the TFT "Lua" page (S3 T
   false and no-op elsewhere). level "info"|"warn"|"alert" or 0..2; alert wakes the display
   and shows a banner. ttl_s > 0 hides it after that many seconds. Max 95 bytes, newest 32 kept.
 z2s.tft_clear()               removes all TFT messages
-z2s.tft_page(page 1..6, {title=, blocks={{id=, type=, at={col,row,w,h}, title=, stale=s, ...}}})
+z2s.tft_page(page 1..12, {title=, blocks={{id=, type=, at={col,row,w,h}, title=, stale=s, ...}}})
   -> true | false, err. Fills a TFT page set to "Lua page" in the TFT editor. Max 12 blocks
   on a 4x4 grid, no overlap. Call once at top level. z2s.tft_page(page) clears it.
   type fields: value: value, change ("+1%"/"-1%"), sub, sub2, icon, color;

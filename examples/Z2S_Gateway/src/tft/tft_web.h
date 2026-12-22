@@ -4,7 +4,7 @@
 // Z2S TFT - web layout editor
 //
 //   GET  /tft               editor page (gzip, tft_web_assets.h)
-//   GET  /api/tft/config    TftConfigFile, 1296 B little-endian
+//   GET  /api/tft/config    TftConfigFile, 2568 B little-endian
 //   POST /api/tft/config    same, stored by loopTask (tftGatewayLoop)
 //   GET  /api/tft/channels  {"channels":[{"ch","name","kind","dev"}...]}
 //

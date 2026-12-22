@@ -178,7 +178,7 @@ z2s.tft_msg("Water leak in the bathroom!", "alert")
 
 A script can fill whole pages of the 3.5" TFT display: weather, energy prices, stock quotes, news, or your own channels. The script sends only the data; the gateway draws it.
 
-First give the page to the script: open `TFT Display` in the web GUI (or `http://<gateway>/tft`), choose a page and set its layout to **Lua page**. Page numbers in Lua are the page numbers in that editor, 1–6. Any of them can also be the start page.
+First give the page to the script: open `TFT Display` in the web GUI (or `http://<gateway>/tft`), choose a page and set its layout to **Lua page**. Page numbers in Lua are the page numbers in that editor, 1–12. Any of them can also be the start page. On the display, tap **Pages** for the next page or hold it for a list of all pages.
 
 ```lua
 z2s.tft_page(page, {title = "...", blocks = {block, ...}}) -> true | false, error

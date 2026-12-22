@@ -214,9 +214,9 @@ static void handleConfigPost(AsyncWebServerRequest* request) {
   xSemaphoreGive(s_post_mtx);
 
   if (!good) {
-    request->send(400, "text/plain", "Expected 1296 bytes (TFT layout v1)");
+    request->send(400, "text/plain", "Wrong size, not a TFT layout v2");
   } else if (!accepted) {
-    request->send(400, "text/plain", "Not a TFT layout v1 (magic / version)");
+    request->send(400, "text/plain", "Not a TFT layout v2 (magic / version)");
   } else {
     request->send(200, "text/plain", "Saved - the display reloads in a moment");
   }

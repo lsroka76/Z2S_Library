@@ -10,6 +10,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "tft_ui_internal.h"
+#include "tft_pages.h"
 
 namespace tftui {
 
@@ -458,6 +459,41 @@ void pageBuild(lv_obj_t* parent, uint8_t page_index) {
   for (uint8_t i = 0; i < n; ++i) {
     s_tile_count = i + 1;   // callbacks of earlier tiles see a valid count
     buildTile(parent, pg.template_id, i, pg.slots[i]);
+  }
+}
+
+static void pageListCb(lv_event_t* e) {
+  showView(VIEW_PAGE, static_cast<uint8_t>(reinterpret_cast<uintptr_t>(lv_event_get_user_data(e))));
+}
+
+void pageListBuild(lv_obj_t* parent, uint8_t current) {
+  constexpr int32_t COLS = 3, W = 149, H = 52;
+  static_assert(TFT_MAX_PAGES <= 12, "the page list is a 3 x 4 grid");
+  uint8_t i = 0;
+  for (uint8_t p = 0; p < TFT_MAX_PAGES; ++p) {
+    const TftPageConfig& pg = layout().pages[p];
+    if (pg.template_id == TFT_TPL_DISABLED) continue;
+
+    // same order as the top bar: the script's title, the editor's, "Page n"
+    char title[TFT_LP_TITLE_LEN] = "";
+    uint8_t blocks;
+    if (pg.template_id == TFT_TPL_LUA) tftLpPageInfo(p + 1, title, sizeof(title), blocks);
+    if (!title[0]) {
+      if (pg.title[0]) snprintf(title, sizeof(title), "%s", pg.title);
+      else             snprintf(title, sizeof(title), "Page %u", p + 1);
+    }
+
+    lv_obj_t* b = mkButton(parent, 7 + (i % COLS) * (W + 8), 8 + (i / COLS) * (H + 7), W, H,
+                           nullptr, nullptr, COL_PANEL, pageListCb,
+                           reinterpret_cast<void*>(static_cast<uintptr_t>(p)));
+    if (p == current) lv_obj_set_style_border_color(b, lv_color_hex(COL_ACCENT), 0);
+    char num[4];
+    snprintf(num, sizeof(num), "%u", p + 1);
+    lv_obj_align(mkLabel(b, &z2s_font_14, COL_MUTED, num), LV_ALIGN_LEFT_MID, 8, 0);
+    lv_obj_t* l = mkLabel(b, &z2s_font_14, COL_TEXT, title);
+    setOneLine(l, W - 30 - 6);
+    lv_obj_align(l, LV_ALIGN_LEFT_MID, 30, 0);
+    ++i;
   }
 }
 

@@ -61,7 +61,7 @@ button:disabled{opacity:.5;cursor:default}
 </main>
 <script>
 "use strict";
-const SZ=1296,MAGIC=0x54465431,VER=1,NP=6,NS=6,PG=24,PGS=212,SL=20,SLS=32;
+const SZ=2568,MAGIC=0x54465431,VER=2,NP=12,NS=6,PG=24,PGS=212,SL=20,SLS=32;
 const TPL=["Disabled","Grid 2x2","Grid 3x2","Hero + 2","List (4 rows)","Lua page"],TPLN=[0,4,6,3,4,0];
 const TILE=["Auto","Switch","Sensor","Thermostat","Slider","Binary","Clock","Gateway action"];
 const TAP=["Auto","Toggle","Open control","Ignore","Gateway action"];
@@ -106,7 +106,7 @@ function drawDisplay(){const D=8,d=$("disp");d.innerHTML="";
  ["Dimmed brightness %",num(u8(D+5),0,50,v=>w8(D+5,v))],
  ["Night clock brightness % (0 = off)",num(u8(D+12),0,30,v=>w8(D+12,v))],
  ["Rotation",sel([[1,"Landscape"],[3,"Landscape, flipped"]],u8(D+6),v=>w8(D+6,v))],
- ["Start page",sel([[0,"Home"],...[1,2,3,4,5,6].map(i=>[i,"Page "+i])],u8(D+8),v=>w8(D+8,v))],
+ ["Start page",sel([[0,"Home"],...Array.from({length:NP},(_,i)=>[i+1,"Page "+(i+1)])],u8(D+8),v=>w8(D+8,v))],
  ["Home card 1",sel(chOpts(),u8(D+10),v=>w8(D+10,v))],
  ["Home card 2",sel(chOpts(),u8(D+11),v=>w8(D+11,v))]];
  for(const [t,i] of f)d.append(el("label",null,t,i));
@@ -155,7 +155,7 @@ function drawPage(){const o=PG+curPage*PGS,tp=u8(o),p=$("page");p.innerHTML="";
 
 function drawAll(){drawDisplay();drawTabs();drawPage()}
 function setBuf(ab){if(ab.byteLength!=SZ)throw"size "+ab.byteLength;const v=new DataView(ab);
- if(v.getUint32(0,true)!=MAGIC||v.getUint16(4,true)!=VER)throw"not a TFT layout v1";buf=ab;dv=v}
+ if(v.getUint32(0,true)!=MAGIC||v.getUint16(4,true)!=VER)throw"not a TFT layout v2";buf=ab;dv=v}
 async function load(){st("Loading...");try{
  const [c,l]=await Promise.all([fetch("/api/tft/channels",{cache:"no-store"}),fetch("/api/tft/config",{cache:"no-store"})]);
  if(!c.ok||!l.ok)throw"HTTP "+(c.ok?l.status:c.status);
@@ -168,7 +168,7 @@ async function save(){$("bSave").disabled=true;st("Saving...");try{
  catch(e){$("bSave").disabled=false;st("Save failed: "+e,"#ef4444")}}
 $("bLoad").onclick=()=>{if(!dirty||confirm("Drop unsaved changes?"))load()};
 $("bSave").onclick=save;
-$("bExp").onclick=()=>{if(!buf)return;const a=el("a",{href:URL.createObjectURL(new Blob([buf])),download:"tft_layout_v1.bin"});a.click()};
+$("bExp").onclick=()=>{if(!buf)return;const a=el("a",{href:URL.createObjectURL(new Blob([buf])),download:"tft_layout_v2.bin"});a.click()};
 $("bImp").onclick=()=>$("fImp").click();
 $("fImp").onchange=async e=>{const f=e.target.files[0];if(!f)return;try{setBuf(await f.arrayBuffer());mark();drawAll()}catch(x){st("Import failed: "+x,"#ef4444")}e.target.value=""};
 window.addEventListener("beforeunload",e=>{if(dirty){e.preventDefault();e.returnValue=""}});
