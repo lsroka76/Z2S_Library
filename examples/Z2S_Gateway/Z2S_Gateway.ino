@@ -29,7 +29,7 @@
 #include <EEPROM.h>
 #include <supla/storage/littlefs_config.h>
 #include <z2s_littlefs_config.h>
-#include <supla/clock/clock.h>
+#include "z2s_clock.h"
 //#include <supla/actions.h>
 #include <supla/control/button.h>
 #include <supla/device/enter_cfg_mode_after_power_cycle.h>
@@ -1118,7 +1118,7 @@ void setup() {
  
   eeprom.setStateSavePeriod(5000);
 
-  new Supla::Clock;
+  new Z2S_Clock;
 
   Supla::Storage::Init();
 

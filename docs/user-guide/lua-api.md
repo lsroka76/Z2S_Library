@@ -409,6 +409,11 @@ if z2s.get(5, "mode") == 2 then z2s.action(5, "switch_white_rgb") end
 { hour, minute, second, weekday, day, month, year, unix }   -- weekday: 1 = Monday … 7 = Sunday
 ```
 
+Every field is local time except `unix`, which is the real Unix time (UTC, seconds since 1970), so it can be compared directly with timestamps from web APIs, in summer and in winter. The gateway works it out from the time zone of your Supla account.
+
+!!! note "Changed in 1.9.39"
+    Up to 1.9.38 `unix` was shifted by the UTC offset (+3600 s in Poland in winter, +7200 s in summer). Remove any correction for this from your scripts.
+
 `z2s.time("hour")` (or any other field name) returns just that number. It's cheaper than building the table, which matters for code that runs every few seconds.
 
 `z2s.sun()` returns today's sun times, or `nil` without a location or synchronised clock:
