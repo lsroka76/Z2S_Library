@@ -62,10 +62,10 @@ static constexpr const char* STYLE_CONSOLE =
 #if Z2S_LUA_LEAN
   #define Z2S_LUA_MAX_SCRIPT_STR "8192"
 #else
-  #define Z2S_LUA_MAX_SCRIPT_STR "16384"
+  #define Z2S_LUA_MAX_SCRIPT_STR "32768"
 #endif
 static const char LUA_EDITOR_HTML[] PROGMEM =
-    "<textarea id='le' rows='14' maxlength='" Z2S_LUA_MAX_SCRIPT_STR "' spellcheck='false' "
+    "<textarea id='le' rows='24' maxlength='" Z2S_LUA_MAX_SCRIPT_STR "' spellcheck='false' "
     "placeholder='Lua script...' "
     "onfocus='if(!this.dataset.l){this.dataset.l=1;if(!this.value)document.getElementById(`ll`).click()}' "
     "oninput='document.getElementById(`ls`).textContent=this.value.length+`/" Z2S_LUA_MAX_SCRIPT_STR " B`'>"

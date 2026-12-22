@@ -32,13 +32,13 @@
       #define Z2S_LUA_LEAN 1
     #endif
   #endif
-  /* VM arena size in KB (S3 128; lean default 32 with the precompiled
+  /* VM arena size in KB (S3 256; lean default 32 with the precompiled
    * prelude, changeable in the Lua tab, stored in NVS) */
   #ifndef Z2S_LUA_ARENA_KB
     #if Z2S_LUA_LEAN
       #define Z2S_LUA_ARENA_KB 32   /* default; Lua tab setting 24..48 */
     #else
-      #define Z2S_LUA_ARENA_KB 128
+      #define Z2S_LUA_ARENA_KB 256
     #endif
   #endif
   /* Lean low-heap guard: Lua stops and frees its arena when the gateway's

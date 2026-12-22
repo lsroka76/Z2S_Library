@@ -964,7 +964,7 @@ bool Z2S_LuaEngine::saveAndReload(const char* src, size_t len) {
   if (!src && len > 0) return false;
   if (len > MAX_SCRIPT_BYTES) {
     setErrorStatus(Z2S_LuaState::ERROR,
-                   LEAN ? "script exceeds 8 KB limit" : "script exceeds 16 KB limit");
+                   LEAN ? "script exceeds 8 KB limit" : "script exceeds 32 KB limit");
     return false;
   }
 

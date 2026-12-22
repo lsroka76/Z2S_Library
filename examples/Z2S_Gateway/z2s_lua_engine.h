@@ -60,8 +60,10 @@ class Z2S_LuaEngine {
   // headroom kept free inside the arena for TLSF block headers
   static constexpr size_t   SOFT_LIMIT_BYTES         = ARENA_BYTES - (LEAN ? 3 : 16) * 1024;
   // lean: byte cap of the temporary syntax-check VM (internal heap, freed after)
-  static constexpr size_t   SYNTAX_CHECK_ARENA_BYTES = (LEAN ? 24 : 64) * 1024;
-  static constexpr size_t   MAX_SCRIPT_BYTES         = (LEAN ? 8 : 16) * 1024;
+  // S3 (PSRAM, freed after): the parser needs 4-4.5 x the script size, so keep
+  // this at 6 x MAX_SCRIPT_BYTES (64 KB rejected a 16 KB script: "not enough memory")
+  static constexpr size_t   SYNTAX_CHECK_ARENA_BYTES = (LEAN ? 24 : 192) * 1024;
+  static constexpr size_t   MAX_SCRIPT_BYTES         = (LEAN ? 8 : 32) * 1024;
   static constexpr size_t   MSG_QUEUE_DEPTH          = LEAN ? 16 : 32;
   static constexpr size_t   CONSOLE_BUF_SIZE         = LEAN ? 768 : 1024;
   // S3 scripts used 2.4-4 KB of 12 KB; LUAI_MAXCCALLS 32 bounds C recursion
@@ -289,7 +291,7 @@ class Z2S_LuaEngine {
   uint32_t   _auto_ok_since_ms = 0;      // heap good since (0 = not good)
   uint32_t   _auto_window_ms   = 0;      // start of the 24 h window (0 = none)
   uint32_t   _auto_last_ms     = 0;      // last sample      // consecutive low samples  // lean: syntax check closed the VM   // VM heap right after the last full collect
-  char*      _script_buf = nullptr;  // S3: 16 KB + 1 in PSRAM, allocated once; lean: only while loading
+  char*      _script_buf = nullptr;  // S3: 32 KB + 1 in PSRAM, allocated once; lean: only while loading
 
   // Synchronized status & console telemetry
   portMUX_TYPE  _stats_mux          = portMUX_INITIALIZER_UNLOCKED;
