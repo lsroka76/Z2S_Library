@@ -422,7 +422,8 @@ struct ChartUi {
 };
 constexpr int16_t Y_GAP = INT16_MIN;
 
-Scale niceScale(const TftLpSeries& s, bool with_line) {
+// The range to show: the data, zero for bars, the ends set by the script
+void rawRange(const TftLpSeries& s, bool with_line, float& out_lo, float& out_hi) {
   float lo = INFINITY, hi = -INFINITY;
   for (uint8_t i = 0; i < s.n; ++i) {
     if (isnan(s.v[i])) continue;
@@ -443,10 +444,21 @@ Scale niceScale(const TftLpSeries& s, bool with_line) {
     hi = lo + d;
     if (!s.bars) lo -= d;
   }
-  const float raw = (hi - lo) / 4.0f;
+  out_lo = lo;
+  out_hi = hi;
+}
+
+// 1, 2, 2.5 or 5 x 10^n, not below raw
+float niceStep(float raw) {
   const float p = powf(10.0f, floorf(log10f(raw)));
   const float m = raw / p;
-  const float step = p * (m <= 1.0f ? 1.0f : m <= 2.0f ? 2.0f : m <= 2.5f ? 2.5f : m <= 5.0f ? 5.0f : 10.0f);
+  return p * (m <= 1.0f ? 1.0f : m <= 2.0f ? 2.0f : m <= 2.5f ? 2.5f : m <= 5.0f ? 5.0f : 10.0f);
+}
+
+Scale niceScale(const TftLpSeries& s, bool with_line) {
+  float lo, hi;
+  rawRange(s, with_line, lo, hi);
+  const float step = (s.axis_step > 0) ? s.axis_step : niceStep((hi - lo) / 4.0f);
   Scale r;
   r.step = step;
   r.lo = s.has_min ? lo : floorf(lo / step + 1e-3f) * step;
@@ -454,10 +466,27 @@ Scale niceScale(const TftLpSeries& s, bool with_line) {
   return r;
 }
 
-void fmtTick(char* buf, size_t n, float v, float step) {
+// Scale of the right axis: its labels stand on the k + 1 grid lines of the
+// left axis, so both can be read from the same lines
+Scale matchScale(const TftLpSeries& s, bool with_line, uint8_t k) {
+  float lo, hi;
+  rawRange(s, with_line, lo, hi);
+  Scale r;
+  r.step = (s.axis_step > 0) ? s.axis_step : niceStep((hi - lo) / k);
+  for (uint8_t i = 0; i < 24; ++i) {
+    r.lo = floorf(lo / r.step + 1e-3f) * r.step;
+    r.hi = r.lo + k * r.step;
+    if (r.hi >= hi - r.step * 1e-3f) break;
+    r.step = (s.axis_step > 0) ? r.step * 2 : niceStep(r.step * 1.01f);
+  }
+  return r;
+}
+
+void fmtTick(char* buf, size_t n, float v, float step, uint8_t dec) {
   int prec = 0;
   float s = step;
   while (prec < 4 && fabsf(s - roundf(s)) > 1e-3f * fmaxf(s, 1e-3f)) { s *= 10.0f; ++prec; }
+  if (dec) prec = dec - 1;                       // set by the script
   if (fabsf(v) < step * 1e-3f) v = 0;            // no "-0"
   snprintf(buf, n, "%.*f", prec, static_cast<double>(v));
 }
@@ -629,30 +658,74 @@ void drawChart(BlockUi& b, const TftLpBlock& d) {
     if (v > sc[axis_l].hi + step * 1e-3f) break;
     tick[ng] = v;
     u->grid_y[ng] = yOf(axis_l, v);
-    fmtTick(buf, sizeof(buf), v, step);
+    if (c.s[axis_l].axis_hide) continue;
+    fmtTick(buf, sizeof(buf), v, step, c.s[axis_l].axis_dec);
     lw = LV_MAX(lw, textW(&z2s_font_14, buf));
   }
   u->grid = ng;
-  // the second scale: its top value only, the bars show the rest
+  // the second scale. A line gets labels on the grid lines, or on its own
+  // steps when the script fixed the scale. Bars show their top value only
+  // (with axis_step: labels too), also a line on the same scale as the left.
   char rtop[16] = "";
   float rmax = -INFINITY;
+  float rtick[7];
+  int16_t ry[7];
+  uint8_t nr = 0;
   if (axis_r >= 0) {
+    const TftLpSeries& r = c.s[axis_r];
+    const bool fixed = r.has_min || r.has_max;
+    const bool same = sc[axis_r].lo == sc[axis_l].lo && sc[axis_r].hi == sc[axis_l].hi;
+    if ((!r.bars || r.axis_step > 0) && !same) {
+      if (!fixed && ng >= 2) {
+        const Scale m = matchScale(r, has_line, ng - 1);
+        // the plot may reach beyond the first and the last grid line
+        sc[axis_r].lo = m.lo - (tick[0] - sc[axis_l].lo) / step * m.step;
+        sc[axis_r].hi = m.hi + (sc[axis_l].hi - tick[ng - 1]) / step * m.step;
+        sc[axis_r].step = m.step;
+        for (; nr < ng; ++nr) {
+          rtick[nr] = m.lo + nr * m.step;
+          ry[nr] = u->grid_y[nr];
+        }
+      } else {
+        Scale& m = sc[axis_r];
+        while (m.step * ph / (m.hi - m.lo) < h14 + 1 && m.step < m.hi - m.lo) m.step *= 2;
+        const float r0 = ceilf(m.lo / m.step - 1e-3f) * m.step;
+        for (; nr < 7 && r0 + nr * m.step <= m.hi + m.step * 1e-3f; ++nr) {
+          rtick[nr] = r0 + nr * m.step;
+          ry[nr] = yOf(axis_r, rtick[nr]);
+        }
+      }
+      if (r.axis_hide) nr = 0;
+      for (uint8_t g = 0; g < nr; ++g) {
+        fmtTick(buf, sizeof(buf), rtick[g], sc[axis_r].step, r.axis_dec);
+        rw = LV_MAX(rw, textW(&z2s_font_14, buf));
+      }
+    }
+  }
+  if (axis_r >= 0 && !nr && !c.s[axis_r].axis_hide) {
     for (uint8_t k = 0; k < c.s[axis_r].n; ++k)
       if (!isnan(c.s[axis_r].v[k])) rmax = fmaxf(rmax, c.s[axis_r].v[k]);
     if (rmax > 0) {
-      snprintf(rtop, sizeof(rtop), "%.*f", rmax < 10 ? 1 : 0, static_cast<double>(rmax));
+      snprintf(rtop, sizeof(rtop), "%.*f", 
+               c.s[axis_r].axis_dec ? c.s[axis_r].axis_dec - 1 : rmax < 10 ? 1 : 0,
+               static_cast<double>(rmax));
       rw = textW(&z2s_font_14, rtop);
     }
   }
-  const int32_t px = PAD + lw + 6;
+  const int32_t px = PAD + (lw ? lw + 6 : 0);
   const int32_t pw = b.w - px - PAD - (rw ? rw + 6 : 0);
   if (pw < 40) { lv_free(u); return; }
-  for (uint8_t g = 0; g < ng; ++g) {
-    fmtTick(buf, sizeof(buf), tick[g], step);
+  for (uint8_t g = 0; g < ng && lw; ++g) {
+    fmtTick(buf, sizeof(buf), tick[g], step, c.s[axis_l].axis_dec);
     label(b.obj, &z2s_font_14, COL_MUTED, buf, PAD, py + u->grid_y[g] - h14 / 2, lw + 1,
           LV_TEXT_ALIGN_RIGHT);
   }
-  if (rw) {
+  for (uint8_t g = 0; g < nr; ++g) {
+    fmtTick(buf, sizeof(buf), rtick[g], sc[axis_r].step, c.s[axis_r].axis_dec);
+    label(b.obj, &z2s_font_14, seriesColor(axis_r), buf, px + pw + 5, py + ry[g] - h14 / 2, rw + 2,
+          LV_TEXT_ALIGN_RIGHT);
+  }
+  if (rtop[0]) {
     label(b.obj, &z2s_font_14, seriesColor(axis_r), rtop, px + pw + 5,
           py + yOf(axis_r, rmax) - h14 / 2, rw + 2);
   }

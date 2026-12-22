@@ -448,6 +448,15 @@ static int luaPages(const char* dir) {
     run(300); shot(dir, n);
   }
 
+  // chart axes
+  simLuaLoad("lua/axes.lua");
+  page(5); shot(dir, "axes");
+  for (const char* n : {"axes_step", "axes_no_left", "axes_no_right", "axes_same", "axes_fixed_right",
+                        "axes_bars", "axes_flat", "axes_extreme"}) {
+    simLuaEvent("tick1");
+    run(300); shot(dir, n);
+  }
+
   // twelve pages: hold Pages for the list, open the last one, tap its block
   simLuaLoad("lua/pages12.lua");
   run(300);
