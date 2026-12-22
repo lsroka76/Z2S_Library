@@ -2084,6 +2084,56 @@ bool getVirtualButtonNumber(
     break;
 
 
+    // one action trigger per rocker (left, right, both), x1 and x2 each
+    case Z2S_DEVICE_DESC_LUMI_DOUBLE_SWITCH: {
+
+      bool is_double = false;
+
+      switch (sub_id) {
+
+
+        case LUMI_DOUBLE_SWITCH_LEFT_DOUBLE_PRESSED_SID:
+          is_double = true;
+          [[fallthrough]];
+        case LUMI_DOUBLE_SWITCH_LEFT_PRESSED_SID:
+
+          virtual_button_data.button_id = 1;
+          virtual_button_data.button_action_trigger_name = "LEFT BUTTON";
+        break;
+
+
+        case LUMI_DOUBLE_SWITCH_RIGHT_DOUBLE_PRESSED_SID:
+          is_double = true;
+          [[fallthrough]];
+        case LUMI_DOUBLE_SWITCH_RIGHT_PRESSED_SID:
+
+          virtual_button_data.button_id = 2;
+          virtual_button_data.button_action_trigger_name = "RIGHT BUTTON";
+        break;
+
+
+        case LUMI_DOUBLE_SWITCH_BOTH_DOUBLE_PRESSED_SID:
+          is_double = true;
+          [[fallthrough]];
+        case LUMI_DOUBLE_SWITCH_BOTH_PRESSED_SID:
+
+          virtual_button_data.button_id = 3;
+          virtual_button_data.button_action_trigger_name = "BOTH BUTTONS";
+        break;
+
+
+        default: // relay sub ids also come here at pairing
+          return false;
+      }
+
+      virtual_button_data.button_action_trigger_flag = is_double ?
+        SUPLA_ACTION_CAP_SHORT_PRESS_x2 : SUPLA_ACTION_CAP_SHORT_PRESS_x1;
+      virtual_button_data.button_action_id = is_double ?
+        Supla::SEND_AT_SHORT_PRESS_x2 : Supla::SEND_AT_SHORT_PRESS_x1;
+      return true;
+    } break;
+
+
     case Z2S_DEVICE_DESC_LUMI_SMART_BUTTON_5F_WXKG12LM: 
         
       switch (sub_id) {

@@ -29,6 +29,18 @@ The `GATEWAY EVENTS` channel is the source for events of the gateway itself:
 
 User events connect local actions and [Lua](lua-api.md#user-events): a rule can raise one for a script to handle, and a script can raise one that starts a rule. Rules that raise each other in a loop stop after 4 levels.
 
+## Wall switch presses
+
+Aqara wall switches (`lumi.switch.l2aeu1`, `lumi.switch.b2nc01`, `lumi.switch.b1nc01`, `lumi.switch.b1lc04`) send each press as an event of the switch channel. Use that channel as the source of the action:
+
+| Pressed | Source channel | Single press | Double press |
+| --- | --- | --- | --- |
+| Left rocker (or the only one) | Left switch | `ON CLICK 1` | `ON CLICK 2` |
+| Right rocker | Right switch | `ON CLICK 1` | `ON CLICK 2` |
+| Both rockers | Left switch | `ON CLICK 3` | `ON CLICK 4` |
+
+In Lua these events are `"click1"` to `"click4"`. To use a rocker without switching its light, set the `SWITCH MODE` attribute of that endpoint to `DECOUPLED`. Some switches may report presses only in that mode.
+
 ## Pushover notifications
 
 A local action can send a notification to your phone through [Pushover](https://pushover.net). Enter your API token and user key on the `Pushover` tab, write the messages there, then pick **SEND PUSHOVER MESSAGE** and a message as the action of the gateway channel.
