@@ -131,6 +131,21 @@ void getColor(lua_State* L, int t, uint32_t& dst, const char* key = "color") {
   dst = popColor(L);
 }
 
+// Font size: one of allowed (0-terminated), false = default
+void getFont(lua_State* L, int t, const char* key, uint8_t& dst, const uint8_t* allowed,
+             const char* names) {
+  if (lua_getfield(L, t, key) != LUA_TNIL) {
+    uint8_t size = 0;
+    if (lua_toboolean(L, -1)) {
+      const lua_Number f = (lua_type(L, -1) == LUA_TNUMBER) ? lua_tonumber(L, -1) : 0;
+      for (const uint8_t* a = allowed; *a; ++a) if (f == *a) size = *a;
+      if (!size) luaL_error(L, "tft: %s must be %s", key, names);
+    }
+    dst = size;
+  }
+  lua_pop(L, 1);
+}
+
 // name, or a WMO weather code (+100 = night). An unknown code is data from a
 // server, not a script bug: no icon.
 uint16_t popIcon(lua_State* L) {
@@ -177,12 +192,14 @@ int pushRow(lua_State* L, int i, const char* key) {
 
 constexpr const char* FIELDS[TFT_LP_TYPE_COUNT] = {
   "",
-  "id|type|at|title|stale|value|change|sub|sub2|icon|color",
-  "id|type|at|title|stale|rows",
-  "id|type|at|title|stale|cards",
-  "id|type|at|title|stale|series|x|icons|mark|note",
-  "id|type|at|title|stale|items|font",
-  "id|type|at|title|stale|sub|icon|color",
+#define Z2S_TFT_COMMON "id|type|at|title|title_color|title_font|stale|"
+  Z2S_TFT_COMMON "value|change|sub|sub2|icon|color|font",
+  Z2S_TFT_COMMON "rows|font",
+  Z2S_TFT_COMMON "cards|font",
+  Z2S_TFT_COMMON "series|x|icons|mark|note",
+  Z2S_TFT_COMMON "items|font|gap",
+  Z2S_TFT_COMMON "sub|icon|color",
+#undef Z2S_TFT_COMMON
 };
 constexpr const char* WHAT[TFT_LP_TYPE_COUNT] = {
   "", "a value block", "a list block", "a cards block", "a chart block",
@@ -236,11 +253,10 @@ void readCards(lua_State* L, int t, TftLpCards& c) {
 }
 
 void readText(lua_State* L, int t, TftLpText& x) {
-  if (lua_getfield(L, t, "font") != LUA_TNIL) {
-    const lua_Number f = (lua_type(L, -1) == LUA_TNUMBER) ? lua_tonumber(L, -1) : 0;
-    if (lua_toboolean(L, -1) && f != 14 && f != 16 && f != 22 && f != 28)
-      luaL_error(L, "tft: font must be 14, 16, 22 or 28");
-    x.font = static_cast<uint8_t>(f);                // false = default
+  if (lua_getfield(L, t, "gap") != LUA_TNIL) {
+    const lua_Number g = (lua_type(L, -1) == LUA_TNUMBER) ? lua_tonumber(L, -1) : -1;
+    if (lua_toboolean(L, -1) && !(g >= 0 && g <= 20)) luaL_error(L, "tft: gap must be 0..20");
+    x.gap = lua_toboolean(L, -1) ? static_cast<uint8_t>(g) + 1 : 0;    // false = default
   }
   lua_pop(L, 1);
 
@@ -362,6 +378,12 @@ void readBlock(lua_State* L, int t, TftLpBlock& b) {
   luaL_checkstack(L, 12, "tft");
   checkKeys(L, t, WHAT[b.type], FIELDS[b.type]);
   getText(L, t, "title", b.title, sizeof(b.title));
+  getColor(L, t, b.title_color, "title_color");
+  static constexpr uint8_t SIZES[] = {14, 16, 22, 28, 48, 0}, TITLE[] = {14, 16, 22, 0},
+                           TEXT[] = {14, 16, 22, 28, 0};
+  getFont(L, t, "title_font", b.title_font, TITLE, "14, 16 or 22");
+  if (b.type == TFT_LP_VALUE) getFont(L, t, "font", b.font, SIZES, "14, 16, 22, 28 or 48");
+  else                        getFont(L, t, "font", b.font, TEXT, "14, 16, 22 or 28");
   if (lua_getfield(L, t, "stale") != LUA_TNIL) {
     const lua_Number s = (lua_type(L, -1) == LUA_TNUMBER) ? lua_tonumber(L, -1) : 0;
     b.stale_s = (s < 0) ? 0 : (s > 65535) ? 65535 : static_cast<uint16_t>(s);
