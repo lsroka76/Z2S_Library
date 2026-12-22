@@ -40,6 +40,7 @@
 
 #include "z2s_lua_web_gui.h"
 #include "z2s_channels_export.h"
+#include "z2s_diag.h"
 
 #if defined(USE_TFT_DISPLAY)
 #include "src/tft/tft_web.h"   // TFT: "TFT Display" tab + /tft editor routes
@@ -100,6 +101,9 @@ uint16_t gateway_extra_host_text;
 uint16_t identity_guid_text, identity_authkey_text, identity_confirm_text;
 uint16_t identity_result_label;
 uint16_t gateway_solar_location_text;
+#if Z2S_DIAG_ENABLED
+uint16_t diag_status_label, diag_hours_selector;
+#endif
 uint16_t use_new_at_model_switcher;
 uint16_t zigbee_ncp_disabled_switcher;
 uint16_t status_led_type_selector;
@@ -562,6 +566,10 @@ volatile PushoverMessageGUIState previous_pushover_message_gui_state =
 #define GUI_CB_SAVE_NCP_PINS_FLAG   0x010F
 #define GUI_CB_SAVE_C6_BOARD_FLAG   0x0110
 #define GUI_CB_RESTORE_IDENTITY_FLAG 0x0111
+#define GUI_CB_DIAG_START_FLAG       0x0112
+#define GUI_CB_DIAG_RESTART_FLAG     0x0113
+#define GUI_CB_DIAG_STOP_FLAG        0x0114
+#define GUI_CB_DIAG_DELETE_FLAG      0x0115
 
 /*****************************************************************************/
 // Host names the GUI accepts (request guard in Z2S_ESPUI.h). IP addresses,
@@ -1748,6 +1756,96 @@ static void fillC6BoardInfo(char *buf, size_t buf_size, const char *msg) {
 
 /*****************************************************************************/
 
+#if Z2S_DIAG_ENABLED
+
+static void GUI_updateDiagStatus(const char *message = nullptr) {
+
+	char buf[512];
+	size_t len = 0;
+
+	if (message)
+		len = snprintf(buf, sizeof(buf),
+		               "<span style='color:#f87171'><b>%s</b></span><br>", message);
+	len += Z2S_diagStatus(buf + len, sizeof(buf) - len, true);
+
+	// Plain link: an ESPUI button cannot start a browser download
+	if (Z2S_diagHasReport())
+		snprintf(buf + len, sizeof(buf) - len,
+		         "<br><a href=\"/diag/report\" download style=\"color:white;\">"
+		         "<b>Download report</b></a>");
+
+	// sent only when it changes: a redrawn link could miss a click
+	const char *shown = ESPUI.getControl(diag_status_label)->getValueCstr();
+	if (!shown || strcmp(shown, buf))
+		ESPUI.updateLabel(diag_status_label, buf);
+}
+
+void Z2S_updateDiagGUI() {
+
+	if (diag_status_label) GUI_updateDiagStatus();
+}
+
+static void buildDiagnosticsGUI(uint16_t gatewaytab) {
+
+	ESPUI.addControl(
+	  Control::Type::Separator, "Diagnostics", empty_str, Control::Color::None,
+	  gatewaytab);
+
+	auto diag_panel = ESPUI.addControl(
+	  Control::Type::Label, "Diagnostic mode - records the log for a problem "
+	  "report", empty_str, Control::Color::Dark, gatewaytab);
+	ESPUI.setElementStyle(diag_panel, clearLabelStyle);
+	ESPUI.setPanelWide(diag_panel, true);
+
+	diag_status_label = ESPUI.addControl(
+	  Control::Type::Label, empty_str, empty_str, Control::Color::Dark,
+	  diag_panel);
+	ESPUI.reserveValue(diag_status_label, 511);
+	ESPUI.setElementStyle(
+	  diag_status_label,
+	  "width: calc(100% - 10px); margin: 0 5px 10px 5px; "
+	  "background-color: unset; text-align: left;");
+
+	diag_hours_selector = ESPUI.addControl(
+	  Control::Type::Select, "Turn off after", (long int)Z2S_DIAG_HOURS_DEFAULT,
+	  Control::Color::Dark, diag_panel, generalCallback);
+	ESPUI.addControl(
+	  Control::Type::Option, "2 hours", (long int)2, Control::Color::None,
+	  diag_hours_selector);
+	ESPUI.addControl(
+	  Control::Type::Option, "8 hours", (long int)8, Control::Color::None,
+	  diag_hours_selector);
+	ESPUI.addControl(
+	  Control::Type::Option, "24 hours", (long int)24, Control::Color::None,
+	  diag_hours_selector);
+	ESPUI.setElementStyle(
+	  diag_hours_selector,
+	  "width: calc(20% - 10px); min-width: 110px; margin: 0 5px 10px 5px;");
+
+	static const struct {
+		const char *label;
+		uint32_t flag;
+	} buttons[] = {
+	  {"Start", GUI_CB_DIAG_START_FLAG},
+	  {"Restart and record", GUI_CB_DIAG_RESTART_FLAG},
+	  {"Stop", GUI_CB_DIAG_STOP_FLAG},
+	  {"Delete report", GUI_CB_DIAG_DELETE_FLAG},
+	};
+	for (const auto &button : buttons) {
+		auto id = ESPUI.addControl(
+		  Control::Type::Button, empty_str, button.label, Control::Color::Dark,
+		  diag_panel, gatewayCallback, (void *)button.flag);
+		ESPUI.setElementStyle(
+		  id, "width: calc(20% - 10px); min-width: 110px; margin: 0 5px 10px 5px;");
+	}
+
+	GUI_updateDiagStatus();
+}
+
+#endif  // Z2S_DIAG_ENABLED
+
+/*****************************************************************************/
+
 void buildGatewayTabGUI() {
 
 	Z2S_LOCAL_BUF(char, general_purpose_gui_buffer, 1024, 1024);
@@ -1801,6 +1899,10 @@ void buildGatewayTabGUI() {
 	  "background-color: unset; font-size: 8 px; font-style: normal; "
 	  "font-weight: normal;");
 	ESPUI.setPanelWide(gateway_memory_info, true);
+
+#if Z2S_DIAG_ENABLED
+	buildDiagnosticsGUI(gatewaytab);
+#endif
 
 	auto gateway_settings_label = ESPUI.addControl(
 	  Control::Type::Label, "Gateway settings", empty_str, Control::Color::Dark,
@@ -6620,6 +6722,9 @@ void Z2S_startWebGUI() {
 
 		// channel list for writing Lua scripts (Supla channels tab link)
 		Z2S_registerChannelsExportRoute(server);
+#if Z2S_DIAG_ENABLED
+		Z2S_registerDiagRoute(server);
+#endif
 
 		server->on("/partition", HTTP_GET, [](AsyncWebServerRequest *request) {
 			const AsyncWebParameter *pLabel = request->getParam("label");
@@ -6849,6 +6954,10 @@ void Z2S_updateWebGUI() {
 
 	updateLabel_P(gateway_memory_info, memory_info_gui_buffer);
 	//ESPUI.updateLabel(gateway_memory_info, memory_info_gui_buffer);
+
+#if Z2S_DIAG_ENABLED
+	Z2S_updateDiagGUI();
+#endif
 
 	// GUI string buffer statistics every 15 minutes (fragmentation check).
 	static uint32_t last_gui_str_stats_ms = 0;
@@ -12600,6 +12709,38 @@ void gatewayCallback(BasicControl *sender, int type, void *param) {
 
 				_use_new_at_model = use_new_at_model;
 		} break;
+
+
+#if Z2S_DIAG_ENABLED
+		case GUI_CB_DIAG_START_FLAG:
+		case GUI_CB_DIAG_RESTART_FLAG: {
+
+			if (type != B_UP) break;
+
+			const char *error = Z2S_diagStart(
+			  ESPUI.getControl(diag_hours_selector)->getValueInt());
+			GUI_updateDiagStatus(error);
+			if (!error && ((uint32_t)param == GUI_CB_DIAG_RESTART_FLAG))
+				SuplaDevice.scheduleSoftRestart(1000);
+		} break;
+
+
+		case GUI_CB_DIAG_STOP_FLAG: {
+
+			if (type != B_UP) break;
+
+			Z2S_diagStop();
+			GUI_updateDiagStatus();
+		} break;
+
+
+		case GUI_CB_DIAG_DELETE_FLAG: {
+
+			if (type != B_UP) break;
+
+			GUI_updateDiagStatus(Z2S_diagDelete());
+		} break;
+#endif
 
 
 		case GUI_CB_RESTORE_IDENTITY_FLAG: {

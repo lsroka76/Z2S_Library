@@ -24,7 +24,7 @@ The rest of the name tells you what the file contains:
 
     !!! warning
         Don't write an `update_only` file at `0x10000` on an 8 MB board. These boards have two program slots, and after an online update the gateway may be running from the second one, so the board would keep starting the old version.
-- **`logs`** or **`no_logs`**: `logs` builds print detailed messages on the serial port, which helps with debugging. Use `no_logs` for everyday use.
+- **`logs`** or **`no_logs`**: `logs` builds print detailed messages on the serial port and can [record them for a problem report](../user-guide/troubleshooting.md#sending-a-report-of-a-problem), which helps with debugging. Use `no_logs` for everyday use.
 
 !!! tip "Which S3 file?"
     The PSRAM type decides. Modules and chips marked R8 have octal PSRAM: use `S3_Host.8MB.OTA`. Those marked R2 have quad PSRAM: use `S3_Host.4MB.no_OTA`. With the wrong file the gateway runs without PSRAM, so Lua doesn't start.

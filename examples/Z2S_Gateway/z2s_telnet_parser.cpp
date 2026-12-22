@@ -14,6 +14,7 @@
 #include <z2s_littlefs_config.h>
 #include "z2s_telnet_server.h"
 #include "z2s_values_snapshot.h"
+#include "z2s_diag.h"
 
 namespace {
 
@@ -598,6 +599,41 @@ void cmdRestart(const Args &a) {
   Supla::Storage::ConfigInstance()->commit();
   SuplaDevice.scheduleSoftRestart(restart_ms);
 }
+
+#if Z2S_DIAG_ENABLED
+void cmdDiag(const Args &a) {
+  const char *error = nullptr;
+  uint32_t hours = Z2S_DIAG_HOURS_DEFAULT;
+
+  if (a.is(0, "START") || a.is(0, "BOOT")) {
+    if (a.has(1) && !a.u32(1, hours, 1, Z2S_DIAG_HOURS_MAX, "time (h)")) return;
+    error = Z2S_diagStart(hours);
+    if (!error && a.is(0, "BOOT")) {
+      TOUT("\n\rRecording is on, restarting the gateway...");
+      SuplaDevice.scheduleSoftRestart(1000);
+      return;
+    }
+  } else if (a.is(0, "STOP")) {
+    Z2S_diagStop();
+  } else if (a.is(0, "DELETE")) {
+    error = Z2S_diagDelete();
+  } else if (a.has(0) && !a.is(0, "STATUS")) {
+    TOUT("\n\rUse START, BOOT, STOP, STATUS or DELETE");
+    return;
+  }
+  char status[256];
+  Z2S_diagStatus(status, sizeof(status), false);
+  TOUT("\n\r%s", error ? error : status);
+}
+
+void cmdReport(const Args &) {
+  if (Z2S_diagTelnetReport())
+    TOUT("\n\r");
+  else
+    TOUT("\n\r%s", Z2S_diagHasReport() ? "Not enough memory"
+         : "No finished report - see DIAG STATUS");
+}
+#endif
 
 void cmdOpenNetwork(const Args &a) {
   uint8_t time_s = 180;
@@ -1226,6 +1262,12 @@ const TelnetCommand TELNET_COMMANDS[] = {
    "Locked identity only: generate a new one (new device in Cloud)"},
   {"CONFIG-PRUNE", nullptr, 0, 1, 0, cmdConfigPrune, "[CONFIRM]",
    "Config keys/files of removed channels: list, CONFIRM removes"},
+#if Z2S_DIAG_ENABLED
+  {"DIAG", nullptr, 0, 2, 0, cmdDiag, "[START|BOOT|STOP|STATUS|DELETE] [hours]",
+   "Diagnostic mode: record the log to flash (BOOT = with a restart)"},
+  {"REPORT", nullptr, 0, 0, 0, cmdReport, "",
+   "Print the report of the last recording"},
+#endif
   {"RESTART", nullptr, 0, 1, 0, cmdRestart, "[delay_ms]", "Restart gateway"},
   {"START-GUI", nullptr, 0, 2, 0, cmdStartGui, "[mode] [flags]",
    "Start web GUI"},

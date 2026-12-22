@@ -149,6 +149,9 @@ void Z2S_stopWebGUI();
 
 void Z2S_updateWebGUI();
 
+// "Diagnostics" section of the Gateway tab (logs builds only)
+void Z2S_updateDiagGUI();
+
 void Z2S_loopWebGUI();
 
 void Z2S_startUpdateServer();

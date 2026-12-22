@@ -1,4 +1,5 @@
 #include "z2s_telnet_server.h"
+#include "z2s_diag.h"
 #include <Z2S_log.h>
 
 #include <esp_random.h>
@@ -241,11 +242,17 @@ static void onTelnetConnect(String ip) {
 
 static void onTelnetDisconnect(String ip) {
   log_i("Telnet: %s disconnected", ip.c_str());
+#if Z2S_DIAG_ENABLED
+  Z2S_diagTelnetCancel();  // REPORT of the previous session
+#endif
   s_auth_state = TelnetAuthState::WAIT_PASSWORD;
 }
 
 static void onTelnetReconnect(String ip) {
   log_i("Telnet: %s reconnected", ip.c_str());
+#if Z2S_DIAG_ENABLED
+  Z2S_diagTelnetCancel();  // REPORT of the previous session
+#endif
   telnet.clearInput();
   // a reconnect is a new client socket: it must log in again
   if (isLockedOut()) {

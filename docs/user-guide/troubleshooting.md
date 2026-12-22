@@ -25,6 +25,25 @@ The gateway allows only a few GUI windows at a time, and opening another one dis
 
 The engine gives way when the gateway runs short of memory. The reason is shown in `Lua VM Telemetry`. See [When Lua doesn't start or stops by itself](lua.md#when-lua-doesnt-start-or-stops-by-itself).
 
+## Sending a report of a problem
+
+Since 1.9.40 the gateway can record its log to its own flash memory, so you can report a problem without a serial cable. This is called diagnostic mode. It is only in the `logs` files; `no_logs` files have no log to record.
+
+1. Install the `logs` file of the version you use, as an `update_only` file. Your settings, devices and channels stay. Boards with OTA take it in the Update Center (upload the file, because the online update keeps the kind of file you have now); on 4 MB (`no_OTA`) boards write it over USB. See [Pick the right file](../getting-started/install.md#pick-the-right-file).
+2. Open the `Gateway` tab and find `Diagnostics`. Choose when the recording should turn itself off (2, 8 or 24 hours) and click `Start`. If the problem happens while the gateway starts, click `Restart and record` instead.
+3. Repeat the problem.
+4. Click `Stop`, then `Download report`. You get one text file, `z2s_report_<gateway name>.txt`. Attach it to your forum post and write at what time the problem happened.
+5. Go back to the `no_logs` file if you used it before. Download the report first: a `no_logs` build has no button for it.
+
+The recording goes on after a restart, also after a crash. The report then says why the gateway restarted and, after a crash, where in the program it happened. The last seconds before a power cut are lost.
+
+The report starts with the firmware version, memory, Supla status and the list of Zigbee devices. The log follows. Only the newest part is kept: 256 KB on boards with 4 MB of flash, 512 KB or 1 MB on bigger ones. In the logs measured so far that is at least the last 15 minutes on 4 MB boards and the last 30 minutes on the others, often much more, so stop the recording soon after the problem. The recording also ends by itself after 3 crashes in a row, each within a minute of the start, or when less than 100 KB of the gateway's file space is free. The report stays on the gateway until you click `Delete report` or start a new recording.
+
+!!! info "What the report doesn't contain"
+    The GUID and AuthKey, the e-mail address, the Wi-Fi name and password, the router's address (BSSID), SwitchBot tokens, the location, what Lua scripts print and the paths of their HTTP requests are replaced with `***` or a note. Addresses and names of Zigbee devices, names of your channels and local IP addresses stay in the report. Have a look at it before you post it in public.
+
+The same works in the [telnet console](../reference/telnet.md): `DIAG START 2`, `DIAG STOP`, then `REPORT`.
+
 ## More to come
 
 !!! note "This page is still being written"
@@ -35,5 +54,4 @@ The engine gives way when the gateway runs short of memory. The reason is shown 
     - Battery devices show stale values or don't respond to settings
     - The web GUI doesn't open or is slow
     - What the memory panel shows, and when to worry
-    - Collecting logs: serial `logs` builds and the [telnet console](../reference/telnet.md)
     - Resetting the Zigbee network or the whole gateway

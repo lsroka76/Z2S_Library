@@ -1,1 +1,2 @@
 -fno-exceptions
+-DSUPLA_INSECURE_DEBUG_INTERFACE=1

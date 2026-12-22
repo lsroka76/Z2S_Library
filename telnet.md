@@ -47,6 +47,8 @@ Telnet itself is not encrypted – use it only in your own network.
 | `MEMORY` | | Heap / flash statistics |
 | `TASKS` | | Task CPU usage |
 | `DIR` | | List LittleFS files |
+| `DIAG` | `[START\|BOOT\|STOP\|STATUS\|DELETE] [hours]` | `logs` builds only: record the log to flash for a problem report. `START` records for 2 hours or the given time (1..24), `BOOT` does the same and restarts the gateway, `DELETE` removes the report |
+| `REPORT` | | `logs` builds only: print the report of the last recording |
 | `STATE-STORAGE` | | Were the saved channel states restored at the last boot? |
 | `RESET-STATE-STORAGE` | `CONFIRM` | Clear the saved channel states at the next boot and restart – all channels start from defaults once, and the last sensor readings are not kept over this restart |
 | `CONFIG-INFO` | | Size of the Supla settings file (and what it is made of) and the state of the gateway's identity |
