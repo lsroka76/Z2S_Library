@@ -67,7 +67,8 @@ cp extras/tft/lv_conf.h "$(arduino-cli config get directories.user)/libraries/lv
 CI: `unified.yml`, build mode **devel_tft** builds `S3_Host_16MB_logs` and
 `S3_Host_16MB_no_logs` (`Z2S_Gateway.S3_Host.16MB.OTA.*`). The 16 MB build has
 its own online-update asset prefix (`z2s_version_info.cpp`), so it never pulls
-an 8 MB image. It is not in `full_release` yet.
+an 8 MB image. `full_release` builds both, `fast_no_logs` the no_logs one: the online
+update downloads them from the latest release.
 
 ### ESP32-S3 N8R2 (8 MB flash, 2 MB quad PSRAM): no-OTA build
 

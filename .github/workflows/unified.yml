@@ -151,14 +151,17 @@ jobs:
             "full_release": ["C6_Standalone_4MB_logs", "C6_Standalone_4MB_no_logs",
                              "C6_Standalone_8MB_logs", "C6_Standalone_8MB_no_logs",
                              "S3_Host_8MB_logs", "S3_Host_8MB_no_logs",
-                             "S3_Host_4MB_logs", "S3_Host_4MB_no_logs"],
+                             "S3_Host_4MB_logs", "S3_Host_4MB_no_logs",
+                             "S3_Host_16MB_logs", "S3_Host_16MB_no_logs"],
             "devel_logs_only": ["C6_Standalone_4MB_logs", "C6_Standalone_8MB_logs",
                                 "S3_Host_8MB_logs", "S3_Host_4MB_logs"],
             "fast_no_logs": ["C6_Standalone_4MB_no_logs", "C6_Standalone_8MB_no_logs",
-                             "S3_Host_8MB_no_logs", "S3_Host_4MB_no_logs"],
+                             "S3_Host_8MB_no_logs", "S3_Host_4MB_no_logs",
+                             "S3_Host_16MB_no_logs"],
             "devel_s3": ["S3_Host_8MB_logs", "S3_Host_8MB_no_logs",
                          "S3_Host_4MB_logs", "S3_Host_4MB_no_logs"],
-            # 16 MB TFT build only, until it joins the other modes
+            # TFT builds only; the 16 MB one is in the release modes too (its online
+            # update downloads from the latest release)
             "devel_tft": ["S3_Host_16MB_logs", "S3_Host_16MB_no_logs",
                           "S3_Host_8MB_TFT_noOTA_logs", "S3_Host_8MB_TFT_noOTA_no_logs"],
             "ncp_only": ["C6_NCP_4MB_logs", "C6_NCP_4MB_no_logs",
