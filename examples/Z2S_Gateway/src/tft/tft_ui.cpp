@@ -379,8 +379,9 @@ void fmtUptime(char* buf, size_t n, uint32_t s) {
 // ---------------------------------------------------------------------------
 // Top bar
 // ---------------------------------------------------------------------------
-void topBarSetTitle(const char* title) {
+void topBarSetTitle(const char* title, uint32_t color) {
   setText(s_top_title, title);
+  setTextColor(s_top_title, color);
 }
 
 static void topBarUpdate() {

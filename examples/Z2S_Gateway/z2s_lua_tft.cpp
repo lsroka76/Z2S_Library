@@ -126,8 +126,8 @@ uint32_t popColor(lua_State* L) {
   return c;
 }
 
-void getColor(lua_State* L, int t, uint32_t& dst) {
-  if (lua_getfield(L, t, "color") == LUA_TNIL) { lua_pop(L, 1); return; }
+void getColor(lua_State* L, int t, uint32_t& dst, const char* key = "color") {
+  if (lua_getfield(L, t, key) == LUA_TNIL) { lua_pop(L, 1); return; }
   dst = popColor(L);
 }
 
@@ -251,10 +251,11 @@ void readText(lua_State* L, int t, TftLpText& x) {
     TftLpItem& it = x.items[i - 1];
     if (lua_rawgeti(L, -1, i) == LUA_TTABLE) {
       const int e = lua_gettop(L);
-      checkKeys(L, e, "a text item", "text|time|color");
+      checkKeys(L, e, "a text item", "text|time|color|time_color");
       getText(L, e, "text", it.text, sizeof(it.text));
       getText(L, e, "time", it.time, sizeof(it.time));
       getColor(L, e, it.color);
+      getColor(L, e, it.time_color, "time_color");
       lua_pop(L, 1);
     } else {
       popText(L, "items[]", it.text, sizeof(it.text));
@@ -409,8 +410,9 @@ int Z2S_luaTftPage(lua_State* L) {
   if (!p) return fail(L, "low memory");
   memset(p, 0, sizeof(*p));
 
-  checkKeys(L, 2, "a page", "title|blocks");
+  checkKeys(L, 2, "a page", "title|title_color|blocks");
   getText(L, 2, "title", p->title, sizeof(p->title));
+  getColor(L, 2, p->title_color, "title_color");
   if (lua_getfield(L, 2, "blocks") != LUA_TTABLE)
     return luaL_error(L, "tft: blocks must be a list of tables");
   const lua_Integer n = luaL_len(L, -1);

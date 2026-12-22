@@ -392,7 +392,7 @@ void drawText(BlockUi& b, const TftLpBlock& d) {
     const int32_t lines = (b.h - 5 - y) / lh;
     if (lines < 1) break;
     if (it.time[0]) {
-      label(b.obj, &z2s_font_14, COL_MUTED, it.time, PAD, y + (lh - lineH(&z2s_font_14)) / 2, tw - 6);
+      label(b.obj, &z2s_font_14, rgb(it.time_color, COL_MUTED), it.time, PAD, y + (lh - lineH(&z2s_font_14)) / 2, tw - 6);
     }
     lv_point_t sz;
     lv_text_get_size(&sz, it.text, f, 0, 0, w, LV_TEXT_FLAG_NONE);
@@ -798,13 +798,14 @@ void buildAll() {
 
   char title[TFT_LP_TITLE_LEN];
   uint8_t n = 0;
-  const bool have = tftLpPageInfo(s_page, title, sizeof(title), n);
+  uint32_t color = 0;
+  const bool have = tftLpPageInfo(s_page, title, sizeof(title), n, &color);
   if (!title[0]) {
     const char* t = layout().pages[s_page - 1].title;
     if (t[0]) snprintf(title, sizeof(title), "%s", t);
     else      snprintf(title, sizeof(title), "Page %u", s_page);
   }
-  topBarSetTitle(title);
+  topBarSetTitle(title, rgb(color, COL_TEXT));
 
   if (!s_data) s_data = static_cast<TftLpBlock*>(lv_malloc_zeroed(sizeof(TftLpBlock)));
   if (!have || !s_data) {

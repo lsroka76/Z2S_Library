@@ -353,6 +353,41 @@ static void testJson() {
     // filter made "switch" an array: the object key "0" is not kept
     CHECK(jsonGet(d.as<JsonVariantConst>(), "switch.0.apower").isNull());
   }
+  // "*": one field of every array element
+  {
+    JsonDocument d, f;
+    extract("{\"news\":[{\"title\":\"A\",\"n\":1,\"x\":9},{\"n\":2},null,{\"title\":\"D\",\"src\":{\"id\":\"z\"}}],\"o\":{\"title\":\"no\"}}",
+            {"news.*.title", "news.*.n", "news.*.src.id", "o.*.title"}, d, f);
+    JsonVariantConst r = d.as<JsonVariantConst>();
+    auto list = [&](const char *p) {
+      std::string s;
+      bool ok = jsonEach(r, p, [&](JsonVariantConst e) {
+        s += e.is<const char *>() ? e.as<const char *>() : e.is<int>() ? std::to_string(e.as<int>()) : "-";
+        return true;
+      });
+      return ok ? s : std::string("no list");
+    };
+    CHECK(list("news.*.title") == "A--D");
+    CHECK(list("news.*.n") == "12--");
+    CHECK(list("news.*.src.id") == "---z");
+    CHECK(list("news") == "----");
+    CHECK(list("news.*") == "----");
+    CHECK(list("o.*.title") == "no list");
+    CHECK(list("gone.*.title") == "no list");
+    CHECK(r["news"][0]["x"].isNull());                        // filtered out
+    int n = 0;
+    CHECK(jsonEach(r, "news.*.title", [&](JsonVariantConst) { return ++n < 2; }) && n == 2);
+  }
+  {
+    JsonDocument d, f;
+    extract("[{\"t\":1},{\"t\":2}]", {"*.t", "1.t"}, d, f);
+    int sum = 0;
+    CHECK(jsonEach(d.as<JsonVariantConst>(), "*.t", [&](JsonVariantConst e) { sum += e.as<int>(); return true; }));
+    CHECK(sum == 3);
+    CHECK(jsonGet(d.as<JsonVariantConst>(), "1.t").as<int>() == 2);
+  }
+  CHECK(jsonPathOk("a.*.b") && jsonPathOk("*") && jsonPathOk("a.b*.c*"));
+  CHECK(!jsonPathOk("a.*.b.*.c"));
   // bad paths
   {
     JsonDocument f;

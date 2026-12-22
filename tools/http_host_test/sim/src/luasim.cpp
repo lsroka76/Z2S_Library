@@ -137,6 +137,22 @@ int main(int argc, char **argv) {
     R.arr = nil
   )"));
 
+  printf("-- one field of every element\n");
+  CHECK(runLua(L, R"(
+    z2s.http({url=P.."/news", json={"news.*.title","news.*.url","news.0.title","gone.*.x"}}, function(r) R.news = r end)
+  )"));
+  CHECK(pump(L, 5000, 1) == 1);
+  CHECK(runLua(L, R"(
+    local r = R.news
+    assert(r.ok, tostring(r.err))
+    local t, u = r.values["news.*.title"], r.values["news.*.url"]
+    assert(#t == 64 and #u == 64)                      -- C6 limit
+    assert(t[1] == "Zażółć" and #t[2] == 256 and t[3] == false and t[4] == "t4")
+    assert(u[1] == "https://x/1" and u[2] == false and u[3] == "https://x/3" and u[4] == 4)
+    assert(r.values["news.0.title"] == "Zażółć" and r.values["gone.*.x"] == nil)
+    R.news = nil
+  )"));
+
   printf("-- argument errors (script bugs raise errors)\n");
   CHECK(runLua(L, R"(
     local function bad(...) local ok, e = pcall(z2s.http, ...) assert(not ok, "no error") return e end
@@ -153,6 +169,7 @@ int main(int argc, char **argv) {
     assert(bad({url=P, timeout=31}):find("timeout"))
     assert(bad({url=P, json={}}):find("json"))
     assert(bad({url=P, json={"a..b"}}):find("json path"))
+    assert(bad({url=P, json={"a.*.b.*.c"}}):find("json path"))
     assert(bad({url=P, json={"a\0b"}}):find("json path"))
     assert(bad({url=P, json={1,2,3,4,5,6,7,8,9}}):find("json"))
     assert(bad({url=P, json=5}):find("json"))

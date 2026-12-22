@@ -15,6 +15,11 @@ HOURLY = json.dumps({"hourly": {"time": ["2026-12-21T%02d:00" % (k % 24) for k i
                                 "t": [k - 0.5 for k in range(90)],
                                 "code": [3, None, 71, True, {"a": 1}, [1]], "none": []}})
 
+NEWS = json.dumps({"news": [
+    {"title": "Zażółć", "url": "https://x/1", "skip": "a" * 50},
+    {"title": "B" * 700, "url": None},
+    {"url": "https://x/3"}] + [{"title": "t%d" % k, "url": k} for k in range(4, 80)]})
+
 class H(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     def log_message(self, *a): pass
@@ -50,6 +55,7 @@ class H(BaseHTTPRequestHandler):
         if p == "/json": return self.send(200, OWM)
         if p == "/forecast": return self.send(200, FORECAST)
         if p == "/hourly": return self.send(200, HOURLY)
+        if p == "/news": return self.send(200, NEWS)
         if p == "/chunked": return self.chunked(OWM)
         if p == "/chunked-big": return self.chunked(BIG, (4096, 3000, 17))
         if p == "/close":

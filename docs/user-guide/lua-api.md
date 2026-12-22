@@ -47,7 +47,7 @@ Events for `z2s.on()` and `z2s.watch()`, by name:
 | Thermostat | `"hvac_heating"`, `"hvac_cooling"`, `"hvac_standby"` |
 | Gateway, cyclic (`z2s.GATEWAY`) | `"tick1"`, `"tick5"`, `"tick30"`, `"tick60"` (every 1, 5, 30, 60 s) and `"tick24h"` |
 | Gateway, clock and sun (`z2s.GATEWAY`) | `"minute"` (every full minute), `"hour"` (HH:00), `"midnight"`, `"sunrise"`, `"sunset"`, `"time_synced"` (once, when the clock first becomes valid) |
-| Gateway, state (`z2s.GATEWAY`) | `"script_started"`, `"supla_ready"`, `"supla_lost"`, `"zigbee_started"`, `"pairing_on"`, `"pairing_off"`, `"gui_started"` |
+| Gateway, state (`z2s.GATEWAY`) | `"script_started"`, `"network_ready"`, `"network_lost"`, `"supla_ready"`, `"supla_lost"`, `"zigbee_started"`, `"pairing_on"`, `"pairing_off"`, `"gui_started"` |
 | Gateway button (`z2s.GATEWAY`) | `"click2"`, `"click3"`, `"click4"`: clicks of the gateway's own button |
 | User events (`z2s.GATEWAY`) | `"user1"` … `"user8"`, see [User events](#user-events) |
 
@@ -57,8 +57,9 @@ Notes:
 - Subscribing to a `tick*` event starts the gateway's cyclic timer if it isn't running. That timer is shared with local actions.
 - `"tick1"` runs your handler every second, so keep it short. On the C6 the garbage collector also runs more often.
 - `"script_started"` is the first event after every start or reload of the script. It needs no subscription to arrive at `on_event()`, and `z2s.on(z2s.GATEWAY, "script_started", fn)` works as usual.
+- `"network_ready"` comes when the gateway has joined the Wi-Fi and has an address, also after a break; `"network_lost"` when the Wi-Fi is gone. The state is checked once a second. `"network_ready"` doesn't promise that a server on the internet answers, so still check `r.ok` after a request.
 - `"supla_ready"` comes after every registration with the Supla server, so also after a reconnect. `"supla_lost"` comes when a registered gateway loses the server (network or server down), but not on a planned restart.
-- `"zigbee_started"` and `"supla_ready"` often come before the script has started. Read [`z2s.status()`](#gateway-state) in `"script_started"` to learn the state at start, and use the events for later changes.
+- `"zigbee_started"`, `"network_ready"` and `"supla_ready"` often come before the script has started. Read [`z2s.status()`](#gateway-state) in `"script_started"` to learn the state at start, and use the events for later changes.
 - On the gateway's button, 1 click opens or closes Zigbee pairing, 5 clicks start the web GUI and 10 clicks enter config mode, so only 2, 3 and 4 clicks are free.
 - Clock and sun events need a synchronised clock (and, for sun events, a location). A sun event that already passed when the gateway started is not sent that day.
 - Z2S's own numeric event IDs can be used too: `0x4000`–`0xFFFF`, except `0x6000`–`0x6063`. A callback receives an event by its name when it has one, otherwise as a number.
@@ -181,14 +182,14 @@ A script can fill whole pages of the 3.5" TFT display: weather, energy prices, s
 First give the page to the script: open `TFT Display` in the web GUI (or `http://<gateway>/tft`), choose a page and set its layout to **Lua page**. Page numbers in Lua are the page numbers in that editor, 1–12. Any of them can also be the start page. On the display, tap **Pages** for the next page or hold it for a list of all pages.
 
 ```lua
-z2s.tft_page(page, {title = "...", blocks = {block, ...}}) -> true | false, error
+z2s.tft_page(page, {title = "...", title_color = "blue", blocks = {block, ...}}) -> true | false, error
 z2s.tft_page(page)                          -- clears the page
 z2s.tft_set(page, id, {field = value, ...}) -> true | false, error
 z2s.tft_show(page [, wake])                 -> true | false, error
 z2s.on_tap([page,] fn)                      -> true | false, error
 ```
 
-- `z2s.tft_page()` describes the page: a title and up to 12 blocks. Call it once, at the top of the script.
+- `z2s.tft_page()` describes the page: a title (`title_color` is optional: its colour in the top bar) and up to 12 blocks. Call it once, at the top of the script.
 - `z2s.tft_set()` changes one block. Only the fields you give change; `false` clears a field. Lists (`rows`, `cards`, `items`, `series`, `x`, `icons`) are always replaced as a whole.
 - `z2s.tft_show()` opens a page on the display. With `wake = true` it also wakes a dimmed or sleeping display, if "wake on alert" is set in the TFT settings.
 - Without a display, all of them return `false, "no display"`, so one script runs on every gateway. For a page that isn't set to **Lua page** they return `false` and a hint; the data is kept and shows up when you change the layout.
@@ -226,7 +227,7 @@ And the fields of its type (all optional):
 | `list` | `rows = {{"label", "value", color = "green"}, ...}`, up to 8 |
 | `cards` | `cards = {{title=, value=, value2=, sub=, icon=, color=}, ...}`, up to 8 side by side |
 | `chart` | `series = {{data = {...}, kind = "line" or "bar", name=, color=, colors = {...}, min=, max=}, ...}` (1 or 2 series, 96 points each), `x = {"00", "01", ...}`, `icons = {...}` (up to 48, drawn above the chart), `mark` (point to highlight), `note` (text on the right) |
-| `text` | `items = {"text", {text=, time=, color=}, ...}`, up to 6; long texts wrap. `font`: text size `14`, `16` (default), `22` or `28` |
+| `text` | `items = {"text", {text=, time=, color=}, ...}`, up to 6; long texts wrap. `time_color`: colour of `time` (grey by default). `font`: text size `14`, `16` (default), `22` or `28` |
 | `icon` | `icon`, `sub`, `color` |
 
 - Texts and numbers are both fine as values. Format numbers yourself: `string.format("%.1f°C", t)`.
@@ -265,7 +266,7 @@ Sends an HTTP or HTTPS request and returns at once with the request's id. When t
 | `method` | `"GET"` (default), `"POST"` (default when `body` is set), `"PUT"`, `"PATCH"`, `"DELETE"` or `"HEAD"`. |
 | `headers` | Table of `name = value`, e.g. `{Authorization = "Bearer abc"}`. Up to 768 bytes. `Host`, `Content-Length`, `Connection` and similar are set by the gateway. |
 | `body` | String sent as the request body. Up to 2 KB (C6) or 8 KB (S3). Set `Content-Type` in `headers` yourself. |
-| `json` | A path or a list of up to 8 paths to read from a JSON answer, e.g. `{"main.temp", "weather.0.main"}`. A number in a path is an array index, counted from 0. |
+| `json` | A path or a list of up to 16 paths (8 on a C6) to read from a JSON answer, e.g. `{"main.temp", "weather.0.main"}`. A number in a path is an array index, counted from 0. A `*` takes every element: `"news.*.title"` is the list of all titles. One `*` per path. |
 | `keep_body` | With `json`: also return the raw body. |
 | `timeout` | Seconds for the whole request, 1–30 (default 10). |
 
@@ -276,7 +277,7 @@ The callback gets one table:
 | `r.ok` | `true` for an HTTP 2xx answer with no error. |
 | `r.status` | HTTP status code, `0` if there was no answer. |
 | `r.err` | Error text, or `nil`: `"timeout"`, `"no Wi-Fi"`, `"connect to host:port failed"`, `"TLS handshake with host failed"`, `"TLS handshake with host timed out (N s)"`, `"low memory (...)"`, `"json: ..."`, `"bad response: ..."`. |
-| `r.values` | With `json`: table of path → value (number, string, boolean, or a list). A missing value, `null` or an object gives `nil`. A path to an array gives a Lua list, counted from 1: `r.values["hourly.temperature_2m"][1]`. A `null`, object or array inside the list becomes `false`, so the positions stay right. Longer lists are cut at 384 elements (S3) or 64 (C6). |
+| `r.values` | With `json`: table of path → value (number, string, boolean, or a list). A missing value, `null` or an object gives `nil`. A path to an array gives a Lua list, counted from 1: `r.values["hourly.temperature_2m"][1]`. A `null`, object or array inside the list becomes `false`, so the positions stay right. Longer lists are cut at 384 elements (S3) or 64 (C6), texts at 512 bytes (S3) or 256 (C6). |
 | `r.body` | The body (not with `json` unless `keep_body`). Up to 2 KB (C6) or 16 KB (S3). If the Lua memory has no free block that big (C6 with a full arena), `r.body` is `nil`, `r.ok` is `false` and `r.err` says "low Lua memory: body (N B) dropped". On C6 prefer `json` paths: their values are small. |
 | `r.truncated` | `true` if the body was longer than that. |
 | `r.ms`, `r.tls`, `r.id` | Duration, `true` for HTTPS, the request's id. |
@@ -300,11 +301,26 @@ end)
 z2s.http("http://192.168.1.50/rpc/Switch.Set?id=0&on=true")
 z2s.http({url = "https://example.com/hook", body = '{"event":"door"}',
           headers = {["Content-Type"] = "application/json"}})
+
+-- News: one field of every array element. The lists match by position
+-- (false where an element has no such field).
+local function news()
+  z2s.http({url = "https://example.com/news.json", json = {"news.*.title", "news.*.published"}}, function(r)
+    local titles, times = r.values and r.values["news.*.title"], r.values and r.values["news.*.published"]
+    if not (r.ok and titles) then return end
+    for i, title in ipairs(titles) do print(times and times[i], title) end
+  end)
+end
+-- at once when the network is already up, otherwise when it comes
+z2s.on(z2s.GATEWAY, "network_ready", news)
+z2s.on(z2s.GATEWAY, "script_started", function()
+  if z2s.status("network") then news() end
+end)
 ```
 
 Good to know:
 
-- **Up to 8 requests** (4 on a C6 gateway) can be queued, running or waiting for their callback. Beyond that `z2s.http()` returns `nil, "busy"`. Requests run one at a time.
+- **Up to 8 requests** (4 on a C6 gateway) can be queued, running or waiting for their callback. Beyond that `z2s.http()` returns `nil, "busy"`. `z2s.status("http_free")` tells how many more fit. Requests run one at a time.
 - **HTTPS does not check the server's certificate** (the same as Pushover). The connection is encrypted, but a device that takes over your network could read it. Don't send passwords you also use elsewhere.
 - Redirects are followed up to 3 times for `GET` and `HEAD` (and after `303`). Your `headers` are only sent to the same host and port, not to a redirect target elsewhere.
 - **Memory (C6):** HTTPS uses a 1 KB TLS buffer when the server supports small TLS records (Pushover, Supla, most home servers) and 16 KB for servers that don't (many big clouds); the gateway remembers which. A request is refused with `"low memory"` rather than starve the gateway or trip the Lua memory guard. A JSON answer can be up to 8 KB on the C6 (48 KB on the S3); prefer APIs that let you pick fields. With `json`, only the values you ask for enter the script's memory.
@@ -436,6 +452,9 @@ z2s.status([field]) -> table | value
 | --- | --- |
 | `supla` | Supla status code (17 = registered and ready) |
 | `ready` | `true` when registered with the Supla server |
+| `network` | `true` when the gateway is on the Wi-Fi and has an address |
+| `http` | `z2s.http()` requests queued, running or waiting for their callback |
+| `http_free` | How many more requests fit |
 | `zigbee` | `true` when the Zigbee stack is running |
 | `pairing` | `true` while Zigbee pairing is open |
 | `time` | `true` when the clock is synchronised |

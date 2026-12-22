@@ -23,6 +23,7 @@
 #define SSLCLIENT_HALF_DUPLEX
 
 #include <ESP_SSLClient.h>
+#include <WiFi.h>
 #include <WiFiClient.h>
 
 ESP_SSLClient ssl_client;
@@ -754,6 +755,13 @@ void GatewayEvents::iterateAlways() {
   // Wall-clock & solar events (auto-active once clock is synced, 1 Hz check)
   if (!_disable_actions && ((millis_ms - _wall_clock_ms) >= 1000)) {
     _wall_clock_ms = millis_ms;
+
+    const bool network_up = (WiFi.status() == WL_CONNECTED);
+    if (network_up != _network_up) {
+      _network_up = network_up;
+      runAction(network_up ? Z2S_SUPLA_EVENT_ON_NETWORK_READY
+                           : Z2S_SUPLA_EVENT_ON_NETWORK_LOST);
+    }
 
     if (Supla::Clock::IsReady()) {
       time_t now = time(nullptr);

@@ -103,6 +103,7 @@ struct TftLpItem {
   char     time[12];
   char     text[196];
   uint32_t color;
+  uint32_t time_color;
 };
 
 struct TftLpText {
@@ -131,6 +132,7 @@ struct TftLpBlock {
 struct TftLpPage {
   uint32_t   layout_rev;             // changes with every z2s.tft_page(), 0 = empty
   char       title[TFT_LP_TITLE_LEN];
+  uint32_t   title_color;            // in the top bar
   uint8_t    n;
   TftLpBlock b[TFT_LP_BLOCKS];
 };
@@ -180,7 +182,8 @@ uint16_t tftIconByWmo(int code);
 uint32_t tftLpChangeCount();         // bumped by every change: cheap check
 uint32_t tftLpLayoutRev(uint8_t page);
 // title and block count; false when the page is empty
-bool     tftLpPageInfo(uint8_t page, char* title, size_t cap, uint8_t& n);
+bool     tftLpPageInfo(uint8_t page, char* title, size_t cap, uint8_t& n,
+                       uint32_t* title_color = nullptr);
 uint32_t tftLpBlockRev(uint8_t page, uint8_t index, uint32_t* age_s, uint16_t* stale_s);
 bool     tftLpCopyBlock(uint8_t page, uint8_t index, TftLpBlock& out);
 uint16_t tftLpTapMask();
