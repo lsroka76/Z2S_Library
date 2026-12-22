@@ -280,9 +280,8 @@ NODE_PATH=<that folder>/node_modules node extras/tft/tools/gen_icons.mjs
 
 ## Not done yet
 
-* Online update from the display: checked in the simulator only. The 16 MB images are built only
-  by `devel_tft` (a pre-release), so on a normal release the update ends with "File Not Found (404)"
-  until `full_release` / `fast_no_logs` build them too.
+* Online update from the display: checked in the simulator only.
+
 * Lua pages: checked in the simulator only, not on hardware yet (21 Dec 2026).
 
 * N8R2 build: first CI build and test on hardware.
