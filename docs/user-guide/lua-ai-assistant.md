@@ -33,7 +33,7 @@ invent them.
   handlers that run every few seconds; prefer z2s.time("hour") / z2s.sun("is_day") over the
   table forms there. On a C6 keep tables small and few.
 - Watchdog (cannot be caught, even by pcall): script top level 500 ms (C6: 30 ms) / 40,000 instructions;
-  each event callback 20 ms / 25,000 instructions. Never loop waiting for something.
+  each event callback 200 ms (C6: 20 ms) / 25,000 instructions. Never loop waiting for something.
 - Deep recursion fails ("C stack overflow"). Keep call depth small.
 - Max 32 distinct (channel, event) subscriptions. z2s.window/z2s.at share one ("minute").
 

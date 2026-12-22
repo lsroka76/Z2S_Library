@@ -72,7 +72,7 @@ The editor's buttons:
 - **Own task:** scripts run in their own low-priority task, on the S3's second core (the C6 has only one core). Together with the time limits below, a script can't hold up the gateway for long.
 - **Time limits:**
     - Running the script's top level (on load or reload) may take at most **500 ms on an S3 (30 ms on a C6 and before firmware 1.9.37) or 40,000 Lua instructions**.
-    - Each event callback, and the window check after loading, may take at most **20 ms or 25,000 instructions**.
+    - Each event callback, and the window check after loading, may take at most **200 ms on an S3 (20 ms on a C6 and before firmware 1.9.42) or 25,000 instructions**.
     - When a limit is exceeded, the code is stopped with an error, even inside `pcall()`, so an endless loop can't hang the gateway. `Lua VM Telemetry` counts these as watchdog trips.
 - **Crash guard (safe mode):**
     - If the gateway crashes twice while running Lua code, the script is blocked at the next start and the engine shows `SAFE MODE`. Fix the script, then click `Clear Safe Mode & Reload`.
