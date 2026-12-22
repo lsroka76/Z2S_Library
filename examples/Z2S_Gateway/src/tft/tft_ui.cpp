@@ -16,7 +16,7 @@ namespace tftui {
 // ---------------------------------------------------------------------------
 // State
 // ---------------------------------------------------------------------------
-static TftConfigFile s_layout;      // UI task copy of the live layout
+static TftConfigFile* s_layout = nullptr;   // UI task copy of the live layout (PSRAM)
 static TftSysSnap    s_sys;
 
 static lv_obj_t* s_scr        = nullptr;
@@ -37,7 +37,7 @@ static View    s_view = VIEW_HOME;
 static uint8_t s_page = 0;
 static uint8_t s_tick = 0;
 
-const TftConfigFile& layout() { return s_layout; }
+const TftConfigFile& layout() { return *s_layout; }
 const TftSysSnap&    sys()    { return s_sys; }
 View activeView()             { return s_view; }
 
@@ -422,7 +422,7 @@ static void topBarUpdate() {
   // clock
   char ampm[4];
   fmtClock(buf, sizeof(buf), ampm, sizeof(ampm), sy.now,
-           (s_layout.display.flags & TFT_DISP_FLAG_24H_CLOCK) != 0);
+           (s_layout->display.flags & TFT_DISP_FLAG_24H_CLOCK) != 0);
   if (ampm[0]) strncat(buf, ampm, sizeof(buf) - strlen(buf) - 1);
   setText(s_top_clock, buf);
 }
@@ -474,6 +474,13 @@ static void navMark(uint8_t active) {
   }
 }
 
+static void toastNoPages() {
+  char msg[96];
+  snprintf(msg, sizeof(msg), "No custom pages yet - add them at http://%s/tft",
+           s_sys.ip[0] ? s_sys.ip : "<gateway>");
+  toast(msg);
+}
+
 static void navClickCb(lv_event_t* e) {
   const uint8_t id = static_cast<uint8_t>(reinterpret_cast<uintptr_t>(lv_event_get_user_data(e)));
   modalClose();
@@ -485,10 +492,7 @@ static void navClickCb(lv_event_t* e) {
       int8_t next = (s_view == VIEW_PAGE) ? nextEnabledPage(static_cast<int8_t>(s_page))
                                           : nextEnabledPage(static_cast<int8_t>(s_page) - 1);
       if (next < 0) {
-        char msg[96];
-        snprintf(msg, sizeof(msg), "No custom pages yet - add them at http://%s/tft",
-                 s_sys.ip[0] ? s_sys.ip : "<gateway>");
-        toast(msg);
+        toastNoPages();
       } else {
         showView(VIEW_PAGE, static_cast<uint8_t>(next));
       }
@@ -505,6 +509,13 @@ static void navClickCb(lv_event_t* e) {
       showView(VIEW_LUA);
       break;
   }
+}
+
+// Hold on Pages: the list of all enabled pages
+static void navPagesHoldCb(lv_event_t*) {
+  modalClose();
+  if (enabledPageCount()) showView(VIEW_PAGE_LIST);
+  else                    toastNoPages();
 }
 
 void navBadge(uint8_t nav_id, uint8_t count, uint32_t color) {
@@ -550,8 +561,13 @@ static void buildNav() {
     lv_obj_set_style_border_side(b, LV_BORDER_SIDE_TOP, 0);
     lv_obj_set_style_border_color(b, lv_color_hex(COL_ACCENT), 0);
     lv_obj_set_style_border_width(b, 0, 0);
-    lv_obj_add_event_cb(b, navClickCb, LV_EVENT_CLICKED,
+    // CLICKED also follows a long press, SHORT_CLICKED does not
+    lv_obj_add_event_cb(b, navClickCb,
+                        (i == NAV_PAGES) ? LV_EVENT_SHORT_CLICKED : LV_EVENT_CLICKED,
                         reinterpret_cast<void*>(static_cast<uintptr_t>(i)));
+    if (i == NAV_PAGES) {
+      lv_obj_add_event_cb(b, navPagesHoldCb, LV_EVENT_LONG_PRESSED, nullptr);
+    }
     lv_obj_t* l = mkLabel(b, &z2s_font_14, COL_MUTED, TXT[i]);
     lv_obj_center(l);
     s_nav_btn[i] = b;
@@ -586,7 +602,7 @@ void showView(View v, uint8_t page) {
 
 static void applyView(View v, uint8_t page) {
   if (v == VIEW_PAGE) {
-    if (page >= TFT_MAX_PAGES || s_layout.pages[page].template_id == TFT_TPL_DISABLED) {
+    if (page >= TFT_MAX_PAGES || s_layout->pages[page].template_id == TFT_TPL_DISABLED) {
       v = VIEW_HOME;
     }
   }
@@ -601,7 +617,7 @@ static void applyView(View v, uint8_t page) {
       navMark(NAV_HOME);
       break;
     case VIEW_PAGE: {
-      const TftPageConfig& pg = s_layout.pages[page];
+      const TftPageConfig& pg = s_layout->pages[page];
       char title[32];
       if (pg.title[0]) snprintf(title, sizeof(title), "%s", pg.title);
       else             snprintf(title, sizeof(title), "Page %u", page + 1);
@@ -609,6 +625,11 @@ static void applyView(View v, uint8_t page) {
       pageBuild(s_content, page);
       navMark(NAV_PAGES);
     } break;
+    case VIEW_PAGE_LIST:
+      topBarSetTitle("Pages");
+      pageListBuild(s_content, s_page);
+      navMark(NAV_PAGES);
+      break;
     case VIEW_BROWSER:
       browserBuild(s_content);
       navMark(NAV_DEVICES);
@@ -627,9 +648,9 @@ static void applyView(View v, uint8_t page) {
 }
 
 void goHome() {
-  const uint8_t dp = s_layout.display.default_page;
+  const uint8_t dp = s_layout->display.default_page;
   if (dp >= 1 && dp <= TFT_MAX_PAGES &&
-      s_layout.pages[dp - 1].template_id != TFT_TPL_DISABLED) {
+      s_layout->pages[dp - 1].template_id != TFT_TPL_DISABLED) {
     showView(VIEW_PAGE, dp - 1);
   } else {
     showView(VIEW_HOME);
@@ -649,7 +670,8 @@ void openBrowserChannels(int16_t device_index) {
 using namespace tftui;
 
 void tftUiInit(lv_display_t* disp) {
-  tftConfigCopyOut(s_layout);
+  s_layout = tftConfigUiCopy();   // never null: the display is not started without it
+  tftConfigCopyOut(*s_layout);
   tftBridgeReadSys(s_sys, true);
 
   s_scr = lv_screen_active();
@@ -676,7 +698,7 @@ void tftUiInit(lv_display_t* disp) {
 }
 
 void tftUiReloadLayout() {
-  tftConfigCopyOut(s_layout);
+  tftConfigCopyOut(*s_layout);
   powerApplySettings();
   modalClose();
   // rebuild what is on screen with the new layout
@@ -737,7 +759,7 @@ bool tftUiFilterTouch(bool raw_pressed) {
 }
 
 void tftUiWake() {
-  if (s_layout.display.flags & TFT_DISP_FLAG_WAKE_ON_ALERT) powerWake();
+  if (s_layout->display.flags & TFT_DISP_FLAG_WAKE_ON_ALERT) powerWake();
 }
 
 #endif  // USE_TFT_DISPLAY

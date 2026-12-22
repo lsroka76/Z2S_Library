@@ -37,15 +37,15 @@
 // Constants & Limits
 // ============================================================================
 static constexpr uint32_t TFT_CFG_MAGIC       = 0x54465431UL; // "TFT1"
-static constexpr uint16_t TFT_CFG_VERSION     = 1;
-static constexpr uint8_t  TFT_MAX_PAGES       = 6;
+static constexpr uint16_t TFT_CFG_VERSION     = 2;   // 2 = 12 pages
+static constexpr uint8_t  TFT_MAX_PAGES       = 12;
 static constexpr uint8_t  TFT_MAX_SLOTS       = 6;   // Max slots (3x2 grid)
 static constexpr uint8_t  TFT_CH_NONE         = 0xFF;
 static constexpr size_t   TFT_SLOT_LABEL_LEN  = 20;  // 19 UTF-8 bytes + '\0'
 static constexpr size_t   TFT_PAGE_TITLE_LEN  = 16;  // 15 UTF-8 bytes + '\0'
 
-static constexpr const char TFT_CFG_FILE[]     = "tft_cfg_v1.z2s";
-static constexpr const char TFT_CFG_BAK_FILE[] = "tft_cfg_v1.bak";
+static constexpr const char TFT_CFG_FILE[]     = "tft_cfg_v2.z2s";
+static constexpr const char TFT_CFG_BAK_FILE[] = "tft_cfg_v2.bak";
 
 // ============================================================================
 // Enums (1 byte each)
@@ -151,26 +151,27 @@ struct TftDisplaySettings {
   uint8_t  idle_brightness;   // 5:      Dimmed backlight % (0..50)
   uint8_t  rotation;          // 6:      ST7796 rotation (1 or 3 = landscape)
   uint8_t  theme_id;          // 7:      0 = Dark
-  uint8_t  default_page;      // 8:      0 = Built-in Home, 1..6 = Custom Page 1..6
+  uint8_t  default_page;      // 8:      0 = Built-in Home, 1..12 = Custom Page 1..12
   uint8_t  flags;             // 9:      TFT_DISP_FLAG_* bitmask
   uint8_t  home_ch[2];        // 10..11: 2 headline Supla_channels pinned to Home & Night Clock
   uint8_t  night_brightness;  // 12:     Backlight % of the night clock (0 = off)
   uint8_t  reserved[3];       // 13..15
 };
 
-// Exactly 1,296 bytes (stored with CRC + .bak by z2s_little_fs)
+// Exactly 2,568 bytes (stored with CRC + .bak by z2s_little_fs). Keep it out
+// of internal RAM and off the stacks: every copy lives in PSRAM.
 struct TftConfigFile {
   uint32_t           magic;                  // 0..3:   TFT_CFG_MAGIC
   uint16_t           version;                // 4..5:   TFT_CFG_VERSION
   uint16_t           reserved;               // 6..7
   TftDisplaySettings display;                // 8..23:  16 bytes
-  TftPageConfig      pages[TFT_MAX_PAGES];   // 24..1295: 6 * 212 = 1272 bytes
+  TftPageConfig      pages[TFT_MAX_PAGES];   // 24..2567: 12 * 212 = 2544 bytes
 };
 
 static_assert(sizeof(TftSlotConfig) == 32,          "TftSlotConfig size mismatch");
 static_assert(sizeof(TftPageConfig) == 212,         "TftPageConfig size mismatch");
 static_assert(sizeof(TftDisplaySettings) == 16,     "TftDisplaySettings size mismatch");
-static_assert(sizeof(TftConfigFile) == 1296,        "TftConfigFile size mismatch");
+static_assert(sizeof(TftConfigFile) == 2568,        "TftConfigFile size mismatch");
 static_assert(std::is_trivially_copyable<TftConfigFile>::value, "Must be POD-copyable");
 
 inline void tftSlotSetEmpty(TftSlotConfig& slot) {
@@ -181,23 +182,27 @@ inline void tftSlotSetEmpty(TftSlotConfig& slot) {
   slot.flags        = TFT_SLOT_FLAG_SHOW_UNIT | TFT_SLOT_FLAG_SHOW_SECONDARY;
 }
 
+inline void tftDisplaySetDefaults(TftDisplaySettings& d) {
+  memset(&d, 0, sizeof(d));
+  d.dim_timeout_s     = 60;
+  d.sleep_timeout_s   = 300;
+  d.active_brightness = 85;
+  d.idle_brightness   = 15;
+  d.night_brightness  = 3;
+  d.rotation          = 1; // Landscape
+  d.theme_id          = 0;
+  d.default_page      = 0; // Built-in Home
+  d.flags             = TFT_DISP_FLAG_24H_CLOCK | TFT_DISP_FLAG_NIGHT_CLOCK |
+                        TFT_DISP_FLAG_AUTO_HOME;
+  d.home_ch[0]        = TFT_CH_NONE;
+  d.home_ch[1]        = TFT_CH_NONE;
+}
+
 inline void tftConfigSetDefaults(TftConfigFile& cfg) {
   memset(&cfg, 0, sizeof(cfg));
   cfg.magic   = TFT_CFG_MAGIC;
   cfg.version = TFT_CFG_VERSION;
-
-  cfg.display.dim_timeout_s     = 60;
-  cfg.display.sleep_timeout_s   = 300;
-  cfg.display.active_brightness = 85;
-  cfg.display.idle_brightness   = 15;
-  cfg.display.night_brightness  = 3;
-  cfg.display.rotation          = 1; // Landscape
-  cfg.display.theme_id          = 0;
-  cfg.display.default_page      = 0; // Built-in Home
-  cfg.display.flags             = TFT_DISP_FLAG_24H_CLOCK | TFT_DISP_FLAG_NIGHT_CLOCK |
-                                  TFT_DISP_FLAG_AUTO_HOME;
-  cfg.display.home_ch[0]        = TFT_CH_NONE;
-  cfg.display.home_ch[1]        = TFT_CH_NONE;
+  tftDisplaySetDefaults(cfg.display);
 
   for (uint8_t p = 0; p < TFT_MAX_PAGES; ++p) {
     cfg.pages[p].template_id = TFT_TPL_DISABLED;
@@ -218,15 +223,24 @@ uint8_t tftTemplateSlotCount(uint8_t template_id);
 #if defined(USE_TFT_DISPLAY)
 
 // ----------------------------------------------------------------------------
-// The live layout. Written by the web editor (async_tcp task), read by the
-// UI task: never touch it directly, copy it in / out with these.
+// The live layout (PSRAM, behind a mutex: tasks only, no interrupts). Written
+// by loopTask, read by the UI and web tasks: never touch it directly, copy it
+// in / out with these. Without a loaded layout they return the defaults.
 // ----------------------------------------------------------------------------
 void tftConfigCopyOut(TftConfigFile& out);
 void tftConfigCopyDisplayOut(TftDisplaySettings& out);
 uint8_t tftConfigPageTemplate(uint8_t page_index);   // any task
 
-// Loads tft_cfg_v1.z2s (or .bak, or defaults) into the live layout
-void tftConfigLoad();
+// Uninitialized layout buffer in PSRAM, nullptr when PSRAM is short
+TftConfigFile* tftConfigAlloc();
+void tftConfigFree(TftConfigFile* cfg);
+
+// Loads tft_cfg_v2.z2s (or .bak, or defaults) into the live layout. Returns
+// false when PSRAM is short: the display must not be started then.
+bool tftConfigLoad();
+
+// The UI task's own copy, allocated by tftConfigLoad(). UI task only.
+TftConfigFile* tftConfigUiCopy();
 
 // Sanitizes, stores in LittleFS (CRC + .bak), makes it live and asks the UI
 // to rebuild. Returns false if the data was rejected or the save failed.

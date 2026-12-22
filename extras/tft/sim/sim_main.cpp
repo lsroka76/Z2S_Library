@@ -440,6 +440,13 @@ static int luaPages(const char* dir) {
   page(5); shot(dir, "news");
   page(6); shot(dir, "energy");
 
+  // twelve pages: hold Pages for the list, open the last one, tap its block
+  simLuaLoad("lua/pages12.lua");
+  run(300);
+  tap(48 + 96, 298, 900); run(300); shot(dir, "page_list");
+  tap(7 + 157 * 2 + 74, 32 + 8 + 59 * 3 + 26); run(300); shot(dir, "page12");
+  tap(240, 150); run(300); shot(dir, "page12_tapped");
+
   printf("\nLua errors: %d\n", simLuaErrors());
   return simLuaErrors() ? 1 : 0;
 }
@@ -500,6 +507,8 @@ int main(int argc, char** argv) {
   nav(1);  shot(dir, "page3_hero");
   tap(358, 32 + 181); run(300); shot(dir, "page3_permit_join");
   nav(1);  shot(dir, "page4_list");
+  tap(48 + 96, 298, 900); run(300); shot(dir, "page_list");
+  tap(80, 32 + 34); run(300);          // page 1 from the list
 
   nav(2);  shot(dir, "devices");
   tap(240, 100); run(300); shot(dir, "device_channels");

@@ -7,7 +7,7 @@
 // (tft_ui_lpage.cpp). A page is a list of blocks on a 4 x 4 grid; the script
 // sends data only, the UI task does all the drawing.
 //
-// Page numbers are the custom page numbers 1..6 of the /tft editor: page n
+// Page numbers are the custom page numbers 1..12 of the /tft editor: page n
 // shows what the script sent for page n when its layout is "Lua page".
 //
 // Storage: one TftLpPage (about 30 KB) per used page in PSRAM, allocated on
@@ -135,7 +135,7 @@ struct TftLpPage {
 };
 
 struct TftLpTap {
-  uint8_t page;                      // 1..6
+  uint8_t page;                      // 1..12
   uint8_t item;                      // row / card / headline tapped, 1-based, 0 = none
   bool    hold;
   char    id[TFT_LP_ID_LEN];
@@ -160,7 +160,7 @@ bool tftLpPageEnabled(uint8_t page);
 void tftLpRequestShow(uint8_t page, bool wake);
 
 // Pages with a tap handler, bit n = page n (0 = script takes no taps)
-void tftLpSetTapMask(uint8_t mask);
+void tftLpSetTapMask(uint16_t mask);
 bool tftLpTakeTap(uint8_t slot, TftLpTap& out);
 
 // Copies at most cap-1 bytes and never cuts a UTF-8 sequence. Control
@@ -182,7 +182,7 @@ uint32_t tftLpLayoutRev(uint8_t page);
 bool     tftLpPageInfo(uint8_t page, char* title, size_t cap, uint8_t& n);
 uint32_t tftLpBlockRev(uint8_t page, uint8_t index, uint32_t* age_s, uint16_t* stale_s);
 bool     tftLpCopyBlock(uint8_t page, uint8_t index, TftLpBlock& out);
-uint8_t  tftLpTapMask();
+uint16_t tftLpTapMask();
 uint8_t  tftLpTakeShow();            // page to open, 0 = none
 bool     tftLpPostTap(const TftLpTap& t);   // queues the event to the script
 

@@ -366,7 +366,7 @@ void readBlock(lua_State* L, int t, TftLpBlock& b) {
 
 uint8_t checkPage(lua_State* L, int arg) {
   const lua_Integer p = luaL_checkinteger(L, arg);
-  luaL_argcheck(L, p >= 1 && p <= TFT_MAX_PAGES, arg, "page must be 1..6");
+  luaL_argcheck(L, p >= 1 && p <= TFT_MAX_PAGES, arg, "page must be 1..12");
   return static_cast<uint8_t>(p);
 }
 
@@ -505,9 +505,10 @@ int Z2S_luaOnTap(lua_State* L) {
   lua_pushvalue(L, fn);
   lua_rawseti(L, -2, page);
 
-  uint8_t mask = 0;
+  constexpr uint16_t ALL_PAGES = (1U << (TFT_MAX_PAGES + 1)) - 2U;   // bits 1..12
+  uint16_t mask = 0;
   for (int p = 0; p <= TFT_MAX_PAGES; ++p) {
-    if (lua_rawgeti(L, -1, p) == LUA_TFUNCTION) mask |= p ? (1U << p) : 0x7E;
+    if (lua_rawgeti(L, -1, p) == LUA_TFUNCTION) mask |= p ? (1U << p) : ALL_PAGES;
     lua_pop(L, 1);
   }
   tftLpSetTapMask(mask);

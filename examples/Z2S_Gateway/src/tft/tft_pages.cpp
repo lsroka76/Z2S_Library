@@ -218,10 +218,11 @@ static constexpr uint8_t TAP_SLOTS = 8;
 static TftLpTap             s_taps[TAP_SLOTS] = {};         // under the lock
 static bool                 s_tap_used[TAP_SLOTS] = {};
 static uint8_t              s_tap_next = 0;
-static std::atomic<uint8_t> s_tap_mask{0};
+static std::atomic<uint16_t> s_tap_mask{0};
+static_assert(TFT_MAX_PAGES < 16, "the tap mask has 16 bits, bit n = page n");
 
-void    tftLpSetTapMask(uint8_t mask) { s_tap_mask.store(mask, std::memory_order_release); }
-uint8_t tftLpTapMask()                { return s_tap_mask.load(std::memory_order_acquire); }
+void     tftLpSetTapMask(uint16_t mask) { s_tap_mask.store(mask, std::memory_order_release); }
+uint16_t tftLpTapMask()                 { return s_tap_mask.load(std::memory_order_acquire); }
 
 bool tftLpPostTap(const TftLpTap& t) {
   if (!pageOk(t.page) || !(tftLpTapMask() & (1U << t.page))) return false;

@@ -50,7 +50,8 @@ uint32_t accentColor(uint8_t color_id, uint32_t fallback);
 // ---------------------------------------------------------------------------
 // Views
 // ---------------------------------------------------------------------------
-enum View : uint8_t { VIEW_HOME = 0, VIEW_PAGE, VIEW_BROWSER, VIEW_SYSTEM, VIEW_LUA };
+enum View : uint8_t { VIEW_HOME = 0, VIEW_PAGE, VIEW_BROWSER, VIEW_SYSTEM, VIEW_LUA,
+                      VIEW_PAGE_LIST };
 
 // Bottom navigation buttons
 enum NavId : uint8_t { NAV_HOME = 0, NAV_PAGES, NAV_DEVICES, NAV_SYSTEM, NAV_LUA, NAV_COUNT };
@@ -108,6 +109,7 @@ void navBadge(uint8_t nav_id, uint8_t count, uint32_t color);
 void pageBuild(lv_obj_t* parent, uint8_t page_index);
 void pagePoll();
 void pageTick1s();
+void pageListBuild(lv_obj_t* parent, uint8_t current);   // buttons of all enabled pages
 uint8_t enabledPageCount();
 int8_t  nextEnabledPage(int8_t after);       // -1 = none
 

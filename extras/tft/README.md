@@ -135,7 +135,7 @@ empty polls), so I2C hiccups do not cut taps.
 |---|---|---|
 | `tft_gateway.h/.cpp` | the only API the sketch calls: setup, loop, network-open | loopTask |
 | `tft_z2s_bridge.h/.cpp` | channel / device / system snapshots, command executor | reads: UI, writes: loopTask |
-| `tft_config.h/.cpp` | `TftConfigFile` (1296 B), sanitize, load / commit with CRC + .bak | any (copy in / out) |
+| `tft_config.h/.cpp` | `TftConfigFile` (2568 B, all copies in PSRAM), sanitize, load / commit with CRC + .bak | any (copy in / out) |
 | `tft_driver.h/.cpp`, `tft_lgfx.h` | LovyanGFX panel + touch, LVGL display, UI task, queues | UI task (core 1) |
 | `tft_ui*.cpp`, `tft_power.cpp` | LVGL screens, modals, backlight, night clock | UI task |
 | `tft_lua.h/.cpp` | Lua page data: `z2s.tft_msg()` ring (PSRAM), script status, print() console | writes: Lua task, reads: UI |
@@ -199,7 +199,8 @@ nothing. Simulator: `z2s_tft_sim <dir> nozb`.
 * **Top bar**: page title, PAIR countdown, Zigbee online/total, Wi-Fi RSSI, clock.
 * **Home**: big clock, date, C6 / Supla / IP status, two pinned channels
   (or shortcuts to pairing and the channel list when none are pinned).
-* **Pages**: up to 6 custom pages; the Pages button cycles through the enabled ones.
+* **Pages**: up to 12 custom pages; the Pages button cycles through the enabled ones,
+  holding it opens a list of all of them.
   Templates 2x2, 3x2, hero + 2, 4-row list, and "Lua page" (filled by a script on a
   4 x 4 grid: value, list, cards, chart, text and icon blocks). Tiles: switch, sensor, thermostat,
   slider, binary, clock, gateway action (permit join, reboot with double tap).

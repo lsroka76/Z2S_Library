@@ -61,75 +61,97 @@ bool tftConfigSanitize(TftConfigFile& cfg) {
 #include "tft_driver.h"
 
 #if defined(TFT_HOST_SIM)
+  #include <stdlib.h>
   #include <mutex>
   static std::mutex s_cfg_mtx;
   #define CFG_LOCK()   s_cfg_mtx.lock()
   #define CFG_UNLOCK() s_cfg_mtx.unlock()
+  #define CFG_ALLOC(n) malloc(n)
+  #define CFG_FREE(p)  free(p)
 #else
   #include <Arduino.h>
+  #include <esp_heap_caps.h>
   #include <freertos/FreeRTOS.h>
+  #include <freertos/semphr.h>
   #include <z2s_little_fs.h>
-  static portMUX_TYPE s_cfg_mux = portMUX_INITIALIZER_UNLOCKED;
-  #define CFG_LOCK()   portENTER_CRITICAL(&s_cfg_mux)
-  #define CFG_UNLOCK() portEXIT_CRITICAL(&s_cfg_mux)
+
+  // A mutex, not a spinlock: the layout is 2.5 KB of PSRAM, too long to copy
+  // with interrupts off. Created on first use.
+  static SemaphoreHandle_t cfgMutex() {
+    static StaticSemaphore_t buf;
+    static SemaphoreHandle_t m = xSemaphoreCreateMutexStatic(&buf);
+    return m;
+  }
+  #define CFG_LOCK()   xSemaphoreTake(cfgMutex(), portMAX_DELAY)
+  #define CFG_UNLOCK() xSemaphoreGive(cfgMutex())
+  #define CFG_ALLOC(n) heap_caps_malloc((n), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)
+  #define CFG_FREE(p)  heap_caps_free(p)
 #endif
 
-// Single live copy (1,296 B in BSS). Short critical sections only: a
-// memcpy of 1.3 KB takes a few microseconds.
-static TftConfigFile s_live_cfg;
+// Both are allocated once by tftConfigLoad(), before the UI task and the web
+// routes start, and kept.
+static TftConfigFile* s_live_cfg = nullptr;
+static TftConfigFile* s_ui_cfg   = nullptr;
+
+TftConfigFile* tftConfigAlloc() {
+  return static_cast<TftConfigFile*>(CFG_ALLOC(sizeof(TftConfigFile)));
+}
+
+void tftConfigFree(TftConfigFile* cfg) { CFG_FREE(cfg); }
+
+TftConfigFile* tftConfigUiCopy() { return s_ui_cfg; }
 
 void tftConfigCopyOut(TftConfigFile& out) {
+  if (!s_live_cfg) { tftConfigSetDefaults(out); return; }
   CFG_LOCK();
-  memcpy(&out, &s_live_cfg, sizeof(out));
+  memcpy(&out, s_live_cfg, sizeof(out));
   CFG_UNLOCK();
 }
 
 void tftConfigCopyDisplayOut(TftDisplaySettings& out) {
+  if (!s_live_cfg) { tftDisplaySetDefaults(out); return; }
   CFG_LOCK();
-  memcpy(&out, &s_live_cfg.display, sizeof(out));
+  memcpy(&out, &s_live_cfg->display, sizeof(out));
   CFG_UNLOCK();
 }
 
 uint8_t tftConfigPageTemplate(uint8_t page_index) {
   // one byte: no lock needed
-  return (page_index < TFT_MAX_PAGES) ? s_live_cfg.pages[page_index].template_id
-                                      : static_cast<uint8_t>(TFT_TPL_DISABLED);
+  return (s_live_cfg && page_index < TFT_MAX_PAGES)
+             ? s_live_cfg->pages[page_index].template_id
+             : static_cast<uint8_t>(TFT_TPL_DISABLED);
 }
 
 static void setLive(const TftConfigFile& cfg) {
   CFG_LOCK();
-  memcpy(&s_live_cfg, &cfg, sizeof(cfg));
+  memcpy(s_live_cfg, &cfg, sizeof(cfg));
   CFG_UNLOCK();
 }
 
+static bool allocLive() {
+  if (!s_live_cfg) s_live_cfg = tftConfigAlloc();
+  if (!s_ui_cfg)   s_ui_cfg   = tftConfigAlloc();
+  if (s_live_cfg && s_ui_cfg) return true;
+  tftConfigFree(s_live_cfg);
+  tftConfigFree(s_ui_cfg);
+  s_live_cfg = s_ui_cfg = nullptr;
+  return false;
+}
+
+// Reads the stored layout into cfg: the file, else the backup, else defaults
 #if defined(TFT_HOST_SIM)
 
-void tftConfigLoad() {
-  TftConfigFile cfg;
-  tftConfigSetDefaults(cfg);
-  setLive(cfg);
-}
-
-bool tftConfigCommit(const TftConfigFile& in) {
-  TftConfigFile cfg = in;
-  if (!tftConfigSanitize(cfg)) return false;
-  setLive(cfg);
-  tftRequestLayoutReload();
-  return true;
-}
+static void readStored(TftConfigFile& cfg) { tftConfigSetDefaults(cfg); }
+static bool writeStored(const TftConfigFile&) { return true; }
 
 #else
 
-void tftConfigLoad() {
-  // Kept off the loopTask stack (1.3 KB)
-  static TftConfigFile cfg;
-
+static void readStored(TftConfigFile& cfg) {
   Z2S_FsLoadResult res = Z2S_loadFileWithCRCEx(
       TFT_CFG_FILE, reinterpret_cast<uint8_t*>(&cfg), sizeof(cfg));
 
   if (res == Z2S_FsLoadResult::OK && tftConfigSanitize(cfg)) {
     log_i("TFT layout loaded (%s)", TFT_CFG_FILE);
-    setLive(cfg);
     return;
   }
 
@@ -145,37 +167,50 @@ void tftConfigLoad() {
       log_w("TFT layout recovered from %s", TFT_CFG_BAK_FILE);
       Z2S_saveFileWithCRC(TFT_CFG_FILE, reinterpret_cast<const uint8_t*>(&cfg),
                           sizeof(cfg));
-      setLive(cfg);
       return;
     }
   }
 
   log_i("TFT layout: defaults (no stored layout)");
   tftConfigSetDefaults(cfg);
-  setLive(cfg);
 }
 
-bool tftConfigCommit(const TftConfigFile& in) {
-  static TftConfigFile cfg;  // not on the async_tcp stack
-  memcpy(&cfg, &in, sizeof(cfg));
-
-  if (!tftConfigSanitize(cfg)) {
-    log_w("TFT layout rejected (magic/version)");
-    return false;
-  }
-
-  if (!Z2S_saveFileWithCRCAndBackup(
+static bool writeStored(const TftConfigFile& cfg) {
+  if (Z2S_saveFileWithCRCAndBackup(
           TFT_CFG_FILE, reinterpret_cast<const uint8_t*>(&cfg), sizeof(cfg),
           TFT_CFG_BAK_FILE)) {
-    log_e("TFT layout save failed");
-    return false;
+    return true;
   }
-
-  setLive(cfg);
-  tftRequestLayoutReload();
-  log_i("TFT layout saved and reloaded");
-  return true;
+  log_e("TFT layout save failed");
+  return false;
 }
 
 #endif  // TFT_HOST_SIM
+
+bool tftConfigLoad() {
+  TftConfigFile* cfg = tftConfigAlloc();
+  const bool ok = cfg && allocLive();
+  if (ok) {
+    readStored(*cfg);
+    setLive(*cfg);
+    memcpy(s_ui_cfg, cfg, sizeof(*cfg));
+  }
+  tftConfigFree(cfg);
+  return ok;
+}
+
+bool tftConfigCommit(const TftConfigFile& in) {
+  TftConfigFile* cfg = s_live_cfg ? tftConfigAlloc() : nullptr;
+  if (!cfg) return false;
+  memcpy(cfg, &in, sizeof(*cfg));
+
+  const bool ok = tftConfigSanitize(*cfg) && writeStored(*cfg);
+  if (ok) {
+    setLive(*cfg);
+    tftRequestLayoutReload();
+  }
+  tftConfigFree(cfg);
+  return ok;
+}
+
 #endif  // USE_TFT_DISPLAY

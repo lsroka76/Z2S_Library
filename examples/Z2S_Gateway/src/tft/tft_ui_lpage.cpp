@@ -40,10 +40,10 @@ struct BlockUi {
 
 BlockUi     s_b[TFT_LP_BLOCKS];
 uint8_t     s_n          = 0;
-uint8_t     s_page       = 0;        // 1..6
+uint8_t     s_page       = 0;        // 1..12
 uint32_t    s_layout_rev = 0;
 uint32_t    s_changes    = 0;
-uint8_t     s_tap_mask   = 0;
+uint16_t    s_tap_mask   = 0;
 lv_obj_t*   s_parent     = nullptr;
 TftLpBlock* s_data       = nullptr;  // copy of the block being drawn (LVGL pool)
 
