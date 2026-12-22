@@ -31,7 +31,7 @@ static constexpr uint32_t LOCKOUT_BASE_MS   = 60UL * 1000UL;
 static constexpr uint32_t LOCKOUT_MAX_MS    = 15UL * 60UL * 1000UL;
 
 // Telnet option negotiation: server echoes -> client stops local echo, so the
-// password is not shown. ESPTelnet drops the client's IAC replies (non-printable).
+// password is not shown. Z2S_Telnet skips the client's IAC replies.
 static const uint8_t IAC_WILL_ECHO[] = { 0xFF, 0xFB, 0x01 };
 static const uint8_t IAC_WONT_ECHO[] = { 0xFF, 0xFC, 0x01 };
 
@@ -229,6 +229,7 @@ static void handleLogin(const char *password) {
 
 static void onTelnetConnect(String ip) {
   log_i("Telnet: %s connected", ip.c_str());
+  telnet.clearInput();
 
   if (isLockedOut()) {
     telnet.println("\n\r>Console locked after failed logins - try later.");
@@ -245,6 +246,7 @@ static void onTelnetDisconnect(String ip) {
 
 static void onTelnetReconnect(String ip) {
   log_i("Telnet: %s reconnected", ip.c_str());
+  telnet.clearInput();
   // a reconnect is a new client socket: it must log in again
   if (isLockedOut()) {
     telnet.disconnectClient();
