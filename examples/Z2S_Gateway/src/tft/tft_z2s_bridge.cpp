@@ -18,6 +18,8 @@
 #include <Arduino.h>
 #include <WiFi.h>
 #include <esp_heap_caps.h>
+#include <esp_ota_ops.h>
+#include <atomic>
 #include <cmath>
 #include <cstring>
 #include <ctime>
@@ -391,6 +393,78 @@ void tftBridgeReadSys(TftSysSnap& s, bool with_counts) {
   s.dev_online = static_cast<uint16_t>(__builtin_popcountll(online));
 }
 
+// ----------------------------------------------------------------------------
+// online update (z2s_version_info.cpp)
+// ----------------------------------------------------------------------------
+
+static std::atomic<uint32_t> s_ota_cmd_seq{0};
+
+bool tftBridgeOtaSupported() {
+  // fixed at boot. With a single app slot (N8R2 build) the IDF returns the
+  // running slot as the "next" one, so isHardwareCapableOfOta() alone passes.
+  static int8_t cached = -1;
+  if (cached < 0) {
+    const esp_partition_t* next = esp_ota_get_next_update_partition(nullptr);
+    cached = (next && next != esp_ota_get_running_partition() &&
+              isHardwareCapableOfOta()) ? 1 : 0;
+  }
+  return cached == 1;
+}
+
+bool tftBridgeOtaBusy() {
+  return Z2S_otaIsBusy();
+}
+
+namespace {
+// polled 4x a second: keep the parser's small blocks out of internal RAM
+struct PsramJsonAllocator : ArduinoJson::Allocator {
+  void* allocate(size_t n) override { return heap_caps_malloc(n, MALLOC_CAP_SPIRAM); }
+  void  deallocate(void* p) override { heap_caps_free(p); }
+  void* reallocate(void* p, size_t n) override {
+    return heap_caps_realloc(p, n, MALLOC_CAP_SPIRAM);
+  }
+};
+}  // namespace
+
+void tftBridgeReadOta(TftOtaSnap& o) {
+  static PsramJsonAllocator alloc;
+  static char json[768];             // UI task only
+  // before the status: once the number moves, the status is the command's
+  const uint32_t seq = s_ota_cmd_seq.load(std::memory_order_acquire);
+
+  Z2S_otaStatusJson(json, sizeof(json));
+  JsonDocument doc(&alloc);
+  if (deserializeJson(doc, json)) return;   // keep the last state
+
+  o = TftOtaSnap();
+  o.cmd_seq   = seq;
+  o.busy      = doc["busy"].as<int>() != 0;
+  o.checked   = doc["checked"].as<int>() != 0;
+  o.check_ok  = doc["check_ok"].as<int>() != 0;
+  o.gw_newer  = doc["gw"]["newer"].as<int>() != 0;
+  o.ncp_newer = doc["ncp"]["newer"].as<int>() != 0;
+  copyName(o.gw_cur, sizeof(o.gw_cur), doc["ver"]);
+  copyName(o.gw_latest, sizeof(o.gw_latest), doc["gw"]["latest"]);
+  copyName(o.ncp_cur, sizeof(o.ncp_cur), doc["ncp"]["cur"]);
+  copyName(o.ncp_latest, sizeof(o.ncp_latest), doc["ncp"]["latest"]);
+  copyName(o.check_err, sizeof(o.check_err), doc["check_err"]);
+
+  JsonObjectConst job = doc["job"];
+  const char* t = job["t"] | "";
+  if (!t[0])                       o.job = TFT_OTA_JOB_NONE;
+  else if (!strcmp(t, "check"))    o.job = TFT_OTA_JOB_CHECK;
+  else if (!strcmp(t, "gateway"))  o.job = TFT_OTA_JOB_GATEWAY;
+  else if (!strcmp(t, "ncp"))      o.job = TFT_OTA_JOB_NCP;
+  else                             o.job = TFT_OTA_JOB_OTHER;
+  const char* st = job["s"] | "";
+  if (!strcmp(st, "running"))      o.state = TFT_OTA_RUNNING;
+  else if (!strcmp(st, "success")) o.state = TFT_OTA_SUCCESS;
+  else if (!strcmp(st, "failed"))  o.state = TFT_OTA_FAILED;
+  o.cur   = job["cur"].as<uint32_t>();
+  o.total = job["total"].as<uint32_t>();
+  copyName(o.msg, sizeof(o.msg), job["msg"]);
+}
+
 uint16_t tftBridgeDeviceCount() {
   Z2S_DevicesLock lock(TFT_DEV_LOCK_WAIT);
   if (!lock.isLocked()) return 0;
@@ -600,6 +674,24 @@ void tftBridgeExecute(const TftUiCommand& cmd) {
       log_i("[TFT] reboot requested from the display");
       SuplaDevice.softRestart();
       break;
+
+    // loopTask, like the Update Center's GUI commands
+    case TFT_ACT_OTA_CHECK:
+      if (!tftBridgeOtaSupported() || !Z2S_otaStartCheck()) {
+        log_w("[TFT] update check not started");
+      }
+      s_ota_cmd_seq.fetch_add(1, std::memory_order_release);
+      break;
+
+    case TFT_ACT_OTA_INSTALL: {
+      char err[96] = "not supported on this board";
+      log_i("[TFT] update requested from the display");
+      if (!tftBridgeOtaSupported() ||
+          !Z2S_otaStartInstall(Z2SOtaTarget::ALL, err, sizeof(err))) {
+        log_w("[TFT] update not started: %s", err);
+      }
+      s_ota_cmd_seq.fetch_add(1, std::memory_order_release);
+    } break;
 
     default:
       break;

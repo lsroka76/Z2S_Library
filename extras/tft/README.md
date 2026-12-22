@@ -207,6 +207,11 @@ nothing. Simulator: `z2s_tft_sim <dir> nozb`.
 * **Devices**: paged device list (battery, RSSI), channels of a device, all channels.
   Tapping a channel row controls it like a tile.
 * **System**: permit join with countdown and last joined device, two-tap reboot, diagnostics.
+  On boards with two app slots (16 MB) also the online update: installed and latest version,
+  *Check*, and *Update* with a second tap. It installs everything newer, the C6 first, through
+  the Update Center's own functions (`z2s_version_info.cpp`). A full-screen view shows progress
+  or the error, also for an update started from the web page or Supla Cloud (a sleeping display
+  stays asleep). The N8R2 build has one app slot, so the update part is hidden there.
 * **Lua**: two tabs.
   *Messages* lists what scripts post with `z2s.tft_msg()`, newest first, 4 per page.
   A tap on a row shows the whole text. *Console* shows the script state, Lua memory,
@@ -243,6 +248,8 @@ cd extras/tft/sim
 make LVGL=/tmp/lvgl
 ./out/z2s_tft_sim out        # out/NN_name.ppm, 480x320
 ./out/z2s_tft_sim out lua    # pages filled by Lua scripts
+./out/z2s_tft_sim out ota    # online update: every state and error
+./out/z2s_tft_sim out noota  # System view of a board that can't update itself
 ```
 
 The `lua` run uses the real Lua 5.5, the real `z2s_lua_tft.cpp` and the example scripts
@@ -273,6 +280,9 @@ NODE_PATH=<that folder>/node_modules node extras/tft/tools/gen_icons.mjs
 
 ## Not done yet
 
+* Online update from the display: checked in the simulator only. The 16 MB images are built only
+  by `devel_tft` (a pre-release), so on a normal release the update ends with "File Not Found (404)"
+  until `full_release` / `fast_no_logs` build them too.
 * Lua pages: checked in the simulator only, not on hardware yet (21 Dec 2026).
 
 * N8R2 build: first CI build and test on hardware.

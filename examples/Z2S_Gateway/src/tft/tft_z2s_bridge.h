@@ -112,6 +112,32 @@ struct TftSysSnap {
   char     last_joined[TFT_NAME_LEN] = {};  // newest device since the last permit join
 };
 
+// Online update, as the web Update Center sees it (Z2S_otaStatusJson())
+enum TftOtaJob : uint8_t {
+  TFT_OTA_JOB_NONE = 0, TFT_OTA_JOB_CHECK, TFT_OTA_JOB_GATEWAY, TFT_OTA_JOB_NCP,
+  TFT_OTA_JOB_OTHER
+};
+enum TftOtaState : uint8_t { TFT_OTA_IDLE = 0, TFT_OTA_RUNNING, TFT_OTA_SUCCESS, TFT_OTA_FAILED };
+
+struct TftOtaSnap {
+  uint32_t cmd_seq   = 0;      // update commands from the display handled so far
+  bool     busy      = false;
+  bool     checked   = false;
+  bool     check_ok  = false;
+  bool     gw_newer  = false;
+  bool     ncp_newer = false;
+  uint8_t  job       = TFT_OTA_JOB_NONE;   // current / last job
+  uint8_t  state     = TFT_OTA_IDLE;
+  uint32_t cur       = 0;      // bytes
+  uint32_t total     = 0;      // 0 = not known yet
+  char     gw_cur[32]     = {};
+  char     gw_latest[24]  = {};
+  char     ncp_cur[32]    = {};
+  char     ncp_latest[24] = {};
+  char     check_err[80]  = {};
+  char     msg[96]        = {};
+};
+
 // ---------------------------------------------------------------------------
 // UI task (reads)
 // ---------------------------------------------------------------------------
@@ -121,6 +147,11 @@ void     tftBridgeReadSys(TftSysSnap& out, bool with_counts);
 // S3 host started with Zigbee coprocessor mode "none" (no C6, local channels only).
 // Fixed at boot, before the UI starts.
 bool     tftBridgeZigbeeDisabled();
+
+// false on boards that can't update themselves (one app slot, small flash)
+bool     tftBridgeOtaSupported();
+bool     tftBridgeOtaBusy();                 // cheap: a check or an update runs
+void     tftBridgeReadOta(TftOtaSnap& out);
 
 // Devices in table order. Returns how many were written to out[].
 uint16_t tftBridgeDeviceCount();
