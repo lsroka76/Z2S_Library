@@ -457,6 +457,15 @@ static int luaPages(const char* dir) {
     run(300); shot(dir, n);
   }
 
+  // titles, fonts and gap
+  simLuaLoad("lua/style.lua");
+  for (int i = 1; i <= 16; ++i) {
+    char n[16];
+    snprintf(n, sizeof(n), "style%02d", i);
+    simLuaEvent("tick1");
+    page(6); shot(dir, n);
+  }
+
   // twelve pages: hold Pages for the list, open the last one, tap its block
   simLuaLoad("lua/pages12.lua");
   run(300);

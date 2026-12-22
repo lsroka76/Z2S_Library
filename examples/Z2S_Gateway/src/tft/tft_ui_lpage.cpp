@@ -133,11 +133,32 @@ void changeLabel(lv_obj_t* p, const char* s, int32_t x, int32_t y, int32_t w) {
   label(p, &z2s_font_14, changeColor(s), buf, x, y, w, LV_TEXT_ALIGN_RIGHT);
 }
 
+const lv_font_t* fontOf(uint8_t size, const lv_font_t* fallback) {
+  switch (size) {
+    case 14: return &z2s_font_14;
+    case 16: return &z2s_font_16;
+    case 22: return &z2s_font_22;
+    case 28: return &z2s_font_28;
+    case 48: return &z2s_font_48;
+    default: return fallback;
+  }
+}
+
+// The largest font a value may use: the script's, never above the layout's
+const lv_font_t* maxFont(const TftLpBlock& d, const lv_font_t* largest) {
+  // by size: the line of the digits-only 48 px font is lower than the 28 px one
+  const uint8_t size = (largest == &z2s_font_48) ? 48 : (largest == &z2s_font_28) ? 28 : 22;
+  return (d.font && d.font < size) ? fontOf(d.font, largest) : largest;
+}
+
+const lv_font_t* titleFont(const TftLpBlock& d) { return fontOf(d.title_font, &z2s_font_14); }
+
 // Title line at the top; returns the y below it
-int32_t titleLine(BlockUi& b, const char* title) {
-  if (!title[0]) return 8;
-  label(b.obj, &z2s_font_14, COL_MUTED, title, PAD, 5, b.w - 2 * PAD);
-  return 5 + lineH(&z2s_font_14) + 3;
+int32_t titleLine(BlockUi& b, const TftLpBlock& d) {
+  if (!d.title[0]) return 8;
+  const lv_font_t* f = titleFont(d);
+  label(b.obj, f, rgb(d.title_color, COL_MUTED), d.title, PAD, 5, b.w - 2 * PAD);
+  return 5 + lineH(f) + 3;
 }
 
 void addItem(BlockUi& b, int32_t from, int32_t to) {
@@ -162,7 +183,7 @@ void drawValue(BlockUi& b, const TftLpBlock& d) {
     int32_t x = PAD;
     if (v.icon && icon(b.obj, v.icon, 8, (b.h - 40) / 2, 40, color)) x = 54;
     const int32_t vh = v.change[0] ? b.h - h14 - 8 : b.h;
-    const lv_font_t* f = fitFont(val, (b.w - x) * 3 / 5, vh, &z2s_font_28);
+    const lv_font_t* f = fitFont(val, (b.w - x) * 3 / 5, vh, maxFont(d, &z2s_font_28));
     const char* top = d.title[0] ? d.title : v.sub;
     const char* low = d.title[0] ? v.sub : v.sub2;
     int32_t vw, tw;
@@ -172,11 +193,12 @@ void drawValue(BlockUi& b, const TftLpBlock& d) {
       if (f != &z2s_font_28 || (textW(&z2s_font_16, top) <= tw && textW(&z2s_font_14, low) <= tw)) break;
       f = &z2s_font_22;                                // more room for the text
     }
-    const lv_font_t* tf = (textW(&z2s_font_16, top) <= tw) ? &z2s_font_16 : &z2s_font_14;
+    const lv_font_t* tf = fitFont(top, tw, low[0] ? b.h - h14 - 10 : b.h,
+                                  d.title[0] ? fontOf(d.title_font, &z2s_font_16) : &z2s_font_16);
     label(b.obj, f, color, val, b.w - PAD - vw, v.change[0] ? 5 : (b.h - lineH(f)) / 2, vw,
           LV_TEXT_ALIGN_RIGHT);
     if (v.change[0]) changeLabel(b.obj, v.change, b.w - PAD - vw - 20, b.h - h14 - 5, vw + 20);
-    label(b.obj, tf, COL_TEXT, top, x, low[0] ? 5 : (b.h - lineH(tf)) / 2, tw);
+    label(b.obj, tf, d.title[0] ? rgb(d.title_color, COL_TEXT) : COL_TEXT, top, x, low[0] ? 5 : (b.h - lineH(tf)) / 2, tw);
     if (low[0]) label(b.obj, &z2s_font_14, COL_MUTED, low, x, b.h - h14 - 5, tw - (v.change[0] ? 20 : 0));
     return;
   }
@@ -187,12 +209,13 @@ void drawValue(BlockUi& b, const TftLpBlock& d) {
     if (v.icon && icon(b.obj, v.icon, 5, (b.h - 24) / 2, 24, color)) x = 33;
     const int32_t w = b.w - x - 6;
     if (d.title[0] || v.change[0]) {
-      if (d.title[0]) label(b.obj, &z2s_font_14, COL_MUTED, d.title, x, 4, w);
+      const lv_font_t* tf = d.title[0] ? titleFont(d) : &z2s_font_14;
+      if (d.title[0]) label(b.obj, tf, rgb(d.title_color, COL_MUTED), d.title, x, 4, w);
       else            changeLabel(b.obj, v.change, x, 4, w);
-      const lv_font_t* f = fitFont(val, w, b.h - h14 - 4, &z2s_font_22);
+      const lv_font_t* f = fitFont(val, w, b.h - lineH(tf) - 4, maxFont(d, &z2s_font_22));
       label(b.obj, f, color, val, x, b.h - lineH(f) - 3, w);
     } else {
-      const lv_font_t* f = fitFont(val, w, b.h, &z2s_font_28);
+      const lv_font_t* f = fitFont(val, w, b.h, maxFont(d, &z2s_font_28));
       label(b.obj, f, color, val, x, (b.h - lineH(f)) / 2, w);
     }
     return;
@@ -204,7 +227,7 @@ void drawValue(BlockUi& b, const TftLpBlock& d) {
 
   if (b.w < 200) {
     // narrow: everything centred
-    int32_t y = titleLine(b, d.title);
+    int32_t y = titleLine(b, d);
     for (int i = 1; i >= 0; --i) {
       if (!subs[i][0]) continue;
       bottom -= h14;
@@ -221,7 +244,7 @@ void drawValue(BlockUi& b, const TftLpBlock& d) {
       const int32_t s = (bottom - y >= 64 + 32) ? 64 : (bottom - y >= 40 + 24) ? 40 : 24;
       if (icon(b.obj, v.icon, (b.w - s) / 2, y, s, color)) y += s;
     }
-    const lv_font_t* f = fitFont(val, b.w - 12, bottom - y, &z2s_font_48);
+    const lv_font_t* f = fitFont(val, b.w - 12, bottom - y, maxFont(d, &z2s_font_48));
     label(b.obj, f, color, val, 6, y + (bottom - y - lineH(f)) / 2, b.w - 12, LV_TEXT_ALIGN_CENTER);
     return;
   }
@@ -230,9 +253,10 @@ void drawValue(BlockUi& b, const TftLpBlock& d) {
   int32_t y = 8;
   if (d.title[0] || v.change[0]) {
     const int32_t cw = v.change[0] ? textW(&z2s_font_14, v.change) + 26 : 0;
-    if (d.title[0]) label(b.obj, &z2s_font_14, COL_MUTED, d.title, PAD, 5, iw - cw);
+    const lv_font_t* tf = d.title[0] ? titleFont(d) : &z2s_font_14;
+    if (d.title[0]) label(b.obj, tf, rgb(d.title_color, COL_MUTED), d.title, PAD, 5, iw - cw);
     if (v.change[0]) changeLabel(b.obj, v.change, b.w - PAD - cw, 5, cw);
-    y = 5 + h14 + 3;
+    y = 5 + lineH(tf) + 3;
   }
   int32_t x = PAD;
   if (v.icon) {
@@ -248,7 +272,7 @@ void drawValue(BlockUi& b, const TftLpBlock& d) {
     bottom -= lineH(f) + 1;
     label(b.obj, f, i == 0 ? 0xCBD5E1 : COL_MUTED, subs[i], x, bottom, w);
   }
-  const lv_font_t* f = fitFont(val, w, bottom - y, &z2s_font_48);
+  const lv_font_t* f = fitFont(val, w, bottom - y, maxFont(d, &z2s_font_48));
   label(b.obj, f, color, val, x, y + LV_MAX((bottom - y - lineH(f)) / 2 - 2, 0), w);
 }
 
@@ -257,7 +281,7 @@ void drawValue(BlockUi& b, const TftLpBlock& d) {
 // ---------------------------------------------------------------------------
 void drawIcon(BlockUi& b, const TftLpBlock& d) {
   const TftLpValue& v = d.u.value;
-  int32_t y = d.title[0] ? titleLine(b, d.title) : 4;
+  int32_t y = d.title[0] ? titleLine(b, d) : 4;
   int32_t bottom = b.h - 4;
   if (v.sub[0]) {
     bottom -= lineH(&z2s_font_14) + 2;
@@ -273,21 +297,23 @@ void drawIcon(BlockUi& b, const TftLpBlock& d) {
 // ---------------------------------------------------------------------------
 void drawList(BlockUi& b, const TftLpBlock& d) {
   const TftLpList& l = d.u.list;
-  const int32_t top = d.title[0] ? titleLine(b, d.title) : 6;
+  const int32_t top = d.title[0] ? titleLine(b, d) : 6;
+  const lv_font_t* vf = fontOf(d.font, &z2s_font_16);
+  const lv_font_t* lf = (d.font == 28) ? &z2s_font_22 : (d.font == 22) ? &z2s_font_16 : &z2s_font_14;
   const int32_t room = b.h - 6 - top;
-  const int32_t min_h = lineH(&z2s_font_16);
+  const int32_t min_h = lineH(vf);
   int32_t n = LV_MIN(static_cast<int32_t>(l.n), room / min_h);
   if (n <= 0) return;
-  const int32_t rh = LV_MIN(room / n, 34);
+  const int32_t rh = LV_MIN(room / n, LV_MAX(34, min_h + 6));
   const int32_t y0 = top + (d.title[0] ? 0 : (room - rh * n) / 2);
   for (int32_t i = 0; i < n; ++i) {
     const TftLpRow& r = l.rows[i];
     const int32_t y = y0 + i * rh;
-    const int32_t vw = LV_MIN(textW(&z2s_font_16, r.value) + 2, (b.w - 2 * PAD) * 2 / 3);
-    label(b.obj, &z2s_font_14, COL_MUTED, r.label, PAD, y + (rh - lineH(&z2s_font_14)) / 2,
+    const int32_t vw = LV_MIN(textW(vf, r.value) + 2, (b.w - 2 * PAD) * 2 / 3);
+    label(b.obj, lf, COL_MUTED, r.label, PAD, y + (rh - lineH(lf)) / 2,
           b.w - 2 * PAD - vw - 6);
-    label(b.obj, &z2s_font_16, rgb(r.color, COL_TEXT), r.value, b.w - PAD - vw,
-          y + (rh - lineH(&z2s_font_16)) / 2, vw, LV_TEXT_ALIGN_RIGHT);
+    label(b.obj, vf, rgb(r.color, COL_TEXT), r.value, b.w - PAD - vw,
+          y + (rh - lineH(vf)) / 2, vw, LV_TEXT_ALIGN_RIGHT);
     addItem(b, y, y + rh);
   }
 }
@@ -299,11 +325,11 @@ void drawCards(BlockUi& b, const TftLpBlock& d) {
   const TftLpCards& c = d.u.cards;
   if (!c.n) return;
   const int32_t cw = (b.w + 6) / c.n - 6;
-  const int32_t h14 = lineH(&z2s_font_14), h16 = lineH(&z2s_font_16);
+  const int32_t h14 = lineH(&z2s_font_14);
   int32_t top = 0;
   if (d.title[0]) {
-    label(b.obj, &z2s_font_14, COL_MUTED, d.title, 2, 0, b.w - 4);
-    top = h14 + 2;
+    label(b.obj, titleFont(d), rgb(d.title_color, COL_MUTED), d.title, 2, 0, b.w - 4);
+    top = lineH(titleFont(d)) + 2;
   }
   const int32_t ch = b.h - top;
   b.items_x = true;
@@ -315,18 +341,42 @@ void drawCards(BlockUi& b, const TftLpBlock& d) {
     any_sub   |= c.cards[i].sub[0] != '\0';
     any_title |= c.cards[i].title[0] != '\0';
   }
-  int32_t left = ch - 6 - h16;
-  const bool title = any_title && left >= h14;
-  if (title) left -= h14;
-  int32_t is = 0;
-  if (any_icon && cw >= 24) {
-    if (left >= 64 + (any_sub ? h14 : 0) && cw >= 68) is = 64;
-    else if (left >= 40 && cw >= 40)                  is = 40;
-    else if (left >= 24)                              is = 24;
+  int32_t left = 0, is = 0;
+  bool title = false, sub = false;
+  auto arrange = [&](const lv_font_t* f) {
+    left = ch - 6 - lineH(f);
+    title = any_title && left >= h14;
+    if (title) left -= h14;
+    is = 0;
+    if (any_icon && cw >= 24) {
+      if (left >= 64 + (any_sub ? h14 : 0) && cw >= 68) is = 64;
+      else if (left >= 40 && cw >= 40)                  is = 40;
+      else if (left >= 24)                              is = 24;
+    }
+    left -= is;
+    sub = any_sub && left >= h14 - 2;
+    if (sub) left -= h14;
+  };
+  const int32_t w = cw - 4;
+  auto pairW = [](const lv_font_t* f, const TftLpCard& k) {
+    return textW(f, k.value) + (k.value2[0] ? textW(f, k.value2) + 7 : 0);
+  };
+  // a font above 16 only when every value fits and nothing has to go for it
+  const lv_font_t* vf = (d.font == 14) ? &z2s_font_14 : &z2s_font_16;
+  arrange(vf);
+  if (d.font > 16) {
+    const bool title0 = title, sub0 = sub, icon0 = is != 0;
+    static const lv_font_t* const BIG[] = {&z2s_font_28, &z2s_font_22};
+    for (const lv_font_t* f : BIG) {
+      if (f == &z2s_font_28 && d.font < 28) continue;
+      arrange(f);
+      bool fits = left >= 0 && title == title0 && sub == sub0 && (is != 0) == icon0;
+      for (uint8_t i = 0; i < c.n && fits; ++i) fits = pairW(f, c.cards[i]) <= w;
+      if (fits) { vf = f; break; }
+    }
+    arrange(vf);
   }
-  left -= is;
-  const bool sub = any_sub && left >= h14 - 2;
-  if (sub) left -= h14;
+  const int32_t hv = lineH(vf);
   const int32_t parts = 1 + (title ? 1 : 0) + (is ? 1 : 0) + (sub ? 1 : 0);
   const int32_t gap = LV_MAX(left, 0) / (parts + 1);
 
@@ -336,7 +386,6 @@ void drawCards(BlockUi& b, const TftLpBlock& d) {
     lv_obj_t* o = mkPanel(b.obj, x, top, cw, ch);
     lv_obj_remove_flag(o, LV_OBJ_FLAG_CLICKABLE);     // the block takes the tap
     lv_obj_set_style_bg_color(o, lv_color_hex(COL_PANEL), 0);
-    const int32_t w = cw - 4;
     int32_t y = 2 + gap;
     if (title) {
       label(o, &z2s_font_14, COL_MUTED, k.title, 1, y, w, LV_TEXT_ALIGN_CENTER);
@@ -349,18 +398,17 @@ void drawCards(BlockUi& b, const TftLpBlock& d) {
     const uint32_t vc = rgb(k.color, COL_TEXT);
     if (k.value2[0]) {
       // both values as one centred group
-      const lv_font_t* f = (textW(&z2s_font_16, k.value) + textW(&z2s_font_16, k.value2) + 7 <= w)
-                           ? &z2s_font_16 : &z2s_font_14;
+      const lv_font_t* f = (pairW(vf, k) <= w) ? vf : &z2s_font_14;
       const int32_t w1 = textW(f, k.value) + 1, w2 = textW(f, k.value2) + 1;
       const int32_t x0 = LV_MAX((cw - 2 - w1 - 6 - w2) / 2, 0);
-      const int32_t dy = (h16 - lineH(f)) / 2;
+      const int32_t dy = (hv - lineH(f)) / 2;
       label(o, f, vc, k.value, x0, y + dy, w1);
       label(o, f, COL_COOL, k.value2, x0 + w1 + 6, y + dy, w2);
     } else {
-      const lv_font_t* f = fitFont(k.value, w, h16, &z2s_font_16);
-      label(o, f, vc, k.value, 1, y + (h16 - lineH(f)) / 2, w, LV_TEXT_ALIGN_CENTER);
+      const lv_font_t* f = fitFont(k.value, w, hv, vf);
+      label(o, f, vc, k.value, 1, y + (hv - lineH(f)) / 2, w, LV_TEXT_ALIGN_CENTER);
     }
-    y += h16 + gap;
+    y += hv + gap;
     if (sub) label(o, &z2s_font_14, COL_MUTED, k.sub, 1, y, w, LV_TEXT_ALIGN_CENTER);
     addItem(b, x, x + cw);
   }
@@ -369,19 +417,12 @@ void drawCards(BlockUi& b, const TftLpBlock& d) {
 // ---------------------------------------------------------------------------
 // text
 // ---------------------------------------------------------------------------
-const lv_font_t* textFont(uint8_t size) {
-  switch (size) {
-    case 14: return &z2s_font_14;
-    case 22: return &z2s_font_22;
-    case 28: return &z2s_font_28;
-    default: return &z2s_font_16;
-  }
-}
-
 void drawText(BlockUi& b, const TftLpBlock& d) {
   const TftLpText& t = d.u.text;
-  int32_t y = d.title[0] ? titleLine(b, d.title) : 7;
-  const lv_font_t* f = textFont(t.font);
+  int32_t y = d.title[0] ? titleLine(b, d) : 7;
+  const lv_font_t* f = fontOf(d.font, &z2s_font_16);
+  const int32_t gap = t.gap ? t.gap - 1 : 6;
+  const int32_t pad = LV_MIN(gap / 2, 2);              // of the tap area
   int32_t tw = 0;                                      // time column
   for (uint8_t i = 0; i < t.n; ++i) tw = LV_MAX(tw, textW(&z2s_font_14, t.items[i].time));
   if (tw) tw = LV_MIN(tw, b.w / 3) + 8;
@@ -402,8 +443,8 @@ void drawText(BlockUi& b, const TftLpBlock& d) {
     lv_obj_set_style_text_line_space(l, 0, 0);
     lv_obj_set_size(l, w, h);
     lv_obj_set_pos(l, PAD + tw, y);
-    addItem(b, y - 2, y + h + 2);
-    y += h + 6;
+    addItem(b, y - pad, y + h + pad);
+    y += h + gap;
   }
 }
 
@@ -577,33 +618,35 @@ void drawChart(BlockUi& b, const TftLpBlock& d) {
     return rgb(c.s[i].color, c.s[i].bars ? 0x2F74C0 : COL_HEAT);
   };
   if (d.title[0] || names || c.note[0]) {
+    const lv_font_t* tf = d.title[0] ? titleFont(d) : &z2s_font_14;
+    const int32_t y = 5 + (lineH(tf) - h14) / 2;       // of the names and the note
     int32_t nx = b.w - PAD;
     if (c.note[0]) {
       const int32_t nw = LV_MIN(textW(&z2s_font_14, c.note) + 2, b.w / 2);
       nx -= nw;
-      label(b.obj, &z2s_font_14, COL_MUTED, c.note, nx, 5, nw, LV_TEXT_ALIGN_RIGHT);
+      label(b.obj, &z2s_font_14, COL_MUTED, c.note, nx, y, nw, LV_TEXT_ALIGN_RIGHT);
     }
     int32_t x = PAD;
     if (d.title[0]) {
-      const int32_t tw = LV_MIN(textW(&z2s_font_14, d.title) + 2, LV_MAX(nx - x - 6, 10));
-      label(b.obj, &z2s_font_14, COL_TEXT, d.title, x, 5, tw);
+      const int32_t tw = LV_MIN(textW(tf, d.title) + 2, LV_MAX(nx - x - 6, 10));
+      label(b.obj, tf, rgb(d.title_color, COL_TEXT), d.title, x, 5, tw);
       x += tw + 14;
     }
     for (uint8_t i = 0; i < c.ns; ++i) {
       if (!c.s[i].name[0] || nx - x < 40) continue;
       lv_obj_t* m = lv_obj_create(b.obj);
       lv_obj_remove_style_all(m);
-      lv_obj_set_pos(m, x, 5 + (h14 - 10) / 2);
+      lv_obj_set_pos(m, x, y + (h14 - 10) / 2);
       lv_obj_set_size(m, 10, 10);
       lv_obj_set_style_radius(m, c.s[i].bars ? 2 : 5, 0);
       lv_obj_set_style_bg_color(m, lv_color_hex(seriesColor(i)), 0);
       lv_obj_set_style_bg_opa(m, LV_OPA_COVER, 0);
       lv_obj_remove_flag(m, LV_OBJ_FLAG_CLICKABLE);
       const int32_t tw = LV_MIN(textW(&z2s_font_14, c.s[i].name) + 2, nx - x - 20);
-      label(b.obj, &z2s_font_14, COL_MUTED, c.s[i].name, x + 15, 5, tw);
+      label(b.obj, &z2s_font_14, COL_MUTED, c.s[i].name, x + 15, y, tw);
       x += 15 + tw + 14;
     }
-    top = 5 + h14 + 5;
+    top = 5 + lineH(tf) + 5;
   }
 
   uint8_t n = 0;

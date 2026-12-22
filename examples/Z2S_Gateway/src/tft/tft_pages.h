@@ -111,7 +111,7 @@ struct TftLpItem {
 
 struct TftLpText {
   uint8_t   n;
-  uint8_t   font;                    // 14, 16, 22 or 28; 0 = default (16)
+  uint8_t   gap;                     // px between items + 1, 0 = default (6)
   TftLpItem items[TFT_LP_ITEMS];
 };
 
@@ -120,6 +120,9 @@ struct TftLpBlock {
   char     title[TFT_LP_TITLE_LEN];
   uint8_t  type;                     // TftLpType
   uint8_t  col, row, w, h;           // grid cells, col / row 0-based
+  uint8_t  font;                     // 14, 16, 22, 28 (value: 48), 0 = default
+  uint8_t  title_font;               // 14, 16 or 22, 0 = default (14)
+  uint32_t title_color;
   uint16_t stale_s;                  // greyed when not updated for so long, 0 = never
   uint32_t rev;                      // set by the store, unique per update
   uint32_t updated_s;                // uptime of the last update, set by the store
