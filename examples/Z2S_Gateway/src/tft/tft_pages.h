@@ -107,6 +107,7 @@ struct TftLpItem {
 
 struct TftLpText {
   uint8_t   n;
+  uint8_t   font;                    // 14, 16, 22 or 28; 0 = default (16)
   TftLpItem items[TFT_LP_ITEMS];
 };
 

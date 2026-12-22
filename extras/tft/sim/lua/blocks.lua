@@ -54,6 +54,7 @@ bad("same id", 6, {blocks = {{id = "a", type = "text", at = {1, 1, 1, 1}}, {id =
 bad("field", 6, {blocks = {{id = "a", type = "value", at = {1, 1, 1, 1}, colour = "red"}}})
 bad("color", 6, {blocks = {{id = "a", type = "value", at = {1, 1, 1, 1}, color = "#12"}}})
 bad("icon", 6, {blocks = {{id = "a", type = "icon", at = {1, 1, 1, 1}, icon = "sunny"}}})
+bad("font", 6, {blocks = {{id = "a", type = "text", at = {1, 1, 4, 4}, font = 15}}})
 bad("kind", 6, {blocks = {{id = "a", type = "chart", at = {1, 1, 4, 4}, series = {{data = {1}, kind = "pie"}}}}})
 bad("rows", 6, {blocks = {{id = "a", type = "list", at = {1, 1, 1, 1}, rows = {"x"}}}})
 local ok, err = z2s.tft_set(6, "nope", {value = 1})

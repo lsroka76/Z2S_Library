@@ -181,7 +181,7 @@ constexpr const char* FIELDS[TFT_LP_TYPE_COUNT] = {
   "id|type|at|title|stale|rows",
   "id|type|at|title|stale|cards",
   "id|type|at|title|stale|series|x|icons|mark|note",
-  "id|type|at|title|stale|items",
+  "id|type|at|title|stale|items|font",
   "id|type|at|title|stale|sub|icon|color",
 };
 constexpr const char* WHAT[TFT_LP_TYPE_COUNT] = {
@@ -236,9 +236,17 @@ void readCards(lua_State* L, int t, TftLpCards& c) {
 }
 
 void readText(lua_State* L, int t, TftLpText& x) {
+  if (lua_getfield(L, t, "font") != LUA_TNIL) {
+    const lua_Number f = (lua_type(L, -1) == LUA_TNUMBER) ? lua_tonumber(L, -1) : 0;
+    if (lua_toboolean(L, -1) && f != 14 && f != 16 && f != 22 && f != 28)
+      luaL_error(L, "tft: font must be 14, 16, 22 or 28");
+    x.font = static_cast<uint8_t>(f);                // false = default
+  }
+  lua_pop(L, 1);
+
   int n;
   if (!pushArray(L, t, "items", TFT_LP_ITEMS, n)) return;
-  memset(&x, 0, sizeof(x));
+  memset(x.items, 0, sizeof(x.items));
   for (int i = 1; i <= n; ++i) {
     TftLpItem& it = x.items[i - 1];
     if (lua_rawgeti(L, -1, i) == LUA_TTABLE) {

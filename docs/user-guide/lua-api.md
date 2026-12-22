@@ -226,11 +226,11 @@ And the fields of its type (all optional):
 | `list` | `rows = {{"label", "value", color = "green"}, ...}`, up to 8 |
 | `cards` | `cards = {{title=, value=, value2=, sub=, icon=, color=}, ...}`, up to 8 side by side |
 | `chart` | `series = {{data = {...}, kind = "line" or "bar", name=, color=, colors = {...}, min=, max=}, ...}` (1 or 2 series, 96 points each), `x = {"00", "01", ...}`, `icons = {...}` (up to 48, drawn above the chart), `mark` (point to highlight), `note` (text on the right) |
-| `text` | `items = {"text", {text=, time=, color=}, ...}`, up to 6; long texts wrap |
+| `text` | `items = {"text", {text=, time=, color=}, ...}`, up to 6; long texts wrap. `font`: text size `14`, `16` (default), `22` or `28` |
 | `icon` | `icon`, `sub`, `color` |
 
 - Texts and numbers are both fine as values. Format numbers yourself: `string.format("%.1f°C", t)`.
-- The font grows with the block, and rows that don't fit are left out. A list in a 2 × 2 block shows 4 rows (3 with a title).
+- The font grows with the block (in a `text` block you choose it with `font`), and rows that don't fit are left out. A list in a 2 × 2 block shows 4 rows (3 with a title).
 - In a chart, each series has its own scale. `false` in `data` leaves a gap. `colors` gives single bars their own colour.
 - **Colours:** `"blue"`, `"green"`, `"amber"`, `"red"`, `"violet"`, `"pink"`, `"teal"`, `"white"`, `"orange"`, `"grey"` or `"#RRGGBB"`.
 - **Weather icons:** `"sun"`, `"moon"`, `"partly"`, `"partly-night"`, `"cloudy"`, `"fog"`, `"drizzle"`, `"rain"`, `"sleet"`, `"snow"`, `"showers"`, `"showers-night"`, `"snow-showers"`, `"snow-showers-night"`, `"thunder"`, `"hail"`, `"wind"`, `"sunrise"`, `"sunset"`, `"humidity"`, `"thermometer"`, `"umbrella"`. Instead of a name you can give a WMO weather code (what Open-Meteo sends in `weather_code`); add 100 for the night version.

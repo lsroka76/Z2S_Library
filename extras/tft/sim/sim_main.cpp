@@ -440,6 +440,14 @@ static int luaPages(const char* dir) {
   page(5); shot(dir, "news");
   page(6); shot(dir, "energy");
 
+  // text block: 14, 16, 22, 28, back to the default
+  simLuaLoad("lua/fonts.lua");
+  page(4); shot(dir, "text_font14");
+  for (const char* n : {"text_font16", "text_font22", "text_font28", "text_default"}) {
+    simLuaEvent("tick1");
+    run(300); shot(dir, n);
+  }
+
   // twelve pages: hold Pages for the list, open the last one, tap its block
   simLuaLoad("lua/pages12.lua");
   run(300);

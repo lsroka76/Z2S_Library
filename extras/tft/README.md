@@ -247,7 +247,7 @@ make LVGL=/tmp/lvgl
 
 The `lua` run uses the real Lua 5.5, the real `z2s_lua_tft.cpp` and the example scripts
 in `extras/tft/lua/`; only the web answers, the clock and the channels are made up
-(`sim/lua/host.lua`). `sim/lua/blocks.lua` holds more pages and wrong calls. It prints
+(`sim/lua/host.lua`). `sim/lua/blocks.lua` holds more pages and wrong calls, `sim/lua/fonts.lua` the text sizes. It prints
 the instructions every event used (limit on the gateway: 25,000).
 
 It compiles the real UI files with `-DTFT_HOST_SIM=1`, a fake gateway with a
