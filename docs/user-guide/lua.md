@@ -71,7 +71,7 @@ The editor's buttons:
     - C6: 32 KB of internal RAM by default (24–48 KB), taken only while a script is loaded. A guard stops the script when the gateway itself runs short of memory; see [Limits on a C6](#limits-on-a-c6).
 - **Own task:** scripts run in their own low-priority task, on the S3's second core (the C6 has only one core). Together with the time limits below, a script can't hold up the gateway for long.
 - **Time limits:**
-    - Running the script's top level (on load or reload) may take at most **500 ms or 40,000 Lua instructions** (30 ms before firmware 1.9.37).
+    - Running the script's top level (on load or reload) may take at most **500 ms on an S3 (30 ms on a C6 and before firmware 1.9.37) or 40,000 Lua instructions**.
     - Each event callback, and the window check after loading, may take at most **20 ms or 25,000 instructions**.
     - When a limit is exceeded, the code is stopped with an error, even inside `pcall()`, so an endless loop can't hang the gateway. `Lua VM Telemetry` counts these as watchdog trips.
 - **Crash guard (safe mode):**
