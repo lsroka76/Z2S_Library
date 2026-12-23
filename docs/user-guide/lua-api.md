@@ -358,7 +358,7 @@ Good to know:
 
 ## Messages between gateways
 
-Scripts on two or more Z2S gateways in the same local network can send each other values. The messages go directly from gateway to gateway, without the Supla server or the internet.
+Scripts on two or more Z2S gateways in the same local network can send each other values. The messages go directly from gateway to gateway, without the Supla server or the internet. Every gateway needs firmware 1.9.53 or newer.
 
 **Set it up once:** on the `Lua` tab of every gateway, enter the same key in the `Gateway Link` panel (12–63 characters) and click `Save key`. It works at once. Give each gateway its own name too (`Gateway` tab, mDNS name), so you can use names instead of addresses.
 
