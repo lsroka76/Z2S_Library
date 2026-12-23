@@ -330,8 +330,6 @@ NODE_PATH=<that folder>/node_modules node extras/tft/tools/gen_icons.mjs
 
 * Online update from the display: checked in the simulator only.
 
-* Wi-Fi and Supla data entered on the display: checked in the simulator only (23 Dec 2026).
-
 * Pictures: display side checked in the simulator, the editor in a desktop browser against a
   fake gateway (23 Dec 2026). Page backgrounds and pictures over HTTP are not included.
 

@@ -18,6 +18,24 @@ class Z2S_ESPWifi : public Supla::ESPWifi {
                     WiFi.getTxPower() * 0.25f, WiFi.getTxPower());
   }
 
+  // The first host lookup after the gateway gets an IP address clears lwIP's
+  // DNS cache (NetworkManager::hostByName(), Arduino core up to 3.3.x), without
+  // the lwIP lock. If another lookup is waiting for its answer just then, such
+  // as SuplaDevice's own one for the server, the gateway crashes: "udp_remove:
+  // Required to lock TCPIP core functionality!". So do that first lookup here,
+  // before the protocols start theirs. "127.1" is an address, but not one that
+  // hostByName() recognises: it gets to the clearing and asks no DNS server.
+  bool iterate() override {
+
+    const bool ready = isReady();
+    if (ready && !dns_cache_cleared_) {
+      IPAddress ip;
+      WiFi.hostByName("127.1", ip);
+    }
+    dns_cache_cleared_ = ready;
+    return Supla::ESPWifi::iterate();
+  }
+
 #if Z2S_SUPLA_BEARSSL
   // The Supla connection asks the main network interface for its client.
   // Without PSRAM it gets the BearSSL client (z2s_supla_tls_client.h)
@@ -40,6 +58,8 @@ class Z2S_ESPWifi : public Supla::ESPWifi {
   }
 
  private:
+  bool dns_cache_cleared_ = false;
+
 #if CONFIG_IDF_TARGET_ESP32S3
   wifi_power_t txPower_ = WIFI_POWER_11dBm;
 #else
