@@ -155,6 +155,31 @@ void toast(const char* text) {
   s_toast_until = lv_tick_get() + 2500;
 }
 
+static void twoTapLook(TwoTapBtn& b, const char* text, uint32_t bg) {
+  setText(lv_obj_get_child(b.btn, 0), text);
+  lv_obj_set_style_bg_color(b.btn, lv_color_hex(bg), 0);
+}
+
+bool twoTapClick(TwoTapBtn& b) {
+  const uint32_t now = lv_tick_get();
+  const bool armed = b.until && static_cast<int32_t>(b.until - now) > 0;
+  if (armed && b.done) return false;            // already on its way
+  b.done  = armed;
+  // the gateway restarts within a few seconds; if it does not, offer it again
+  b.until = now + (b.done ? 15000 : 4000);
+  if (!b.until) b.until = 1;
+  if (b.done) twoTapLook(b, b.sent, COL_PANEL_HI);
+  else        twoTapLook(b, b.armed, COL_ALERT);
+  return b.done;
+}
+
+void twoTapTick(TwoTapBtn& b) {
+  if (!b.btn || !b.until || static_cast<int32_t>(b.until - lv_tick_get()) > 0) return;
+  b.until = 0;
+  b.done  = false;
+  twoTapLook(b, b.idle, COL_PANEL_HI);
+}
+
 bool sendCmd(uint8_t ch, uint8_t action, int32_t value, int16_t param) {
   TftUiCommand cmd{};
   cmd.channel_id = ch;
@@ -504,6 +529,7 @@ static void navClickCb(lv_event_t* e) {
       showView(VIEW_BROWSER);
       break;
     case NAV_SYSTEM:
+      systemSetTab(SYS_INFO);
       showView(VIEW_SYSTEM);
       break;
     case NAV_LUA:
@@ -681,6 +707,13 @@ void tftUiInit(lv_display_t* disp) {
   lv_obj_set_style_bg_opa(s_scr, LV_OPA_COVER, 0);
   lv_obj_set_style_text_font(s_scr, &z2s_font_14, 0);
 
+  if (tftBridgeConfigMode()) {
+    powerInit(disp);
+    powerApplySettings();
+    cfgModeBuild(s_scr);
+    return;
+  }
+
   buildTopBar();
 
   s_content = lv_obj_create(s_scr);
@@ -701,6 +734,7 @@ void tftUiInit(lv_display_t* disp) {
 void tftUiReloadLayout() {
   tftConfigCopyOut(*s_layout);
   powerApplySettings();
+  if (tftBridgeConfigMode()) return;
   modalClose();
   // rebuild what is on screen with the new layout
   if (s_view == VIEW_PAGE) showView(VIEW_PAGE, s_page);
@@ -722,6 +756,11 @@ void tftUiTick50ms() {
   if (s_toast && s_toast_until && static_cast<int32_t>(lv_tick_get() - s_toast_until) >= 0) {
     s_toast_until = 0;
     setHidden(s_toast, true);
+  }
+
+  if (tftBridgeConfigMode()) {
+    cfgModeTick50ms();
+    return;
   }
 
   // Night clock / blackout: nothing on the main screen changes, so the

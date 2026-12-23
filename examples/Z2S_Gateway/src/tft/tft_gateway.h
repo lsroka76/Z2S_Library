@@ -18,8 +18,9 @@
 #if defined(USE_TFT_DISPLAY)
 
 // setup(), after SuplaDevice.begin() and the Lua engine:
-// loads tft_cfg_v1.z2s and starts the display task on core 1.
-void tftGatewaySetup();
+// loads tft_cfg_v1.z2s and starts the display task on core 1. In config mode the
+// display shows only how to reach the configuration page.
+void tftGatewaySetup(bool config_mode);
 
 // loop(), loopTask: runs the commands queued by the touch UI and commits a
 // layout uploaded by the web editor.
@@ -36,7 +37,7 @@ bool tftGatewayDisplayRunning();
 
 #else
 
-inline void tftGatewaySetup() {}
+inline void tftGatewaySetup(bool) {}
 inline void tftGatewayLoop() {}
 inline void tftGatewayOnNetworkOpen(uint8_t) {}
 inline bool tftGatewayDisplayRunning() { return false; }

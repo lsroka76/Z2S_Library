@@ -98,6 +98,7 @@ struct TftSysSnap {
   bool     zb_ready      = false;       // C6 NCP up and Zigbee started
   bool     zb_open       = false;       // permit join active
   bool     zb_disabled   = false;       // no-Zigbee mode (coprocessor mode "none")
+  bool     cfg_locked    = false;       // Supla identity locked: config mode can't be entered
   uint16_t zb_open_left  = 0;           // seconds
   uint16_t dev_total     = 0;
   uint16_t dev_online    = 0;
@@ -138,6 +139,15 @@ struct TftOtaSnap {
   char     msg[96]        = {};
 };
 
+// Config mode (the gateway restarted into it: access point up, no Zigbee, no Lua)
+struct TftCfgModeSnap {
+  bool    ap_up      = false;
+  bool    configured = false;  // Wi-Fi and Supla are set: a restart leaves config mode
+  uint8_t clients    = 0;      // phones / computers on the access point
+  char    ssid[33]   = {};
+  char    ip[16]     = {};
+};
+
 // ---------------------------------------------------------------------------
 // UI task (reads)
 // ---------------------------------------------------------------------------
@@ -147,6 +157,11 @@ void     tftBridgeReadSys(TftSysSnap& out, bool with_counts);
 // S3 host started with Zigbee coprocessor mode "none" (no C6, local channels only).
 // Fixed at boot, before the UI starts.
 bool     tftBridgeZigbeeDisabled();
+
+// true = the gateway runs in config mode: the UI is the config mode screen only.
+// Fixed before the UI starts.
+bool     tftBridgeConfigMode();
+void     tftBridgeReadCfgMode(TftCfgModeSnap& out);
 
 // false on boards that can't update themselves (one app slot, small flash)
 bool     tftBridgeOtaSupported();
@@ -167,5 +182,7 @@ uint8_t  tftBridgeListChannels(int16_t device_index, uint16_t first,
 // ---------------------------------------------------------------------------
 void     tftBridgeExecute(const TftUiCommand& cmd);
 void     tftBridgeOnNetworkOpen(uint8_t permit_duration_s);
+void     tftBridgeSetConfigMode();           // before tftDriverBegin()
+void     tftBridgeConfigModeLoop();
 
 #endif  // USE_TFT_DISPLAY

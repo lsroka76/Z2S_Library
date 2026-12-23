@@ -76,7 +76,10 @@
 #define LV_USE_BUTTONMATRIX                 0
 #define LV_USE_CHECKBOX                     0
 #define LV_USE_SWITCH                       0
-#define LV_USE_CANVAS                       0
+
+/* QR codes of the config mode screen (a canvas inside) */
+#define LV_USE_CANVAS                       1
+#define LV_USE_QRCODE                       1
 
 #endif /* LV_CONF_H */
 #endif /* #if 1 */

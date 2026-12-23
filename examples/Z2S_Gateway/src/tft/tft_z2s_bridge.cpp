@@ -33,6 +33,7 @@
 #include <supla/sensor/general_purpose_channel_base.h>
 
 #include <Z2S_common.h>
+#include <z2s_littlefs_config.h>
 #include <Z2S_control/Z2S_local_action_handlers.h>
 #include <Z2S_control/Z2S_rgbcct_interface.h>
 
@@ -305,6 +306,49 @@ bool tftBridgeZigbeeDisabled() {
   return _zigbee_ncp_disabled;
 }
 
+// ----------------------------------------------------------------------------
+// config mode
+// ----------------------------------------------------------------------------
+static bool              s_config_mode = false;   // set before the UI task starts
+static std::atomic<bool> s_configured{false};
+
+bool tftBridgeConfigMode() { return s_config_mode; }
+
+static bool identityLocked() {
+  auto* cfg = Z2S_LittleFsConfig::instance();
+  return cfg && cfg->guardState() != Z2S_ConfigGuard::OK;
+}
+
+static void readConfigured() {
+  auto* cfg = Supla::Storage::ConfigInstance();
+  s_configured.store(cfg && cfg->isMinimalConfigReady(false), std::memory_order_relaxed);
+}
+
+void tftBridgeSetConfigMode() {
+  s_config_mode = true;
+  readConfigured();
+}
+
+// The settings may be saved on the web page without a restart
+void tftBridgeConfigModeLoop() {
+  static uint32_t last_ms = 0;
+  if (!s_config_mode || s_configured.load(std::memory_order_relaxed) ||
+      millis() - last_ms < 3000) return;
+  last_ms = millis();
+  readConfigured();
+}
+
+void tftBridgeReadCfgMode(TftCfgModeSnap& s) {
+  s = TftCfgModeSnap();
+  s.configured = s_configured.load(std::memory_order_relaxed);
+  if (!(WiFi.getMode() & WIFI_MODE_AP)) return;
+  copyName(s.ssid, sizeof(s.ssid), WiFi.softAPSSID().c_str());
+  const IPAddress ip = WiFi.softAPIP();
+  snprintf(s.ip, sizeof(s.ip), "%u.%u.%u.%u", ip[0], ip[1], ip[2], ip[3]);
+  s.clients = WiFi.softAPgetStationNum();
+  s.ap_up = s.ssid[0] && ip != IPAddress();
+}
+
 void tftBridgeReadSys(TftSysSnap& s, bool with_counts) {
   TftSysSnap prev_names;   // keep last_joined between calls without counts
   copyName(prev_names.last_joined, sizeof(prev_names.last_joined), s.last_joined);
@@ -322,6 +366,7 @@ void tftBridgeReadSys(TftSysSnap& s, bool with_counts) {
 
   // --- Zigbee --------------------------------------------------------------
   s.zb_disabled = _zigbee_ncp_disabled;
+  s.cfg_locked = identityLocked();
   s.zb_ready = !s.zb_disabled && Zigbee.started();
   const uint32_t deadline = s_open_deadline_ms;
   if (deadline) {
@@ -674,6 +719,20 @@ void tftBridgeExecute(const TftUiCommand& cmd) {
       log_i("[TFT] reboot requested from the display");
       SuplaDevice.softRestart();
       break;
+
+    // The flag is what the sketch sets when Supla enters config mode. Setting it
+    // here saves one step: the normal restart stops Zigbee and keeps the last
+    // sensor values, and the next start goes to config mode.
+    case TFT_ACT_CONFIG_MODE: {
+      auto* cfg = Supla::Storage::ConfigInstance();
+      if (identityLocked() || !cfg || !cfg->setUInt8(Z2S_FORCE_CONFIG_ON_START, 1)) {
+        log_w("[TFT] config mode not entered: the config can't be saved");
+        break;
+      }
+      cfg->commit();
+      log_i("[TFT] config mode requested from the display");
+      SuplaDevice.softRestart();
+    } break;
 
     // loopTask, like the Update Center's GUI commands
     case TFT_ACT_OTA_CHECK:

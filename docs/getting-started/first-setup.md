@@ -14,6 +14,8 @@ Power the gateway. After a few seconds, a Wi-Fi network named `SUPLA-ZIGBEE-GATE
 
 Connect your phone or computer to it and open `http://192.168.4.1` in a browser.
 
+A gateway with the touch display shows the network's name and the address on its screen, with a QR code: scan it once to join the network, then again to open the page.
+
 ## 3. Fill in the configuration page
 
 | Field | What to enter |
@@ -55,6 +57,6 @@ Which tabs you see depends on the GUI start mode; see [Web GUI](../user-guide/we
 | 1 click in configuration mode | Leaves configuration mode and restarts, once Wi-Fi and Supla are set. |
 | Hold for 5 seconds in configuration mode | **Resets the gateway to factory settings.** |
 
-You can also enter configuration mode without the button: switch the power off and on 4 times in a row, each time within 10 seconds of switching it on.
+You can also enter configuration mode without the button: switch the power off and on 4 times in a row, each time within 10 seconds of switching it on. On the touch display, open `System`, then `Actions`, and tap `Config mode` twice; `Exit (reboot)` on the configuration mode screen restarts the gateway.
 
 Next: [Pair a device](pairing.md).

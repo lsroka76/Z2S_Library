@@ -174,7 +174,8 @@ Rules the code follows:
 
 * include `src/tft/tft_gateway.h` (after `task_info.h`)
 * `Z2S_onOpenNetwork()`: `tftGatewayOnNetworkOpen(permit_duration)` (first line)
-* `setup()`: `tftGatewaySetup()` after the Lua engine start, skipped in forced config mode
+* `setup()`: `tftGatewaySetup(_forced_config)` after the Lua engine start; true shows only the
+  config mode screen
 * `loop()`: `tftGatewayLoop()` after `Z2S_LuaBridge::instance().drainCommands()`
 
 `z2s_lua_bindings.cpp`
@@ -194,7 +195,7 @@ Rules the code follows:
 No-Zigbee mode (web GUI: Zigbee coprocessor mode "none"): the top bar has no ZB
 counter, Home has no C6 dot and offers "System" instead of "Pair Zigbee",
 Devices opens on the Channels list (all local, virtual, GPIO, I2C channels and
-gates), Permit Join (System view and page tiles) shows "Zigbee off" and sends
+gates), Permit Join (System / Actions and page tiles) shows "Zigbee off" and sends
 nothing. Simulator: `z2s_tft_sim <dir> nozb`.
 
 * **Top bar**: page title, PAIR countdown, Zigbee online/total, Wi-Fi RSSI, clock.
@@ -207,12 +208,22 @@ nothing. Simulator: `z2s_tft_sim <dir> nozb`.
   slider, binary, clock, gateway action (permit join, reboot with double tap).
 * **Devices**: paged device list (battery, RSSI), channels of a device, all channels.
   Tapping a channel row controls it like a tile.
-* **System**: permit join with countdown and last joined device, two-tap reboot, diagnostics.
+* **System**: two tabs. *Info*: network, Supla, Zigbee, uptime, firmware, memory. *Actions*: permit
+  join with countdown and last joined device, firmware, *Config mode* and *Reboot Gateway* (both
+  on the second tap). The *Pair Zigbee* card on Home opens *Actions*.
   On boards with two app slots (16 MB) also the online update: installed and latest version,
   *Check*, and *Update* with a second tap. It installs everything newer, the C6 first, through
   the Update Center's own functions (`z2s_version_info.cpp`). A full-screen view shows progress
   or the error, also for an update started from the web page or Supla Cloud (a sleeping display
   stays asleep). The N8R2 build has one app slot, so the update part is hidden there.
+* **Config mode** (`tft_ui_config.cpp`): the button sets `Z2S_FORCE_CONFIG_ON_START` and restarts, as
+  the BOOT button does in the end. It is refused while the Supla identity is locked, because the
+  flag can't be saved then. In config mode this screen is the whole UI, also on a first start:
+  the access point's name, the page address, a QR code (first to join the Wi-Fi, then, once a phone
+  is on it, to open the page) and *Exit (reboot)* with a second tap. The display does not dim there.
+  The QR code needs `LV_USE_QRCODE` and `LV_USE_CANVAS` from `extras/tft/lv_conf.h`: after pulling this
+  version, copy the file to the Arduino libraries folder again for a local build. With the old one
+  everything works, but without the QR code.
 * **Lua**: two tabs.
   *Messages* lists what scripts post with `z2s.tft_msg()`, newest first, 4 per page.
   A tap on a row shows the whole text. *Console* shows the script state, Lua memory,
@@ -255,6 +266,7 @@ make LVGL=/tmp/lvgl
 ./out/z2s_tft_sim out        # out/NN_name.ppm, 480x320
 ./out/z2s_tft_sim out lua    # pages filled by Lua scripts
 ./out/z2s_tft_sim out anim   # small animations, with checks
+./out/z2s_tft_sim out config # config mode button and screen, with checks
 ./out/z2s_tft_sim out ota    # online update: every state and error
 ./out/z2s_tft_sim out noota  # System view of a board that can't update itself
 ```
@@ -288,6 +300,8 @@ NODE_PATH=<that folder>/node_modules node extras/tft/tools/gen_icons.mjs
 ## Not done yet
 
 * Online update from the display: checked in the simulator only.
+
+* Config mode button and screen: checked in the simulator only (23 Dec 2026).
 
 * Lua pages: checked in the simulator only, not on hardware yet (21 Dec 2026).
 

@@ -81,6 +81,18 @@ void setHidden(lv_obj_t* obj, bool hidden);
 void toast(const char* text);
 bool isDigitsOnly(const char* s);                  // fits z2s_font_48 / 72
 
+// Button that acts on the second tap within 4 s (reboot, config mode)
+struct TwoTapBtn {
+  lv_obj_t*   btn   = nullptr;
+  const char* idle  = "";       // string literals
+  const char* armed = "";
+  const char* sent  = "";
+  uint32_t    until = 0;        // lv_tick when the idle look comes back, 0 = idle
+  bool        done  = false;    // confirmed
+};
+bool twoTapClick(TwoTapBtn& b);      // on LV_EVENT_CLICKED: true = confirmed now
+void twoTapTick(TwoTapBtn& b);       // 1 s
+
 // Value formatting ---------------------------------------------------------
 // field: TftSubField. Returns false when the value is unknown ("--").
 bool fmtField(char* buf, size_t n, const TftChSnap& s, uint8_t field,
@@ -148,16 +160,25 @@ void homeTick1s();
 void browserBuild(lv_obj_t* parent);
 void browserPoll();
 void browserSetFilter(int16_t device_index);   // -1 = device list
+enum SysTab : uint8_t { SYS_INFO = 0, SYS_ACTIONS };
+void systemSetTab(SysTab tab);                 // before showView(VIEW_SYSTEM)
 void systemBuild(lv_obj_t* parent);
 void systemTick1s();
 
 // ---------------------------------------------------------------------------
 // Online update (tft_ui_ota.cpp)
 // ---------------------------------------------------------------------------
-void otaSectionBuild(lv_obj_t* parent, int32_t y);   // part of the System view, 78 px high
+void otaSectionBuild(lv_obj_t* parent, int32_t y);   // part of System / Actions, 78 px high
+void otaSectionDrop();          // the section is not on screen
 void otaSectionRefresh();
 void otaGlobalPoll();           // 250 ms on every view: section, "Updating" view
 bool otaViewIsOpen();           // the full-screen "Updating" view
+
+// ---------------------------------------------------------------------------
+// Config mode screen (tft_ui_config.cpp): the whole UI in config mode
+// ---------------------------------------------------------------------------
+void cfgModeBuild(lv_obj_t* screen);
+void cfgModeTick50ms();
 
 // ---------------------------------------------------------------------------
 // Lua page, alert banner, nav badge (tft_ui_lua.cpp)
