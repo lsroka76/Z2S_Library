@@ -45,6 +45,24 @@ enum TftIconId : uint16_t {
   TFT_ICON_SYMBOL_BASE = 100       // font symbols, tinted
 };
 
+// Moving parts of the weather images (anim = "weather")
+enum TftIconPartId : uint8_t {
+  TFT_PART_NONE = 0,
+  TFT_PART_CLOUD,
+  TFT_PART_CLOUD_BACK,
+  TFT_PART_SUN,
+  TFT_PART_MOON,
+  TFT_PART_DROP,
+  TFT_PART_DROP_SHORT,
+  TFT_PART_FLAKE,
+  TFT_PART_HAIL,
+  TFT_PART_BOLT,
+  TFT_PART_FOG_LINE,
+  TFT_PART_WIND_UPPER,
+  TFT_PART_WIND_LOWER,
+  TFT_PART_END
+};
+
 struct TftIconName { const char* name; uint16_t id; };
 
 static constexpr uint16_t TFT_ICON_NAME_COUNT   = 49;

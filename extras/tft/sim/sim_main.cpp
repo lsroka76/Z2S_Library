@@ -615,6 +615,120 @@ static int animScreens(const char* dir) {
   return errors || simLuaErrors() ? 1 : 0;
 }
 
+// Animated weather images: "./z2s_tft_sim out weather". With "frames" added
+// it saves every icon at 20 fps instead, to look at or to make a GIF from.
+static int weatherScreens(const char* dir, bool frames) {
+  int errors = 0;
+  auto expect = [&](const char* what, bool ok) {
+    printf("  %s: %s\n", ok ? "ok" : "FAILED", what);
+    if (!ok) errors++;
+  };
+  auto sent = [](uint32_t ms) { const uint32_t p = s_sent_px; run(ms); return s_sent_px - p; };
+  static uint16_t kept[W * H];
+  auto keep = []() { lv_refr_now(nullptr); memcpy(kept, s_fb, sizeof(kept)); };
+  auto awake = []() { tap(470, 10); };
+  // Pixels that changed, without the top bar and its clock. LVGL rounds the
+  // edges of a turned image differently when it draws a smaller area: a step
+  // or two per colour are no change.
+  auto diff = []() {
+    lv_refr_now(nullptr);
+    int n = 0;
+    for (int i = 26 * W; i < W * H; ++i) {
+      const int a = kept[i], b = s_fb[i];
+      n += abs((a >> 11) - (b >> 11)) > 2 || abs((a >> 5 & 63) - (b >> 5 & 63)) > 2 ||
+           abs((a & 31) - (b & 31)) > 2;
+    }
+    return n;
+  };
+  TftConfigFile c;
+  tftConfigSetDefaults(c);
+  c.pages[0].template_id = TFT_TPL_LUA;
+  tftConfigCommit(c);
+  run(600);
+  simLuaLoad("lua/weather_anim.lua");
+  simLuaEvent("tick1");
+  tftLpRequestShow(1, true); run(600);
+  char n[24];
+
+  if (frames) {
+    for (int g = 0; g < 5; ++g) {
+      awake();
+      while (s_ms % 12000) run(10);              // every group from the same moment
+      for (int i = 0; i < 120; ++i) { snprintf(n, sizeof(n), "g%d_%03d", g, i); shot(dir, n); run(50); }
+      simLuaEvent("tick1"); run(300);
+    }
+    return 0;
+  }
+
+  // Only what moved is drawn again: does that ever differ from a full redraw?
+  int ghosts = 0, still = 0;
+  for (int round = 0; round < 2; ++round) {
+    for (int g = 0; g < 5; ++g) {
+      if (round || g) { simLuaEvent(round ? "tick2" : "tick1"); run(400); }
+      awake();
+      snprintf(n, sizeof(n), "%s%d", round ? "sizes" : "icons", g);
+      shot(dir, n);
+      for (int i = 0; i < 60; ++i) {
+        run(70); keep();
+        lv_obj_invalidate(lv_screen_active());
+        const int d = diff();
+        if (d > 2) { ghosts++; if (ghosts < 4) printf("    %s: %d px differ\n", n, d); }
+      }
+      keep(); run(350);
+      still += diff() == 0;
+      const uint32_t px = sent(12000) / 12;
+      printf("  %s: %u px/s = %u ms of SPI per second at 40 MHz\n", n, px, px * 16 / 40000);
+    }
+    simLuaEvent("tick4"); simLuaEvent("tick4");  // back to the first icons
+  }
+  expect("no traces of earlier frames", ghosts == 0);
+  expect("every page moves", still == 0);
+
+  lv_mem_monitor_t m0, m1;
+  simLuaEvent("tick1"); run(300);
+  lv_mem_monitor(&m0);
+  for (int i = 0; i < 40; ++i) { simLuaEvent("tick1"); run(200); awake(); }
+  lv_mem_monitor(&m1);
+  expect("40 redraws leave no memory behind", m1.free_size + 512 >= m0.free_size);
+
+  // at rest the plain image shows, the same as without anim
+  auto flags = [](uint8_t set, uint8_t clear) {
+    TftConfigFile f;
+    tftConfigCopyOut(f);
+    f.display.flags = (f.display.flags | set) & ~clear;
+    tftConfigCommit(f);
+    run(600);
+    tftLpRequestShow(1, true); run(600);
+  };
+  int other = 0;
+  for (int g = 0; g < 5; ++g) {
+    awake();
+    simLuaEvent("tick4"); simLuaEvent("tick4");
+    for (int i = 0; i <= g; ++i) simLuaEvent("tick1");
+    run(300);
+    flags(TFT_DISP_FLAG_NO_ANIM, 0);
+    keep();
+    simLuaEvent("tick4");                        // anim = false
+    for (int i = 0; i <= g; ++i) simLuaEvent("tick1");
+    run(300);
+    const int d = diff();
+    if (d) printf("    group %d: %d px differ\n", g, d);
+    other += d;
+    simLuaEvent("tick4");
+    flags(0, TFT_DISP_FLAG_NO_ANIM);
+  }
+  expect("switched off = the plain images", other == 0);
+
+  simLuaEvent("tick4"); simLuaEvent("tick4"); simLuaEvent("tick1"); run(300); awake();
+  simLuaEvent("tick3"); run(3000); shot(dir, "stale");
+  expect("and still moves", sent(4000) > 60000);
+  run(62000);
+  expect("still while dimmed", sent(5000) < 60000);
+
+  printf("\nweather animation errors: %d, Lua errors: %d\n", errors, simLuaErrors());
+  return errors || simLuaErrors() ? 1 : 0;
+}
+
 // Uploaded pictures: "./z2s_tft_sim out image"
 extern size_t g_sim_img_ram;          // tft_images.cpp: free PSRAM and LittleFS
 extern size_t g_sim_img_fs;
@@ -986,6 +1100,7 @@ int main(int argc, char** argv) {
   if (argc > 2 && strcmp(argv[2], "lua") == 0) return luaPages(dir);
 
   if (argc > 2 && strcmp(argv[2], "anim") == 0) return animScreens(dir);
+  if (argc > 2 && strcmp(argv[2], "weather") == 0) return weatherScreens(dir, argc > 3);
   if (argc > 2 && strcmp(argv[2], "image") == 0) return imageScreens(dir);
   if (argc > 2 && strcmp(argv[2], "ota") == 0) return otaScreens(dir);
   if (argc > 2 && strcmp(argv[2], "config") == 0) return configScreens(dir, disp);

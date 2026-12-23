@@ -47,6 +47,7 @@ enum TftLpAnim : uint8_t {
   TFT_LP_ANIM_PULSE,
   TFT_LP_ANIM_BLINK,
   TFT_LP_ANIM_SPIN,
+  TFT_LP_ANIM_WEATHER,               // rain falls, the sun turns...: weather images only
   TFT_LP_ANIM_COUNT
 };
 
