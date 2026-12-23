@@ -17,7 +17,7 @@ How to use it: [Install the firmware](../../docs/getting-started/install.md#esp3
 
 ## Status: experimental
 
-Checked in QEMU with a simulated `0x207018` flash (the standard bootloader loops, this one starts the program). One user reported on 23 Dec 2026 that it works on their board, but that the flashing tool hung while verifying the write; the cause isn't known. No long-term test yet. XMC's start sequence for this chip isn't confirmed. ESP-IDF issues: [18947](https://github.com/espressif/esp-idf/issues/18947), [19396](https://github.com/espressif/esp-idf/issues/19396).
+Checked in QEMU with a simulated `0x207018` flash (the standard bootloader loops, this one starts the program). One user reported on 23 Dec 2026 that it works on their board, written and verified with Flash Download Tool 3.9.11 (the first try hung while verifying, the second went through). No long-term test yet. XMC's start sequence for this chip isn't confirmed. ESP-IDF issues: [18947](https://github.com/espressif/esp-idf/issues/18947), [19396](https://github.com/espressif/esp-idf/issues/19396).
 
 ## Rebuild
 
