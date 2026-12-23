@@ -79,6 +79,12 @@ Replace the bootloader:
     ```
 4. Unplug the board and plug it in again.
 
+If the flashing tool stops while verifying, check the file with esptool:
+
+```
+esptool.py --chip esp32s3 verify_flash 0x0 S3_bootloader.XMC_0x207018.bin
+```
+
 Online updates and `update_only` files don't touch the bootloader, so you do this once. After writing a `full_version` file again, repeat step 3.
 
 !!! warning "Experimental"
