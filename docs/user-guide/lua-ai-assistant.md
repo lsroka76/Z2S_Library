@@ -121,13 +121,13 @@ z2s.tft_page(page 1..12, {title=, title_color=, blocks={{id=, type=, at={col,row
   on a 4x4 grid, no overlap. Call once at top level. z2s.tft_page(page) clears it.
   Any block: title_color, title_font=14|16|22 (default 14). value, list, cards, text: font=14|16|22|28
   (value also 48 = upper limit; list: size of the values; bigger = fewer rows; default automatic).
-  type fields: value: value, change ("+1%"/"-1%"), sub, sub2, icon, color;
-  list: rows={{label,value,color=}} (8); cards: cards={{title=,value=,value2=,sub=,icon=,color=}} (8);
+  type fields: value: value, change ("+1%"/"-1%"), sub, sub2, icon, anim, color;
+  list: rows={{label,value,color=}} (8); cards: cards={{title=,value=,value2=,sub=,icon=,anim=,color=}} (8);
   chart: series={{data={},kind="line"|"bar",name=,color=,colors={},min=,max=,axis_step=,
   axis_decimals=0..4,axis_labels=false}} (2 series, own scales left/right, 96 points, false = gap),
   x={}, icons={} (48), mark=index, note=; text: items={"..",{text=,time=,color=,time_color=}}
   (6), font (default 16), gap=0..20 px between items (6);
-  icon: icon, sub, color. Unknown fields, colours or icons raise an error.
+  icon: icon, anim, sub, color. anim="pulse"|"blink"|"spin" moves the icon (max 4 per page). Unknown fields, colours or icons raise an error.
   colors: blue green amber red violet pink teal white orange grey "#RRGGBB".
   icons: WMO weather code (+100 = night), "wind:<deg>", sun moon partly partly-night cloudy fog
   drizzle rain sleet snow showers thunder hail wind sunrise sunset humidity thermometer umbrella;

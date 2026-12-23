@@ -157,6 +157,7 @@ void systemTick1s();
 void otaSectionBuild(lv_obj_t* parent, int32_t y);   // part of the System view, 78 px high
 void otaSectionRefresh();
 void otaGlobalPoll();           // 250 ms on every view: section, "Updating" view
+bool otaViewIsOpen();           // the full-screen "Updating" view
 
 // ---------------------------------------------------------------------------
 // Lua page, alert banner, nav badge (tft_ui_lua.cpp)
@@ -168,6 +169,19 @@ void luaGlobalPoll();           // 250 ms on every view
 void luaBadgeRefresh();         // 1 s on every view
 
 // ---------------------------------------------------------------------------
+// Animations (tft_ui_anim.cpp). Without them (switched off in the settings,
+// display dimmed or asleep) everything goes straight to its end state.
+// ---------------------------------------------------------------------------
+bool animOn();
+void barGlide(lv_obj_t* bar, int32_t v, bool glide = true);   // also sliders
+void barGlideStop(lv_obj_t* bar);          // before the user drags a slider
+void arcGlide(lv_obj_t* arc, int32_t v, bool glide = true);   // one arc at a time
+void arcGlideStop(lv_obj_t* arc);
+void slideIn(lv_obj_t* obj, int32_t y);    // from above the screen down to y
+void iconAnimate(lv_obj_t* obj, uint8_t kind, bool image);    // TftLpAnim, until deleted
+void animTick50ms();
+
+// ---------------------------------------------------------------------------
 // Power / night clock (tft_power.cpp)
 // ---------------------------------------------------------------------------
 void powerInit(lv_display_t* disp);
@@ -175,6 +189,7 @@ void powerApplySettings();
 void powerTick50ms();
 bool powerFilterTouch(bool raw_pressed);
 bool powerIsAsleep();
+bool powerIsActive();           // neither dimmed nor asleep
 void powerWake();
 void powerNoteActivity();
 

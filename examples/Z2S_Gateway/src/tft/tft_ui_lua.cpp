@@ -20,6 +20,7 @@ namespace {
 constexpr uint8_t  ROWS          = 4;
 constexpr size_t   CONSOLE_CAP   = 1040;    // engine ring is 1024 B
 constexpr uint32_t BANNER_MS     = 20000;
+constexpr int32_t  BANNER_Y      = TOP_H + 6;
 
 enum LuaTab : uint8_t { TAB_MSGS = 0, TAB_CONSOLE };
 
@@ -113,7 +114,8 @@ void bannerShow(const char* text) {
     s_banner = lv_obj_create(lv_layer_top());
     lv_obj_remove_style_all(s_banner);
     lv_obj_set_size(s_banner, SCR_W - 16, 44);
-    lv_obj_set_pos(s_banner, 8, TOP_H + 6);
+    lv_obj_set_pos(s_banner, 8, BANNER_Y);
+    lv_obj_add_flag(s_banner, LV_OBJ_FLAG_HIDDEN);
     lv_obj_set_style_bg_color(s_banner, lv_color_hex(0x3B1010), 0);
     lv_obj_set_style_bg_opa(s_banner, LV_OPA_COVER, 0);
     lv_obj_set_style_border_color(s_banner, lv_color_hex(COL_ALERT), 0);
@@ -132,6 +134,8 @@ void bannerShow(const char* text) {
     lv_obj_align(chev, LV_ALIGN_RIGHT_MID, -10, 0);
   }
   setText(s_banner_lbl, text);
+  // a newer alert in a banner already shown only changes the text
+  if (lv_obj_has_flag(s_banner, LV_OBJ_FLAG_HIDDEN)) slideIn(s_banner, BANNER_Y);
   setHidden(s_banner, false);
   lv_obj_move_foreground(s_banner);
   s_banner_until = lv_tick_get() + BANNER_MS;

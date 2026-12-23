@@ -179,6 +179,10 @@ bool powerIsAsleep() {
   return s_state == P_SLEEP;
 }
 
+bool powerIsActive() {
+  return s_state == P_ACTIVE;
+}
+
 void powerWake() {
   if (s_state != P_ACTIVE) wakeUp();
   s_last_activity = lv_tick_get();

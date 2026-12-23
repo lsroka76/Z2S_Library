@@ -71,7 +71,8 @@ const SYS={5:"Permit join (180 s)",6:"Reboot gateway"};
 const KIND=["?","Relay","Valve","Binary","Thermometer","Temp+Humidity","Pressure","Measurement","Dimmer","RGB","Dimmer+RGB","Roller shutter","Thermostat","Energy meter","Logic gate","Other"];
 const SF=[[1,1],[1<<1,"Show 2nd line"],[1<<2,"Confirm tap"],[1<<3,"Invert active"],[1<<4,"Hide icon"]];
 SF[0][1]="Show unit";
-const DF=[[1,"24 h clock"],[2,"Night clock"],[4,"Back to Home on wake"],[8,"Wake on pairing / alert"],[16,"Tap while asleep also acts"]];
+// [bit, text, 1 = the bit switches it off]
+const DF=[[1,"24 h clock"],[2,"Night clock"],[4,"Back to Home on wake"],[8,"Wake on pairing / alert"],[16,"Tap while asleep also acts"],[32,"Animations",1]];
 // slot rectangles in the 480x244 content area (same as tft_ui_pages.cpp)
 const GEO={1:[[8,8,228,110],[244,8,228,110],[8,126,228,110],[244,126,228,110]],
 2:[[7,8,149,110],[164,8,149,110],[321,8,149,110],[7,126,149,110],[164,126,149,110],[321,126,149,110]],
@@ -110,7 +111,7 @@ function drawDisplay(){const D=8,d=$("disp");d.innerHTML="";
  ["Home card 1",sel(chOpts(),u8(D+10),v=>w8(D+10,v))],
  ["Home card 2",sel(chOpts(),u8(D+11),v=>w8(D+11,v))]];
  for(const [t,i] of f)d.append(el("label",null,t,i));
- for(const [b,t] of DF)d.append(ck(t,!!(u8(D+9)&b),on=>w8(D+9,on?u8(D+9)|b:u8(D+9)&~b)));}
+ for(const [b,t,inv] of DF)d.append(ck(t,!(u8(D+9)&b)==!!inv,on=>w8(D+9,on!=!!inv?u8(D+9)|b:u8(D+9)&~b)));}
 
 function drawTabs(){const t=$("tabs");t.innerHTML="";for(let p=0;p<NP;p++){const tp=u8(PG+p*PGS),ti=rstr(PG+p*PGS+4,16);
  t.append(el("button",{className:(p==curPage?"on":"")+(tp?"":" off"),textContent:(p+1)+": "+(ti||(tp?TPL[tp]:"off")),on:{click:()=>{curPage=p;curSlot=0;drawTabs();drawPage()}}}))}}

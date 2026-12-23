@@ -59,20 +59,22 @@ int32_t textW(const lv_font_t* font, const char* s) {
 
 int32_t lineH(const lv_font_t* font) { return lv_font_get_line_height(font); }
 
+// Next character of '\0'-terminated UTF-8, cleaned by tftLpCopyText()
+uint32_t nextChar(const char*& s) {
+  const unsigned char c = static_cast<unsigned char>(*s);
+  uint32_t cp; uint8_t n;
+  if (c < 0x80)      { cp = c;        n = 1; }
+  else if (c < 0xE0) { cp = c & 0x1F; n = 2; }
+  else if (c < 0xF0) { cp = c & 0x0F; n = 3; }
+  else               { cp = c & 0x07; n = 4; }
+  for (++s; --n && *s; ++s) cp = (cp << 6) | (*s & 0x3F);
+  return cp;
+}
+
 bool fontHas(const lv_font_t* font, const char* s) {
-  uint32_t i = 0;
-  while (s[i]) {
-    // '\0'-terminated UTF-8, cleaned by tftLpCopyText()
-    const unsigned char c = static_cast<unsigned char>(s[i]);
-    uint32_t cp; uint8_t n;
-    if (c < 0x80)      { cp = c;        n = 1; }
-    else if (c < 0xE0) { cp = c & 0x1F; n = 2; }
-    else if (c < 0xF0) { cp = c & 0x0F; n = 3; }
-    else               { cp = c & 0x07; n = 4; }
-    for (uint8_t k = 1; k < n && s[i + k]; ++k) cp = (cp << 6) | (s[i + k] & 0x3F);
+  while (*s) {
     lv_font_glyph_dsc_t g;
-    if (!lv_font_get_glyph_dsc(font, &g, cp, 0)) return false;
-    i += n;
+    if (!lv_font_get_glyph_dsc(font, &g, nextChar(s), 0)) return false;
   }
   return true;
 }
@@ -100,12 +102,14 @@ lv_obj_t* label(lv_obj_t* p, const lv_font_t* f, uint32_t color, const char* tex
 }
 
 // Draws the icon centred in a size x size box; returns false without one
-bool icon(lv_obj_t* p, uint16_t id, int32_t x, int32_t y, int32_t size, uint32_t color) {
+bool icon(lv_obj_t* p, uint16_t id, int32_t x, int32_t y, int32_t size, uint32_t color,
+          uint8_t anim = TFT_LP_ANIM_NONE) {
   if (const lv_image_dsc_t* img = iconImage(id, size)) {
     lv_obj_t* o = lv_image_create(p);
     lv_image_set_src(o, img);
     const int32_t s = img->header.w;
     lv_obj_set_pos(o, x + (size - s) / 2, y + (size - s) / 2);
+    iconAnimate(o, anim, true);        // an image turns around its centre
     return true;
   }
   if (const char* sym = iconSymbol(id)) {
@@ -114,6 +118,16 @@ bool icon(lv_obj_t* p, uint16_t id, int32_t x, int32_t y, int32_t size, uint32_t
     lv_obj_set_width(l, size);
     lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_pos(l, x, y + (size - lineH(f)) / 2);
+    if (anim == TFT_LP_ANIM_SPIN) {
+      // turn around the middle of the glyph, not of the line
+      const char* c = sym;
+      lv_font_glyph_dsc_t g;
+      if (lv_font_get_glyph_dsc(f, &g, nextChar(c), 0)) {
+        lv_obj_set_style_transform_pivot_x(l, (size - g.adv_w) / 2 + g.ofs_x + g.box_w / 2, 0);
+        lv_obj_set_style_transform_pivot_y(l, lineH(f) - f->base_line - g.ofs_y - g.box_h / 2, 0);
+      }
+    }
+    iconAnimate(l, anim, false);
     return true;
   }
   return false;
@@ -181,7 +195,7 @@ void drawValue(BlockUi& b, const TftLpBlock& d) {
   if (b.h < 80 && b.w >= 200) {
     // one row high: icon | title / sub | value (and change)
     int32_t x = PAD;
-    if (v.icon && icon(b.obj, v.icon, 8, (b.h - 40) / 2, 40, color)) x = 54;
+    if (v.icon && icon(b.obj, v.icon, 8, (b.h - 40) / 2, 40, color, v.anim)) x = 54;
     const int32_t vh = v.change[0] ? b.h - h14 - 8 : b.h;
     const lv_font_t* f = fitFont(val, (b.w - x) * 3 / 5, vh, maxFont(d, &z2s_font_28));
     const char* top = d.title[0] ? d.title : v.sub;
@@ -206,7 +220,7 @@ void drawValue(BlockUi& b, const TftLpBlock& d) {
   if (b.h < 80) {
     // a single cell: title over value
     int32_t x = 8;
-    if (v.icon && icon(b.obj, v.icon, 5, (b.h - 24) / 2, 24, color)) x = 33;
+    if (v.icon && icon(b.obj, v.icon, 5, (b.h - 24) / 2, 24, color, v.anim)) x = 33;
     const int32_t w = b.w - x - 6;
     if (d.title[0] || v.change[0]) {
       const lv_font_t* tf = d.title[0] ? titleFont(d) : &z2s_font_14;
@@ -242,7 +256,7 @@ void drawValue(BlockUi& b, const TftLpBlock& d) {
     const int32_t room = bottom - y, h28 = lineH(&z2s_font_28);
     if (v.icon && (room >= 24 + h28 || room < h28)) {
       const int32_t s = (bottom - y >= 64 + 32) ? 64 : (bottom - y >= 40 + 24) ? 40 : 24;
-      if (icon(b.obj, v.icon, (b.w - s) / 2, y, s, color)) y += s;
+      if (icon(b.obj, v.icon, (b.w - s) / 2, y, s, color, v.anim)) y += s;
     }
     const lv_font_t* f = fitFont(val, b.w - 12, bottom - y, maxFont(d, &z2s_font_48));
     label(b.obj, f, color, val, 6, y + (bottom - y - lineH(f)) / 2, b.w - 12, LV_TEXT_ALIGN_CENTER);
@@ -262,7 +276,7 @@ void drawValue(BlockUi& b, const TftLpBlock& d) {
   if (v.icon) {
     const int32_t s = (b.h - y >= 70) ? 64 : 40;
     // the icon stands beside the value and the lines below it
-    if (icon(b.obj, v.icon, 6, y + (b.h - 6 - y - s) / 2, s, color)) x = 6 + s + 8;
+    if (icon(b.obj, v.icon, 6, y + (b.h - 6 - y - s) / 2, s, color, v.anim)) x = 6 + s + 8;
   }
   const int32_t w = b.w - x - PAD;
   for (int i = 1; i >= 0; --i) {
@@ -289,7 +303,8 @@ void drawIcon(BlockUi& b, const TftLpBlock& d) {
   }
   const int32_t room = LV_MIN(bottom - y, b.w - 8);
   const int32_t s = (room >= 64) ? 64 : (room >= 40) ? 40 : 24;
-  icon(b.obj, v.icon, (b.w - s) / 2, y + (bottom - y - s) / 2, s, rgb(v.color, COL_TEXT));
+  icon(b.obj, v.icon, (b.w - s) / 2, y + (bottom - y - s) / 2, s, rgb(v.color, COL_TEXT),
+       v.anim);
 }
 
 // ---------------------------------------------------------------------------
@@ -392,7 +407,7 @@ void drawCards(BlockUi& b, const TftLpBlock& d) {
       y += h14 + gap;
     }
     if (is) {
-      icon(o, k.icon, (cw - 2 - is) / 2, y, is, rgb(k.color, COL_TEXT));
+      icon(o, k.icon, (cw - 2 - is) / 2, y, is, rgb(k.color, COL_TEXT), k.anim);
       y += is + gap;
     }
     const uint32_t vc = rgb(k.color, COL_TEXT);

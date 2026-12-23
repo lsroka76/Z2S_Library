@@ -40,6 +40,15 @@ enum TftLpType : uint8_t {
   TFT_LP_TYPE_COUNT
 };
 
+// How an icon moves (tft_ui_anim.cpp)
+enum TftLpAnim : uint8_t {
+  TFT_LP_ANIM_NONE = 0,
+  TFT_LP_ANIM_PULSE,
+  TFT_LP_ANIM_BLINK,
+  TFT_LP_ANIM_SPIN,
+  TFT_LP_ANIM_COUNT
+};
+
 // All strings are '\0'-terminated UTF-8. Colours: 0 = default, otherwise
 // 0x01RRGGBB. Icons: 0 = none, otherwise an id from tftIconByName().
 // Zeroed memory is a valid empty block of every type.
@@ -50,6 +59,7 @@ struct TftLpValue {
   char     sub2[TFT_LP_TITLE_LEN];
   uint32_t color;
   uint16_t icon;
+  uint8_t  anim;                     // TftLpAnim, of the icon
 };
 
 struct TftLpRow {
@@ -70,6 +80,7 @@ struct TftLpCard {
   char     sub[20];
   uint32_t color;
   uint16_t icon;
+  uint8_t  anim;                     // TftLpAnim, of the icon
 };
 
 struct TftLpCards {
@@ -127,7 +138,7 @@ struct TftLpBlock {
   uint32_t rev;                      // set by the store, unique per update
   uint32_t updated_s;                // uptime of the last update, set by the store
   union {
-    TftLpValue value;                // also TFT_LP_ICON (icon, color, sub)
+    TftLpValue value;                // also TFT_LP_ICON (icon, anim, color, sub)
     TftLpList  list;
     TftLpCards cards;
     TftLpChart chart;
