@@ -2,8 +2,8 @@
 
 // Gateway link: signed UDP messages between Z2S gateways on the local
 // network (protocol: z2s_link_core.h). Used by Lua (z2s.send and
-// z2s.on_message, z2s_lua_link.cpp); no Lua in here, so other parts of the
-// gateway can use it too.
+// z2s.on_message, z2s_lua_link.cpp) and by the channels of other gateways
+// (z2s_remote_link.cpp).
 //
 // The link runs in loop(): it never waits for the network and has no task
 // of its own. Without a key there is no socket and no memory taken.
@@ -23,8 +23,18 @@ struct Z2S_LinkHandlers {
   void (*finished)(uint16_t id, z2s_link::Result r);
 };
 
+// The same for channel commands
+struct Z2S_LinkCommandHandlers {
+  z2s_link::Status (*received)(uint32_t ip, const uint8_t sender[6],
+                               const uint8_t *data, size_t len, uint32_t *extra);
+  void (*finished)(uint16_t id, z2s_link::Result r, uint32_t extra);
+};
+
 // setup(): turns the link on and reads the key
-void Z2S_linkBegin(const Z2S_LinkHandlers &handlers);
+void Z2S_linkBegin(const Z2S_LinkCommandHandlers &handlers);
+
+// setup(), only with Lua switched on
+void Z2S_linkSetHandlers(const Z2S_LinkHandlers &handlers);
 
 // loop()
 void Z2S_linkLoop();
@@ -35,7 +45,15 @@ void Z2S_linkLoop();
 bool Z2S_linkSend(const char *to, const char *name, const z2s_link::Value &value,
                   uint16_t id, const char **err);
 
+// loop() only. Queues a channel command; bit 7 of 'id' must be set. False:
+// the link is not open or too many are waiting.
+bool Z2S_linkCommand(const char *to, const uint8_t *data, size_t len, uint16_t id);
+
+// loop() only, link open. Address of a gateway, without waiting.
+z2s_link::Port::Lookup Z2S_linkResolve(const char *to, uint32_t &ip);
+
 bool Z2S_linkHasKey();
+bool Z2S_linkIsOpen();
 
 // Stores the shared key (Z2S_LINK_KEY_MIN..MAX characters, nullptr or "" =
 // remove it) and uses it at once. False: wrong length or not saved.

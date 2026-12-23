@@ -70,7 +70,7 @@ struct Gw : Port {
     if (m.value.type == ValType::STRING) g.text.assign(m.value.s, m.value.slen);
     got.push_back(g); return Status::OK;
   }
-  void finished(uint16_t i, Result r) override { CHECK(!results.count(i)); results[i] = r; }
+  void finished(uint16_t i, Result r, uint32_t) override { CHECK(!results.count(i)); results[i] = r; }
   bool post(uint16_t i, const char *to, int32_t val) {
     Value v; v.type = ValType::INT; v.i = val;
     uint8_t p[PAYLOAD_MAX]; size_t n = encodePayload(p, "gw", "n", v);
@@ -135,10 +135,10 @@ static void basics() {
   b.answer = Status::OK;
   // a dead gateway does not hold up another one, the queue has a limit
   size_t had = b.got.size();
-  for (int k = 0; k < MAX_PENDING; k++) CHECK(a.post(20 + k, k % 2 ? "b" : "dead", k));
+  for (int k = 0; k < MAX_OUT; k++) CHECK(a.post(20 + k, k % 2 ? "b" : "dead", k));
   CHECK(!a.post(40, "b", 1));
-  run(net, {&a, &b}, 400); CHECK(b.got.size() == had + 4);
-  run(net, {&a, &b}, 25000); CHECK(a.e->pending() == 0 && a.results[20] == Result::TIMEOUT);
+  run(net, {&a, &b}, 400); CHECK(b.got.size() == had + 6);
+  run(net, {&a, &b}, 32000); CHECK(a.e->pending() == 0 && a.results[20] == Result::TIMEOUT);
   // two names of one gateway keep the order
   had = b.got.size(); a.post(50, "b", 1); a.post(51, "b2", 2); a.post(52, "b", 3); run(net, {&a, &b}, 500);
   CHECK(b.got.size() == had + 3 && b.got[had].v.i == 1 && b.got[had + 2].v.i == 3);

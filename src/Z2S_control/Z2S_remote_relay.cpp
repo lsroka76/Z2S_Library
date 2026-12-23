@@ -15,6 +15,7 @@
 */
 
 #include "Z2S_remote_relay.h"
+#include "Z2S_remote_link.h"
 
 #include <supla/log_wrapper.h>
 #include <supla/storage/storage.h>
@@ -37,6 +38,43 @@ Supla::Control::Z2S_RemoteRelay::Z2S_RemoteRelay(
 void Supla::Control::Z2S_RemoteRelay::onInit() {
   
   runtimeFlags.initDone = true;
+}
+
+/*****************************************************************************/
+
+bool Supla::Control::Z2S_RemoteRelay::switchOverLink(bool on) {
+
+  char address[16];
+
+  if (!Z2S_remoteLink || !Z2S_remoteLink->ready() ||
+      (getSuplaRemoteChannel() >= 0xFF) ||
+      !getRemoteAddress(address, sizeof(address)))
+    return false;
+
+  _state_requested = true;
+
+  if (!Z2S_remoteLink->relay(
+        channel.getChannelNumber(), address, getSuplaRemoteChannel(), on))
+    return false;
+
+  // the link repeats it, Z2S_setOnOff() follows when the other side confirms
+  _current_retry = 0;
+  return true;
+}
+
+/*****************************************************************************/
+
+void Supla::Control::Z2S_RemoteRelay::requestRemoteState() {
+
+  char address[16];
+
+  if (_state_requested || !Z2S_remoteLink || !Z2S_remoteLink->ready() ||
+      (getSuplaRemoteChannel() >= 0xFF) ||
+      !getRemoteAddress(address, sizeof(address)))
+    return;
+
+  _state_requested = Z2S_remoteLink->query(
+    channel.getChannelNumber(), address, getSuplaRemoteChannel());
 }
 
 /*****************************************************************************/
@@ -127,6 +165,9 @@ void Supla::Control::Z2S_RemoteRelay::turnOn(_supla_int_t duration) {
 
   applyDuration(duration, true);
 
+  if (switchOverLink(true))
+    return;
+
   if (sendRemoteCmd(REMOTE_CMD_TURN_ON, -12567)) {
     _current_retry = 0;
     state = true;
@@ -148,6 +189,9 @@ void Supla::Control::Z2S_RemoteRelay::turnOff(_supla_int_t duration) {
       duration);
   
   applyDuration(duration, false);
+
+  if (switchOverLink(false))
+    return;
 
   if (sendRemoteCmd(REMOTE_CMD_TURN_OFF, 0xAB)) {
     _current_retry = 0;
@@ -172,6 +216,8 @@ void Supla::Control::Z2S_RemoteRelay::ping() {
 void Supla::Control::Z2S_RemoteRelay::iterateAlways() {
 
   Supla::Control::Relay::iterateAlways();
+
+  requestRemoteState();
 
   uint32_t millis_ms = millis();
 

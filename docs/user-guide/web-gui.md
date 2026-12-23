@@ -8,7 +8,7 @@ The GUI starts on its own after the start delay set in [First setup](../getting-
 
 | Tab | What it's for |
 | --- | --- |
-| `Gateway` | General information and the status panel, the mDNS name, the location used for sunrise and sunset, restoring the Supla identity, [diagnostic mode](troubleshooting.md#sending-a-report-of-a-problem) (`logs` builds), running without Zigbee (S3), the status LED, which tabs to show, the `Lua scripting` switch, the Update Center and Zigbee OTA files |
+| `Gateway` | General information and the status panel, the mDNS name, the location used for sunrise and sunset, restoring the Supla identity, [diagnostic mode](troubleshooting.md#sending-a-report-of-a-problem) (`logs` builds), running without Zigbee (S3), the status LED, the [gateway link](local-channels.md#gateway-link), which tabs to show, the `Lua scripting` switch, the Update Center and Zigbee OTA files |
 | `WiFi & Supla credentials` | Wi-Fi network, Supla server and e-mail |
 | `ZigBee settings` | Pairing, radio power and channel, install codes, Zigbee factory reset |
 | `ZigBee devices` | Paired devices: names, signal (RSSI), firmware version, battery limits, removing devices, Zigbee OTA updates |

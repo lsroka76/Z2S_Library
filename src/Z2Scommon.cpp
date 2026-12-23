@@ -20,6 +20,7 @@
 #include <Z2S_control/Z2S_trv_interface.h>
 #include <Z2S_sensor/Z2S_virtual_therm_hygro_meter.h>
 #include <Z2S_sensor/Z2S_virtual_thermometer.h>
+#include <Z2S_remote_link.h>
 
 
 /*****************************************************************************/
@@ -1176,7 +1177,7 @@ bool Z2S_Core::removeChannelExtendedData(uint8_t extended_data_type) {
 
 /*****************************************************************************/
 
-void Z2S_Core::updateRemoteThermometer(
+bool Z2S_Core::updateRemoteThermometer(
   uint8_t Supla_channel, uint32_t connected_thermometer_ip_address,
   uint32_t connected_thermometer_channel, uint8_t value_type,
   int32_t connected_thermometer_value) {
@@ -1187,7 +1188,8 @@ void Z2S_Core::updateRemoteThermometer(
     "connected_thermometer_temperature %lu", Supla_channel, 
     connected_thermometer_channel, value_type, connected_thermometer_value);
 
-  bool second_source = false;  
+  bool second_source = false;
+  bool found = false;
 
   if (Supla_channel > 0x7F) {
 
@@ -1216,7 +1218,7 @@ void Z2S_Core::updateRemoteThermometer(
           connected_thermometer_ip_address, connected_thermometer_channel,
           connected_thermometer_value);   
 
-        return;         
+        return true;
       }
 
       if (z2s_core->isVirtualThermHygroMeter()) {
@@ -1242,7 +1244,7 @@ void Z2S_Core::updateRemoteThermometer(
               connected_thermometer_value / 100.0);
           } break;
         }    
-        return;    
+        return true;
       }
 
       if (z2s_core->getZbDeviceModelId() == 
@@ -1253,6 +1255,8 @@ void Z2S_Core::updateRemoteThermometer(
         auto Z2S_SNZB02DR2ThermHygroMeter = static_cast<
           Supla::Sensor::Z2S_SNZB02DR2ThermHygroMeter *>
           (z2s_core->getZ2SElementPtr());
+
+        found = true;
 
         switch (value_type) {
 
@@ -1282,6 +1286,28 @@ void Z2S_Core::updateRemoteThermometer(
     }
     core_it++;
   }
+  return found;
+}
+
+/*****************************************************************************/
+
+bool Z2S_Core::getRemoteAddress(char *address, size_t address_size) {
+
+  const char *mdns_name = getMDNSName();
+
+  if (checkChannelUserDataFlags(USER_DATA_FLAG_REMOTE_ADDRESS_TYPE_MDNS) &&
+      mdns_name && (mdns_name[0] != '\0')) {
+    snprintf(address, address_size, "%s", mdns_name);
+    return true;
+  }
+
+  const IPAddress ip(getRemoteIPAddress());
+
+  if ((uint32_t)ip == 0)
+    return false;
+
+  snprintf(address, address_size, "%u.%u.%u.%u", ip[0], ip[1], ip[2], ip[3]);
+  return true;
 }
 
 /*****************************************************************************/
@@ -1302,6 +1328,17 @@ void Z2S_Core::resendTemperatureHumidityValue(
     "Resending T/H value: type = %u, address flag = %s, channel = %u,"
     "value = %i", value_type, (remote_address_type == 
     REMOTE_ADDRESS_TYPE_MDNS) ? "MDNS" : "IP4", remote_Supla_channel, value);    
+
+  // the gateway link repeats the value and never waits
+  char address[16];
+
+  if (Z2S_remoteLink && Z2S_remoteLink->ready() &&
+      getRemoteAddress(address, sizeof(address))) {
+    Z2S_remoteLink->th(
+      getZ2SChannelNumber(), address, remote_Supla_channel,
+      value_type == RTH_VALUE_TYPE_HUMIDITY, value);
+    return;
+  }
   
   if (remote_address_type == REMOTE_ADDRESS_TYPE_IP4) {
     ip_address = getRemoteIPAddress();
