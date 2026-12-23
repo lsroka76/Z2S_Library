@@ -21,6 +21,7 @@
 #include "z2s_little_fs.h"
 #include "z2s_http.h"
 #include "z2s_lua_http.h"
+#include "z2s_lua_link.h"
 #include "z2s_lua_tft.h"
 
 /*****************************************************************************/
@@ -95,6 +96,7 @@ struct DispatchArgs {
   const Z2S_LuaEvent* ev;
   bool                invoked;
   Z2S_HttpResult*     http;      // z2s.http result taken for this event
+  const Z2S_LuaLinkItem* link;   // gateway link item taken for this event
 };
 
 static void pushEventArgs(lua_State* L, const Z2S_LuaEvent* ev) {
@@ -116,6 +118,13 @@ static int dispatchEventTrampoline(lua_State* L) {
   if (args->ev->event_id == Z2S_SUPLA_EVENT_ON_HTTP_DONE &&
       args->ev->channel == GATEWAY_EVENTS_CHANNEL_NUMBER) {
     args->invoked = Z2S_luaHttpDispatch(L, args->ev->watch_slot, &args->http);
+    return 0;
+  }
+
+  // gateway link: only the z2s.on_message() handler or z2s.send() callback
+  if (args->ev->event_id == Z2S_SUPLA_EVENT_ON_LINK &&
+      args->ev->channel == GATEWAY_EVENTS_CHANNEL_NUMBER) {
+    args->invoked = Z2S_luaLinkDispatch(L, args->link);
     return 0;
   }
 
@@ -1618,6 +1627,7 @@ void Z2S_LuaEngine::closeVM(bool keep_arena) {
     lua_close(_lua);
     _lua = nullptr;
     Z2S_httpNewGeneration();   // results of this VM's z2s.http requests are dropped
+    Z2S_luaLinkVmClosed();     // so are its gateway link messages and callbacks
     Z2S_luaTftVmClosed();      // the TFT keeps the pages but takes no more taps
   }
   _ctx.heap       = nullptr;
@@ -2326,6 +2336,16 @@ void Z2S_LuaEngine::handleEvent(const Z2S_LuaEvent& ev) {
     ~HttpGuard() { Z2S_httpFreeResult(r); }
   } http_guard{http};
 
+  // the same for a gateway link message or send result
+  struct LinkGuard {
+    Z2S_LuaLinkItem* item = nullptr;
+    ~LinkGuard() { Z2S_luaLinkFree(item); }
+  } link;
+  if (ev.event_id == Z2S_SUPLA_EVENT_ON_LINK &&
+      ev.channel == GATEWAY_EVENTS_CHANNEL_NUMBER) {
+    link.item = Z2S_luaLinkTake(ev.watch_slot);
+  }
+
   if (!_lua || _state != Z2S_LuaState::RUNNING || _ctx.force_abort) {
     return;
   }
@@ -2333,7 +2353,7 @@ void Z2S_LuaEngine::handleEvent(const Z2S_LuaEvent& ev) {
   // Watches created at runtime (z2s.on inside a handler) may be pending
   Z2S_LuaBridge::instance().flushPendingWatches(0);
 
-  DispatchArgs args{&ev, false, http};
+  DispatchArgs args{&ev, false, http, link.item};
   http = nullptr;   // owned by args now
 
   lua_pushcfunction(_lua, dispatchEventTrampoline);

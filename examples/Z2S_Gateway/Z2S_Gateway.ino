@@ -63,6 +63,8 @@
 #if Z2S_ENABLE_LUA
   #include "z2s_lua_bindings.h"
   #include "z2s_lua_engine.h"
+  #include "z2s_link.h"
+  #include "z2s_lua_link.h"
 #endif
 
 #include "z2s_devices_database.h"
@@ -1808,6 +1810,7 @@ void setup() {
     Z2S_LuaBridge::instance().begin([](const Z2S_LuaEvent &ev) {
       Z2S_LuaEngine::instance().enqueueEvent(ev);
     });
+    Z2S_luaLinkBegin();   // before the script can call z2s.send()
     Z2S_LuaEngine::instance().begin();
   }
 #endif
@@ -1948,6 +1951,8 @@ void loop() {
 
 #if Z2S_ENABLE_LUA
   Z2S_LuaBridge::instance().drainCommands();
+  Z2S_linkLoop();
+  Z2S_luaLinkLoop();
 #endif
 
 #if defined(USE_TFT_DISPLAY)

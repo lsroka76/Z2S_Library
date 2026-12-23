@@ -28,6 +28,7 @@
 #include "z2s_pushover.h"
 #include "z2s_http.h"
 #include "z2s_lua_http.h"
+#include "z2s_lua_link.h"
 #include "z2s_lua_tft.h"
 
 #if defined(USE_TFT_DISPLAY)
@@ -1333,6 +1334,8 @@ const luaL_Reg* Z2S_LuaBridge::bindingsTable() {
     {"on_tap",         Z2S_luaOnTap},
     {"http",           Z2S_luaHttp},
     {"urlencode",      Z2S_luaUrlencode},
+    {"send",           Z2S_luaSend},
+    {"on_message",     Z2S_luaOnMessage},
     {nullptr,          nullptr}
   };
   return funcs;

@@ -304,6 +304,8 @@
 #define Z2S_SUPLA_EVENT_ON_HTTP_DONE                                          0x4060
 //tap on a Lua page of the TFT (Lua only, tap slot in Z2S_LuaEvent.watch_slot)
 #define Z2S_SUPLA_EVENT_ON_TFT_TAP                                            0x4061
+//gateway link message or z2s.send result (Lua only, slot in watch_slot)
+#define Z2S_SUPLA_EVENT_ON_LINK                                               0x4062
 
 #define Z2S_SUPLA_EVENT_ON_EVERY_5_SECONDS                                    0x4100
 #define Z2S_SUPLA_EVENT_ON_EVERY_30_SECONDS                                   0x4101

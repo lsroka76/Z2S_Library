@@ -10,6 +10,7 @@
 #include <freertos/semphr.h>
 
 #include "Z2S_ESPUI.h"
+#include "z2s_link.h"
 #include "z2s_lua_engine.h"
 
 namespace {
@@ -102,6 +103,8 @@ uint16_t s_num_arena_kb       = Control::noParent;
 uint16_t s_num_guard_free_kb  = Control::noParent;
 uint16_t s_num_guard_block_kb = Control::noParent;
 uint16_t s_btn_mem_save       = Control::noParent;
+uint16_t s_lbl_link           = Control::noParent;  // gateway link card
+uint16_t s_txt_link_key       = Control::noParent;
 
 bool     s_gui_built          = false;
 bool     s_routes_registered  = false;
@@ -334,6 +337,32 @@ void onMemSaveBtn(BasicControl* /*sender*/, int type, void* /*param*/) {
 }
 #endif
 
+// The text control only keeps the typed key; the Save button takes it over.
+void onLinkKeyText(BasicControl* /*sender*/, int /*type*/, void* /*param*/) {}
+
+const char* s_link_note = nullptr;   // answer to the last Save / Remove
+
+void onLinkSaveBtn(BasicControl* /*sender*/, int type, void* /*param*/) {
+  if (type != B_UP) return;
+  BasicControl* c = ESPUI.getControl(s_txt_link_key);
+  const char* key = c ? c->getValueCstr() : "";
+  const size_t n = strlen(key);
+  if (n < Z2S_LINK_KEY_MIN || n > Z2S_LINK_KEY_MAX) {
+    s_link_note = "NOT SAVED: the key needs 12-63 characters";
+  } else {
+    s_link_note = Z2S_linkSetKey(key) ? "Key saved" : "NOT SAVED: flash write failed";
+  }
+  ESPUI.updateText(s_txt_link_key, "");   // never shown again
+  Z2S_loopLuaWebGUI(true);
+}
+
+void onLinkRemoveBtn(BasicControl* /*sender*/, int type, void* /*param*/) {
+  if (type != B_UP) return;
+  s_link_note = Z2S_linkSetKey(nullptr) ? "Key removed" : "NOT REMOVED: flash write failed";
+  ESPUI.updateText(s_txt_link_key, "");
+  Z2S_loopLuaWebGUI(true);
+}
+
 void onClearConsoleBtn(BasicControl* /*sender*/, int type, void* /*param*/) {
   if (type != B_UP) return;
   Z2S_LuaEngine::instance().clearConsoleLog();
@@ -423,6 +452,22 @@ void Z2S_buildLuaWebGUI() {
         Control::Color::Dark, s_lbl_mem, onMemSaveBtn);
   }
 #endif
+
+  // 2c. Gateway link (z2s.send / z2s.on_message)
+  s_lbl_link = ESPUI.addControl(
+      Control::Type::Label, "Gateway Link", "",
+      Control::Color::Dark, s_tab_lua);
+  ESPUI.setPanelWide(s_lbl_link, true);
+  ESPUI.setElementStyle(s_lbl_link, STYLE_TEL_INFO);
+  s_txt_link_key = ESPUI.addControl(
+      Control::Type::Text, "Link key (12-63 characters, the same on every gateway)", "",
+      Control::Color::Dark, s_lbl_link, onLinkKeyText);
+  ESPUI.addControl(
+      Control::Type::Button, "Link key", "Save key",
+      Control::Color::Dark, s_lbl_link, onLinkSaveBtn);
+  ESPUI.addControl(
+      Control::Type::Button, "Link key", "Remove key",
+      Control::Color::Dark, s_lbl_link, onLinkRemoveBtn);
 
   // 3. Script Editor Card (static Flash DROM pointer -> 0 RAM copy)
   s_lbl_editor = ESPUI.addControl(
@@ -750,6 +795,28 @@ void Z2S_loopLuaWebGUI(bool force) {
   if (force || st.autostart_enabled != s_last_autostart_ui) {
     s_last_autostart_ui = st.autostart_enabled;
     ESPUI.updateSwitcher(s_sw_autostart, st.autostart_enabled);
+  }
+
+  // 2b. Gateway link status (updateControlValue() skips an unchanged text)
+  {
+    Z2S_LinkStatus ls{};
+    Z2S_linkGetStatus(ls);
+    char buf[240];
+    snprintf(buf, sizeof(buf),
+             "Messages between gateways (z2s.send, z2s.on_message)\n"
+             "Key:     %s\n"
+             "State:   %s\n"
+             "Sent:    %lu ok | %lu failed | %u waiting\n"
+             "Received: %lu | %lu with a wrong key%s%s",
+             ls.has_key ? "set" : "not set",
+             ls.open ? "listening on UDP port 1235" : "off",
+             static_cast<unsigned long>(ls.stats.sent),
+             static_cast<unsigned long>(ls.stats.failed),
+             static_cast<unsigned>(ls.pending),
+             static_cast<unsigned long>(ls.stats.received),
+             static_cast<unsigned long>(ls.stats.bad),
+             s_link_note ? "\n" : "", s_link_note ? s_link_note : "");
+    ESPUI.updateControlValue(s_lbl_link, buf);
   }
 
   // 3. Telemetry (scoped stack buffers: 640 B, never overlaps console buffers)
