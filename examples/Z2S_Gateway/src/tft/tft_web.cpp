@@ -18,6 +18,7 @@
 
 #include "tft_web.h"
 #include "tft_gateway.h"
+#include "tft_images.h"
 #include "tft_z2s_bridge.h"
 #include "tft_web_assets.h"
 
@@ -223,6 +224,124 @@ static void handleConfigPost(AsyncWebServerRequest* request) {
 }
 
 // ----------------------------------------------------------------------------
+// Pictures. Everything here runs on the async_tcp task, so the upload state
+// needs no lock; tft_images.cpp takes the finished upload to loopTask.
+// ----------------------------------------------------------------------------
+static AsyncWebServerRequest* s_img_owner = nullptr;
+static uint8_t*               s_img_px    = nullptr;
+static size_t                 s_img_len   = 0;
+static const char*            s_img_error = nullptr;
+static TftImageInfo           s_img_info;
+
+static long queryInt(AsyncWebServerRequest* request, const char* name) {
+  return request->hasParam(name) ? request->getParam(name)->value().toInt() : 0;
+}
+
+static void imageUploadEnd() {
+  tftImageFree(s_img_px);
+  s_img_px    = nullptr;
+  s_img_owner = nullptr;
+}
+
+static void handleImages(AsyncWebServerRequest* request) {
+  auto buf = std::make_shared<TftWebBuf>(2048);
+  if (!buf->ok()) {
+    request->send(503, "text/plain", "Out of memory");
+    return;
+  }
+  buf->put("{\"images\":[");
+  bool first_item = true;
+  for (uint8_t slot = 1; slot <= TFT_IMAGES_MAX; ++slot) {
+    TftImageInfo i;
+    if (!tftImageInfo(slot, i)) continue;
+    if (!first_item) buf->put(",");
+    first_item = false;
+    buf->putf("{\"slot\":%u,\"name\":", slot);
+    buf->putJsonStr(i.name);
+    buf->putf(",\"w\":%u,\"h\":%u,\"alpha\":%u}", i.w, i.h, i.alpha ? 1U : 0U);
+  }
+  TftImagesStatus st;
+  tftImagesStatus(st);
+  buf->putf("],\"max\":%u,\"max_total\":%u", TFT_IMAGES_MAX, static_cast<unsigned>(TFT_IMG_MAX_TOTAL));
+  buf->putf(",\"used\":%u", static_cast<unsigned>(st.used));
+  buf->putf(",\"ram_free\":%u,\"busy\":%u,\"error\":", static_cast<unsigned>(st.ram_free), st.busy ? 1U : 0U);
+  buf->putJsonStr(st.error);
+  buf->put("}");
+  sendBuf(request, "application/json", buf);
+}
+
+static void handleImageGet(AsyncWebServerRequest* request) {
+  const long slot = queryInt(request, "slot");
+  TftImageInfo info;
+  if (slot < 1 || slot > TFT_IMAGES_MAX || !tftImageInfo(static_cast<uint8_t>(slot), info)) {
+    request->send(404, "text/plain", "No such picture");
+    return;
+  }
+  const size_t size = info.bytes();
+  AsyncWebServerResponse* resp = request->beginChunkedResponse(
+      "application/octet-stream",
+      [slot, size](uint8_t* out, size_t max_len, size_t index) -> size_t {
+        if (index >= size) return 0;
+        const size_t n = (size - index < max_len) ? size - index : max_len;
+        return tftImageReadPixels(static_cast<uint8_t>(slot), index, out, n);
+      });
+  resp->addHeader("Cache-Control", "no-store");
+  request->send(resp);
+}
+
+static void handleImagePostBody(AsyncWebServerRequest* request, uint8_t* data,
+                                size_t len, size_t index, size_t total) {
+  if (index == 0) {
+    if (s_img_owner) return;                   // answered by handleImagePost()
+    s_img_owner = request;
+    s_img_len   = 0;
+    s_img_info  = TftImageInfo();
+    request->onDisconnect([request]() { if (s_img_owner == request) imageUploadEnd(); });
+
+    const long w = queryInt(request, "w"), h = queryInt(request, "h");
+    s_img_info.w = (w > 0 && w <= TFT_IMG_MAX_W) ? w : 0;
+    s_img_info.h = (h > 0 && h <= TFT_IMG_MAX_H) ? h : 0;
+    s_img_info.alpha = queryInt(request, "alpha") != 0;
+    const String name = request->hasParam("name") ? request->getParam("name")->value() : String();
+    if (name.length() < sizeof(s_img_info.name)) strcpy(s_img_info.name, name.c_str());
+
+    s_img_error = tftImageCheck(s_img_info);
+    if (!s_img_error && total != s_img_info.bytes()) s_img_error = "Wrong data size";
+    if (!s_img_error) {
+      s_img_px = tftImageAlloc(total);
+      if (!s_img_px) s_img_error = "Not enough free PSRAM for this picture - use a smaller size";
+    }
+  }
+  if (s_img_owner != request || !s_img_px) return;
+  if (index != s_img_len || index + len > s_img_info.bytes()) return;   // short: refused at the end
+  memcpy(s_img_px + index, data, len);
+  s_img_len += len;
+}
+
+static void handleImagePost(AsyncWebServerRequest* request) {
+  if (s_img_owner != request) {
+    request->send(s_img_owner ? 503 : 400, "text/plain",
+                  s_img_owner ? "Another upload is running" : "No picture data");
+    return;
+  }
+  const char* error = s_img_error;
+  if (!error && s_img_len != s_img_info.bytes()) error = "Upload incomplete";
+  if (!error) error = tftImageSubmit(s_img_info, s_img_px);
+  if (!error) s_img_px = nullptr;              // handed over
+  imageUploadEnd();
+  request->send(error ? 400 : 200, "text/plain", error ? error : "Storing");
+}
+
+static void handleImageDelete(AsyncWebServerRequest* request) {
+  const long slot = queryInt(request, "slot");
+  if (slot >= 1 && slot <= TFT_IMAGES_MAX && tftImageDelete(static_cast<uint8_t>(slot))) {
+    request->send(200, "text/plain", "Deleting");
+  } else {
+    request->send(400, "text/plain", "No such picture, or the gateway is busy storing one");
+  }
+}
+
+// ----------------------------------------------------------------------------
 // public
 // ----------------------------------------------------------------------------
 void tftWebRegisterRoutes() {
@@ -247,6 +366,10 @@ void tftWebRegisterRoutes() {
   srv->on("/api/tft/config", HTTP_GET, handleConfigGet);
   srv->on("/api/tft/config", HTTP_POST, handleConfigPost, nullptr,
           handleConfigPostBody);
+  srv->on("/api/tft/images", HTTP_GET, handleImages);
+  srv->on("/api/tft/image", HTTP_GET, handleImageGet);
+  srv->on("/api/tft/image", HTTP_POST, handleImagePost, nullptr, handleImagePostBody);
+  srv->on("/api/tft/image_delete", HTTP_POST, handleImageDelete);
 
   s_routes_registered = true;
   log_i("[TFT] web editor at /tft");

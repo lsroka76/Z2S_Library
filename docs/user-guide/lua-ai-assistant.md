@@ -127,7 +127,7 @@ z2s.tft_page(page 1..12, {title=, title_color=, blocks={{id=, type=, at={col,row
   axis_decimals=0..4,axis_labels=false}} (2 series, own scales left/right, 96 points, false = gap),
   x={}, icons={} (48), mark=index, note=; text: items={"..",{text=,time=,color=,time_color=}}
   (6), font (default 16), gap=0..20 px between items (6);
-  icon: icon, anim, sub, color. anim="pulse"|"blink"|"spin" moves the icon (max 4 per page). Unknown fields, colours or icons raise an error.
+  icon: icon, anim, sub, color; image: src="name" of a picture uploaded in the TFT editor, sub. anim="pulse"|"blink"|"spin" moves the icon (max 4 per page). Unknown fields, colours or icons raise an error.
   colors: blue green amber red violet pink teal white orange grey "#RRGGBB".
   icons: WMO weather code (+100 = night), "wind:<deg>", sun moon partly partly-night cloudy fog
   drizzle rain sleet snow showers thunder hail wind sunrise sunset humidity thermometer umbrella;

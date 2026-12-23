@@ -214,7 +214,7 @@ Every block has:
 | Field | Meaning |
 | --- | --- |
 | `id` | Your name for the block, up to 15 characters |
-| `type` | `"value"`, `"list"`, `"cards"`, `"chart"`, `"text"` or `"icon"` |
+| `type` | `"value"`, `"list"`, `"cards"`, `"chart"`, `"text"`, `"icon"` or `"image"` |
 | `at` | `{column, row, width, height}` on a 4 × 4 grid. `{1, 1, 4, 4}` is the whole page, `{3, 1, 2, 2}` the top right quarter. Blocks can't overlap. |
 | `title` | Optional small heading |
 | `title_color`, `title_font` | Optional: colour of the heading, and its size `14` (default), `16` or `22` |
@@ -230,6 +230,7 @@ And the fields of its type (all optional):
 | `chart` | `series = {{data = {...}, kind = "line" or "bar", name=, color=, colors = {...}, min=, max=, axis_step=, axis_decimals=, axis_labels=}, ...}` (1 or 2 series, 96 points each), `x = {"00", "01", ...}`, `icons = {...}` (up to 48, drawn above the chart), `mark` (point to highlight), `note` (text on the right) |
 | `text` | `items = {"text", {text=, time=, color=}, ...}`, up to 6; long texts wrap. `time_color`: colour of `time` (grey by default). `font`: text size `14`, `16` (default), `22` or `28`. `gap`: pixels between items, 0–20 (default 6) |
 | `icon` | `icon`, `anim`, `sub`, `color` |
+| `image` | `src` (name of a picture, see [Images](#images)), `sub` |
 
 - Texts and numbers are both fine as values. Format numbers yourself: `string.format("%.1f°C", t)`.
 - `font` also works in other blocks: in a `list` it sets the size of the values (`14`, `16` (default), `22` or `28`; labels are one size smaller), in `cards` a size to use when all values fit (`14` to `28`), in a `value` block the largest size allowed (`14` to `28` or `48`).
@@ -242,6 +243,26 @@ And the fields of its type (all optional):
 - **Moving icons:** `anim = "pulse"` (fades out and in), `"blink"` or `"spin"`, for example `icon = "bell", anim = "pulse"`; `false` stops it. On one page up to 4 icons move, any others stay still. Icons also rest while the display is dimmed or asleep, and when **Animations** is off in the TFT settings.
 - **Wind direction:** `"wind:230"`, the direction in degrees the wind comes from. The arrow points where it blows.
 - **Symbols, drawn in `color`:** `"bolt"`, `"bulb"`, `"fire"`, `"water"`, `"plug"`, `"clock"`, `"walk"`, `"door-open"`, `"door-closed"`, `"chip"`, `"home"`, `"bell"`, `"warning"`, `"ok"`, `"close"`, `"wifi"`, `"battery"`, `"up"`, `"down"`, `"refresh"`, `"envelope"`, `"trash"`, `"list"`, `"power"`, `"charge"`.
+
+### Images
+
+Upload pictures (a logo, a photo, a floor plan) in the TFT editor: open `TFT Display` in the web GUI, then **Images** > **Add image...**. Give the picture a name and a size; the browser scales it. A script shows it by that name:
+
+```lua
+z2s.tft_page(1, {title = "Home", blocks = {
+  {id = "logo", type = "image", at = {1, 1, 2, 2}, src = "logo"},
+  {id = "out",  type = "value", at = {3, 1, 2, 2}, title = "Outside", value = "21.4°C"},
+}})
+
+z2s.tft_set(1, "logo", {src = "photo"})   -- another picture, false = none
+```
+
+- The picture is centred in the block, and made smaller when it doesn't fit, never bigger. It looks best at the size of the block: one cell is 110 × 51 pixels, 2 × 2 cells 228 × 110, the whole page 464 × 228.
+- Transparent areas stay transparent. Without `title` and `sub` the block has no panel around it.
+- Up to 8 pictures, 1 MB together. A pixel takes 2 bytes, or 3 with transparency: 100 × 100 is 20 or 30 KB, a full screen (480 × 320) 300 KB. On a board with 2 MB of PSRAM, large pictures may not fit in memory; the editor shows the current limit.
+- If there is no picture of that name, the block says so. The script goes on, and the picture appears once you upload it.
+
+The same pictures work as a **screensaver**: choose one under **Display** > **Screensaver** in the TFT editor. It wanders slowly over the black screen instead of the night clock. The night clock brightness (3 % by default) applies to it too; 10–20 % suits most logos.
 
 ### Taps
 

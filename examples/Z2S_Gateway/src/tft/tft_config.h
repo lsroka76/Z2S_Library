@@ -40,6 +40,7 @@ static constexpr uint32_t TFT_CFG_MAGIC       = 0x54465431UL; // "TFT1"
 static constexpr uint16_t TFT_CFG_VERSION     = 2;   // 2 = 12 pages
 static constexpr uint8_t  TFT_MAX_PAGES       = 12;
 static constexpr uint8_t  TFT_MAX_SLOTS       = 6;   // Max slots (3x2 grid)
+static constexpr uint8_t  TFT_IMAGES_MAX      = 8;   // uploaded pictures (tft_images.h)
 static constexpr uint8_t  TFT_CH_NONE         = 0xFF;
 static constexpr size_t   TFT_SLOT_LABEL_LEN  = 20;  // 19 UTF-8 bytes + '\0'
 static constexpr size_t   TFT_PAGE_TITLE_LEN  = 16;  // 15 UTF-8 bytes + '\0'
@@ -155,8 +156,9 @@ struct TftDisplaySettings {
   uint8_t  default_page;      // 8:      0 = Built-in Home, 1..12 = Custom Page 1..12
   uint8_t  flags;             // 9:      TFT_DISP_FLAG_* bitmask
   uint8_t  home_ch[2];        // 10..11: 2 headline Supla_channels pinned to Home & Night Clock
-  uint8_t  night_brightness;  // 12:     Backlight % of the night clock (0 = off)
-  uint8_t  reserved[3];       // 13..15
+  uint8_t  night_brightness;  // 12:     Backlight % of the night clock / screensaver (0 = off)
+  uint8_t  saver_image;       // 13:     1..8 = this picture instead of the night clock, 0 = none
+  uint8_t  reserved[2];       // 14..15
 };
 
 // Exactly 2,568 bytes (stored with CRC + .bak by z2s_little_fs). Keep it out

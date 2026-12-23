@@ -86,6 +86,16 @@ size_t Z2S_loadBufferFromFile(
 
 /*****************************************************************************/
 
+// Raw append without a header, for big files written in small pieces: every
+// call opens, writes and closes, so others get the FS mutex in between.
+// first = start the file again. Write to a temporary name and finish with
+// Z2S_renameFile().
+bool Z2S_appendFile(
+  const char *z2s_file_name, const uint8_t *z2s_data, size_t z2s_size,
+  bool first);
+
+/*****************************************************************************/
+
 bool Z2S_deleteFile(const char *z2s_file_name);
 
 /*****************************************************************************/

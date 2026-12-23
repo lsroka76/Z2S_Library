@@ -142,6 +142,8 @@ empty polls), so I2C hiccups do not cut taps.
 | `tft_lua.h/.cpp` | Lua page data: `z2s.tft_msg()` ring (PSRAM), script status, print() console | writes: Lua task, reads: UI |
 | `tft_pages.h/.cpp` | store of the Lua-filled pages (`z2s.tft_page()`), taps on their way to the script, icon names | writes: Lua task, reads: UI |
 | `tft_ui_lpage.cpp` | draws the blocks of a Lua page | UI task |
+| `tft_images.h/.cpp` | store of the uploaded pictures (LittleFS, loaded into PSRAM on demand) | files: loopTask, reads: any |
+| `tft_ui_image.cpp` | draws a picture, scaled down to fit | UI task |
 | `tft_icons.h/.cpp` | weather icons 24 / 40 / 64 px (generated, 455 KB of flash) | - |
 | `tft_web.h/.cpp`, `tft_web_assets.h` | `/tft` editor, `/api/tft/*`, ESPUI tab | async_tcp |
 | `tft_font_*.cpp`, `tft_fonts.h` | Montserrat + Font Awesome subsets with Polish letters | - |
@@ -165,6 +167,11 @@ Rules the code follows:
   `Z2S_DevicesLock` with a 20 ms timeout, never both at once.
 * Screens refresh by a 250 ms diff-poll of the channels on screen, so every
   source of change (Zigbee, Supla Cloud, Lua, local logic) shows without hooks.
+* Pictures: loopTask writes them 8 KB and reads them 32 KB per `loop()` pass, so neither the
+  gateway nor other file users wait for a 300 KB file. The UI asks for a picture
+  (`tftImageGet()`) and gets it a few passes later. Loaded pictures are shared pointers: with
+  2 MB of PSRAM free they stay loaded (1 MB at most), otherwise only while shown. A picture is
+  loaded or accepted only if 450 KB of PSRAM stay free, which saving a 64 KB Lua script needs.
 * A layout uploaded from the web editor is stored by loopTask, never on the
   async_tcp task.
 
@@ -204,7 +211,7 @@ nothing. Simulator: `z2s_tft_sim <dir> nozb`.
 * **Pages**: up to 12 custom pages; the Pages button cycles through the enabled ones,
   holding it opens a list of all of them.
   Templates 2x2, 3x2, hero + 2, 4-row list, and "Lua page" (filled by a script on a
-  4 x 4 grid: value, list, cards, chart, text and icon blocks). Tiles: switch, sensor, thermostat,
+  4 x 4 grid: value, list, cards, chart, text, icon and image blocks). Tiles: switch, sensor, thermostat,
   slider, binary, clock, gateway action (permit join, reboot with double tap).
 * **Devices**: paged device list (battery, RSSI), channels of a device, all channels.
   Tapping a channel row controls it like a tile.
@@ -241,14 +248,21 @@ nothing. Simulator: `z2s_tft_sim <dir> nozb`.
   at a time and 20 frames a second. They stop while the display is dimmed or asleep and under
   a full-screen view. *Animations* in the web editor switches them all off.
 * **Power**: active, dimmed after `dim_timeout_s`, night clock (drifting, two pinned
-  values) or blackout after `sleep_timeout_s`. The first tap only wakes, unless
+  values) or blackout after `sleep_timeout_s`. With a *Screensaver* picture chosen in the web
+  editor, that picture wanders over the black screen instead: 1 px every 0.1 s when small,
+  slower when big (a step redraws all of it), and a full-screen one only drifts by a few px.
+  With animations off it hops once a minute. If it can't be loaded, the night clock shows. The first tap only wakes, unless
   "Tap while asleep also acts" is set.
 
 ## Web editor
 
 `http://<gateway>/tft`, also embedded in the "TFT Display" tab of the control panel.
 It reads and writes the binary layout (`GET` / `POST /api/tft/config`) and lists
-channels from `/api/tft/channels`. Export / Import save the layout as a .bin file.
+channels from `/api/tft/channels`. Export / Import save the layout as a .bin file (without the
+pictures; the layout refers to the screensaver by its slot number).
+*Images*: the browser scales a picture and converts it to RGB565 (plus a plane of opacity when it
+has transparent parts), so the gateway needs no PNG or JPEG decoder. Up to 8, 1 MB in total,
+stored as `/z2s_gateway/tft_img_N.z2s`. Routes: `tft_web.h`.
 Like the Lua editor routes, these have no authentication.
 
 The page source is `web/tft_editor.html`. After editing it, regenerate the gzip header:
@@ -266,6 +280,7 @@ make LVGL=/tmp/lvgl
 ./out/z2s_tft_sim out        # out/NN_name.ppm, 480x320
 ./out/z2s_tft_sim out lua    # pages filled by Lua scripts
 ./out/z2s_tft_sim out anim   # small animations, with checks
+./out/z2s_tft_sim out image  # uploaded pictures: screensaver, image blocks, with checks
 ./out/z2s_tft_sim out config # config mode button and screen, with checks
 ./out/z2s_tft_sim out ota    # online update: every state and error
 ./out/z2s_tft_sim out noota  # System view of a board that can't update itself
@@ -302,6 +317,9 @@ NODE_PATH=<that folder>/node_modules node extras/tft/tools/gen_icons.mjs
 * Online update from the display: checked in the simulator only.
 
 * Config mode button and screen: checked in the simulator only (23 Dec 2026).
+
+* Pictures: display side checked in the simulator, the editor in a desktop browser against a
+  fake gateway (23 Dec 2026). Page backgrounds and pictures over HTTP are not included.
 
 * Lua pages: checked in the simulator only, not on hardware yet (21 Dec 2026).
 

@@ -44,6 +44,7 @@ struct Name { const char* name; uint32_t v; };
 constexpr Name TYPES[] = {
   {"value", TFT_LP_VALUE}, {"list", TFT_LP_LIST}, {"cards", TFT_LP_CARD_ROW},
   {"chart", TFT_LP_CHART}, {"text", TFT_LP_TEXT}, {"icon", TFT_LP_ICON},
+  {"image", TFT_LP_IMAGE},
 };
 
 constexpr Name ANIMS[] = {
@@ -213,11 +214,12 @@ constexpr const char* FIELDS[TFT_LP_TYPE_COUNT] = {
   Z2S_TFT_COMMON "series|x|icons|mark|note",
   Z2S_TFT_COMMON "items|font|gap",
   Z2S_TFT_COMMON "sub|icon|anim|color",
+  Z2S_TFT_COMMON "src|sub",
 #undef Z2S_TFT_COMMON
 };
 constexpr const char* WHAT[TFT_LP_TYPE_COUNT] = {
   "", "a value block", "a list block", "a cards block", "a chart block",
-  "a text block", "an icon block",
+  "a text block", "an icon block", "an image block",
 };
 
 void readValue(lua_State* L, int t, TftLpValue& v) {
@@ -417,6 +419,12 @@ void readBlock(lua_State* L, int t, TftLpBlock& b) {
       getAnim(L, t, b.u.value.anim);
       getColor(L, t, b.u.value.color);
       break;
+    case TFT_LP_IMAGE:
+      // the name of a picture uploaded in the TFT editor; a missing one is not
+      // a script bug, the block says so
+      getText(L, t, "src", b.u.value.value, sizeof(b.u.value.value));
+      getText(L, t, "sub", b.u.value.sub, sizeof(b.u.value.sub));
+      break;
     default: break;
   }
 }
@@ -484,7 +492,7 @@ int Z2S_luaTftPage(lua_State* L) {
 
     lua_getfield(L, t, "type");
     const Name* ty = (lua_type(L, -1) == LUA_TSTRING) ? find(TYPES, lua_tostring(L, -1)) : nullptr;
-    if (!ty) return luaL_error(L, "tft: '%s': type must be value, list, cards, chart, text or icon", b.id);
+    if (!ty) return luaL_error(L, "tft: '%s': type must be value, list, cards, chart, text, icon or image", b.id);
     b.type = static_cast<uint8_t>(ty->v);
     lua_pop(L, 1);
 
