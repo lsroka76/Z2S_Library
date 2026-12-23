@@ -326,6 +326,14 @@ jobs:
           path: ./release_bins
           merge-multiple: true
 
+      # S3 boards with XMC flash 0x207018 need this bootloader
+      # (extras/bootloader_xmc_207018/README.md)
+      - name: Add XMC bootloader (S3 builds)
+        run: |
+          if ls ./release_bins/Z2S_Gateway.S3_Host.*.bin >/dev/null 2>&1; then
+            cp ./extras/bootloader_xmc_207018/S3_bootloader.XMC_0x207018.bin ./release_bins/
+          fi
+
       - name: List binaries
         run: ls -l ./release_bins
 

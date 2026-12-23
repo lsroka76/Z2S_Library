@@ -59,6 +59,31 @@ Flash both boards before you connect them:
 2. Write `Z2S_Gateway.S3_Host.8MB.OTA.no_logs.full_version.bin` to the S3.
 3. Connect the boards as shown in [Choose your hardware](hardware.md#connecting-the-two-boards).
 
+### ESP32-S3 keeps restarting: "XMC flash startup fail"
+
+Some newer S3 boards have an XMC flash chip (XM25QH128AHIG) that the standard bootloader doesn't recognise. The gateway never starts, and the serial port repeats:
+
+```
+E (26) bootloader_flash: XMC flash startup fail
+E (26) boot.esp32s3: failed when running XMC startup flow, reboot!
+```
+
+Replace the bootloader:
+
+1. Check the chip with `esptool.py --chip esp32s3 flash_id`. It has to show `Manufacturer: 20` and `Device: 7018`. Don't use this file with any other chip.
+2. Write the S3 `full_version` file as described above, if you haven't yet.
+3. Download `S3_bootloader.XMC_0x207018.bin` from the same release and write it at address `0x0`. Don't erase the flash this time.
+
+    ```
+    esptool.py --chip esp32s3 write_flash 0x0 S3_bootloader.XMC_0x207018.bin
+    ```
+4. Unplug the board and plug it in again.
+
+Online updates and `update_only` files don't touch the bootloader, so you do this once. After writing a `full_version` file again, repeat step 3.
+
+!!! warning "Experimental"
+    This bootloader accepts the new chip but hasn't been tested for long on real boards. Please report how it works for you.
+
 ## Later updates
 
 On boards with 8 MB of flash or more, use the gateway's Update Center: it checks GitHub for new releases and installs them, for the coprocessor too. See [Updates](../user-guide/updates.md).
