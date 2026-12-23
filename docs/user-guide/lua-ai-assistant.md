@@ -150,7 +150,7 @@ z2s.send(to, name, value [, cb(ok, err)]) -> true | nil, err   message to anothe
   the local network; to = IP or mDNS name, name 1..31 B, value number/string (128 B)/bool/nil.
   Not stored when it can't be delivered: send states, and repeat important ones. Max 8 waiting.
 z2s.on_message([name,] fn(from, name, value, ip)) -> true | false, err   messages from other
-  gateways; needs the same link key on all of them (Lua tab). Answer with z2s.send(ip, ...).
+  gateways; needs the same link key on all of them (Gateway tab). Answer with z2s.send(ip, ...).
 z2s.set_brightness(ch, pct)   dimmer, RGBCCT (white part) or Local PWM, 0..100
 z2s.set_rgb(ch, r, g, b [, pct])   Zigbee RGB/RGBCCT colour 0..255, colour brightness 1..100
   (nil = keep / last); switches white off

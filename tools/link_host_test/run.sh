@@ -23,11 +23,28 @@ wait
 g++ -std=gnu++17 $SAN -w -DESP32 -I"$S/shim" -I"$L" -I"$G" "$HERE/test_link_core.cpp" \
   "$W"/o/{sha2small,hmac,dec32be,enc32be,ccopy}.o -o "$W/core"
 echo "== protocol"
-"$W/core"
+"$W/core" & C=$!
+g++ -std=gnu++17 $SAN -w -DESP32 -I"$S/shim" -I"$L" -I"$G" "$HERE/test_remote_core.cpp" \
+  "$W"/o/{sha2small,hmac,dec32be,enc32be,ccopy}.o -o "$W/remote_core"
+wait $C
+echo "== remote channels"
+"$W/remote_core"
 
 cp "$G"/z2s_link.{h,cpp} "$G"/z2s_link_core.h "$G"/z2s_lua_link.{h,cpp} "$S"/src/z2s_lua_engine.h "$HERE"/sim/gateway.cpp "$W/src/"
 g++ -std=gnu++17 $SAN -w -DESP32 -DZ2S_ENABLE_LUA=1 -DZ2S_LUA_LEAN=1 -I"$W/src" -I"$HERE/shim" -I"$S/shim" \
   -I"$R/src" -I"$L" -I"$A/supla-device/src" "$W"/src/*.cpp "$W"/o/*.o -lpthread -o "$W/gateway"
+# remote relays and temperature: two gateways and an older one
+rm -rf "$W/src2"; mkdir -p "$W/src2"
+cp "$G"/z2s_link.{h,cpp} "$G"/z2s_link_core.h "$G"/z2s_remote_link.{h,cpp} "$G"/z2s_remote_core.h \
+  "$R"/src/Z2S_remote_link.{h,cpp} "$HERE"/sim/remote.cpp "$W/src2/"
+g++ -std=gnu++17 $SAN -w -DESP32 -I"$W/src2" -I"$HERE/shim" -I"$S/shim" -I"$L" -I"$A/supla-device/src" \
+  "$W"/src2/*.cpp "$W"/o/{sha2small,hmac,dec32be,enc32be,ccopy}.o -lpthread -o "$W/remote"
+echo "== remote channels between processes"
+python3 "$HERE/sim/old_gateway.py" 15.5 & O=$!
+sleep 0.5
+"$W/remote" peer & P=$!
+"$W/remote" main
+wait $P; wait $O
 echo "== three gateways"
 "$W/gateway" 22 beta "same key for all" "$HERE/sim/beta.lua" 13500 > "$W/beta.txt" 2>&1 & P=$!
 "$W/gateway" 23 gamma - "$HERE/sim/gamma.lua" 13500 > "$W/gamma.txt" 2>&1 & Q=$!

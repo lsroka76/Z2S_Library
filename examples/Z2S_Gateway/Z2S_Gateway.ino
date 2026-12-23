@@ -63,9 +63,10 @@
 #if Z2S_ENABLE_LUA
   #include "z2s_lua_bindings.h"
   #include "z2s_lua_engine.h"
-  #include "z2s_link.h"
   #include "z2s_lua_link.h"
 #endif
+#include "z2s_link.h"
+#include "z2s_remote_link.h"
 
 #include "z2s_devices_database.h"
 #include "z2s_devices_table.h"
@@ -281,8 +282,6 @@ void Z2S_startNetworkServices() {
     return;
 
   _network_services_started = true;
-
-  TestServer.begin();
 
   if (MDNS.begin(GatewayMDNSLocalName)) {
 
@@ -1804,6 +1803,18 @@ void setup() {
     cfg->commit();
   }
 
+  if (!_forced_config) {
+    // signed messages between gateways: remote relays, T/H, Lua
+    Z2S_remoteLinkBegin({
+      getRemoteRelayState, setRemoteRelay,
+      [](uint8_t dst, uint32_t ip, uint8_t src, bool humidity, int32_t value) {
+        return Z2S_Core::updateRemoteThermometer(
+          dst, ip, src, humidity ? RTH_VALUE_TYPE_HUMIDITY :
+          RTH_VALUE_TYPE_TEMPERATURE, value);
+      }
+    });
+  }
+
 #if Z2S_ENABLE_LUA
   // "Lua scripting" switch (Gateway tab): off = no task, stack, queue or tab
   if (!_forced_config && Z2S_LuaEngine::instance().isEnabled()) {
@@ -1951,7 +1962,10 @@ void loop() {
 
 #if Z2S_ENABLE_LUA
   Z2S_LuaBridge::instance().drainCommands();
+#endif
   Z2S_linkLoop();
+  Z2S_remoteLinkLoop();
+#if Z2S_ENABLE_LUA
   Z2S_luaLinkLoop();
 #endif
 
@@ -1993,7 +2007,17 @@ void loop() {
 
   Z2S_startNetworkServices();
 
-  client2 = TestServer.available();
+  // port 1234, "Accept old TCP commands" (Gateway tab)
+  if (_network_services_started &&
+      ((bool)TestServer != Z2S_oldCommandsAllowed())) {
+    if (Z2S_oldCommandsAllowed())
+      TestServer.begin();
+    else
+      TestServer.end();
+  }
+
+  if (TestServer)
+    client2 = TestServer.available();
 
   if (client2.connected()) {
      
@@ -2031,6 +2055,7 @@ void loop() {
             cmd_id, cmd_dst_channel);
 
           setRemoteRelay(cmd_dst_channel, cmd_id);
+          Z2S_remoteRelayChanged(cmd_dst_channel);
         } break;
 
 

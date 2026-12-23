@@ -46,7 +46,6 @@ Clock and sun events start by themselves once the clock is synchronised; you don
 | `Safe Mode Status` | Whether the crash guard has blocked the script, the crash count, and `Clear Safe Mode & Reload` (active only in safe mode) |
 | `Lua VM Telemetry` | Engine state (`NO SCRIPT`, `RUNNING`, `STOPPED`, `ERROR`, `SAFE MODE`), autostart, script size, memory used, peak and largest free block, events processed and dropped, watchdog trips, the smallest free stack, and the last error |
 | `Lua Memory (no PSRAM)` | C6 only: the size of the engine's memory and the low-memory guard; see [Limits on a C6](#limits-on-a-c6) |
-| `Gateway Link` | The key for messages between gateways, and their counters; see [Messages between gateways](lua-api.md#messages-between-gateways) |
 | `Lua Script Editor` | The editor and its buttons (below) |
 | `Lua Console Output` | Output of `print()` and error messages, the last 1 KB (768 bytes on a C6); `Clear Console` empties it |
 

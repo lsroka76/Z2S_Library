@@ -20,7 +20,7 @@ The label of each field tells you what it means for the selected channel. To del
 | `Add virtual binary` | A binary sensor set and cleared by actions, optionally cleared automatically after a time. |
 | `Add HTTP binary` | A binary sensor that calls a web address when it turns on, and repeats the call while it stays on. |
 | `Add virtual hvac` | A thermostat without its own output; its heating and cooling drive other channels through actions. |
-| `Add remote relay` / `Add remote thermometer` | A relay or thermometer of another Z2S gateway on your network. |
+| `Add remote relay` / `Add remote thermometer` | A relay or thermometer of another Z2S gateway on your network. See [Channels of another gateway](#channels-of-another-gateway). |
 | `Add virtual thermhygrometer` | A temperature and humidity channel that copies another channel. Without a source (`PARAM(3)` = `255`) a Lua script sets its values, see [Setting values](lua-api.md#setting-values). |
 | `Add calculated thermometer` | A thermometer computed from another channel: dew point, heat index (feels like), a thermostat's heating setpoint, or a Calculated GPM's settings. |
 | `Add calculated GPM` | A measurement computed from other channels, or a controller that drives a fan, heater or valve. See [Calculated GPM](#calculated-gpm). |
@@ -34,6 +34,29 @@ The label of each field tells you what it means for the selected channel. To del
 
 !!! warning "Pins"
     Use only free GPIO pins. Pins used for flash, PSRAM, USB or booting are not safe, and on an S3 host GPIO 19 and 20 carry the link to the C6 coprocessor.
+
+## Channels of another gateway
+
+Two Z2S gateways in the same local network can share relay states and temperatures directly, without the Supla server.
+
+- **Remote relay:** add one on both gateways. In each, enter the other gateway's IP address or its mDNS name with the prefix `mdns://` (`mdns://upstairs`), and the number of the remote relay there. Switching one then switches the other. To drive a real relay, connect it to the remote relay with [local actions](local-actions.md).
+- **Remote thermometer:** turn on resending of the temperature in the flags of the source channel, and give it the address of the other gateway and the number of the remote thermometer (or virtual thermhygrometer) there.
+
+### Gateway link
+
+From firmware 1.9.53, gateways can exchange these values as signed messages (UDP port 1235). In the `Gateway Link` panel on the `Gateway` tab of **every** gateway, enter the same key (12–63 characters) and click `Save key`. It works at once; the channel settings stay the same. The same key is used for [messages between Lua scripts](lua-api.md#messages-between-gateways), but Lua doesn't have to be on.
+
+With a key:
+
+- The gateway doesn't stop and wait when the other one is off.
+- A relay state or temperature that didn't arrive is sent again, first every 30 seconds, later every minute. Only the newest value is sent.
+- A remote relay changes when the other gateway confirms. If both are switched while they can't reach each other, the later change wins on both.
+- After a restart, a remote relay takes over the state of the other one.
+- Nobody without the key can switch a relay through the link.
+
+Without a key, gateways use the older commands on TCP port 1234, as before. They have no protection: any device in your network can send them.
+
+**Older firmware:** if a gateway doesn't answer on the link, it gets the old TCP command. So you can update the gateways one by one. When all of them have a key and firmware 1.9.53 or newer, turn off `Accept old TCP commands` on each. That closes port 1234.
 
 ## DS18B20 thermometers
 

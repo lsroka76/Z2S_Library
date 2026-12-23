@@ -76,6 +76,12 @@ class Z2S_RemoteRelay : public Relay, public Z2S_Core {
   uint32_t _retry_pause_ms = 30000;
   uint32_t  _retry_time_ms = 0;
 
+  // the other relay has been asked for its state (once after the start)
+  bool _state_requested = false;
+
+  // Gives the new state to the gateway link; false = use TCP
+  bool switchOverLink(bool on);
+  void requestRemoteState();
   bool connectRemoteGateway();
   bool sendRemoteCmd(uint8_t cmd, int32_t value);
   void postponeTurnOnOff(bool pending_state);

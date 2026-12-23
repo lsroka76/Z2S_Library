@@ -55,6 +55,8 @@ int main(int, char **v) {
   g_hosts = {{"alpha", htonl(0x7F000015)}, {"beta", htonl(0x7F000016)}, {"gone", htonl(0x7F000063)}};
   if (strcmp(v[3], "-")) Preferences::store()["key"] = v[3];
   std::ifstream in(v[4]); std::stringstream src; src << in.rdbuf();
+  Z2S_linkBegin({[](uint32_t, const uint8_t *, const uint8_t *, size_t, uint32_t *) { return z2s_link::Status::NO_CHANNEL; },
+                 [](uint16_t, z2s_link::Result, uint32_t) {}});
   Z2S_luaLinkBegin();
   lua_State *L = newVM(src.str());
   const uint32_t end = millis() + atoi(v[5]);

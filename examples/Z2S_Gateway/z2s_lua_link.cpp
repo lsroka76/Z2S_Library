@@ -140,7 +140,7 @@ const char* checkText(lua_State* L, int arg, size_t max, const char* what) {
 }  // namespace
 
 void Z2S_luaLinkBegin() {
-  Z2S_linkBegin({onReceived, onFinished});
+  Z2S_linkSetHandlers({onReceived, onFinished});
 }
 
 void Z2S_luaLinkLoop() {

@@ -9860,6 +9860,20 @@ void setRemoteRelay(uint8_t Supla_channel, bool state) {
 
 /*****************************************************************************/
 
+bool getRemoteRelayState(uint8_t Supla_channel, bool *state) {
+
+  auto z2s_core = Z2S_Core::getZ2SCoreByChannelNumber(Supla_channel);
+  auto remote_relay = z2s_core ? z2s_core->getRemoteRelayPtr() : nullptr;
+
+  if (!remote_relay)
+    return false;
+
+  *state = remote_relay->isOn();
+  return true;
+}
+
+/*****************************************************************************/
+
 void updateHvacFixedCalibrationTemperature(
   uint8_t channel_index, int32_t hvac_fixed_calibration_temperature,
   bool set_trv_interface) {

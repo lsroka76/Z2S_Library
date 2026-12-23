@@ -199,6 +199,7 @@ class LinkPort : public Port {
 
 portMUX_TYPE      s_mux = portMUX_INITIALIZER_UNLOCKED;
 Z2S_LinkHandlers  s_handlers = {};
+Z2S_LinkCommandHandlers s_command = {};
 bool              s_enabled = false;
 volatile bool     s_has_key = false;
 volatile bool     s_key_changed = false;
@@ -215,7 +216,12 @@ class CallbackPort : public LinkPort {
   Status received(uint32_t ip, const Message &m) override {
     return s_handlers.received ? s_handlers.received(ip, m) : Status::NOBODY;
   }
-  void finished(uint16_t id, Result r) override {
+  Status command(uint32_t ip, const uint8_t sender[6], const uint8_t *data,
+                 size_t len, uint32_t *extra) override {
+    return s_command.received(ip, sender, data, len, extra);
+  }
+  void finished(uint16_t id, Result r, uint32_t extra) override {
+    if (id & 0x80) { s_command.finished(id, r, extra); return; }
     taskENTER_CRITICAL(&s_mux);
     if (s_waiting) s_waiting--;
     taskEXIT_CRITICAL(&s_mux);
@@ -305,8 +311,10 @@ bool start() {
 
 /*****************************************************************************/
 
-void Z2S_linkBegin(const Z2S_LinkHandlers &handlers) {
-  s_handlers = handlers;
+void Z2S_linkSetHandlers(const Z2S_LinkHandlers &handlers) { s_handlers = handlers; }
+
+void Z2S_linkBegin(const Z2S_LinkCommandHandlers &handlers) {
+  s_command  = handlers;
   s_enabled  = true;
   s_has_key  = loadKey();
 }
@@ -337,7 +345,7 @@ void Z2S_linkLoop() {
     }
     taskEXIT_CRITICAL(&s_mux);
     if (!o) break;
-    s_run->engine.submit(o);   // fits: s_waiting never passes MAX_PENDING
+    s_run->engine.submit(o);   // fits: MAX_PENDING of the MAX_OUT places are ours
   }
 
   uint8_t buf[PACKET_MAX + 1];                 // + 1: longer ones are refused
@@ -381,6 +389,20 @@ bool Z2S_linkSend(const char *to, const char *name, const Value &value,
   if (*err) { free(o); return false; }
   return true;
 }
+
+bool Z2S_linkCommand(const char *to, const uint8_t *data, size_t len, uint16_t id) {
+  if (!s_run) return false;
+  Outgoing *o = Engine::make(id, to, data, len, COMMAND);
+  if (o && s_run->engine.submit(o)) return true;
+  free(o);
+  return false;
+}
+
+Port::Lookup Z2S_linkResolve(const char *to, uint32_t &ip) {
+  return s_names ? s_names->resolve(to, ip) : Port::Lookup::FAILED;
+}
+
+bool Z2S_linkIsOpen() { return s_run != nullptr; }
 
 bool Z2S_linkHasKey() { return s_has_key; }
 

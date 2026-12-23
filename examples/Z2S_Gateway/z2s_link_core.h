@@ -8,11 +8,12 @@
 // Packet (little endian): 38 B header, payload, 16 B tag.
 //   0  'Z' 'L'   magic
 //   2  u8        version (1)
-//   3  u8        type: 1 = DATA, 2 = ACK, 3 = CHALLENGE
+//   3  u8        type: 1 = DATA, 2 = ACK, 3 = CHALLENGE, 4 = COMMAND
 //   4  6 B       sender id (base MAC)
 //   10 8 B       mid: random, one per message; ACK and CHALLENGE repeat it
 //   18 8 B       nonce: receiver's session number (DATA, CHALLENGE)
-//   26 u32       counter (DATA: this message, CHALLENGE: last accepted)
+//   26 u32       counter (DATA: this message, CHALLENGE: last accepted;
+//                ACK of a COMMAND: extra answer)
 //   30 6 B       DATA: 0, ACK and CHALLENGE: id of the gateway it answers
 //   36 u8        ACK: status, otherwise 0
 //   37 u8        payload length (DATA), otherwise 0
@@ -55,14 +56,18 @@ constexpr size_t   PACKET_MAX   = HEADER_LEN + PAYLOAD_MAX + TAG_LEN;
 static_assert(PAYLOAD_MAX <= 255, "payload length is one byte");
 
 constexpr uint8_t  PEERS        = 8;    // remembered senders / destinations
-constexpr uint8_t  MAX_PENDING  = 8;    // messages waiting for an answer
+constexpr uint8_t  MAX_PENDING  = 8;    // script messages waiting for an answer
+constexpr uint8_t  MAX_COMMANDS = 4;    // channel commands waiting for one
+constexpr uint8_t  MAX_OUT      = MAX_PENDING + MAX_COMMANDS;
 constexpr uint8_t  MAX_TRIES    = 5;
 constexpr uint8_t  MAX_CHALLENGES = 3;
 
 // wait after try 1..5; ~5 s in all
 constexpr uint16_t RETRY_MS[MAX_TRIES] = {200, 400, 800, 1600, 2000};
 
-enum Type : uint8_t { DATA = 1, ACK = 2, CHALLENGE = 3 };
+// COMMAND: like DATA, for the channels of the gateway (z2s_remote_core.h).
+// Firmware 1.9.52 doesn't know it and doesn't answer.
+enum Type : uint8_t { DATA = 1, ACK = 2, CHALLENGE = 3, COMMAND = 4 };
 
 // Answer of the receiving gateway (ACK status)
 enum class Status : uint8_t {
@@ -70,9 +75,21 @@ enum class Status : uint8_t {
   NOBODY = 1,     // nothing receives messages there
   BUSY = 2,       // queue full: the sender tries again
   BAD = 3,        // payload not understood
+  // answers to a COMMAND
+  NO_CHANNEL = 4, // no such channel there
+  KEPT = 5,       // relay: the state there is newer
+  STATE_OFF = 6,  // state query: relay state
+  STATE_ON = 7,
+  NO_STATE = 8,   // state query: keep your own state
 };
 
-enum class Result : uint8_t { OK, TIMEOUT, NOBODY, BUSY, BAD, NO_HOST };
+enum class Result : uint8_t {
+  OK, TIMEOUT, NOBODY, BUSY, BAD, NO_HOST,
+  NO_CHANNEL, KEPT, STATE_OFF, STATE_ON, NO_STATE,
+};
+
+// The other gateway got it
+inline bool delivered(Result r) { return r == Result::OK || r >= Result::KEPT; }
 
 inline const char *resultText(Result r) {
   switch (r) {
@@ -81,6 +98,7 @@ inline const char *resultText(Result r) {
     case Result::BUSY:    return "the other gateway is busy";
     case Result::BAD:     return "message refused by the other gateway";
     case Result::NO_HOST: return "gateway name not found";
+    case Result::NO_CHANNEL: return "no such channel there";
     default:              return "no answer";
   }
 }
@@ -217,8 +235,14 @@ class Port {
   virtual void forget(const char *to) = 0;
   // A new message; the returned status goes to the sender
   virtual Status received(uint32_t ip, const Message &m) = 0;
-  // Final result of a message given to Engine::submit()
-  virtual void finished(uint16_t id, Result r) = 0;
+  // A new channel command of the gateway 'sender' (MAC). *extra goes back too.
+  virtual Status command(uint32_t ip, const uint8_t sender[6], const uint8_t *data,
+                         size_t len, uint32_t *extra) {
+    (void)ip; (void)sender; (void)data; (void)len; (void)extra;
+    return Status::BAD;
+  }
+  // Final result of a message given to Engine::submit(); extra: from command()
+  virtual void finished(uint16_t id, Result r, uint32_t extra) = 0;
 };
 
 // One outgoing message, allocated with its payload
@@ -228,6 +252,7 @@ struct Outgoing {
   uint8_t  challenges;
   bool     resolved;
   bool     busy;             // last answer was BUSY
+  uint8_t  type;             // DATA or COMMAND
   uint8_t  payload_len;
   char     to[TO_MAX + 1];
   uint32_t ip;
@@ -249,21 +274,22 @@ class Engine {
   Engine &operator=(const Engine &) = delete;
 
   static Outgoing *make(uint16_t id, const char *to, const uint8_t *payload,
-                        size_t payload_len) {
+                        size_t payload_len, Type type = DATA) {
     if (payload_len == 0 || payload_len > PAYLOAD_MAX || strlen(to) > TO_MAX)
       return nullptr;
     auto *o = static_cast<Outgoing *>(calloc(1, sizeof(Outgoing) + payload_len));
     if (!o) return nullptr;
     o->id = id;
+    o->type = type;
     strcpy(o->to, to);
     o->payload_len = (uint8_t)payload_len;
     memcpy(o->payload, payload, payload_len);
     return o;
   }
 
-  // Takes 'o' over; false (still the caller's) when MAX_PENDING are waiting
+  // Takes 'o' over; false (still the caller's) when MAX_OUT are waiting
   bool submit(Outgoing *o) {
-    if (_count >= MAX_PENDING) return false;
+    if (_count >= MAX_OUT) return false;
     _port.random(o->mid, sizeof(o->mid));
     _out[_count++] = o;
     return true;
@@ -314,7 +340,8 @@ class Engine {
       return;
     }
     switch (data[3]) {
-      case DATA:      onData(ip, data, now); break;
+      case DATA:
+      case COMMAND:   onData(ip, data, now); break;
       case ACK:       onAck(ip, data); break;
       case CHALLENGE: onChallenge(ip, data, now); break;
       default:        break;
@@ -329,6 +356,7 @@ class Engine {
     uint8_t  nonce[8] = {};
     uint8_t  last_mid[8] = {};
     Status   last_status = Status::OK;
+    uint32_t last_extra = 0;
     uint32_t last_counter = 0;
     uint32_t seen = 0;
   };
@@ -350,14 +378,14 @@ class Engine {
     return true;
   }
 
-  void finish(uint8_t k, Result r) {
+  void finish(uint8_t k, Result r, uint32_t extra = 0) {
     Outgoing *o = _out[k];
     for (uint8_t j = k; j + 1 < _count; j++) _out[j] = _out[j + 1];
     _out[--_count] = nullptr;
-    if (r == Result::OK) _stats.sent++; else _stats.failed++;
+    if (delivered(r)) _stats.sent++; else _stats.failed++;
     const uint16_t id = o->id;
     free(o);
-    _port.finished(id, r);
+    _port.finished(id, r, extra);
   }
 
   Dest &destFor(uint32_t ip) {
@@ -406,7 +434,7 @@ class Engine {
     o.tries++;
     o.sent_ms = now;
     uint8_t p[PACKET_MAX];
-    header(p, DATA, o.mid);
+    header(p, (Type)o.type, o.mid);
     memcpy(p + 18, d.nonce, 8);
     put32(p + 26, o.counter);
     p[37] = o.payload_len;
@@ -415,13 +443,14 @@ class Engine {
   }
 
   void answer(uint32_t ip, Type type, const uint8_t *req, const Sender *s,
-              Status st) {
+              Status st, uint32_t extra = 0) {
     uint8_t p[HEADER_LEN + TAG_LEN];
     header(p, type, req + 10);
     if (s) {
       memcpy(p + 18, s->nonce, 8);
       put32(p + 26, s->last_counter);
     }
+    if (type == ACK) put32(p + 26, extra);
     memcpy(p + 30, req + 4, 6);
     p[36] = (uint8_t)st;
     signAndSend(ip, p, HEADER_LEN);
@@ -435,7 +464,7 @@ class Engine {
     // Seen already: our ACK was lost, or an early try arrived late. Checked
     // before the session, or a CHALLENGE would make the sender repeat it.
     if (s.last_counter && memcmp(p + 10, s.last_mid, 8) == 0) {
-      answer(ip, ACK, p, nullptr, s.last_status);
+      answer(ip, ACK, p, nullptr, s.last_status, s.last_extra);
       return;
     }
     if (!session || counter <= s.last_counter) {
@@ -445,14 +474,17 @@ class Engine {
 
     Message m;
     Status st = Status::BAD;
-    if (decodePayload(p + HEADER_LEN, p[37], m)) st = _port.received(ip, m);
+    uint32_t extra = 0;
+    if (p[3] == COMMAND) st = _port.command(ip, p + 4, p + HEADER_LEN, p[37], &extra);
+    else if (decodePayload(p + HEADER_LEN, p[37], m)) st = _port.received(ip, m);
     if (st != Status::BUSY) {                  // BUSY: the same one may come again
       s.last_counter = counter;
       memcpy(s.last_mid, p + 10, 8);
       s.last_status = st;
+      s.last_extra = extra;
     }
-    if (st == Status::OK) _stats.received++;
-    answer(ip, ACK, p, nullptr, st);
+    if (st == Status::OK || st >= Status::KEPT) _stats.received++;
+    answer(ip, ACK, p, nullptr, st, extra);
   }
 
   // Index of the waiting message this answer belongs to, -1 = none
@@ -468,12 +500,19 @@ class Engine {
   void onAck(uint32_t ip, const uint8_t *p) {
     const int k = waiting(ip, p);
     if (k < 0) return;
+    Result r = Result::BAD;
     switch ((Status)p[36]) {
-      case Status::OK:     finish((uint8_t)k, Result::OK); break;
-      case Status::NOBODY: finish((uint8_t)k, Result::NOBODY); break;
-      case Status::BUSY:   _out[k]->busy = true; break;   // next try decides
-      default:             finish((uint8_t)k, Result::BAD); break;
+      case Status::BUSY:   _out[k]->busy = true; return;   // next try decides
+      case Status::OK:         r = Result::OK; break;
+      case Status::NOBODY:     r = Result::NOBODY; break;
+      case Status::NO_CHANNEL: r = Result::NO_CHANNEL; break;
+      case Status::KEPT:       r = Result::KEPT; break;
+      case Status::STATE_OFF:  r = Result::STATE_OFF; break;
+      case Status::STATE_ON:   r = Result::STATE_ON; break;
+      case Status::NO_STATE:   r = Result::NO_STATE; break;
+      default: break;
     }
+    finish((uint8_t)k, r, get32(p + 26));
   }
 
   void onChallenge(uint32_t ip, const uint8_t *p, uint32_t now) {
@@ -495,7 +534,7 @@ class Engine {
   uint8_t   _id[6];
   uint8_t   _count = 0;
   uint32_t  _tick = 0;                         // age of the table entries
-  Outgoing *_out[MAX_PENDING] = {};
+  Outgoing *_out[MAX_OUT] = {};
   Sender    _senders[PEERS];
   Dest      _dests[PEERS];
   Stats     _stats = {};

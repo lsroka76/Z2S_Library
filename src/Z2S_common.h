@@ -2160,6 +2160,10 @@ public:
 
   bool setMDNSName(const char *mDNS_name);
 
+  // Address of the remote gateway for the gateway link: its mDNS name or the
+  // IP address. False if none is set.
+  bool getRemoteAddress(char *address, size_t address_size);
+
   void resendTemperatureHumidityValue( uint8_t value_type, int32_t value);
 
   uint32_t getIgnoreNextMsgCounter() {
@@ -2424,7 +2428,8 @@ uint16_t getRollerShutterPostCmdPingDelayS() {
   static void updateZ2SCoresShortAddress(
     uint16_t prev_addr, uint16_t new_addr);
 
-  static void updateRemoteThermometer(
+  // false = no channel that takes this value
+  static bool updateRemoteThermometer(
     uint8_t Supla_channel, uint32_t connected_thermometer_ip_address,
     uint32_t connected_thermometer_channel, uint8_t value_type,
     int32_t connected_thermometer_value);

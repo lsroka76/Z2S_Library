@@ -11,6 +11,7 @@
 #include <ZigbeeGateway.h>
 
 #include "z2s_web_gui.h"
+#include "z2s_link_web_gui.h"
 #include "z2s_devices_database.h"
 #include "z2s_devices_table.h"
 #include "z2s_device_tuya_custom_cluster.h"
@@ -2260,6 +2261,8 @@ void buildGatewayTabGUI() {
 	}
 
 	ESPUI.setPanelWide(gateway_settings_label, true);
+
+	Z2S_buildLinkWebGUI(gatewaytab);
 
 	auto build_gateway_switcher = addClearLabel(
 	  "Select GUI tabs (requires restart)", gatewaytab);
@@ -7954,6 +7957,7 @@ void Z2S_loopWebGUI() {
 		}
 	}
 	ESPUI.loop();
+	Z2S_loopLinkWebGUI();
 
 #if Z2S_ENABLE_LUA
   Z2S_loopLuaWebGUI();

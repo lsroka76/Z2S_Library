@@ -360,7 +360,7 @@ Good to know:
 
 Scripts on two or more Z2S gateways in the same local network can send each other values. The messages go directly from gateway to gateway, without the Supla server or the internet. Every gateway needs firmware 1.9.52 or newer.
 
-**Set it up once:** on the `Lua` tab of every gateway, enter the same key in the `Gateway Link` panel (12–63 characters) and click `Save key`. It works at once. Give each gateway its own name too (`Gateway` tab, mDNS name), so you can use names instead of addresses.
+**Set it up once:** on the `Gateway` tab of every gateway (the `Lua` tab in firmware 1.9.52), enter the same key in the `Gateway Link` panel (12–63 characters) and click `Save key`. It works at once. Give each gateway its own name too (`Gateway` tab, mDNS name), so you can use names instead of addresses.
 
 ```lua
 z2s.send(to, name, value [, callback]) -> true | nil, error
@@ -401,7 +401,7 @@ end)
 
 Good to know:
 
-- A message that gets no answer is sent again, 5 times in about 5 seconds. Then the callback gets `false` and `"no answer"`: the other gateway is off, has another key, or its Lua is switched off. `"no script receives messages there"` means that its script has no `z2s.on_message()` or isn't running.
+- A message that gets no answer is sent again, 5 times in about 5 seconds. Then the callback gets `false` and `"no answer"`: the other gateway is off or has another key. `"no script receives messages there"` means that its script has no `z2s.on_message()` or isn't running, or that Lua is switched off there.
 - Messages are not kept for later. If a value matters, send it again now and then, for example every minute.
 - Up to 8 messages can wait for an answer. Beyond that `z2s.send()` returns `nil, "busy"`. Without a key it returns `nil, "no link key"`.
 - Messages to the same address arrive in the order you sent them, and normally only once. After a restart of the receiving gateway one can come twice, so send states (`"light", 21000`) rather than steps (`"add", 1`).

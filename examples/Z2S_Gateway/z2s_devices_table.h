@@ -665,6 +665,9 @@ void updateTimeout(
 
 void setRemoteRelay(uint8_t Supla_channel, bool state);
 
+// false = no such remote relay channel
+bool getRemoteRelayState(uint8_t Supla_channel, bool *state);
+
 void setRemoteThermometerFunction(
   uint8_t Supla_channel, uint32_t connected_thermometers_function);
 
