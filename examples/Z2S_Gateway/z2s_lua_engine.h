@@ -63,7 +63,7 @@ class Z2S_LuaEngine {
   // S3 (PSRAM, freed after): the parser needs 4-4.5 x the script size, so it
   // gets 6 x the size of the script, but at least SYNTAX_CHECK_ARENA_BYTES
   static constexpr size_t   SYNTAX_CHECK_ARENA_BYTES = (LEAN ? 24 : 192) * 1024;
-  static constexpr size_t   MAX_SCRIPT_BYTES         = (LEAN ? 8 : 64) * 1024;
+  static constexpr size_t   MAX_SCRIPT_BYTES         = (LEAN ? 12 : 64) * 1024;
   static constexpr size_t   MSG_QUEUE_DEPTH          = LEAN ? 16 : 32;
   static constexpr size_t   CONSOLE_BUF_SIZE         = LEAN ? 768 : 1024;
   // S3 scripts used 2.4-4 KB of 12 KB; LUAI_MAXCCALLS 32 bounds C recursion
@@ -87,7 +87,7 @@ class Z2S_LuaEngine {
   static constexpr uint32_t INIT_MAX_INSTR    = 40000;
   // S3: was 30 ms, a 31 KB script that builds 10 TFT pages did not fit (z2s.tft_page()
   // copies up to ~30 KB of PSRAM per page). INIT_MAX_INSTR still stops Lua loops.
-  // C6 keeps 30 ms: no TFT, scripts up to 8 KB, one core shared with everything.
+  // C6 keeps 30 ms: no TFT, scripts up to 12 KB, one core shared with everything.
   static constexpr int64_t  INIT_MAX_WALL_US  = LEAN ? 30000 : 500000;
   static constexpr uint32_t EVENT_MAX_INSTR   = 25000;
   // S3: the clock also runs while the TFT task (same core, higher priority)
@@ -131,10 +131,21 @@ class Z2S_LuaEngine {
   bool enqueueEvent(const Z2S_LuaEvent& ev);
 
   // Web GUI / user API (safe to call from AsyncWebServer or loopTask)
+  // Lean: src (heap_caps/malloc block) is parsed in place, without a copy.
+  // If the check times out while the worker still reads it, *src_taken is set
+  // and the worker frees src; otherwise src stays the caller's. Without
+  // src_taken the caller waits until the worker is done with it.
   bool validateSyntax(const char* src, size_t len,
                       char* err_out, size_t err_cap,
-                      bool log_to_console = true);
+                      bool log_to_console = true,
+                      bool* src_taken = nullptr);
   bool saveAndReload(const char* src, size_t len);
+  // The two halves of saveAndReload(), so the caller can free its copy of the
+  // script before the worker loads it again
+  bool saveScript(const char* src, size_t len);
+  bool reloadSavedScript() {
+    return requestReloadFromFS(/*clear_safe_mode=*/true, /*is_boot=*/false);
+  }
   bool requestReloadFromFS(bool clear_safe_mode = false, bool is_boot = false);
   bool stopVM();
 
@@ -151,6 +162,9 @@ class Z2S_LuaEngine {
 
   // Read stored script from LittleFS into caller buffer for Web GUI editor
   bool readStoredScript(char* dst, size_t dst_cap, size_t& out_len);
+  // Same, into a new buffer of exactly the script's size (+ NUL); the caller
+  // frees it with heap_caps_free(). nullptr = no script or no memory (oom).
+  char* readStoredScriptAlloc(size_t& out_len, bool* oom = nullptr);
 
   // Call on STATUS_SOFTWARE_RESET before Z2S_freezeLittleFs() (terminates worker task)
   void requestStop(uint32_t wait_ms = 200);
@@ -258,11 +272,20 @@ class Z2S_LuaEngine {
   void        flushStaleEvents();
   void        publishHeapSnapshot();
 
-  int  compileScript(const char* src, size_t len, const char* name);
+  int  compileScript(const char* name);
   bool _bc_written = false;  // last compileScript() parsed the source and wrote the cache
   bool _bc_skip_save = false;  // compileScript(): don't write the cache (rebuild after a failed write)
 
-  bool        loadScriptChunk(const char* src, size_t len, const char* name);
+  // The stored script being loaded. Lean keeps only its size and hash (enough
+  // for the bytecode cache) and reads the text when it has to be compiled.
+  bool        identifyStoredScript();
+  const char* scriptSource();
+  void        releaseScriptBuf();
+  size_t      _src_len = 0;
+  uint32_t    _src_fnv = 0;
+  bool        _src_oom = false;
+
+  bool        loadScriptChunk(const char* name);
   void        captureLuaError(const char* stage);
   void        collectIfHigh(bool force);
   void        setErrorStatus(Z2S_LuaState st, const char* msg);
@@ -296,7 +319,7 @@ class Z2S_LuaEngine {
   uint32_t   _auto_ok_since_ms = 0;      // heap good since (0 = not good)
   uint32_t   _auto_window_ms   = 0;      // start of the 24 h window (0 = none)
   uint32_t   _auto_last_ms     = 0;      // last sample      // consecutive low samples  // lean: syntax check closed the VM   // VM heap right after the last full collect
-  char*      _script_buf = nullptr;  // S3: 64 KB + 1 in PSRAM, allocated once; lean: only while loading
+  char*      _script_buf = nullptr;  // S3: 64 KB + 1 in PSRAM, allocated once; lean: script size + 1, only while compiling
 
   // Synchronized status & console telemetry
   portMUX_TYPE  _stats_mux          = portMUX_INITIALIZER_UNLOCKED;
@@ -338,7 +361,7 @@ class Z2S_LuaEngine {
 #endif
 
   struct SyntaxReq {
-    char*  src_copy       = nullptr;  // PSRAM copy owned & freed by worker task
+    char*  src_copy       = nullptr;  // S3: PSRAM copy owned & freed by worker task; lean: the caller's buffer
     size_t len            = 0;
     bool   log_to_console = true;
   };
@@ -349,6 +372,8 @@ class Z2S_LuaEngine {
   SemaphoreHandle_t _syntax_done_sem = nullptr;
   SyntaxReq         _syntax_req      = {};
   bool              _syntax_busy     = false;
+  bool              _syntax_reading  = false;  // lean: worker is reading the caller's buffer
+  bool              _syntax_orphaned = false;  // lean: caller gave up, worker frees the buffer
   bool              _syntax_ok       = false;
   char              _syntax_err[192] = {};
 };

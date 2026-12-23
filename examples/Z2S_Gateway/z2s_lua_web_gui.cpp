@@ -2,6 +2,7 @@
 
 #if Z2S_ENABLE_LUA
 
+#include <memory>
 #include <Arduino.h>
 #include <cstdio>
 #include <cstring>
@@ -60,7 +61,7 @@ static constexpr const char* STYLE_CONSOLE =
 // Single-quoted HTML (0 double quotes / 0 newlines => 0 JSON escape expansion).
 // Size: ~1,064 B -> ~1,210 B with /api/ui JSON envelope (< 1,360 B s_batch_buf).
 #if Z2S_LUA_LEAN
-  #define Z2S_LUA_MAX_SCRIPT_STR "8192"
+  #define Z2S_LUA_MAX_SCRIPT_STR "12288"
 #else
   #define Z2S_LUA_MAX_SCRIPT_STR "65536"
 #endif
@@ -119,6 +120,21 @@ char*             s_http_post_buf = nullptr;
 size_t            s_http_get_len  = 0;
 size_t            s_http_post_len = 0;
 bool              s_post_overflow = false;
+#if Z2S_LUA_LEAN
+// Lean: s_http_post_buf is allocated per request, with the size of its body
+size_t                 s_http_post_cap = 0;
+bool                   s_post_oom      = false;
+AsyncWebServerRequest* s_post_owner    = nullptr;  // request the buffer belongs to
+
+void releasePostBuf() {
+  if (s_http_post_buf) { free(s_http_post_buf); s_http_post_buf = nullptr; }
+  s_http_post_cap = 0;
+  s_http_post_len = 0;
+  s_post_overflow = false;
+  s_post_oom      = false;
+  s_post_owner    = nullptr;
+}
+#endif
 StaticSemaphore_t s_get_mtx_buf   = {};
 StaticSemaphore_t s_post_mtx_buf  = {};
 SemaphoreHandle_t s_get_mtx       = nullptr;
@@ -462,21 +478,24 @@ void Z2S_registerLuaHttpEndpoints() {
       "/api/lua/script", HTTP_GET,
       [](AsyncWebServerRequest* request) {
 #if Z2S_LUA_LEAN
-        // temporary buffer, copied into the response stream and freed at once
-        char* tmp = static_cast<char*>(malloc(Z2S_LuaEngine::MAX_SCRIPT_BYTES + 1));
-        if (!tmp) {
+        // one buffer of the script's size, sent from directly and freed with
+        // the response
+        size_t tmp_len = 0;
+        bool   oom     = false;
+        std::shared_ptr<char> tmp(
+            Z2S_LuaEngine::instance().readStoredScriptAlloc(tmp_len, &oom), free);
+        if (oom) {
           request->send(503, "text/plain", "Lua buffer unavailable (heap)");
           return;
         }
-        size_t tmp_len = 0;
-        Z2S_LuaEngine::instance().readStoredScript(
-            tmp, Z2S_LuaEngine::MAX_SCRIPT_BYTES + 1, tmp_len);
-        AsyncResponseStream* sresp =
-            request->beginResponseStream("text/plain; charset=utf-8", 512);
-        if (tmp_len > 0) {
-          sresp->write(reinterpret_cast<const uint8_t*>(tmp), tmp_len);
-        }
-        free(tmp);
+        AsyncWebServerResponse* sresp = request->beginChunkedResponse(
+            "text/plain; charset=utf-8",
+            [tmp, tmp_len](uint8_t* buffer, size_t maxLen, size_t index) -> size_t {
+              if (index >= tmp_len) return 0;
+              size_t chunk = (tmp_len - index < maxLen) ? (tmp_len - index) : maxLen;
+              memcpy(buffer, tmp.get() + index, chunk);
+              return chunk;
+            });
         sresp->addHeader("Cache-Control", "no-store");
         sresp->addHeader("Connection", "close");
         request->send(sresp);
@@ -523,10 +542,12 @@ void Z2S_registerLuaHttpEndpoints() {
 #if Z2S_LUA_LEAN
         // Free the per-request body buffer on every return path. Body and
         // request callbacks both run in the async_tcp task.
+        if (s_post_owner && s_post_owner != request) {
+          request->send(503, "text/plain", "Busy");  // a newer save took over
+          return;
+        }
         struct PostBufRelease {
-          ~PostBufRelease() {
-            if (s_http_post_buf) { free(s_http_post_buf); s_http_post_buf = nullptr; }
-          }
+          ~PostBufRelease() { releasePostBuf(); }
         } post_buf_release;
         if (!s_post_mtx) {
 #else
@@ -545,6 +566,14 @@ void Z2S_registerLuaHttpEndpoints() {
         s_post_overflow = false;
         s_http_post_len = 0;
 
+#if Z2S_LUA_LEAN
+        if (s_post_oom) {
+          xSemaphoreGive(s_post_mtx);
+          request->send(503, "text/plain",
+                        "Error: not enough free gateway memory to save");
+          return;
+        }
+#endif
         if (overflow) {
           xSemaphoreGive(s_post_mtx);
           request->send(413, "text/plain", "Error: script exceeds " Z2S_LUA_MAX_SCRIPT_STR " B");
@@ -583,14 +612,25 @@ void Z2S_registerLuaHttpEndpoints() {
 
         // Pre-save syntax gate: rejects broken Lua without touching LittleFS or running VM
         char err_buf[192];
-        if (!Z2S_LuaEngine::instance().validateSyntax(
-                s_http_post_buf, body_len, err_buf, sizeof(err_buf))) {
+        bool src_taken = false;
+        bool syntax_ok = Z2S_LuaEngine::instance().validateSyntax(
+            s_http_post_buf, body_len, err_buf, sizeof(err_buf),
+            /*log_to_console=*/true, &src_taken);
+        if (src_taken) s_http_post_buf = nullptr;  // the Lua task frees it
+        if (!syntax_ok) {
           xSemaphoreGive(s_post_mtx);
           request->send(400, "text/plain", err_buf);
           return;
         }
 
+#if Z2S_LUA_LEAN
+        // free the body before the Lua task reads the script back
+        bool ok = Z2S_LuaEngine::instance().saveScript(s_http_post_buf, body_len);
+        releasePostBuf();
+        if (ok) ok = Z2S_LuaEngine::instance().reloadSavedScript();
+#else
         bool ok = Z2S_LuaEngine::instance().saveAndReload(s_http_post_buf, body_len);
+#endif
         xSemaphoreGive(s_post_mtx);
 
         if (ok) {
@@ -603,21 +643,34 @@ void Z2S_registerLuaHttpEndpoints() {
         }
       },
       nullptr,
-      [](AsyncWebServerRequest* /*request*/, uint8_t* data, size_t len,
+      [](AsyncWebServerRequest* request, uint8_t* data, size_t len,
          size_t index, size_t total) {
 #if Z2S_LUA_LEAN
-        if (index == 0 && !s_http_post_buf &&
-            total <= Z2S_LuaEngine::MAX_SCRIPT_BYTES) {
-          s_http_post_buf = static_cast<char*>(
-              malloc(Z2S_LuaEngine::MAX_SCRIPT_BYTES + 1));
+        // Body, request and disconnect callbacks all run in the async_tcp task
+        if (index == 0) {
+          releasePostBuf();  // a newer save wins over an unfinished one
+          s_post_owner = request;
+          request->onDisconnect([request]() {
+            if (s_post_owner == request) releasePostBuf();  // aborted upload
+          });
+          if (total > Z2S_LuaEngine::MAX_SCRIPT_BYTES) {
+            s_post_overflow = true;  // answered with 413
+          } else {
+            s_http_post_buf = static_cast<char*>(malloc(total + 1));
+            if (s_http_post_buf) {
+              s_http_post_cap = total;
+            } else {
+              s_post_oom = true;     // answered with 503
+            }
+          }
         }
-        if (!s_http_post_buf && s_post_mtx &&
-            xSemaphoreTake(s_post_mtx, pdMS_TO_TICKS(200)) == pdTRUE) {
-          // too large, or no heap: let the request handler answer 413
+        if (s_post_owner != request || !s_http_post_buf) return;
+        if (index + len > s_http_post_cap) {
           s_post_overflow = true;
-          xSemaphoreGive(s_post_mtx);
           return;
         }
+#else
+        (void)request;
 #endif
         if (!s_http_post_buf || !s_post_mtx) return;
         if (xSemaphoreTake(s_post_mtx, pdMS_TO_TICKS(200)) != pdTRUE) return;

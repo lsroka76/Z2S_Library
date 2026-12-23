@@ -735,7 +735,8 @@ bool Z2S_LuaEngine::enqueueEvent(const Z2S_LuaEvent& ev) {
 
 bool Z2S_LuaEngine::validateSyntax(
     const char* src, size_t len,
-    char* err_out, size_t err_cap, bool log_to_console) {
+    char* err_out, size_t err_cap, bool log_to_console, bool* src_taken) {
+  if (src_taken) *src_taken = false;
   if (err_out && err_cap > 0) {
     err_out[0] = '\0';
   }
@@ -777,6 +778,10 @@ bool Z2S_LuaEngine::validateSyntax(
     return false;
   }
 
+#if Z2S_LUA_LEAN
+  // Internal RAM is short: the worker parses the caller's buffer
+  char* src_copy = const_cast<char*>(src);
+#else
   char* src_copy = static_cast<char*>(
       heap_caps_malloc(len + 1, Z2S_LUA_MALLOC_CAPS));
   if (!src_copy) {
@@ -786,6 +791,7 @@ bool Z2S_LuaEngine::validateSyntax(
   }
   memcpy(src_copy, src, len);
   src_copy[len] = '\0';
+#endif
 
   // Drain any stale completion signal before queueing
   xSemaphoreTake(_syntax_done_sem, 0);
@@ -797,6 +803,8 @@ bool Z2S_LuaEngine::validateSyntax(
   _syntax_ok                 = false;
   _syntax_err[0]             = '\0';
   _syntax_busy               = true;
+  _syntax_reading            = false;
+  _syntax_orphaned           = false;
   taskEXIT_CRITICAL(&_stats_mux);
 
   WorkerMsg msg{};
@@ -806,14 +814,51 @@ bool Z2S_LuaEngine::validateSyntax(
     _syntax_req.src_copy = nullptr;
     _syntax_busy         = false;
     taskEXIT_CRITICAL(&_stats_mux);
+#if !Z2S_LUA_LEAN
     heap_caps_free(src_copy);
+#endif
     xSemaphoreGive(_syntax_mtx);
     if (err_out && err_cap > 0) snprintf(err_out, err_cap, "Lua queue busy");
     return false;
   }
 
-  if (xSemaphoreTake(_syntax_done_sem, pdMS_TO_TICKS(2000)) != pdTRUE) {
-    // Do NOT free src_copy here — worker owns it until _syntax_busy clears
+  bool finished = false;
+  const uint32_t wait_start = millis();
+  for (;;) {
+    const uint32_t waited = millis() - wait_start;
+    if (waited >= 2000 ||
+        xSemaphoreTake(_syntax_done_sem, pdMS_TO_TICKS(2000 - waited)) != pdTRUE) {
+      break;
+    }
+    taskENTER_CRITICAL(&_stats_mux);
+    finished = !_syntax_busy;
+    taskEXIT_CRITICAL(&_stats_mux);
+    if (finished) break;  // else: late signal of an earlier check, keep waiting
+  }
+#if Z2S_LUA_LEAN
+  // Timed out: the worker must not touch src once this returns
+  while (!finished) {
+    bool reading = false;
+    taskENTER_CRITICAL(&_stats_mux);
+    if (!_syntax_busy) {
+      finished = true;                  // done just now
+    } else if (_syntax_req.src_copy) {  // not started yet: withdraw it
+      _syntax_req.src_copy = nullptr;
+      _syntax_busy         = false;
+    } else if (_syntax_reading) {
+      reading = true;
+      if (src_taken) {
+        _syntax_orphaned = true;        // the worker frees it
+        *src_taken       = true;
+      }
+    }
+    taskEXIT_CRITICAL(&_stats_mux);
+    if (!reading || src_taken) break;
+    vTaskDelay(pdMS_TO_TICKS(20));
+  }
+#endif
+  if (!finished) {
+    // S3: do NOT free src_copy here — worker owns it until _syntax_busy clears
     xSemaphoreGive(_syntax_mtx);
     if (err_out && err_cap > 0) snprintf(err_out, err_cap, "Syntax check timeout");
     return false;
@@ -930,26 +975,31 @@ void Z2S_LuaEngine::handleValidateSyntax() {
   size_t len      = _syntax_req.len;
   bool   log_cons = _syntax_req.log_to_console;
   _syntax_req.src_copy = nullptr;
+  _syntax_reading      = (src_copy != nullptr);
   taskEXIT_CRITICAL(&_stats_mux);
 
   if (!src_copy) {
-    taskENTER_CRITICAL(&_stats_mux);
-    _syntax_busy = false;
-    taskEXIT_CRITICAL(&_stats_mux);
-    if (_syntax_done_sem) xSemaphoreGive(_syntax_done_sem);
-    return;
+    return;  // withdrawn by validateSyntax(): nobody waits for it
   }
 
   char err_buf[sizeof(_syntax_err)];
   bool ok = runValidateSyntax(src_copy, len, err_buf, sizeof(err_buf), log_cons);
-  heap_caps_free(src_copy);
 #if Z2S_LUA_LEAN
+  taskENTER_CRITICAL(&_stats_mux);
+  _syntax_reading  = false;
+  bool orphaned    = _syntax_orphaned;
+  _syntax_orphaned = false;
+  taskEXIT_CRITICAL(&_stats_mux);
+  if (orphaned) heap_caps_free(src_copy);
   // the check ran in the arena and stopped the VM: a rejected script never
-  // gets saved, so bring the stored one back
-  if (!ok && _syntax_stopped_vm) {
+  // gets saved, so bring the stored one back (also when nobody waits for the
+  // result any more: then the script is not saved either)
+  if ((!ok || orphaned) && _syntax_stopped_vm) {
     handleReloadFromFS(/*is_boot=*/false);
   }
   _syntax_stopped_vm = false;
+#else
+  heap_caps_free(src_copy);
 #endif
 
   taskENTER_CRITICAL(&_stats_mux);
@@ -968,16 +1018,19 @@ void Z2S_LuaEngine::handleValidateSyntax() {
 }
 
 bool Z2S_LuaEngine::saveAndReload(const char* src, size_t len) {
+  if (len == 0) {
+    return (_started && _msg_queue) ? deleteScriptAndStop() : false;
+  }
+  return saveScript(src, len) && reloadSavedScript();
+}
+
+bool Z2S_LuaEngine::saveScript(const char* src, size_t len) {
   if (!_started || !_msg_queue) return false;
-  if (!src && len > 0) return false;
+  if (!src || len == 0) return false;
   if (len > MAX_SCRIPT_BYTES) {
     setErrorStatus(Z2S_LuaState::ERROR,
-                   LEAN ? "script exceeds 8 KB limit" : "script exceeds 64 KB limit");
+                   LEAN ? "script exceeds 12 KB limit" : "script exceeds 64 KB limit");
     return false;
-  }
-
-  if (len == 0) {
-    return deleteScriptAndStop();
   }
 
   if (!Z2S_saveFileWithCRCAndBackup(
@@ -986,8 +1039,7 @@ bool Z2S_LuaEngine::saveAndReload(const char* src, size_t len) {
     setErrorStatus(Z2S_LuaState::ERROR, "LittleFS script save failed");
     return false;
   }
-
-  return requestReloadFromFS(/*clear_safe_mode=*/true, /*is_boot=*/false);
+  return true;
 }
 
 bool Z2S_LuaEngine::requestReloadFromFS(bool clear_safe_mode, bool is_boot) {
@@ -1166,6 +1218,27 @@ bool Z2S_LuaEngine::readStoredScript(
   }
 
   return false;
+}
+
+char* Z2S_LuaEngine::readStoredScriptAlloc(size_t& out_len, bool* oom) {
+  out_len = 0;
+  if (oom) *oom = false;
+  // room for the backup too: readStoredScript() falls back to it
+  size_t cap = Z2S_getFileSizeWithCRC(SCRIPT_FILE);
+  size_t bak = Z2S_getFileSizeWithCRC(SCRIPT_BAK_FILE);
+  if (cap == 0 || cap > MAX_SCRIPT_BYTES) cap = 0;
+  if (bak > MAX_SCRIPT_BYTES) bak = 0;
+  for (size_t want : {cap, bak}) {
+    if (want == 0) continue;
+    char* buf = static_cast<char*>(heap_caps_malloc(want + 1, Z2S_LUA_MALLOC_CAPS));
+    if (!buf) {
+      if (oom) *oom = true;
+      return nullptr;
+    }
+    if (readStoredScript(buf, want + 1, out_len) && out_len > 0) return buf;
+    heap_caps_free(buf);
+  }
+  return nullptr;
 }
 
 void Z2S_LuaEngine::requestStop(uint32_t wait_ms) {
@@ -1522,7 +1595,11 @@ void Z2S_LuaEngine::workerLoop() {
           had_syntax           = true;
         }
         taskEXIT_CRITICAL(&_stats_mux);
+#if Z2S_LUA_LEAN
+        (void)orphan_src;  // the waiting caller's buffer, it frees it
+#else
         if (orphan_src) heap_caps_free(orphan_src);
+#endif
         if (had_syntax && _syntax_done_sem) xSemaphoreGive(_syntax_done_sem);
 
         Z2S_LuaBridge::instance().enqueueUnwatchAll();
@@ -1744,14 +1821,13 @@ void Z2S_LuaEngine::handleReloadFromFS(bool is_boot, bool is_auto) {
 
   // 3. Load script into the staging buffer
 #if Z2S_LUA_LEAN
-  // Lean: arena first (the largest block), then a temporary script buffer
-  // that is freed on every return path below.
+  // Lean: arena first (the largest block). The script text is only read when
+  // it has to be compiled (scriptSource()), into a buffer of its size that is
+  // freed after the parser, at the latest on return from here.
   struct ScriptBufGuard {
-    char*& buf;
-    ~ScriptBufGuard() {
-      if (buf) { heap_caps_free(buf); buf = nullptr; }
-    }
-  } script_buf_guard{_script_buf};
+    Z2S_LuaEngine* e;
+    ~ScriptBufGuard() { e->releaseScriptBuf(); }
+  } script_buf_guard{this};
 
 #if Z2S_LUA_LEAN
   if (!is_boot) {
@@ -1776,25 +1852,19 @@ void Z2S_LuaEngine::handleReloadFromFS(bool is_boot, bool is_auto) {
   if (!(is_boot && !readAutostartPref()) && !allocArena(/*check_heap=*/true)) {
     return;
   }
-  _script_buf = static_cast<char*>(
-      heap_caps_malloc(MAX_SCRIPT_BYTES + 1, Z2S_LUA_MALLOC_CAPS));
-  if (!_script_buf) {
-    closeVM();
-    setErrorStatus(Z2S_LuaState::ERROR, "script buffer OOM");
-    return;
-  }
 #endif
-  size_t script_len = 0;
-  if (!readStoredScript(_script_buf, MAX_SCRIPT_BYTES + 1, script_len) ||
-      script_len == 0) {
+  if (!identifyStoredScript()) {
     closeVM();
     taskENTER_CRITICAL(&_stats_mux);
     _script_size      = 0;
     _script_loaded_ms = 0;
     taskEXIT_CRITICAL(&_stats_mux);
-    setErrorStatus(Z2S_LuaState::ERROR, "failed to load script from LittleFS");
+    setErrorStatus(Z2S_LuaState::ERROR,
+                   _src_oom ? "script buffer OOM"
+                            : "failed to load script from LittleFS");
     return;
   }
+  size_t script_len = _src_len;
 
   // Publish script size immediately so compile/watchdog errors show accurate byte count
   taskENTER_CRITICAL(&_stats_mux);
@@ -1821,11 +1891,12 @@ void Z2S_LuaEngine::handleReloadFromFS(bool is_boot, bool is_auto) {
     return;
   }
 
-  if (!loadScriptChunk(_script_buf, script_len, "@z2s_main")) {
+  if (!loadScriptChunk("@z2s_main")) {
     Z2S_LuaBridge::instance().enqueueUnwatchAll();
     closeVM();
     return;
   }
+  script_len = _src_len;
 
   taskENTER_CRITICAL(&_stats_mux);
   _script_size      = script_len;
@@ -1890,13 +1961,31 @@ uint32_t buildFnv() {
   return fnv1a(kBuild, sizeof(kBuild) - 1);
 }
 
-BcHeader makeBcHeader(const char* src, size_t len) {
+BcHeader makeBcHeader(size_t src_len, uint32_t src_fnv) {
   BcHeader h;
   h.magic     = kBcMagic;
   h.build_fnv = buildFnv();
-  h.src_fnv   = fnv1a(src, len);
-  h.src_len   = static_cast<uint32_t>(len);
+  h.src_fnv   = src_fnv;
+  h.src_len   = static_cast<uint32_t>(src_len);
   return h;
+}
+
+struct HashCtx {
+  uint32_t fnv;
+  size_t   len;
+};
+
+bool hashConsumer(void* ctx, Z2S_FsReadFn read, void* rctx, size_t size) {
+  HashCtx* c = static_cast<HashCtx*>(ctx);
+  char     buf[128];
+  size_t   n;
+  c->fnv = fnv1a(nullptr, 0);
+  c->len = 0;
+  while ((n = read(rctx, buf, sizeof(buf))) > 0) {
+    c->fnv  = fnv1a(buf, n, c->fnv);
+    c->len += n;
+  }
+  return c->len == size;
 }
 
 // Static, not on the worker stack (one VM, used only by the worker task)
@@ -1988,13 +2077,65 @@ bool bcProducer(void* ctx, Z2S_FsWriteFn write, void* wctx) {
 
 }  // namespace
 
+// Sets _src_len/_src_fnv for the stored script. Lean: hashed straight from
+// flash, no buffer; only a missing or damaged file is read into RAM here,
+// because that is what recovers the .bak copy.
+bool Z2S_LuaEngine::identifyStoredScript() {
+  _src_len = 0;
+  _src_fnv = 0;
+  _src_oom = false;
+#if Z2S_LUA_LEAN && Z2S_LUA_BYTECODE_CACHE
+  HashCtx h{0, 0};
+  if (Z2S_loadFileWithCRCStream(SCRIPT_FILE, hashConsumer, &h) ==
+          Z2S_FsLoadResult::OK &&
+      h.len > 0 && h.len <= MAX_SCRIPT_BYTES) {
+    _src_len = h.len;
+    _src_fnv = h.fnv;
+    return true;
+  }
+#endif
+#if Z2S_LUA_LEAN
+  return scriptSource() != nullptr;
+#else
+  if (!readStoredScript(_script_buf, MAX_SCRIPT_BYTES + 1, _src_len) ||
+      _src_len == 0) {
+    return false;
+  }
+  _src_fnv = fnv1a(_script_buf, _src_len);
+  return true;
+#endif
+}
+
+// The script text, for the parser. Lean: read now if it isn't in RAM.
+const char* Z2S_LuaEngine::scriptSource() {
+#if Z2S_LUA_LEAN
+  if (!_script_buf) {
+    size_t len  = 0;
+    _script_buf = readStoredScriptAlloc(len, &_src_oom);
+    if (!_script_buf) return nullptr;
+    _src_len = len;
+    _src_fnv = fnv1a(_script_buf, len);
+  }
+#endif
+  return _script_buf;
+}
+
+void Z2S_LuaEngine::releaseScriptBuf() {
+#if Z2S_LUA_LEAN
+  if (_script_buf) {
+    heap_caps_free(_script_buf);
+    _script_buf = nullptr;
+  }
+#endif
+}
+
 // Leaves the compiled script on the Lua stack and returns LUA_OK, or an
 // error status with the message on the stack (like luaL_loadbufferx).
-int Z2S_LuaEngine::compileScript(const char* src, size_t len, const char* name) {
+int Z2S_LuaEngine::compileScript(const char* name) {
   _bc_written = false;
 #if Z2S_LUA_BYTECODE_CACHE
   s_bc_load.L         = _lua;
-  s_bc_load.want      = makeBcHeader(src, len);
+  s_bc_load.want      = makeBcHeader(_src_len, _src_fnv);
   s_bc_load.header_ok = false;
   s_bc_load.status    = LUA_OK;
   Z2S_FsLoadResult fr = Z2S_loadFileWithCRCStream(
@@ -2012,11 +2153,20 @@ int Z2S_LuaEngine::compileScript(const char* src, size_t len, const char* name) 
   }
 #endif
 
-  int status = luaL_loadbufferx(_lua, src, len, name, "t");
+  const char* src = scriptSource();
+  if (!src) {
+    lua_pushnil(_lua);  // no text: loadScriptChunk() reports it (_src_len = 0)
+    _src_len = 0;
+    return LUA_ERRMEM;
+  }
+  int status = luaL_loadbufferx(_lua, src, _src_len, name, "t");
+  // Lean: the text isn't needed any more; give it back before the cache is
+  // written, which may borrow gateway heap
+  releaseScriptBuf();
 
 #if Z2S_LUA_BYTECODE_CACHE
   if (status == LUA_OK && !_bc_skip_save) {
-    BcSaveCtx save = {_lua, makeBcHeader(src, len), false};
+    BcSaveCtx save = {_lua, makeBcHeader(_src_len, _src_fnv), false};
     bool saved = Z2S_saveFileWithCRCStream(kBytecodeCacheFile, bcProducer, &save);
     if (!saved && save.mem_fail) {
       // The parser left the arena fragmented and lua_dump wants one block
@@ -2049,13 +2199,12 @@ int Z2S_LuaEngine::compileScript(const char* src, size_t len, const char* name) 
   return status;
 }
 
-bool Z2S_LuaEngine::loadScriptChunk(
-    const char* src, size_t len, const char* name) {
-  if (!_lua || !src || len == 0) return false;
+bool Z2S_LuaEngine::loadScriptChunk(const char* name) {
+  if (!_lua || _src_len == 0) return false;
 
   // The parser recurses on the C stack too - cover it with the crash guard
   markExecEnter();
-  int status = compileScript(src, len, name);
+  int status = compileScript(name);
   markExecExit();
 #if Z2S_LUA_LEAN && Z2S_LUA_BYTECODE_CACHE
   if (status == LUA_OK && _bc_written) {
@@ -2067,7 +2216,7 @@ bool Z2S_LuaEngine::loadScriptChunk(
     lua_pop(_lua, 1);
     if (!resetVM()) return false;
     markExecEnter();
-    status = compileScript(src, len, name);
+    status = compileScript(name);
     markExecExit();
     log_i("[LUA] restarted from the new bytecode cache (VM heap=%u B)",
           static_cast<unsigned>(_ctx.used_bytes));
@@ -2086,13 +2235,19 @@ bool Z2S_LuaEngine::loadScriptChunk(
     if (!resetVM()) return false;
     _bc_skip_save = true;
     markExecEnter();
-    status = compileScript(src, len, name);
+    status = compileScript(name);
     markExecExit();
     _bc_skip_save = false;
   }
 #endif
   if (status != LUA_OK) {
-    captureLuaError("compile");
+    if (_src_len == 0) {
+      setErrorStatus(Z2S_LuaState::ERROR,
+                     _src_oom ? "script buffer OOM"
+                              : "failed to load script from LittleFS");
+    } else {
+      captureLuaError("compile");
+    }
     return false;
   }
 
