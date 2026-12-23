@@ -218,6 +218,10 @@ nothing. Simulator: `z2s_tft_sim <dir> nozb`.
 * **System**: two tabs. *Info*: network, Supla, Zigbee, uptime, firmware, memory. *Actions*: permit
   join with countdown and last joined device, firmware, *Config mode* and *Reboot Gateway* (both
   on the second tap). The *Pair Zigbee* card on Home opens *Actions*.
+  *Rotate screen* turns the picture and the touch by 180 degrees at once, for cases with the panel
+  mounted upside down. It is stored as *Rotation* in the layout, the same setting as in the web
+  editor. An editor page opened earlier still holds the old value and writes it back on save.
+  The button is on the config mode screen too: after a full flash that is the first screen.
   On boards with two app slots (16 MB) also the online update: installed and latest version,
   *Check*, and *Update* with a second tap. It installs everything newer, the C6 first, through
   the Update Center's own functions (`z2s_version_info.cpp`). A full-screen view shows progress

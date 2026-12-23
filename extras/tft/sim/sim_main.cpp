@@ -262,6 +262,9 @@ void tftBridgeExecute(const TftUiCommand& cmd) {
       g_zb_open = cmd.value > 0;
       g_zb_open_until = simMs() + cmd.value * 1000;
       break;
+    case TFT_ACT_ROTATE:
+      if (!tftConfigSetRotation(cmd.value)) g_log.push_back("rotation not stored");
+      break;
     default:
       break;
   }
@@ -277,7 +280,8 @@ static bool s_reload = false;
 bool tftDriverBegin(uint8_t, uint8_t) { return true; }
 bool tftDriverIsRunning() { return true; }
 void tftDriverApplyBacklightPct(uint8_t pct) { g_backlight = pct; }
-void tftDriverSetRotation(uint8_t) {}
+static uint8_t s_rotation = 1;      // the picture itself is not turned here
+void tftDriverSetRotation(uint8_t r) { s_rotation = r; }
 void tftMarkChannelDirty(uint8_t) {}
 void tftRequestLayoutReload() { s_reload = true; }
 void tftSetBacklightPct(uint8_t pct) { g_backlight = pct; }
@@ -354,7 +358,13 @@ static void run(uint32_t ms) {
   for (uint32_t t = 0; t < ms; t += 10) {
     s_ms += 10;
     if (s_ms % 50 == 0) {
-      if (s_reload) { s_reload = false; tftUiReloadLayout(); }
+      if (s_reload) {
+        s_reload = false;
+        TftDisplaySettings d;
+        tftConfigCopyDisplayOut(d);
+        tftDriverSetRotation(d.rotation);
+        tftUiReloadLayout();
+      }
       tftUiTick50ms();
     }
     tftImagesLoop();
@@ -1076,6 +1086,22 @@ static int configScreens(const char* dir, lv_display_t* disp) {
   tap(CFG_X, BTN_Y);
   expect("not offered with a locked identity", g_log.size() == 2);
 
+  g_cfg_locked = false; run(3000);
+
+  // "Rotate screen": one tap, and nothing else in the layout changes
+  g_log.clear();
+  TftConfigFile before, after;
+  tftConfigCopyOut(before);
+  tap(398, 32 + 21); shot(dir, "rotate_actions");
+  tftConfigCopyOut(after);
+  expect("one tap turns the picture", s_rotation == 3 && after.display.rotation == 3 && g_log.size() == 1);
+  after.display.rotation = before.display.rotation;
+  expect("the rest of the layout stays", memcmp(&before, &after, sizeof(after)) == 0);
+  tap(398, 32 + 21);
+  expect("the next tap turns it back", s_rotation == 1 && g_log.size() == 2);
+  tap(8 + 50, 32 + 21); tap(398, 32 + 21);
+  expect("no button on the Info tab", g_log.size() == 2);
+
   // the gateway restarted into config mode
   g_log.clear();
   lv_obj_clean(lv_screen_active());
@@ -1104,6 +1130,11 @@ static int configScreens(const char* dir, lv_display_t* disp) {
   run(5000);
   expect("nothing is redrawn while nothing changes", s_sent_px == px);
   g_cfg.clients = 0; run(1000);
+  tap(232, 16); shot(dir, "cfgmode_rotated");
+  expect("the config mode screen turns too", s_rotation == 3 && g_log.size() == 1);
+  tap(232, 16);
+  expect("and back", s_rotation == 1 && g_log.size() == 2);
+  g_log.clear();
   tap(412, 280); shot(dir, "cfgmode_tap_again");
   expect("one tap does not reboot", g_log.empty());
   tap(412, 280); shot(dir, "cfgmode_restarting");

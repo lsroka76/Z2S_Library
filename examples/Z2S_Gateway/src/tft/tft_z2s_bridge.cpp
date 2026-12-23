@@ -1016,6 +1016,13 @@ void tftBridgeExecute(const TftUiCommand& cmd) {
       SuplaDevice.softRestart();
     } break;
 
+    // the UI turns the picture when it reloads the stored layout
+    case TFT_ACT_ROTATE:
+      if (!tftConfigSetRotation(static_cast<uint8_t>(cmd.value))) {
+        log_e("[TFT] storing the new rotation failed");
+      }
+      break;
+
     // loopTask, like the Update Center's GUI commands
     case TFT_ACT_OTA_CHECK:
       if (!tftBridgeOtaSupported() || !Z2S_otaStartCheck()) {

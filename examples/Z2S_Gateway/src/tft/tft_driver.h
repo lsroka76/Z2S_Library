@@ -24,6 +24,7 @@ enum TftUiAction : uint8_t {
   TFT_ACT_OTA_CHECK     = 7, // online update: look for new versions on GitHub
   TFT_ACT_OTA_INSTALL   = 8, // online update: install everything newer (C6 first)
   TFT_ACT_CONFIG_MODE   = 9, // restart into the Supla config mode
+  TFT_ACT_ROTATE        = 10, // value = new display rotation (1 or 3), stored in the layout
   TFT_ACT_COUNT
 };
 

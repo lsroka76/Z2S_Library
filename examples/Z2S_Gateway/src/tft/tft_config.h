@@ -249,4 +249,7 @@ TftConfigFile* tftConfigUiCopy();
 // to rebuild. Returns false if the data was rejected or the save failed.
 bool tftConfigCommit(const TftConfigFile& cfg);
 
+// Same for the rotation alone (1 or 3), the rest of the layout stays as stored
+bool tftConfigSetRotation(uint8_t rotation);
+
 #endif  // USE_TFT_DISPLAY

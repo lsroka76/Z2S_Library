@@ -214,4 +214,14 @@ bool tftConfigCommit(const TftConfigFile& in) {
   return ok;
 }
 
+bool tftConfigSetRotation(uint8_t rotation) {
+  TftConfigFile* cfg = s_live_cfg ? tftConfigAlloc() : nullptr;
+  if (!cfg) return false;
+  tftConfigCopyOut(*cfg);
+  cfg->display.rotation = rotation;
+  const bool ok = tftConfigCommit(*cfg);
+  tftConfigFree(cfg);
+  return ok;
+}
+
 #endif  // USE_TFT_DISPLAY

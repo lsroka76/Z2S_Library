@@ -22,6 +22,10 @@ On a gateway with the touch display and 16 MB of flash, the `Actions` tab of the
 
 There is no backup step on the display. Make one in the [Update Center](#update-center) first. The 8 MB display board can't update itself, so it doesn't show these buttons; update it over USB.
 
+### The picture is upside down
+
+Some enclosures hold the display upside down, and flashing the full firmware image over USB erases the setting that corrects it. Tap `Rotate screen` in the `Actions` tab of the `System` page. The picture and the touch turn by 180° at once, and the gateway remembers it. The same button is at the top of the configuration mode screen, which is the first one you see after a full flash.
+
 ## What a restart keeps
 
 Devices, channels, local actions, the Lua script and the Zigbee network are stored in flash and survive any restart. Relay states, counters and thermostat settings are restored from Supla's saved channel states; the `Saved channel states` line in the [status panel](web-gui.md#general-information-and-status) tells you whether that worked.
