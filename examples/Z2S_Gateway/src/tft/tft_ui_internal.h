@@ -187,6 +187,12 @@ bool otaViewIsOpen();           // the full-screen "Updating" view
 void cfgModeBuild(lv_obj_t* screen);
 void cfgModeTick50ms();
 
+// Wi-Fi and Supla data entered on the display (tft_ui_setup.cpp), on top of it.
+// Needs LV_USE_KEYBOARD.
+bool setupOpen(lv_obj_t* screen);      // false = no memory
+bool setupIsOpen();
+void setupTick50ms();
+
 // ---------------------------------------------------------------------------
 // Lua page, alert banner, nav badge (tft_ui_lua.cpp)
 // ---------------------------------------------------------------------------

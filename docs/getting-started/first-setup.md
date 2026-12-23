@@ -31,6 +31,8 @@ A gateway with the touch display shows the network's name and the address on its
 
 Then click `SAVE & RESTART`.
 
+On a gateway with the touch display you can do this without a phone or computer: tap `Set up here` on the display, fill in Wi-Fi, e-mail and server, and tap `Save and restart`. The gateway tries the Wi-Fi password before you save it. The other fields in the table are only on the configuration page.
+
 ## 4. Check Supla
 
 After the restart, the gateway connects to your Wi-Fi and to Supla. It appears in Supla Cloud as **Zigbee <=> Supla Gateway**, with a few channels of its own:

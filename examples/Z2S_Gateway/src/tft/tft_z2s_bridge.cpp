@@ -23,12 +23,15 @@
 #include <cmath>
 #include <cstring>
 #include <ctime>
+#include <new>
 
 #include <ZigbeeGateway.h>
 #include <SuplaDevice.h>
 #include <supla/auto_lock.h>
 #include <supla/control/hvac_base.h>
 #include <supla/control/roller_shutter_interface.h>
+#include <supla/network/netif_wifi.h>
+#include <supla/network/wifi_scan_result.h>
 #include <supla/sensor/electricity_meter.h>
 #include <supla/sensor/general_purpose_channel_base.h>
 
@@ -324,23 +327,302 @@ static void readConfigured() {
   s_configured.store(cfg && cfg->isMinimalConfigReady(false), std::memory_order_relaxed);
 }
 
+// --- settings entered on the display ---------------------------------------
+// The UI task leaves one request, loopTask runs it. Allocated in config mode only.
+struct SetupShared {
+  TftSetupSnap    snap;                    // under the mutex
+  TftSetupRequest pending;                 // under the mutex
+  uint16_t        pending_seq = 0;         // under the mutex, 0 = none
+  uint16_t        last_seq    = 0;         // UI task
+  TftSetupRequest req;                     // loopTask
+};
+static SetupShared* s_setup = nullptr;
+
+static SemaphoreHandle_t setupMutex() {
+  static StaticSemaphore_t buf;
+  static SemaphoreHandle_t m = xSemaphoreCreateMutexStatic(&buf);
+  return m;
+}
+#define SETUP_LOCK()   xSemaphoreTake(setupMutex(), portMAX_DELAY)
+#define SETUP_UNLOCK() xSemaphoreGive(setupMutex())
+
+// Connection test. The access point stays up, but it follows the router's
+// channel, so a phone on it may have to join again.
+constexpr uint32_t SETUP_TEST_MS  = 25000;
+constexpr uint32_t SETUP_RETRY_MS = 1500;   // one failure may be bad luck: two tries
+static bool                 s_test_on = false;            // loopTask
+static uint32_t             s_test_start_ms = 0;
+static uint32_t             s_test_fail_ms  = 0;
+static bool                 s_test_failed   = false;      // once, at s_test_fail_ms
+static bool                 s_test_retried  = false;
+static std::atomic<bool>    s_test_events{false};         // Wi-Fi events count now
+static std::atomic<bool>    s_test_joined{false};
+static std::atomic<uint8_t> s_test_fails{0};
+static std::atomic<uint8_t> s_test_reason{0};
+
+static void setupWifiEvent(arduino_event_id_t event, arduino_event_info_t info) {
+  if (!s_test_events.load(std::memory_order_acquire)) return;
+  if (event == ARDUINO_EVENT_WIFI_STA_CONNECTED) {
+    s_test_joined.store(true, std::memory_order_relaxed);
+  } else if (event == ARDUINO_EVENT_WIFI_STA_DISCONNECTED) {
+    const uint8_t reason = info.wifi_sta_disconnected.reason;
+    if (reason == WIFI_REASON_ASSOC_LEAVE) return;        // our own disconnect
+    s_test_joined.store(false, std::memory_order_relaxed);
+    s_test_reason.store(reason, std::memory_order_relaxed);
+    s_test_fails.fetch_add(1, std::memory_order_release);
+  }
+}
+
+static uint8_t setupFailState(uint8_t reason) {
+  switch (reason) {
+    case WIFI_REASON_AUTH_EXPIRE:
+    case WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT:
+    case WIFI_REASON_AUTH_FAIL:
+    case WIFI_REASON_HANDSHAKE_TIMEOUT:
+      return TFT_SETUP_WRONG_PASSWORD;
+    case WIFI_REASON_NO_AP_FOUND:
+      return TFT_SETUP_NOT_FOUND;
+    default:
+      return TFT_SETUP_NO_CONNECTION;
+  }
+}
+
+static void setupReport(uint16_t seq, uint8_t state, uint8_t reason = 0, int8_t rssi = 0) {
+  SETUP_LOCK();
+  if (seq) s_setup->snap.seq = seq;        // 0 = still the same request
+  s_setup->snap.state  = state;
+  s_setup->snap.reason = reason;
+  s_setup->snap.rssi   = rssi;
+  SETUP_UNLOCK();
+}
+
+static void setupTestEnd() {
+  if (!s_test_on) return;
+  s_test_on = false;
+  s_test_events.store(false, std::memory_order_release);
+  WiFi.disconnect();
+}
+
+static void setupTestStart(uint16_t seq) {
+  static bool registered = false;
+  if (!registered) {
+    registered = true;
+    WiFi.onEvent(setupWifiEvent);
+  }
+  setupTestEnd();
+  WiFi.setAutoReconnect(false);
+  s_test_joined.store(false, std::memory_order_relaxed);
+  s_test_reason.store(0, std::memory_order_relaxed);
+  s_test_fails.store(0, std::memory_order_relaxed);
+  s_test_events.store(true, std::memory_order_release);
+  s_test_on       = true;
+  s_test_failed   = false;
+  s_test_retried  = false;
+  s_test_start_ms = millis();
+  setupReport(seq, TFT_SETUP_TESTING);
+  log_i("[TFT] Wi-Fi test started");
+  WiFi.begin(s_setup->req.ssid, s_setup->req.password);
+}
+
+static void setupReqWipe() {
+  memset(static_cast<void*>(&s_setup->req), 0, sizeof(s_setup->req));
+}
+
+static void setupTestLoop() {
+  if (!s_test_on) return;
+  const uint32_t now = millis();
+
+  if (s_test_joined.load(std::memory_order_relaxed) && WiFi.status() == WL_CONNECTED) {
+    const int8_t rssi = static_cast<int8_t>(WiFi.RSSI());
+    setupTestEnd();
+    setupReqWipe();
+    setupReport(0, TFT_SETUP_CONNECTED, 0, rssi);
+    log_i("[TFT] Wi-Fi test: connected, %d dBm", rssi);
+    return;
+  }
+
+  const uint8_t fails = s_test_fails.load(std::memory_order_acquire);
+  if (fails == 1 && !s_test_failed) {
+    s_test_failed  = true;
+    s_test_fail_ms = now;
+  }
+  if (fails == 1 && !s_test_retried && now - s_test_fail_ms >= SETUP_RETRY_MS) {
+    s_test_retried = true;
+    WiFi.disconnect();
+    WiFi.begin(s_setup->req.ssid, s_setup->req.password);
+    return;
+  }
+  const bool timeout = now - s_test_start_ms >= SETUP_TEST_MS;
+  if (fails < 2 && !timeout) return;
+
+  const uint8_t reason = s_test_reason.load(std::memory_order_relaxed);
+  const uint8_t state  = s_test_joined.load(std::memory_order_relaxed)
+                           ? static_cast<uint8_t>(TFT_SETUP_NO_IP) : setupFailState(reason);
+  setupTestEnd();
+  setupReqWipe();
+  setupReport(0, state, reason);
+  log_w("[TFT] Wi-Fi test failed, reason %u", reason);
+}
+
+// The same setters as the configuration page
+static bool setupSave(const TftSetupRequest& r) {
+  auto* cfg = Supla::Storage::ConfigInstance();
+  if (!cfg || identityLocked()) return false;
+  bool ok = true;
+  if (r.ssid[0])   ok = cfg->setWiFiSSID(r.ssid) && cfg->setWiFiPassword(r.password) && ok;
+  if (r.server[0]) ok = cfg->setSuplaServer(r.server) && ok;
+  if (r.email[0])  ok = cfg->setEmail(r.email) && ok;
+  if (!ok || !cfg->commit()) return false;
+  SuplaDevice.disableLocalActionsIfNeeded();
+  return true;
+}
+
+static void setupReadSaved() {
+  auto* cfg = Supla::Storage::ConfigInstance();
+  if (!cfg) return;
+  char ssid[MAX_SSID_SIZE] = {};
+  char pass[MAX_WIFI_PASSWORD_SIZE] = {};
+  char email[SUPLA_EMAIL_MAXSIZE] = {};
+  char server[SUPLA_SERVER_NAME_MAXSIZE] = {};
+  cfg->getWiFiSSID(ssid);
+  const bool has_password = cfg->getWiFiPassword(pass) && pass[0];
+  memset(pass, 0, sizeof(pass));
+  cfg->getEmail(email);
+  cfg->getSuplaServer(server);
+  SETUP_LOCK();
+  TftSetupSnap& s = s_setup->snap;
+  s.has_password = has_password;
+  strlcpy(s.ssid, ssid, sizeof(s.ssid));
+  strlcpy(s.email, email, sizeof(s.email));
+  strlcpy(s.server, server, sizeof(s.server));
+  SETUP_UNLOCK();
+}
+
+static void setupReadScan() {
+  const auto* cache = Supla::WifiScanResultCache::Instance();
+  const bool scanning = WiFi.scanComplete() == WIFI_SCAN_RUNNING;
+  SETUP_LOCK();
+  TftSetupSnap& s = s_setup->snap;
+  s.scanning = scanning;
+  if (!scanning && cache) {
+    s.scanned   = cache->hasScan();
+    s.net_count = 0;
+    Supla::WifiScanResult r;
+    for (uint8_t i = 0; i < cache->getCount() && s.net_count < TFT_SETUP_NETS; ++i) {
+      if (!cache->getResult(i, &r) || !r.ssid[0]) continue;      // hidden networks
+      TftSetupNet& n = s.nets[s.net_count++];
+      strlcpy(n.ssid, r.ssid, sizeof(n.ssid));
+      n.rssi = r.rssi;
+    }
+  }
+  SETUP_UNLOCK();
+}
+
+static void setupRun(uint16_t seq) {
+  TftSetupRequest& r = s_setup->req;
+  switch (r.action) {
+    case TFT_SETUP_SCAN: {
+      auto* net = Supla::Network::Instance();
+      if (!s_test_on && net && net->isWifiConfigRequired()) {    // true = a Supla::Wifi
+        static_cast<Supla::Wifi*>(net)->startConfigModeScan();
+      }
+      setupReport(seq, TFT_SETUP_IDLE);
+    } break;
+
+    case TFT_SETUP_TEST:
+      setupTestStart(seq);
+      return;                              // the retry needs the password
+
+    case TFT_SETUP_CANCEL:
+      setupTestEnd();
+      setupReport(seq, TFT_SETUP_IDLE);
+      break;
+
+    case TFT_SETUP_SAVE: {
+      setupTestEnd();
+      const bool ok = setupSave(r);
+      setupReport(seq, ok ? TFT_SETUP_SAVED : TFT_SETUP_NOT_SAVED);
+      if (ok) {
+        log_i("[TFT] settings entered on the display saved");
+        SuplaDevice.scheduleSoftRestart(2000);
+      } else {
+        log_w("[TFT] settings entered on the display not saved");
+      }
+    } break;
+
+    default: break;
+  }
+  setupReqWipe();
+}
+
+static void setupLoop() {
+  setupTestLoop();
+
+  // a scan and a connection attempt disturb each other: the test waits
+  const bool scanning = WiFi.scanComplete() == WIFI_SCAN_RUNNING;
+  uint16_t seq = 0;
+  SETUP_LOCK();
+  if (s_setup->pending_seq && !(scanning && s_setup->pending.action == TFT_SETUP_TEST)) {
+    seq = s_setup->pending_seq;
+    s_setup->pending_seq = 0;
+    s_setup->req = s_setup->pending;
+    memset(static_cast<void*>(&s_setup->pending), 0, sizeof(s_setup->pending));
+  }
+  SETUP_UNLOCK();
+  if (seq) setupRun(seq);
+
+  static uint32_t last_ms = 0;
+  if (millis() - last_ms >= 300) {
+    last_ms = millis();
+    setupReadScan();
+  }
+}
+
+void tftBridgeReadSetup(TftSetupSnap& s) {
+  if (!s_setup) { s = TftSetupSnap(); return; }
+  SETUP_LOCK();
+  s = s_setup->snap;
+  SETUP_UNLOCK();
+}
+
+uint16_t tftBridgeSetupRequest(const TftSetupRequest& req) {
+  if (!s_setup) return 0;
+  uint16_t seq = 0;
+  SETUP_LOCK();
+  // a cancel replaces a test that waits for the end of a scan
+  if (!s_setup->pending_seq || req.action == TFT_SETUP_CANCEL) {
+    if (++s_setup->last_seq == 0) s_setup->last_seq = 1;
+    seq = s_setup->pending_seq = s_setup->last_seq;
+    s_setup->pending = req;
+  }
+  SETUP_UNLOCK();
+  return seq;
+}
+
 void tftBridgeSetConfigMode() {
   s_config_mode = true;
   readConfigured();
+  void* mem = heap_caps_malloc(sizeof(SetupShared), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  if (!mem) return;
+  s_setup = new (mem) SetupShared();
+  setupReadSaved();
 }
 
 // The settings may be saved on the web page without a restart
 void tftBridgeConfigModeLoop() {
   static uint32_t last_ms = 0;
-  if (!s_config_mode || s_configured.load(std::memory_order_relaxed) ||
-      millis() - last_ms < 3000) return;
+  if (!s_config_mode) return;
+  if (s_setup) setupLoop();
+  if (millis() - last_ms < 3000) return;
   last_ms = millis();
-  readConfigured();
+  if (!s_configured.load(std::memory_order_relaxed)) readConfigured();
+  if (s_setup) setupReadSaved();
 }
 
 void tftBridgeReadCfgMode(TftCfgModeSnap& s) {
   s = TftCfgModeSnap();
   s.configured = s_configured.load(std::memory_order_relaxed);
+  s.locked = identityLocked();
   if (!(WiFi.getMode() & WIFI_MODE_AP)) return;
   copyName(s.ssid, sizeof(s.ssid), WiFi.softAPSSID().c_str());
   const IPAddress ip = WiFi.softAPIP();

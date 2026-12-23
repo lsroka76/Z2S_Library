@@ -2,7 +2,8 @@
 // Z2S TFT - config mode screen. The gateway restarted into config mode: its
 // own access point is up, Zigbee, Lua and the web GUI are off. This screen is
 // the whole UI then: how to join the access point, the address of the
-// configuration page, a QR code for the current step and a two-tap exit.
+// configuration page, a QR code for the current step, a button to enter Wi-Fi
+// and Supla data right here (tft_ui_setup.cpp) and a two-tap exit.
 // UI task only.
 // ============================================================================
 
@@ -40,6 +41,15 @@ uint8_t   s_div = 0;
 void exitCb(lv_event_t*) {
   if (twoTapClick(s_exit)) sendCmd(0xFF, TFT_ACT_REBOOT, 0);
 }
+
+#if LV_USE_KEYBOARD
+void setupCb(lv_event_t*) {
+  TftCfgModeSnap c;
+  tftBridgeReadCfgMode(c);
+  if (c.locked) toast("Not possible: the Supla identity is locked");
+  else if (!setupOpen(lv_screen_active())) toast("Not enough memory");
+}
+#endif
 
 // "WIFI:T:nopass;S:<name>;;", special characters of the name escaped
 void wifiQrText(char* out, size_t n, const char* ssid) {
@@ -138,16 +148,29 @@ void cfgModeBuild(lv_obj_t* screen) {
   }
 
   s_exit = TwoTapBtn();
+  s_exit.sent  = "Restarting...";
+  int32_t x = COL_X, w = COL_W;
+#if LV_USE_KEYBOARD
+  w = (COL_W - 8) / 2;
+  mkButton(screen, x, SCR_H - 52 - 12, w, 52, "Set up here", &z2s_font_16,
+           COL_PANEL_HI, setupCb, nullptr);
+  x += w + 8;
+  s_exit.idle  = LV_SYMBOL_REFRESH "  Exit";
+  s_exit.armed = "Tap again";
+#else                                // lv_conf.h from before the keyboard
   s_exit.idle  = LV_SYMBOL_REFRESH "  Exit (reboot)";
   s_exit.armed = "Tap again to reboot";
-  s_exit.sent  = "Restarting...";
-  s_exit.btn   = mkButton(screen, COL_X, SCR_H - 52 - 12, COL_W, 52, s_exit.idle, &z2s_font_16,
+#endif
+  s_exit.btn   = mkButton(screen, x, SCR_H - 52 - 12, w, 52, s_exit.idle, &z2s_font_16,
                           COL_PANEL_HI, exitCb, nullptr);
   refresh();
 }
 
 void cfgModeTick50ms() {
   powerNoteActivity();               // no dimming, no night clock: the clock is not set here
+#if LV_USE_KEYBOARD
+  if (setupIsOpen()) { setupTick50ms(); return; }
+#endif
   if (++s_div < 10) return;          // 500 ms
   s_div = 0;
   refresh();

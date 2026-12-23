@@ -55,8 +55,6 @@
 /* Widgets the UI does not use */
 #define LV_USE_CALENDAR                     0
 #define LV_USE_CHART                        0
-#define LV_USE_KEYBOARD                     0
-#define LV_USE_TEXTAREA                     0
 #define LV_USE_TABLE                        0
 #define LV_USE_TABVIEW                      0
 #define LV_USE_TILEVIEW                     0
@@ -73,13 +71,17 @@
 #define LV_USE_LED                          0
 #define LV_USE_LINE                         0
 #define LV_USE_SCALE                        0
-#define LV_USE_BUTTONMATRIX                 0
 #define LV_USE_CHECKBOX                     0
 #define LV_USE_SWITCH                       0
 
 /* QR codes of the config mode screen (a canvas inside) */
 #define LV_USE_CANVAS                       1
 #define LV_USE_QRCODE                       1
+
+/* On-screen keyboard of the config mode screen */
+#define LV_USE_BUTTONMATRIX                 1
+#define LV_USE_TEXTAREA                     1
+#define LV_USE_KEYBOARD                     1
 
 #endif /* LV_CONF_H */
 #endif /* #if 1 */
