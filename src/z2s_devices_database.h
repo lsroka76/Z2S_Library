@@ -5940,6 +5940,12 @@ inline constexpr z2s_device_entity_t Z2S_DEVICES_LIST[] PROGMEM = {
     .z2s_device_endpoints_count = 1,
     .z2s_device_profile_id = Z2S_EM_PROFILE_LUMI_PLUG },
 
+  { .manufacturer_name = "LUMI", .model_name = "lumi.plug.maeu01",
+    .z2s_device_uid = 12305,
+    .z2s_device_desc_id = Z2S_DEVICE_DESC_LUMI_RELAY_ELECTRICITY_METER,
+    .z2s_device_endpoints_count = 1,
+    .z2s_device_profile_id = Z2S_EM_PROFILE_LUMI_PLUG },
+
   { .manufacturer_name = "_TZ3000_2putqrmw", .model_name = "TS011F",
     .z2s_device_uid = 12400,
     .z2s_device_desc_id = Z2S_DEVICE_DESC_TUYA_RELAY_ELECTRICITY_METER,
