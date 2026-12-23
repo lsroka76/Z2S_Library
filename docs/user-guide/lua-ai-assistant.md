@@ -146,6 +146,11 @@ z2s.http(url | {url=, method=, headers={}, body=, json={paths}, keep_body=, time
   Texts cut at 512 B S3 / 256 C6. Max 8 requests pending, C6 4 ("busy"),
   timeout 1..30 s (default 10), body max 2 KB C6 / 8 KB S3, JSON answer max 8 KB C6 / 48 KB S3. HTTPS without certificate check. Never call it on every tick1.
 z2s.urlencode(s) -> string     percent-encodes a value for a URL query
+z2s.send(to, name, value [, cb(ok, err)]) -> true | nil, err   message to another Z2S gateway in
+  the local network; to = IP or mDNS name, name 1..31 B, value number/string (128 B)/bool/nil.
+  Not stored when it can't be delivered: send states, and repeat important ones. Max 8 waiting.
+z2s.on_message([name,] fn(from, name, value, ip)) -> true | false, err   messages from other
+  gateways; needs the same link key on all of them (Lua tab). Answer with z2s.send(ip, ...).
 z2s.set_brightness(ch, pct)   dimmer, RGBCCT (white part) or Local PWM, 0..100
 z2s.set_rgb(ch, r, g, b [, pct])   Zigbee RGB/RGBCCT colour 0..255, colour brightness 1..100
   (nil = keep / last); switches white off

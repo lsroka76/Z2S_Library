@@ -32,6 +32,8 @@ Everything the gateway adds to Lua lives in the `z2s` table. Channel numbers (`c
 | [`z2s.on_tap([page,] fn)`](#pages-on-the-tft-display) | `true`, or `false, error` |
 | [`z2s.http(request [, callback])`](#http-requests) | request id, or `nil, error` |
 | [`z2s.urlencode(text)`](#http-requests) | string |
+| [`z2s.send(to, name, value [, callback])`](#messages-between-gateways) | `true`, or `nil, error` |
+| [`z2s.on_message([name,] fn)`](#messages-between-gateways) | `true`, or `false, error` |
 | `print(...)` | Writes to the `Lua Console Output` and the gateway log |
 | `z2s.GATEWAY` | The gateway's own events channel (254) |
 
@@ -353,6 +355,59 @@ Good to know:
 - Lua numbers on the gateway are 32-bit: about 7 significant digits, integers up to ±2147483647.
 - An argument error (bad URL, unknown method, bad header) stops the script with an error, like any other wrong call. Network problems never do: they come back in `r.err`.
 - The gateway log shows each request with its host and path, without the query string (it often holds API keys), e.g. `HTTP #3 GET api.open-meteo.com/v1/forecast -> 200 (412 B, 820 ms, tls 1024, stack min 2900)`.
+
+## Messages between gateways
+
+Scripts on two or more Z2S gateways in the same local network can send each other values. The messages go directly from gateway to gateway, without the Supla server or the internet.
+
+**Set it up once:** on the `Lua` tab of every gateway, enter the same key in the `Gateway Link` panel (12–63 characters) and click `Save key`. It works at once. Give each gateway its own name too (`Gateway` tab, mDNS name), so you can use names instead of addresses.
+
+```lua
+z2s.send(to, name, value [, callback]) -> true | nil, error
+z2s.on_message([name,] function(from, name, value, ip) ... end) -> true | false, error
+```
+
+- `to` is the other gateway's IP address or mDNS name (`"upstairs"` or `"upstairs.local"`).
+- `name` is any name you choose for the message, 1–31 bytes.
+- `value` is a number, a text (up to 128 bytes), `true`, `false` or `nil`.
+- `callback(ok, err)` tells whether the message was delivered. `ok` means the other script's queue has it.
+- `z2s.on_message(fn)` gets every message, `z2s.on_message("light", fn)` only those called `light`. A handler with a name goes before the one without. Setting a handler again replaces it, `nil` removes it.
+- `from` is the name of the sending gateway and `ip` its address. To answer, use `z2s.send(ip, ...)`.
+
+A light sensor on one gateway that moves roller shutters on another:
+
+```lua
+-- gateway with the sensor (channel 12)
+z2s.on(12, "change", function()
+  local lux = z2s.get(12)
+  if lux then z2s.send("upstairs", "light", lux) end
+end)
+```
+
+```lua
+-- gateway "upstairs" with the roller shutters (channels 5 and 6)
+local shaded = false
+z2s.on_message("light", function(from, name, lux)
+  if type(lux) ~= "number" then return end
+  local want = shaded
+  if lux > 30000 then want = true elseif lux < 15000 then want = false end
+  if want ~= shaded then
+    shaded = want
+    z2s.set_position(5, want and 70 or 0)
+    z2s.set_position(6, want and 70 or 0)
+  end
+end)
+```
+
+Good to know:
+
+- A message that gets no answer is sent again, 5 times in about 5 seconds. Then the callback gets `false` and `"no answer"`: the other gateway is off, has another key, or its Lua is switched off. `"no script receives messages there"` means that its script has no `z2s.on_message()` or isn't running.
+- Messages are not kept for later. If a value matters, send it again now and then, for example every minute.
+- Up to 8 messages can wait for an answer. Beyond that `z2s.send()` returns `nil, "busy"`. Without a key it returns `nil, "no link key"`.
+- Messages to the same address arrive in the order you sent them, and normally only once. After a restart of the receiving gateway one can come twice, so send states (`"light", 21000`) rather than steps (`"add", 1`).
+- Messages are **signed, not encrypted**: without the key nobody can send or repeat one, but someone in your network can read them. Don't send passwords. Use a long, random key; the web GUI never shows a saved key again.
+- The gateways must be in the same network and able to reach each other on UDP port 1235. Guest networks and "client isolation" in the router block that. mDNS names don't work between separate networks (VLANs), IP addresses can.
+- Don't answer every message with a message that is answered again: two scripts can keep each other busy forever.
 
 ## Setting values
 
