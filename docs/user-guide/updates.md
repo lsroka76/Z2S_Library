@@ -18,7 +18,7 @@ Before an update starts, the Update Center asks whether to back up first: `Backu
 
 ## Update from the TFT display
 
-On a gateway with the touch display and 16 MB of flash, the `System` page shows the installed and the latest version. Tap `Check`, then `Update` twice. The gateway installs everything that is newer, the C6 coprocessor first, shows the progress and restarts.
+On a gateway with the touch display and 16 MB of flash, the `Actions` tab of the `System` page shows the installed and the latest version. Tap `Check`, then `Update` twice. The gateway installs everything that is newer, the C6 coprocessor first, shows the progress and restarts.
 
 There is no backup step on the display. Make one in the [Update Center](#update-center) first. The 8 MB display board can't update itself, so it doesn't show these buttons; update it over USB.
 

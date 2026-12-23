@@ -132,8 +132,18 @@ bool tftBridgeChannelName(uint8_t ch, char* buf, size_t n) {
 
 bool tftBridgeZigbeeDisabled() { return g_zb_disabled; }
 
+// Config mode: "./z2s_tft_sim out config"
+static bool           g_config_mode = false;
+static bool           g_cfg_locked  = false;
+static TftCfgModeSnap g_cfg;
+bool tftBridgeConfigMode() { return g_config_mode; }
+void tftBridgeReadCfgMode(TftCfgModeSnap& c) { c = g_cfg; }
+void tftBridgeSetConfigMode() { g_config_mode = true; }
+void tftBridgeConfigModeLoop() {}
+
 void tftBridgeReadSys(TftSysSnap& s, bool) {
   s = TftSysSnap();
+  s.cfg_locked = g_cfg_locked;
   s.wifi_up = true;
   s.wifi_rssi = -61;
   strcpy(s.ip, "192.168.1.47");
@@ -425,6 +435,8 @@ static void demoLayout() {
 
 // nav buttons (bottom bar, 5 x 96 px)
 static void nav(int i) { tap(48 + i * 96, 298); }
+// System view, tab Actions
+static void sysActions() { nav(3); tap(8 + 104 + 50, 32 + 21); }
 
 // Pages filled by Lua scripts (z2s.tft_page): "./z2s_tft_sim out lua"
 static int luaPages(const char* dir) {
@@ -601,7 +613,7 @@ static int animScreens(const char* dir) {
 
 // Online update: "./z2s_tft_sim out ota"
 static int otaScreens(const char* dir) {
-  const int CHECK_X = 8 + 10 + 46, UPDATE_X = 8 + 108 + 51, BTN_Y = 32 + 8 + 98 + 38 + 20;
+  const int CHECK_X = 244 + 10 + 46, UPDATE_X = 244 + 108 + 51, BTN_Y = 32 + 44 + 10 + 38 + 20;
   int errors = 0;
   auto expect = [&](const char* what, bool ok) {
     printf("  %s: %s\n", ok ? "ok" : "FAILED", what);
@@ -614,7 +626,7 @@ static int otaScreens(const char* dir) {
   };
   auto update2 = [&]() { tap(UPDATE_X, BTN_Y); tap(UPDATE_X, BTN_Y); };
 
-  nav(3); shot(dir, "ota_not_checked");
+  sysActions(); shot(dir, "ota_not_checked");
   update2();
   expect("Update is off before a check", installs() == 0);
   tap(CHECK_X, BTN_Y); shot(dir, "ota_checking");
@@ -673,6 +685,12 @@ static int otaScreens(const char* dir) {
   otaJob(TFT_OTA_JOB_CHECK, TFT_OTA_RUNNING, "Checking GitHub..."); run(500);
   shot(dir, "ota_refused");
 
+  // the result of a check arrives while the Info tab is shown
+  otaJob(TFT_OTA_JOB_CHECK, TFT_OTA_SUCCESS, "Update available"); run(3000);
+  tap(CHECK_X, BTN_Y); tap(8 + 50, 32 + 21);
+  g_ota.cmd_seq++; run(2000); shot(dir, "ota_info_tab");
+  tap(8 + 104 + 50, 32 + 21); shot(dir, "ota_back_to_actions");
+
   // started from the web page, on another view
   nav(0);
   otaJob(TFT_OTA_JOB_GATEWAY, TFT_OTA_RUNNING, "Updating gateway...", 100000, 3862528); run(500);
@@ -683,6 +701,83 @@ static int otaScreens(const char* dir) {
   tap(340, 274);
   expect("Reboot sends one reboot", !g_log.empty() && g_log.back().find("action=6 ") != std::string::npos);
   printf("\nupdate errors: %d\n", errors);
+  return errors ? 1 : 0;
+}
+
+// Config mode button and screen: "./z2s_tft_sim out config"
+static int configScreens(const char* dir, lv_display_t* disp) {
+  const int CFG_X = 8 + 114, REBOOT_X = 244 + 114, BTN_Y = 32 + 156 + 8 + 21;
+  int errors = 0;
+  auto expect = [&](const char* what, bool ok) {
+    printf("  %s: %s\n", ok ? "ok" : "FAILED", what);
+    if (!ok) errors++;
+  };
+  auto sent = [](const char* action) {
+    int n = 0;
+    for (auto& l : g_log) if (l.find(action) != std::string::npos) n++;
+    return n;
+  };
+  const char* const CONFIG = "action=9 ";
+  const char* const REBOOT = "action=6 ";
+
+  nav(3);
+  tap(CFG_X, BTN_Y); tap(CFG_X, BTN_Y);
+  expect("nothing to tap on the Info tab", g_log.empty());
+  sysActions();
+  tap(CFG_X, BTN_Y); shot(dir, "config_tap_again");
+  expect("one tap sends nothing", g_log.empty());
+  run(5000);
+  tap(CFG_X, BTN_Y);
+  expect("a late second tap only arms again", g_log.empty());
+  tap(REBOOT_X, BTN_Y);
+  expect("the other button does not count as the second tap", g_log.empty());
+  tap(CFG_X, BTN_Y); shot(dir, "config_restarting");
+  expect("two taps ask for config mode once", sent(CONFIG) == 1 && g_log.size() == 1);
+  tap(CFG_X, BTN_Y); tap(CFG_X, BTN_Y);
+  expect("more taps do nothing", g_log.size() == 1);
+  run(16000); shot(dir, "config_no_restart");
+  tap(REBOOT_X, BTN_Y); tap(REBOOT_X, BTN_Y);
+  expect("two taps reboot", sent(REBOOT) == 1 && g_log.size() == 2);
+  sysActions();
+  g_cfg_locked = true; run(1500);
+  tap(CFG_X, BTN_Y); shot(dir, "config_locked");
+  tap(CFG_X, BTN_Y);
+  expect("not offered with a locked identity", g_log.size() == 2);
+
+  // the gateway restarted into config mode
+  g_log.clear();
+  lv_obj_clean(lv_screen_active());
+  lv_obj_clean(lv_layer_top());
+  lv_obj_clean(lv_layer_sys());
+  g_config_mode = true;
+  tftUiInit(disp);
+  run(200); shot(dir, "cfgmode_starting");
+  strcpy(g_cfg.ssid, "SUPLA-ZIGBEE-GATE-A1B2C3D4E5F6");
+  strcpy(g_cfg.ip, "192.168.4.1");
+  g_cfg.ap_up = true;
+  run(1000); shot(dir, "cfgmode_first_start");
+  g_cfg.configured = true;
+  run(1000); shot(dir, "cfgmode_join");
+  g_cfg.clients = 1;
+  run(1000); shot(dir, "cfgmode_open_page");
+  lv_mem_monitor_t m0, m1;
+  lv_mem_monitor(&m0);
+  for (int i = 0; i < 100; ++i) { g_cfg.clients = i & 1; run(600); }
+  lv_mem_monitor(&m1);
+  expect("100 QR codes leave no memory behind", m1.free_size + 512 >= m0.free_size);
+  printf("  LVGL pool in config mode: %u%%\n", m1.used_pct);
+  run(600 * 1000UL);
+  expect("the screen stays on", g_backlight > 50);
+  const uint32_t px = s_sent_px;
+  run(5000);
+  expect("nothing is redrawn while nothing changes", s_sent_px == px);
+  g_cfg.clients = 0; run(1000);
+  tap(350, 280); shot(dir, "cfgmode_tap_again");
+  expect("one tap does not reboot", g_log.empty());
+  tap(350, 280); shot(dir, "cfgmode_restarting");
+  expect("two taps reboot once", sent(REBOOT) == 1 && g_log.size() == 1);
+  g_cfg.ap_up = false; run(1000); shot(dir, "cfgmode_ap_down");
+  printf("\nconfig mode errors: %d\n", errors);
   return errors ? 1 : 0;
 }
 
@@ -714,15 +809,17 @@ int main(int argc, char** argv) {
 
   if (argc > 2 && strcmp(argv[2], "anim") == 0) return animScreens(dir);
   if (argc > 2 && strcmp(argv[2], "ota") == 0) return otaScreens(dir);
+  if (argc > 2 && strcmp(argv[2], "config") == 0) return configScreens(dir, disp);
   if (!g_ota_supported) {       // one app slot: the System view without the update part
-    nav(3); shot(dir, "system_no_ota");
+    sysActions(); shot(dir, "system_no_ota");
     return 0;
   }
 
   if (g_zb_disabled) {          // no-Zigbee mode: only the screens that differ
     nav(2);  shot(dir, "nozb_devices");
     nav(3);  shot(dir, "nozb_system");
-    tap(119, 32 + 8 + 10 + 32); run(300); shot(dir, "nozb_pair_tap");
+    sysActions(); shot(dir, "nozb_actions");
+    tap(122, 32 + 44 + 10 + 24); run(300); shot(dir, "nozb_pair_tap");
     demoLayout();
     run(600);
     nav(0);  shot(dir, "nozb_home_pinned");
@@ -758,6 +855,9 @@ int main(int argc, char** argv) {
   nav(2);  shot(dir, "devices");
   tap(240, 100); run(300); shot(dir, "device_channels");
   nav(3);  shot(dir, "system");
+  sysActions(); shot(dir, "system_actions");
+  tap(122, 32 + 44 + 34); run(1500); shot(dir, "system_pairing");
+  tap(122, 32 + 44 + 34); run(3000);
 
   // Lua page: messages, badge, banner, console
   luaMsg("Pompa C.W.U. włączona", TFT_LUA_INFO);

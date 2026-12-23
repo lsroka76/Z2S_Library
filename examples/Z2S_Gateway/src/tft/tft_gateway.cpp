@@ -22,11 +22,13 @@ static std::atomic<TftConfigFile*> s_pending{nullptr};
 // few passes without stalling SuplaDevice.iterate()
 static constexpr uint8_t TFT_CMDS_PER_LOOP = 4;
 
-void tftGatewaySetup() {
+void tftGatewaySetup(bool config_mode) {
   if (!tftConfigLoad()) {
     log_e("[TFT] not enough PSRAM - gateway runs without the display");
     return;
   }
+
+  if (config_mode) tftBridgeSetConfigMode();
 
   TftDisplaySettings d;
   tftConfigCopyDisplayOut(d);
@@ -44,6 +46,7 @@ void tftGatewayLoop() {
   for (uint8_t i = 0; i < TFT_CMDS_PER_LOOP && tftPopCommand(cmd); i++) {
     tftBridgeExecute(cmd);
   }
+  tftBridgeConfigModeLoop();
 
   if (s_pending.load(std::memory_order_relaxed)) {
     TftConfigFile* cfg = s_pending.exchange(nullptr, std::memory_order_acquire);

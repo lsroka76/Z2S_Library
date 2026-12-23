@@ -1813,9 +1813,8 @@ void setup() {
 #endif
 
 #if defined(USE_TFT_DISPLAY)
-  if (!_forced_config) {
-    tftGatewaySetup();
-  }
+  // config mode: only the screen with the access point and the page address
+  tftGatewaySetup(_forced_config);
 #endif
 
   

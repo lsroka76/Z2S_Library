@@ -24,7 +24,7 @@ constexpr uint32_t RESTART_WAIT_MS = 30000;   // done, but no restart: allow Clo
 
 TftOtaSnap s_ota;
 
-// System view section (valid while VIEW_SYSTEM is shown)
+// System / Actions section (s_sec_text is null while Info is shown)
 lv_obj_t* s_sec_text   = nullptr;
 lv_obj_t* s_sec_check  = nullptr;
 lv_obj_t* s_sec_update = nullptr;
@@ -287,6 +287,11 @@ void otaSectionBuild(lv_obj_t* parent, int32_t y) {
   otaSectionRefresh();
 }
 
+void otaSectionDrop() {
+  s_sec_text = s_sec_check = s_sec_update = nullptr;
+  s_armed = 0;
+}
+
 void otaSectionRefresh() {
   const TftOtaSnap& o = s_ota;
 
@@ -344,8 +349,8 @@ bool otaViewIsOpen() { return s_ov_root != nullptr; }
 
 void otaGlobalPoll() {
   if (!tftBridgeOtaSupported()) return;
-  const bool on_system = (activeView() == VIEW_SYSTEM);
-  // off the System view the state matters only while a job runs
+  const bool on_system = (activeView() == VIEW_SYSTEM) && s_sec_text;
+  // off the Actions tab the state matters only while a job runs
   if (s_ov == OV_CLOSED && !on_system && !tftBridgeOtaBusy()) return;
 
   tftBridgeReadOta(s_ota);

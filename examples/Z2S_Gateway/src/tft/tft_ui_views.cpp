@@ -1,6 +1,6 @@
 // ============================================================================
 // Z2S TFT - zero-config built-in views: Home, Devices / Channels browser,
-// System & Pairing. UI task only.
+// System (tabs Info and Actions). UI task only.
 // ============================================================================
 
 #include "tft_config.h"
@@ -41,9 +41,9 @@ void homeCardCb(lv_event_t* e) {
   HomeCard* c = static_cast<HomeCard*>(lv_event_get_user_data(e));
   if (!c) return;
   switch (c->shortcut) {
-    case 1: showView(VIEW_SYSTEM); return;
+    case 1: systemSetTab(SYS_ACTIONS); showView(VIEW_SYSTEM); return;
     case 2: openBrowserChannels(-2); return;
-    case 3: showView(VIEW_SYSTEM); return;
+    case 3: systemSetTab(SYS_INFO); showView(VIEW_SYSTEM); return;
     default: channelTap(c->ch, c->title, TFT_TAP_AUTO); return;
   }
 }
@@ -392,14 +392,21 @@ void browserFill() {
 // ===========================================================================
 // SYSTEM
 // ===========================================================================
-lv_obj_t* s_s_pair_btn  = nullptr;
+SysTab    s_s_tab       = SYS_INFO;
+lv_obj_t* s_s_net       = nullptr;     // Info: values, one line per row
+lv_obj_t* s_s_mem       = nullptr;
+lv_obj_t* s_s_pair_btn  = nullptr;     // Actions
 lv_obj_t* s_s_pair_lbl  = nullptr;
 lv_obj_t* s_s_pair_bar  = nullptr;
 lv_obj_t* s_s_pair_info = nullptr;
-lv_obj_t* s_s_reboot    = nullptr;
-lv_obj_t* s_s_diag      = nullptr;
-uint32_t  s_s_reboot_armed = 0;
+TwoTapBtn s_s_reboot;
+TwoTapBtn s_s_config;
 uint16_t  s_s_open_total = 180;
+
+void sysTabCb(lv_event_t* e) {
+  systemSetTab(static_cast<SysTab>(reinterpret_cast<uintptr_t>(lv_event_get_user_data(e))));
+  showView(VIEW_SYSTEM);
+}
 
 void pairCb(lv_event_t*) {
   const bool open = sys().zb_open;
@@ -417,20 +424,18 @@ void pairCb(lv_event_t*) {
 }
 
 void rebootCb(lv_event_t*) {
-  const uint32_t now = lv_tick_get();
-  if (s_s_reboot_armed && static_cast<int32_t>(s_s_reboot_armed - now) > 0) {
-    s_s_reboot_armed = 0;
-    setText(lv_obj_get_child(s_s_reboot, 0), "Rebooting...");
-    sendCmd(0xFF, TFT_ACT_REBOOT, 0);
-    return;
-  }
-  s_s_reboot_armed = now + 4000;
-  if (!s_s_reboot_armed) s_s_reboot_armed = 1;
-  lv_obj_set_style_bg_color(s_s_reboot, lv_color_hex(COL_ALERT), 0);
-  setText(lv_obj_get_child(s_s_reboot, 0), "Tap again to reboot");
+  if (twoTapClick(s_s_reboot)) sendCmd(0xFF, TFT_ACT_REBOOT, 0);
 }
 
-void systemRefresh() {
+void configCb(lv_event_t*) {
+  if (sys().cfg_locked) {
+    toast("Not available: Supla identity locked");
+    return;
+  }
+  if (twoTapClick(s_s_config)) sendCmd(0xFF, TFT_ACT_CONFIG_MODE, 0);
+}
+
+void actionsRefresh() {
   const TftSysSnap& sy = sys();
   char buf[64];
 
@@ -460,45 +465,98 @@ void systemRefresh() {
   else                   snprintf(buf, sizeof(buf), "Put the device in pairing mode");
   setText(s_s_pair_info, buf);
 
-  // reboot arm timeout
-  if (s_s_reboot_armed && static_cast<int32_t>(s_s_reboot_armed - lv_tick_get()) <= 0) {
-    s_s_reboot_armed = 0;
-    lv_obj_set_style_bg_color(s_s_reboot, lv_color_hex(COL_PANEL_HI), 0);
-    setText(lv_obj_get_child(s_s_reboot, 0), LV_SYMBOL_REFRESH "  Reboot Gateway");
-  }
+  twoTapTick(s_s_reboot);
+  twoTapTick(s_s_config);
+}
 
-  // diagnostics
-  char up[24];
+void infoRefresh() {
+  const TftSysSnap& sy = sys();
+  char up[24], zb[40], buf[256];
   fmtUptime(up, sizeof(up), sy.uptime_s);
-  lv_mem_monitor_t mon{};
-  lv_mem_monitor(&mon);
-  char zb[40];
   if (sy.zb_disabled) snprintf(zb, sizeof(zb), "off, %u ch", sy.channels);
   else snprintf(zb, sizeof(zb), "%s, %u/%u, %u ch", sy.zb_ready ? "up" : "C6 DOWN",
                 sy.dev_online, sy.dev_total, sy.channels);
-  char diag[400];
-  snprintf(diag, sizeof(diag),
-           "IP       %s\n"
-           "Wi-Fi    %s %d dBm\n"
-           "FW       %s\n"
-           "Uptime   %s\n"
-           "SRAM     %lu KB, min %lu\n"
-           "Block    %lu KB\n"
-           "PSRAM    %lu KB free\n"
-           "LVGL     %u%% of %lu KB\n"
-           "Zigbee   %s\n"
-           "Supla    %s (%d)",
+  snprintf(buf, sizeof(buf), "%s\n%s %d dBm\n%s (%d)\n%s\n%s\n%s",
            sy.ip[0] ? sy.ip : "-",
            sy.wifi_up ? "up" : "down", sy.wifi_rssi,
-           sy.fw,
-           up,
+           sy.supla_ready ? "registered" : "not ready", sy.supla_status,
+           zb, up, sy.fw);
+  setText(s_s_net, buf);
+
+  lv_mem_monitor_t mon{};
+  lv_mem_monitor(&mon);
+  snprintf(buf, sizeof(buf), "%lu KB\n%lu KB\n%lu KB\n%lu KB\n%u%% of %lu KB",
            (unsigned long)(sy.sram_free / 1024U), (unsigned long)(sy.sram_min / 1024U),
-           (unsigned long)(sy.sram_largest / 1024U),
-           (unsigned long)(sy.psram_free / 1024U),
-           static_cast<unsigned>(mon.used_pct), (unsigned long)(mon.total_size / 1024U),
-           zb,
-           sy.supla_ready ? "registered" : "not ready", sy.supla_status);
-  setText(s_s_diag, diag);
+           (unsigned long)(sy.sram_largest / 1024U), (unsigned long)(sy.psram_free / 1024U),
+           static_cast<unsigned>(mon.used_pct), (unsigned long)(mon.total_size / 1024U));
+  setText(s_s_mem, buf);
+}
+
+// Panel with a column of names and a column of values; returns the values
+lv_obj_t* infoPanel(lv_obj_t* parent, int32_t x, const char* names, int32_t value_x) {
+  lv_obj_t* p = mkPanel(parent, x, 44, 228, 192, COL_PANEL);
+  lv_obj_t* n = mkLabel(p, &z2s_font_14, COL_MUTED, names);
+  lv_obj_t* v = mkLabel(p, &z2s_font_14, COL_TEXT, "");
+  lv_obj_t* const both[] = { n, v };
+  for (lv_obj_t* l : both) {
+    lv_obj_set_pos(l, l == n ? 12 : value_x, 14);
+    lv_obj_set_style_text_line_space(l, 11, 0);
+  }
+  return v;
+}
+
+void infoBuild(lv_obj_t* parent) {
+  s_s_net = infoPanel(parent, 8, "IP\nWi-Fi\nSupla\nZigbee\nUptime\nFW", 72);
+  s_s_mem = infoPanel(parent, 244, "SRAM free\nSRAM lowest\nLargest block\nPSRAM free\nDisplay", 118);
+  infoRefresh();
+}
+
+// Card with a two-tap button and one line about it
+void twoTapCard(lv_obj_t* parent, int32_t x, TwoTapBtn& b, const char* idle, const char* armed,
+                const char* note, lv_event_cb_t cb) {
+  lv_obj_t* p = mkPanel(parent, x, 156, 228, 80, COL_PANEL);
+  b = TwoTapBtn();
+  b.idle  = idle;
+  b.armed = armed;
+  b.sent  = "Restarting...";
+  b.btn   = mkButton(p, 10, 8, 208, 42, idle, &z2s_font_16, COL_PANEL_HI, cb, nullptr);
+  lv_obj_t* l = mkLabel(p, &z2s_font_14, COL_MUTED, note);
+  setOneLine(l, 208);
+  lv_obj_set_pos(l, 10, 55);
+}
+
+void actionsBuild(lv_obj_t* parent) {
+  lv_obj_t* zb = mkPanel(parent, 8, 44, 228, 104, COL_PANEL);
+  s_s_pair_btn = mkButton(zb, 10, 10, 208, 48, nullptr, &z2s_font_16, COL_PANEL_HI, pairCb, nullptr);
+  s_s_pair_lbl = mkLabel(s_s_pair_btn, &z2s_font_16, COL_TEXT, "");
+  lv_obj_center(s_s_pair_lbl);
+  s_s_pair_bar = lv_bar_create(zb);
+  lv_obj_set_size(s_s_pair_bar, 208, 6);
+  lv_obj_set_pos(s_s_pair_bar, 10, 64);
+  lv_bar_set_range(s_s_pair_bar, 0, 100);
+  lv_obj_set_style_bg_color(s_s_pair_bar, lv_color_hex(COL_BORDER), LV_PART_MAIN);
+  lv_obj_set_style_bg_color(s_s_pair_bar, lv_color_hex(COL_ON), LV_PART_INDICATOR);
+  s_s_pair_info = mkLabel(zb, &z2s_font_14, COL_MUTED, "");
+  setOneLine(s_s_pair_info, 208);
+  lv_obj_set_pos(s_s_pair_info, 10, 77);
+
+  lv_obj_t* fw = mkPanel(parent, 244, 44, 228, 104, COL_PANEL);
+  if (tftBridgeOtaSupported()) {
+    otaSectionBuild(fw, 10);
+  } else {
+    char buf[96];
+    snprintf(buf, sizeof(buf), "Firmware: %s\nThis board is updated over USB.", sys().fw);
+    lv_obj_t* l = mkLabel(fw, &z2s_font_14, COL_MUTED, buf);
+    lv_label_set_long_mode(l, LV_LABEL_LONG_WRAP);
+    lv_obj_set_width(l, 208);
+    lv_obj_set_pos(l, 10, 12);
+  }
+
+  twoTapCard(parent, 8, s_s_config, LV_SYMBOL_SETTINGS "  Config mode", "Tap again: config mode",
+             "Stops Zigbee and Lua", configCb);
+  twoTapCard(parent, 244, s_s_reboot, LV_SYMBOL_REFRESH "  Reboot Gateway", "Tap again to reboot",
+             "Normal restart", rebootCb);
+  actionsRefresh();
 }
 
 }  // namespace
@@ -595,47 +653,28 @@ void browserPoll() {
   }
 }
 
+void systemSetTab(SysTab tab) { s_s_tab = tab; }
+
 void systemBuild(lv_obj_t* parent) {
-  lv_obj_t* left = mkPanel(parent, 8, 8, 222, 228, COL_PANEL);
+  s_s_net = s_s_mem = s_s_pair_btn = nullptr;
+  s_s_reboot = s_s_config = TwoTapBtn();
+  otaSectionDrop();
 
-  // boards that can update themselves get the firmware part in between
-  const bool ota = tftBridgeOtaSupported();
-
-  s_s_pair_btn = mkButton(left, 10, ota ? 8 : 10, 200, ota ? 42 : 64, nullptr,
-                          &z2s_font_16, COL_PANEL_HI, pairCb, nullptr);
-  s_s_pair_lbl = mkLabel(s_s_pair_btn, &z2s_font_16, COL_TEXT, "");
-  lv_obj_center(s_s_pair_lbl);
-
-  s_s_pair_bar = lv_bar_create(left);
-  lv_obj_set_size(s_s_pair_bar, 200, 6);
-  lv_obj_set_pos(s_s_pair_bar, 10, ota ? 53 : 82);
-  lv_bar_set_range(s_s_pair_bar, 0, 100);
-  lv_obj_set_style_bg_color(s_s_pair_bar, lv_color_hex(COL_BORDER), LV_PART_MAIN);
-  lv_obj_set_style_bg_color(s_s_pair_bar, lv_color_hex(COL_ON), LV_PART_INDICATOR);
-
-  s_s_pair_info = mkLabel(left, &z2s_font_14, COL_MUTED, "");
-  lv_label_set_long_mode(s_s_pair_info, LV_LABEL_LONG_WRAP);
-  lv_obj_set_width(s_s_pair_info, 200);
-  lv_obj_set_pos(s_s_pair_info, 10, ota ? 61 : 96);
-  if (ota) {
-    setOneLine(s_s_pair_info, 204);
-    otaSectionBuild(left, 92);
+  static const char* const TABS[2] = { "Info", "Actions" };
+  for (uint8_t i = 0; i < 2; ++i) {
+    const bool on = (i == s_s_tab);
+    lv_obj_t* b = mkButton(parent, 8 + i * 104, 4, 100, 34, TABS[i], &z2s_font_14,
+                           on ? COL_ACCENT : COL_PANEL, sysTabCb,
+                           reinterpret_cast<void*>(static_cast<uintptr_t>(i)));
+    if (on) setTextColor(lv_obj_get_child(b, 0), COL_BG);
   }
-
-  s_s_reboot = mkButton(left, 10, ota ? 178 : 164, 200, ota ? 40 : 52,
-                        LV_SYMBOL_REFRESH "  Reboot Gateway", &z2s_font_16, COL_PANEL_HI, rebootCb, nullptr);
-  s_s_reboot_armed = 0;
-
-  lv_obj_t* right = mkPanel(parent, 238, 8, 234, 228, COL_PANEL);
-  s_s_diag = mkLabel(right, &z2s_font_14, COL_TEXT, "");
-  lv_obj_set_pos(s_s_diag, 10, 8);
-  lv_obj_set_style_text_line_space(s_s_diag, 2, 0);
-
-  systemRefresh();
+  if (s_s_tab == SYS_ACTIONS) actionsBuild(parent);
+  else                        infoBuild(parent);
 }
 
 void systemTick1s() {
-  systemRefresh();
+  if (s_s_net)      infoRefresh();
+  if (s_s_pair_btn) actionsRefresh();
 }
 
 }  // namespace tftui
