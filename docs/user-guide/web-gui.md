@@ -80,7 +80,7 @@ The list on the configuration page has a few more combinations of these tabs. No
 
 ## Running without Zigbee (S3)
 
-An S3 board without the C6 coprocessor can work as a Supla device without Zigbee: local channels, GPIO sensors, local actions, Pushover and Lua all work. Turn on `Run without Zigbee coprocessor (C6 NCP)` on the `Gateway` tab, or choose `NONE` under `ZIGBEE COPROCESSOR` on the configuration page, then restart the gateway.
+An S3 board without the C6 coprocessor can work as a Supla device without Zigbee: local channels, GPIO sensors, local actions, Pushover and Lua all work. Turn on `Run without Zigbee coprocessor (C6 NCP)` under `C6 coprocessor` on the `Gateway` tab, or choose `NONE` under `ZIGBEE COPROCESSOR` on the configuration page, then restart the gateway.
 
 With the switch on, the gateway:
 
@@ -94,7 +94,7 @@ Zigbee controls that are still shown do nothing. Turn the switch off again to us
 
 The S3 talks to the C6 coprocessor over a two-wire serial link. By default it uses GPIO19 and GPIO20, the S3's own USB pins, so the C6 can be connected with a USB cable. While the link runs, the S3's USB port doesn't work.
 
-To keep USB free, for example on an S3 SuperMini whose only USB port is on those pins, wire the C6 to two other S3 pins and set them under `Gateway settings` on the `Gateway` tab (`C6 link TX GPIO`, `C6 link RX GPIO`, then `Save`), or on the configuration page. Restart the gateway to apply.
+To keep USB free, for example on an S3 SuperMini whose only USB port is on those pins, wire the C6 to two other S3 pins and set them under `C6 coprocessor` on the `Gateway` tab (`C6 link TX GPIO`, `C6 link RX GPIO`, then `Save`), or on the configuration page. Restart the gateway to apply.
 
 The C6's pins are fixed by its firmware. The usual C6 file (`Z2S_C6_NCP.4MB`) uses its USB pins. The `Z2S_C6_NCP.4MB.tx16_rx17` file uses GPIO16 and GPIO17 instead, which are the D6 and D7 pins of a XIAO ESP32C6, so no USB cable has to be cut:
 
@@ -112,7 +112,7 @@ Keep the wires short: the link runs at 2 Mbit/s. The gateway refuses the same ki
 
 The XIAO ESP32C6 has a built-in ceramic antenna and a U.FL socket for an external one. A switch on the board connects the radio to one of them, and the gateway sets that switch. By default it picks the U.FL socket, as earlier versions did. Without an antenna on that socket the C6 hears Zigbee devices badly, and a standalone XIAO C6 also has weak Wi-Fi.
 
-Choose the antenna under `Gateway settings` on the `Gateway` tab (`C6 antenna`, then the `Save` button after the C6 settings), or on the configuration page:
+Choose the antenna on the `Gateway` tab, or on the configuration page. With an S3 it is `C6 antenna` under `C6 coprocessor`, saved with the `Save` button of the C6 LED below it. On a standalone C6 it is under `Gateway settings`.
 
 | Choice | For |
 | --- | --- |
@@ -126,7 +126,7 @@ A wrong choice can't break the link between the S3 and the C6: the C6 only hears
 
 ## C6 LED (S3 with the C6 coprocessor)
 
-The S3 shows the gateway's Supla status on its own LED (see [Status LED](#status-led)). The C6 coprocessor can show what happens on the Zigbee side on its LED. Set it under `Gateway settings` on the `Gateway` tab, next to the antenna: `C6 LED type`, `C6 LED GPIO` and `C6 LED: flash on Zigbee traffic`, then `Save`.
+The S3 shows the gateway's Supla status on its own LED (see [Status LED](#status-led)). The C6 coprocessor can show what happens on the Zigbee side on its LED. Set it under `C6 coprocessor` on the `Gateway` tab, below the antenna: `C6 LED: flash on Zigbee traffic`, `C6 LED type` and `C6 LED GPIO`, then `Save`.
 
 | Board | Type | GPIO |
 | --- | --- | --- |
@@ -153,7 +153,7 @@ Both the S3 and the C6 check the GPIO. They refuse the C6's link pins, its USB p
 
 ## Status LED
 
-The gateway shows its Supla status on a status LED. By default this is the board's RGB LED (WS2812). For another LED, set its type and GPIO under `Gateway settings` on the `Gateway` tab and click `Save`, or set them on the configuration page. The change applies after a restart.
+The gateway shows its Supla status on a status LED. By default this is the board's RGB LED (WS2812). For another LED, set its type and GPIO under `Status LED` on the `Gateway` tab and click `Save`, or set them on the configuration page. The change applies after a restart.
 
 | Type | For |
 | --- | --- |

@@ -85,9 +85,9 @@ The script works with backups from any version, including the partition dumps de
 
 ### 2. Enter them in the gateway
 
-On the `Gateway` tab, under `Gateway settings`:
+On the `Gateway` tab, under `Recovery`:
 
-1. Paste the GUID into `Restore Supla identity - GUID (32 hex digits, from a backup)`.
+1. Paste the GUID into `Supla identity: GUID (32 hex digits)`.
 2. Paste the AuthKey into `AuthKey (32 hex digits)`.
 3. Type `RESTORE` in capital letters into `Type RESTORE to confirm`.
 4. Click `Restore`.

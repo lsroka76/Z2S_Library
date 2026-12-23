@@ -30,7 +30,7 @@ The default is on for an S3 host and off for a C6. On a C6 that you use without 
 
 Sunrise and sunset need the gateway's location. Local actions and Lua share this setting.
 
-1. On the `Gateway` tab, find `Solar location: Lat,Lon,TzH,EuDst` under `Gateway settings`.
+1. On the `Gateway` tab, find `Solar location` under `Gateway settings`.
 2. Enter latitude, longitude, your standard (winter) time zone in hours, and `1` if your country follows EU summer time (`0` if not), separated by commas, then click `Save`. For example `52.23,21.01,1,1` for Warsaw or `52.41,16.93,1,1` for Poznań.
     - If you paste only the coordinates, for example `52.4064, 16.9252` from Google Maps, the gateway assumes time zone `1` with EU summer time.
     - If you enter three values, summer time is **off**. Add the fourth value `1` to turn it on.
