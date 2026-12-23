@@ -33,6 +33,7 @@ struct Tile {
   uint8_t   f2     = TFT_FLD_NONE;
   uint8_t   flags  = 0;
   uint8_t   param  = 0;
+  bool      bar_set = false;           // the bar has shown a value
   uint8_t   size   = 0;                // 0 small (3x2), 1 normal, 2 hero, 3 list row
   uint32_t  accent = COL_ACCENT;
   uint32_t  armed_until = 0;
@@ -218,7 +219,8 @@ void refreshTile(Tile& t) {
       if (t.bar) {
         int32_t pct = s.has(0) ? static_cast<int32_t>(s.v[0] + 0.5f) : 0;
         if (s.kind != TFT_CK_SHUTTER && !s.on) pct = 0;
-        if (lv_bar_get_value(t.bar) != pct) lv_bar_set_value(t.bar, pct, LV_ANIM_OFF);
+        barGlide(t.bar, pct, t.bar_set);
+        t.bar_set = true;
       }
       break;
 

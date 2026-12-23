@@ -340,6 +340,8 @@ void otaSectionRefresh() {
   setEnabled(s_sec_check, !checking && !o.busy);
 }
 
+bool otaViewIsOpen() { return s_ov_root != nullptr; }
+
 void otaGlobalPoll() {
   if (!tftBridgeOtaSupported()) return;
   const bool on_system = (activeView() == VIEW_SYSTEM);

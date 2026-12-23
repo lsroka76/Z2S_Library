@@ -224,12 +224,12 @@ And the fields of its type (all optional):
 
 | Type | Fields |
 | --- | --- |
-| `value` | `value`, `change` (`"+1.2%"` is green with an arrow up, `"-3"` red with an arrow down), `sub` and `sub2` (small lines), `icon`, `color` |
+| `value` | `value`, `change` (`"+1.2%"` is green with an arrow up, `"-3"` red with an arrow down), `sub` and `sub2` (small lines), `icon`, `anim`, `color` |
 | `list` | `rows = {{"label", "value", color = "green"}, ...}`, up to 8 |
-| `cards` | `cards = {{title=, value=, value2=, sub=, icon=, color=}, ...}`, up to 8 side by side |
+| `cards` | `cards = {{title=, value=, value2=, sub=, icon=, anim=, color=}, ...}`, up to 8 side by side |
 | `chart` | `series = {{data = {...}, kind = "line" or "bar", name=, color=, colors = {...}, min=, max=, axis_step=, axis_decimals=, axis_labels=}, ...}` (1 or 2 series, 96 points each), `x = {"00", "01", ...}`, `icons = {...}` (up to 48, drawn above the chart), `mark` (point to highlight), `note` (text on the right) |
 | `text` | `items = {"text", {text=, time=, color=}, ...}`, up to 6; long texts wrap. `time_color`: colour of `time` (grey by default). `font`: text size `14`, `16` (default), `22` or `28`. `gap`: pixels between items, 0–20 (default 6) |
-| `icon` | `icon`, `sub`, `color` |
+| `icon` | `icon`, `anim`, `sub`, `color` |
 
 - Texts and numbers are both fine as values. Format numbers yourself: `string.format("%.1f°C", t)`.
 - `font` also works in other blocks: in a `list` it sets the size of the values (`14`, `16` (default), `22` or `28`; labels are one size smaller), in `cards` a size to use when all values fit (`14` to `28`), in a `value` block the largest size allowed (`14` to `28` or `48`).
@@ -239,6 +239,7 @@ And the fields of its type (all optional):
 - `false` in `data` leaves a gap. `colors` gives single bars their own colour.
 - **Colours:** `"blue"`, `"green"`, `"amber"`, `"red"`, `"violet"`, `"pink"`, `"teal"`, `"white"`, `"orange"`, `"grey"` or `"#RRGGBB"`.
 - **Weather icons:** `"sun"`, `"moon"`, `"partly"`, `"partly-night"`, `"cloudy"`, `"fog"`, `"drizzle"`, `"rain"`, `"sleet"`, `"snow"`, `"showers"`, `"showers-night"`, `"snow-showers"`, `"snow-showers-night"`, `"thunder"`, `"hail"`, `"wind"`, `"sunrise"`, `"sunset"`, `"humidity"`, `"thermometer"`, `"umbrella"`. Instead of a name you can give a WMO weather code (what Open-Meteo sends in `weather_code`); add 100 for the night version.
+- **Moving icons:** `anim = "pulse"` (fades out and in), `"blink"` or `"spin"`, for example `icon = "bell", anim = "pulse"`; `false` stops it. On one page up to 4 icons move, any others stay still. Icons also rest while the display is dimmed or asleep, and when **Animations** is off in the TFT settings.
 - **Wind direction:** `"wind:230"`, the direction in degrees the wind comes from. The arrow points where it blows.
 - **Symbols, drawn in `color`:** `"bolt"`, `"bulb"`, `"fire"`, `"water"`, `"plug"`, `"clock"`, `"walk"`, `"door-open"`, `"door-closed"`, `"chip"`, `"home"`, `"bell"`, `"warning"`, `"ok"`, `"close"`, `"wifi"`, `"battery"`, `"up"`, `"down"`, `"refresh"`, `"envelope"`, `"trash"`, `"list"`, `"power"`, `"charge"`.
 

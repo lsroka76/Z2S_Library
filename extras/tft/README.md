@@ -138,7 +138,7 @@ empty polls), so I2C hiccups do not cut taps.
 | `tft_z2s_bridge.h/.cpp` | channel / device / system snapshots, command executor | reads: UI, writes: loopTask |
 | `tft_config.h/.cpp` | `TftConfigFile` (2568 B, all copies in PSRAM), sanitize, load / commit with CRC + .bak | any (copy in / out) |
 | `tft_driver.h/.cpp`, `tft_lgfx.h` | LovyanGFX panel + touch, LVGL display, UI task, queues | UI task (core 1) |
-| `tft_ui*.cpp`, `tft_power.cpp` | LVGL screens, modals, backlight, night clock | UI task |
+| `tft_ui*.cpp`, `tft_power.cpp` | LVGL screens, modals, animations, backlight, night clock | UI task |
 | `tft_lua.h/.cpp` | Lua page data: `z2s.tft_msg()` ring (PSRAM), script status, print() console | writes: Lua task, reads: UI |
 | `tft_pages.h/.cpp` | store of the Lua-filled pages (`z2s.tft_page()`), taps on their way to the script, icon names | writes: Lua task, reads: UI |
 | `tft_ui_lpage.cpp` | draws the blocks of a Lua page | UI task |
@@ -224,6 +224,11 @@ nothing. Simulator: `z2s_tft_sim <dir> nozb`.
   the highest level.
 * **Modals**: thermostat (arc, -/+ debounced 0.7 s, OFF / ON / AUTO) and slider
   (dimmer %, RGB colour %, shutter position, quick buttons).
+* **Animations** (`tft_ui_anim.cpp`): the bars of tiles, the slider and the thermostat arc glide
+  to a new value (0.3 s), the alert banner slides in, icons of Lua blocks can pulse, blink or
+  spin (`anim`). The UI task preempts Lua on core 1, so the endless ones are small, at most 4
+  at a time and 20 frames a second. They stop while the display is dimmed or asleep and under
+  a full-screen view. *Animations* in the web editor switches them all off.
 * **Power**: active, dimmed after `dim_timeout_s`, night clock (drifting, two pinned
   values) or blackout after `sleep_timeout_s`. The first tap only wakes, unless
   "Tap while asleep also acts" is set.
@@ -249,6 +254,7 @@ cd extras/tft/sim
 make LVGL=/tmp/lvgl
 ./out/z2s_tft_sim out        # out/NN_name.ppm, 480x320
 ./out/z2s_tft_sim out lua    # pages filled by Lua scripts
+./out/z2s_tft_sim out anim   # small animations, with checks
 ./out/z2s_tft_sim out ota    # online update: every state and error
 ./out/z2s_tft_sim out noota  # System view of a board that can't update itself
 ```

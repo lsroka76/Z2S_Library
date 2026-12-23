@@ -104,12 +104,12 @@ void showFrame(lv_obj_t* card) {
 // ---------------------------------------------------------------------------
 // Thermostat
 // ---------------------------------------------------------------------------
-void hvacShowPending() {
+void hvacShowPending(bool glide = true) {
   char buf[16];
   snprintf(buf, sizeof(buf), "%ld.%ld\xC2\xB0", static_cast<long>(s_h_pending / 2),
            static_cast<long>((s_h_pending % 2) ? 5 : 0));
   setText(s_h_sp, buf);
-  if (lv_arc_get_value(s_h_arc) != s_h_pending) lv_arc_set_value(s_h_arc, s_h_pending);
+  arcGlide(s_h_arc, s_h_pending, glide);
 }
 
 void hvacSendSetpoint() {
@@ -124,6 +124,9 @@ void hvacArcCb(lv_event_t* e) {
   hvacShowPending();
   if (code == LV_EVENT_RELEASED) hvacSendSetpoint();
 }
+
+// The finger takes over from a running glide
+void hvacArcPressedCb(lv_event_t*) { arcGlideStop(s_h_arc); }
 
 void hvacStepCb(lv_event_t* e) {
   const int32_t d = static_cast<int32_t>(reinterpret_cast<intptr_t>(lv_event_get_user_data(e)));
@@ -187,7 +190,7 @@ void hvacRefresh(bool force) {
       if (sp2 > s_h_max2) sp2 = s_h_max2;
       s_h_pending = sp2;
     }
-    hvacShowPending();
+    hvacShowPending(!force);
   }
 
   const bool enabled = s.online && !s.readonly;
@@ -214,6 +217,8 @@ void buildHvac() {
   lv_obj_set_style_arc_color(s_h_arc, lv_color_hex(COL_HEAT), LV_PART_INDICATOR);
   lv_obj_set_style_bg_color(s_h_arc, lv_color_hex(COL_TEXT), LV_PART_KNOB);
   lv_obj_set_style_pad_all(s_h_arc, 6, LV_PART_KNOB);
+  lv_obj_add_event_cb(s_h_arc, hvacArcPressedCb,
+                      static_cast<lv_event_code_t>(LV_EVENT_PRESSED | LV_EVENT_PREPROCESS), nullptr);
   lv_obj_add_event_cb(s_h_arc, hvacArcCb, LV_EVENT_VALUE_CHANGED, nullptr);
   lv_obj_add_event_cb(s_h_arc, hvacArcCb, LV_EVENT_RELEASED, nullptr);
 
@@ -263,6 +268,9 @@ void sliderCb(lv_event_t* e) {
   if (lv_event_get_code(e) == LV_EVENT_RELEASED) sliderSend(v);
 }
 
+// LVGL would overwrite the dragged value when a running glide ends
+void sliderPressedCb(lv_event_t*) { barGlideStop(s_s_slider); }
+
 void sliderBtnCb(lv_event_t* e) {
   const int32_t idx = static_cast<int32_t>(reinterpret_cast<intptr_t>(lv_event_get_user_data(e)));
   touchUser();
@@ -271,7 +279,7 @@ void sliderBtnCb(lv_event_t* e) {
     return;
   }
   const int32_t v = (idx == 0) ? 0 : (idx == 1 ? 50 : 100);
-  lv_slider_set_value(s_s_slider, v, LV_ANIM_OFF);
+  barGlide(s_s_slider, v);
   sliderShow(v);
   sliderSend(v);
 }
@@ -291,7 +299,8 @@ void sliderRefresh(bool force) {
     int32_t v = s.has(i) ? static_cast<int32_t>(s.v[i] + 0.5f) : 0;
     if (v < 0) v = 0;
     if (v > 100) v = 100;
-    if (lv_slider_get_value(s_s_slider) != v) lv_slider_set_value(s_s_slider, v, LV_ANIM_OFF);
+    if (force) barGlideStop(s_s_slider);
+    barGlide(s_s_slider, v, !force);
     sliderShow(v);
   }
   setTextColor(s_s_value, s.online ? COL_TEXT : COL_DIM);
@@ -312,6 +321,8 @@ void buildSlider() {
   lv_obj_set_style_bg_color(s_s_slider, lv_color_hex(COL_TEXT), LV_PART_KNOB);
   lv_obj_set_style_pad_all(s_s_slider, 8, LV_PART_KNOB);
   lv_obj_set_ext_click_area(s_s_slider, 16);
+  lv_obj_add_event_cb(s_s_slider, sliderPressedCb,
+                      static_cast<lv_event_code_t>(LV_EVENT_PRESSED | LV_EVENT_PREPROCESS), nullptr);
   lv_obj_add_event_cb(s_s_slider, sliderCb, LV_EVENT_VALUE_CHANGED, nullptr);
   lv_obj_add_event_cb(s_s_slider, sliderCb, LV_EVENT_RELEASED, nullptr);
 

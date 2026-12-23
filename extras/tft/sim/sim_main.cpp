@@ -308,7 +308,10 @@ static uint32_t simMs() { return s_ms; }
 static uint32_t tickCb() { return s_ms; }
 
 // The display takes byte-swapped RGB565 and LVGL renders that directly
+static uint32_t s_sent_px = 0;      // pixels sent to the display
+
 static void flushCb(lv_display_t* d, const lv_area_t* a, uint8_t* px) {
+  s_sent_px += lv_area_get_size(a);
   const uint16_t* src = reinterpret_cast<const uint16_t*>(px);
   for (int32_t y = a->y1; y <= a->y2; y++) {
     for (int32_t x = a->x1; x <= a->x2; x++, src++) {
@@ -496,6 +499,106 @@ static int luaPages(const char* dir) {
   return simLuaErrors() ? 1 : 0;
 }
 
+// Small animations: "./z2s_tft_sim out anim"
+static int animScreens(const char* dir) {
+  int errors = 0;
+  auto expect = [&](const char* what, bool ok) {
+    printf("  %s: %s\n", ok ? "ok" : "FAILED", what);
+    if (!ok) errors++;
+  };
+  auto sent = [](uint32_t ms) { const uint32_t p = s_sent_px; run(ms); return s_sent_px - p; };
+  auto pixel = [](int x, int y) { lv_refr_now(nullptr); return s_fb[y * W + x]; };
+  auto flags = [](uint8_t set, uint8_t clear) {
+    TftConfigFile c;
+    tftConfigCopyOut(c);
+    c.display.flags = (c.display.flags | set) & ~clear;
+    tftConfigCommit(c);
+    run(600);
+  };
+
+  // page tile (dimmer): the bar passes the middle on its way
+  demoLayout();
+  run(600);
+  nav(1);
+  const int BX = 244 + 114, BY = 32 + 8 + 110 - 9;      // middle of the bar
+  const uint16_t on = pixel(BX, BY);
+  setV(4, 0, 10); run(350);
+  const uint16_t off = pixel(BX, BY);
+  expect("the bar ends at the new value", on != off);
+  run(1000); setV(4, 0, 100);
+  while (pixel(BX - 60, BY) == off && s_ms % 5000) run(10);
+  shot(dir, "bar_glides");
+  expect("the bar is on its way", pixel(BX + 90, BY) == off);
+  run(400); shot(dir, "bar_there");
+  expect("the bar arrives", pixel(BX + 90, BY) == on);
+
+  // thermostat arc, then a drag that starts during a glide
+  tap(124, 32 + 181); run(300); shot(dir, "arc_before");
+  setV(3, 1, 12.0f); run(250); shot(dir, "arc_glides"); run(500); shot(dir, "arc_there");
+  const uint32_t rest = sent(900);
+  expect("nothing is redrawn after the glide", rest < 20000);
+  tap(431, 50); run(300);
+
+  // slider: "50%" glides, a drag right after it wins
+  tap(360, 32 + 63); run(300);
+  s_tx = 240; s_ty = 232; s_touch = true; run(60); s_touch = false; run(80);
+  shot(dir, "slider_glides");
+  s_tx = 390; s_ty = 26 + 139; s_touch = true; run(700); s_touch = false; run(400);
+  shot(dir, "slider_dragged");
+  expect("the dragged value is sent and kept", findCh(4)->s.v[0] > 80 && findCh(4)->s.v[0] < 100);
+  tap(431, 50); run(300);
+
+  // banner
+  nav(0);
+  luaMsg("ZALANIE! Czujnik w łazience wykrył wodę", TFT_LUA_ALERT);
+  const uint16_t bar = pixel(300, 2);
+  for (int i = 0; i < 50 && pixel(300, 2) == bar; ++i) run(10);
+  shot(dir, "banner_slides"); expect("the banner comes from the top", pixel(300, 2) != bar);
+  run(400); shot(dir, "banner_there");
+  expect("and leaves the top bar free", pixel(300, 2) == bar);
+  run(21000);
+
+  // icons
+  TftConfigFile c;
+  tftConfigSetDefaults(c);
+  c.pages[0].template_id = TFT_TPL_LUA;
+  tftConfigCommit(c);
+  run(600);
+  simLuaLoad("lua/anim.lua");
+  tftLpRequestShow(1, true); run(600);
+  for (int i = 0; i < 8; ++i) {
+    char n[16];
+    snprintf(n, sizeof(n), "icons%d", i);
+    run(200); shot(dir, n);
+  }
+  uint32_t px = sent(4000);
+  printf("  icons: %u px/s = %u ms of SPI per second at 40 MHz\n", px / 4, px / 4 * 16 / 40000);
+  expect("icons move", px > 100000);
+  lv_mem_monitor_t m0, m1;
+  lv_mem_monitor(&m0);
+  for (int i = 0; i < 40; ++i) { simLuaEvent("tick1"); run(300); }
+  lv_mem_monitor(&m1);
+  expect("40 redraws leave no memory behind", m1.free_size + 512 >= m0.free_size);
+  run(300);
+
+  // rest: dimmed, asleep, switched off
+  run(62000); shot(dir, "icons_dimmed");
+  expect("still while dimmed", sent(5000) < 60000);
+  run(250000);
+  expect("still while asleep", sent(5000) == 0);
+  tap(240, 160); tftLpRequestShow(1, true); run(600);
+  expect("moving again after the wake-up", sent(4000) > 100000);
+  flags(TFT_DISP_FLAG_NO_ANIM, 0);
+  tftLpRequestShow(1, true); run(600); shot(dir, "icons_off");
+  expect("still when switched off", sent(4000) < 60000);
+  flags(0, TFT_DISP_FLAG_NO_ANIM);
+  tftLpRequestShow(1, true); run(600);
+  expect("moving when switched on", sent(4000) > 100000);
+
+  printf("\nanimation errors: %d, Lua errors: %d\n", errors, simLuaErrors());
+  return errors || simLuaErrors() ? 1 : 0;
+}
+
 // Online update: "./z2s_tft_sim out ota"
 static int otaScreens(const char* dir) {
   const int CHECK_X = 8 + 10 + 46, UPDATE_X = 8 + 108 + 51, BTN_Y = 32 + 8 + 98 + 38 + 20;
@@ -609,6 +712,7 @@ int main(int argc, char** argv) {
 
   if (argc > 2 && strcmp(argv[2], "lua") == 0) return luaPages(dir);
 
+  if (argc > 2 && strcmp(argv[2], "anim") == 0) return animScreens(dir);
   if (argc > 2 && strcmp(argv[2], "ota") == 0) return otaScreens(dir);
   if (!g_ota_supported) {       // one app slot: the System view without the update part
     nav(3); shot(dir, "system_no_ota");

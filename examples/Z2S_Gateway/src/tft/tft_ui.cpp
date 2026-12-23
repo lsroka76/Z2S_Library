@@ -717,6 +717,7 @@ void tftUiOnChannelDirty(uint8_t /*ch*/) {
 
 void tftUiTick50ms() {
   powerTick50ms();
+  animTick50ms();                       // also puts the icons to rest
 
   if (s_toast && s_toast_until && static_cast<int32_t>(lv_tick_get() - s_toast_until) >= 0) {
     s_toast_until = 0;

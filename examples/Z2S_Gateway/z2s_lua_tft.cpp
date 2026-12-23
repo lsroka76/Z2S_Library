@@ -46,6 +46,10 @@ constexpr Name TYPES[] = {
   {"chart", TFT_LP_CHART}, {"text", TFT_LP_TEXT}, {"icon", TFT_LP_ICON},
 };
 
+constexpr Name ANIMS[] = {
+  {"pulse", TFT_LP_ANIM_PULSE}, {"blink", TFT_LP_ANIM_BLINK}, {"spin", TFT_LP_ANIM_SPIN},
+};
+
 // the accent palette of the display
 constexpr Name COLORS[] = {
   {"blue", 0x38BDF8},  {"green", 0x22C55E}, {"amber", 0xF59E0B}, {"red", 0xEF4444},
@@ -168,6 +172,16 @@ void getIcon(lua_State* L, int t, uint16_t& dst) {
   dst = popIcon(L);
 }
 
+// How the icon moves: a name, false = still
+void getAnim(lua_State* L, int t, uint8_t& dst) {
+  if (lua_getfield(L, t, "anim") != LUA_TNIL) {
+    const Name* n = (lua_type(L, -1) == LUA_TSTRING) ? find(ANIMS, lua_tostring(L, -1)) : nullptr;
+    if (!n && lua_toboolean(L, -1)) luaL_error(L, "tft: anim must be pulse, blink or spin");
+    dst = n ? static_cast<uint8_t>(n->v) : static_cast<uint8_t>(TFT_LP_ANIM_NONE);
+  }
+  lua_pop(L, 1);
+}
+
 // Pushes the array t[key]; false (nothing pushed) when the field is absent.
 // n = its length, at most max; false in the script = empty array.
 bool pushArray(lua_State* L, int t, const char* key, int max, int& n) {
@@ -193,12 +207,12 @@ int pushRow(lua_State* L, int i, const char* key) {
 constexpr const char* FIELDS[TFT_LP_TYPE_COUNT] = {
   "",
 #define Z2S_TFT_COMMON "id|type|at|title|title_color|title_font|stale|"
-  Z2S_TFT_COMMON "value|change|sub|sub2|icon|color|font",
+  Z2S_TFT_COMMON "value|change|sub|sub2|icon|anim|color|font",
   Z2S_TFT_COMMON "rows|font",
   Z2S_TFT_COMMON "cards|font",
   Z2S_TFT_COMMON "series|x|icons|mark|note",
   Z2S_TFT_COMMON "items|font|gap",
-  Z2S_TFT_COMMON "sub|icon|color",
+  Z2S_TFT_COMMON "sub|icon|anim|color",
 #undef Z2S_TFT_COMMON
 };
 constexpr const char* WHAT[TFT_LP_TYPE_COUNT] = {
@@ -212,6 +226,7 @@ void readValue(lua_State* L, int t, TftLpValue& v) {
   getText(L, t, "sub",    v.sub,    sizeof(v.sub));
   getText(L, t, "sub2",   v.sub2,   sizeof(v.sub2));
   getIcon(L, t, v.icon);
+  getAnim(L, t, v.anim);
   getColor(L, t, v.color);
 }
 
@@ -239,12 +254,13 @@ void readCards(lua_State* L, int t, TftLpCards& c) {
   for (int i = 1; i <= n; ++i) {
     TftLpCard& k = c.cards[i - 1];
     const int e = pushRow(L, i, "cards");
-    checkKeys(L, e, "a card", "title|value|value2|sub|icon|color");
+    checkKeys(L, e, "a card", "title|value|value2|sub|icon|anim|color");
     getText(L, e, "title",  k.title,  sizeof(k.title));
     getText(L, e, "value",  k.value,  sizeof(k.value));
     getText(L, e, "value2", k.value2, sizeof(k.value2));
     getText(L, e, "sub",    k.sub,    sizeof(k.sub));
     getIcon(L, e, k.icon);
+    getAnim(L, e, k.anim);
     getColor(L, e, k.color);
     lua_pop(L, 1);
   }
@@ -398,6 +414,7 @@ void readBlock(lua_State* L, int t, TftLpBlock& b) {
     case TFT_LP_ICON:
       getText(L, t, "sub", b.u.value.sub, sizeof(b.u.value.sub));
       getIcon(L, t, b.u.value.icon);
+      getAnim(L, t, b.u.value.anim);
       getColor(L, t, b.u.value.color);
       break;
     default: break;
