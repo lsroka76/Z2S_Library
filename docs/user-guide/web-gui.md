@@ -8,7 +8,7 @@ The GUI starts on its own after the start delay set in [First setup](../getting-
 
 | Tab | What it's for |
 | --- | --- |
-| `Gateway` | General information and the status panel, the mDNS name, the location used for sunrise and sunset, restoring the Supla identity, [diagnostic mode](troubleshooting.md#sending-a-report-of-a-problem) (`logs` builds), running without Zigbee (S3), the status LED, the [gateway link](local-channels.md#gateway-link), which tabs to show, the `Lua scripting` switch, the Update Center and Zigbee OTA files |
+| `Gateway` | General information and the status panel, the mDNS name, the location used for sunrise and sunset, the [password](#password), restoring the Supla identity, [diagnostic mode](troubleshooting.md#sending-a-report-of-a-problem) (`logs` builds), running without Zigbee (S3), the status LED, the [gateway link](local-channels.md#gateway-link), which tabs to show, the `Lua scripting` switch, the Update Center and Zigbee OTA files |
 | `WiFi & Supla credentials` | Wi-Fi network, Supla server and e-mail |
 | `ZigBee settings` | Pairing, radio power and channel, install codes, Zigbee factory reset |
 | `ZigBee devices` | Paired devices: names, signal (RSSI), firmware version, battery limits, removing devices, Zigbee OTA updates |
@@ -25,6 +25,27 @@ The GUI starts on its own after the start delay set in [First setup](../getting-
 `Advanced devices` only shows the panels for device types you have paired.
 
 <!-- TODO(vajera): check the one-line descriptions, especially SwitchBot. -->
+
+## Password
+
+Without a password, anyone in your network can open the GUI and change the gateway. An orange bar at the top reminds you until you set one or click `Hide`.
+
+To set a password, open the `Gateway` tab and go to `Security`. Type it twice (6-32 characters) and click `Save`. From then on:
+
+- every browser asks for it once and stays logged in for 30 days, also after the gateway restarts. `Log out` is at the top of the page;
+- the Update Center, file uploads and direct addresses such as `/partition` need the login too;
+- the [telnet console](../reference/telnet.md) asks for the same password.
+
+Saving another password, or clicking `Remove`, logs out every browser. After 5 wrong passwords the gateway refuses all logins for 30 seconds, then for longer, up to 8 minutes. Browsers that are logged in keep working.
+
+**Forgot the password?** Hold the BOOT button for 5 seconds, or switch the power on 4 times, each within 10 seconds. The gateway starts its own Wi-Fi network, as in [First setup](../getting-started/first-setup.md#2-connect-to-the-gateways-network). Join it, open `http://192.168.4.1`, and fill in `NEW GATEWAY PASSWORD`, or type `clear` there to remove it. Your devices and settings stay.
+
+!!! note
+    The GUI uses plain HTTP, so the password is not encrypted on its way through your network. Don't use one that you use elsewhere, and don't open the gateway to the internet: use a VPN.
+
+Updating from an older version doesn't set a password. A telnet password you already have keeps working until you set a gateway password.
+
+The `Telnet console` switch in the same panel closes port 23.
 
 ## General information and status
 

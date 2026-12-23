@@ -12,6 +12,8 @@
 
 #include "z2s_web_gui.h"
 #include "z2s_link_web_gui.h"
+#include "z2s_auth.h"
+#include "z2s_telnet_server.h"
 #include "z2s_devices_database.h"
 #include "z2s_devices_table.h"
 #include "z2s_device_tuya_custom_cluster.h"
@@ -100,6 +102,8 @@ static const char gateway_mdns_name_hint[] =
   "Max. 11 bytes (Polish letters take 2), no spaces or dots.";
 uint16_t gateway_extra_host_text;
 uint16_t identity_guid_text, identity_authkey_text, identity_confirm_text;
+uint16_t password_text, password_repeat_text, password_info_label;
+uint16_t telnet_switcher;
 uint16_t identity_result_label;
 uint16_t gateway_solar_location_text;
 #if Z2S_DIAG_ENABLED
@@ -571,6 +575,9 @@ volatile PushoverMessageGUIState previous_pushover_message_gui_state =
 #define GUI_CB_DIAG_RESTART_FLAG     0x0113
 #define GUI_CB_DIAG_STOP_FLAG        0x0114
 #define GUI_CB_DIAG_DELETE_FLAG      0x0115
+#define GUI_CB_SAVE_PASSWORD_FLAG    0x0116
+#define GUI_CB_REMOVE_PASSWORD_FLAG  0x0117
+#define GUI_CB_TELNET_FLAG           0x0118
 
 /*****************************************************************************/
 // Host names the GUI accepts (request guard in Z2S_ESPUI.h). IP addresses,
@@ -841,6 +848,10 @@ static constexpr char *settingsFieldStyle PROGMEM =
 
 static constexpr char *settingsHalfFieldStyle PROGMEM =
   "width: calc(50% - 58px); min-width: 150px; margin: 6px 5px 0 5px;";
+
+// Two in a row, the buttons below them
+static constexpr char *settingsPairFieldStyle PROGMEM =
+  "width: calc(50% - 20px); min-width: 150px; margin: 6px 5px 0 5px;";
 
 static constexpr char *settingsWideFieldStyle PROGMEM =
   "width: calc(100% - 10px); margin: 6px 5px 0 5px;";
@@ -1899,6 +1910,17 @@ static uint16_t addSettingsHint(
 	return label_id;
 }
 
+static const char *gatewayPasswordHint() {
+
+	return Z2S_authHasPassword()
+	  ? "<b>A password is set</b> for the web GUI and telnet. Saving another "
+	    "one, or removing it, logs out every browser."
+	  : "<b>No password is set:</b> anyone in your network can change this "
+	    "gateway. Use 6-32 characters. After saving, every browser and telnet "
+	    "ask for it. If you forget it, set a new one on the configuration page "
+	    "(hold BOOT for 5 s).";
+}
+
 static void addSettingsButton(const char *text, uint16_t parent_id, int flag) {
 
 	auto button_id = ESPUI.addControl(
@@ -2071,6 +2093,41 @@ void buildGatewayTabGUI() {
 	addSettingsHint(
 	  "Newly added buttons become action triggers with Cloud and local "
 	  "actions.", gateway_settings_panel, settingsSwitcherHintStyle);
+
+	// --- Security
+	{
+		auto security_panel = addSettingsPanel("Security", gatewaytab);
+
+		password_text = ESPUI.addControl(
+		  Control::Type::Text, "New password",
+		  empty_str, Control::Color::Dark, security_panel, generalCallback);
+		ESPUI.setInputType(password_text, "password");
+		ESPUI.setElementStyle(password_text, settingsPairFieldStyle);
+
+		password_repeat_text = ESPUI.addControl(
+		  Control::Type::Text, "Repeat it", empty_str,
+		  Control::Color::Dark, security_panel, generalCallback);
+		ESPUI.setInputType(password_repeat_text, "password");
+		ESPUI.setElementStyle(password_repeat_text, settingsPairFieldStyle);
+
+		addSettingsButton("Save", security_panel, GUI_CB_SAVE_PASSWORD_FLAG);
+		addSettingsButton("Remove", security_panel, GUI_CB_REMOVE_PASSWORD_FLAG);
+
+		password_info_label = addSettingsHint(
+		  gatewayPasswordHint(), security_panel);
+
+#ifdef USE_TELNET_CONSOLE
+		telnet_switcher = ESPUI.addControl(
+		  Control::Type::Switcher, "Telnet console",
+		  (long int)(Z2S_telnetEnabled() ? 1 : 0), Control::Color::Dark,
+		  security_panel, gatewayCallback, (void *)GUI_CB_TELNET_FLAG);
+		ESPUI.setElementStyle(telnet_switcher, settingsSwitcherStyle);
+
+		addSettingsHint(
+		  "Port 23. It asks for the gateway password, or for its own if only "
+		  "that is set.", security_panel, settingsSwitcherHintStyle);
+#endif
+	}
 
 	// --- Gateway Link
 	Z2S_buildLinkWebGUI(gatewaytab);
@@ -12765,6 +12822,63 @@ void gatewayCallback(BasicControl *sender, int type, void *param) {
 			ESPUI.updateText(identity_authkey_text, empty_str);
 			ESPUI.updateText(identity_confirm_text, empty_str);
 			ESPUI.updateLabel(identity_result_label, msg);
+		} break;
+
+
+		case GUI_CB_SAVE_PASSWORD_FLAG:
+		case GUI_CB_REMOVE_PASSWORD_FLAG: {
+
+			if (type != B_UP) break;
+
+			BasicControl *first  = ESPUI.getControl(password_text);
+			BasicControl *second = ESPUI.getControl(password_repeat_text);
+			const char *error = nullptr;
+
+			if ((uint32_t)param == GUI_CB_REMOVE_PASSWORD_FLAG) {
+				if (!Z2S_authHasPassword())
+					error = "There is no password to remove.";
+				else if (!Z2S_authSetPassword(nullptr))
+					error = "<b>NOT REMOVED:</b> flash write failed.";
+			} else if (strcmp(first->getValueCstr(), second->getValueCstr()) != 0)
+				error = "<b>NOT SAVED:</b> the two passwords are different.";
+			else if (!Z2S_Auth::validPassword(first->getValueCstr()))
+				error = "<b>NOT SAVED:</b> the password needs 6-32 characters "
+				        "(letters like &#261; count as 2).";
+			else if (!Z2S_authSetPassword(first->getValueCstr()))
+				error = "<b>NOT SAVED:</b> flash write failed.";
+
+			// Never keep it: not in the fields and not in their buffers. An
+			// empty value is sent even if this copy is empty already.
+			for (BasicControl *c : {first, second}) {
+				if (c->str_buf) {
+					memset(c->str_buf, ' ', c->str_cap);
+					c->str_buf[c->str_cap] = '\0';
+				}
+				ESPUI.updateText(c->id, empty_str);
+			}
+
+			ESPUI.updateLabel(
+			  password_info_label, error ? error : gatewayPasswordHint());
+
+			if (!error) {
+#ifdef USE_TELNET_CONSOLE
+				Z2S_telnetEndSession();
+#endif
+				// The pages reload and get the login page
+				ESPUI.reloadWindows();
+			}
+		} break;
+
+
+		case GUI_CB_TELNET_FLAG: {
+
+			if ((type != S_ACTIVE) && (type != S_INACTIVE)) break;
+
+			// loop() starts or stops the server
+			if (!Z2S_setTelnetEnabled(type == S_ACTIVE)) {
+				log_e("Telnet switch: NVS write failed");
+				ESPUI.updateSwitcher(telnet_switcher, Z2S_telnetEnabled());
+			}
 		} break;
 
 

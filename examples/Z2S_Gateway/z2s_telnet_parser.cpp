@@ -13,6 +13,7 @@
 #include "z2s_telnet_parser.h"
 #include <z2s_littlefs_config.h>
 #include "z2s_telnet_server.h"
+#include "z2s_auth.h"
 #include "z2s_values_snapshot.h"
 #include "z2s_diag.h"
 
@@ -1200,7 +1201,16 @@ void cmdCustomCmd(const Args &a) {
   else      TOUT("\n\rCustom command async request sent");
 }
 
+// With a gateway password the console has none of its own
+bool gatewayPasswordInUse() {
+  if (!Z2S_authHasPassword()) return false;
+  TOUT("\n\rTelnet uses the gateway password. Change or remove it in the web "
+       "GUI:\n\rGateway tab, Security");
+  return true;
+}
+
 void cmdSetTelnetPassword(const Args &a) {
+  if (gatewayPasswordInUse()) return;
   size_t len = strlen(a.str(0));
   if ((len < Z2S_TELNET_PASSWORD_MIN_LEN) ||
       (len > Z2S_TELNET_PASSWORD_MAX_LEN)) {
@@ -1215,6 +1225,7 @@ void cmdSetTelnetPassword(const Args &a) {
 }
 
 void cmdClearTelnetPassword(const Args &) {
+  if (gatewayPasswordInUse()) return;
   Z2S_telnetSetPassword(nullptr);
   TOUT("\n\rTelnet password removed - console is open to your network");
 }
@@ -1273,7 +1284,8 @@ const TelnetCommand TELNET_COMMANDS[] = {
    "Start web GUI"},
   {"STOP-GUI", nullptr, 0, 0, 0, cmdStopGui, "", "Stop web GUI"},
   {"SET-TELNET-PASSWORD", nullptr, 1, 1, CMD_FLAG_SECRET,
-   cmdSetTelnetPassword, "\"password\"", "Set/replace the console password"},
+   cmdSetTelnetPassword, "\"password\"",
+   "Set/replace the console password (no gateway password set)"},
   {"CLEAR-TELNET-PASSWORD", nullptr, 0, 0, CMD_FLAG_CONFIRM,
    cmdClearTelnetPassword, "CONFIRM", "Remove the console password"},
 

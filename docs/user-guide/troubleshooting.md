@@ -21,6 +21,10 @@ Since 1.8.28 the last readings are kept over a planned restart, such as an updat
 
 The gateway allows only a few GUI windows at a time, and opening another one disconnects the oldest. Click `Use this window` to continue there. See [Opening the GUI from more than one device](web-gui.md#opening-the-gui-from-more-than-one-device).
 
+## The GUI asks for a password you don't know
+
+Set a new one on the configuration page; see [Password](web-gui.md#password). Your devices and settings stay.
+
 ## A Lua script on a C6 doesn't start or stops by itself
 
 The engine gives way when the gateway runs short of memory. The reason is shown in `Lua VM Telemetry`. See [When Lua doesn't start or stops by itself](lua.md#when-lua-doesnt-start-or-stops-by-itself).

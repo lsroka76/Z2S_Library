@@ -132,6 +132,9 @@ class Z2S_LittleFsConfig : public Supla::LittleFsConfig {
   // current buffer size (grows with the config, see commit())
   size_t bufferSize() const { return (size_t)configMaxSize; }
 
+  // the Supla config was there before this start (loaded or not)
+  bool filesExisted() const { return _files_existed; }
+
   static Z2S_LittleFsConfig *instance() { return _instance; }
 
  protected:

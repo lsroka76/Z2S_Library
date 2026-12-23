@@ -14,16 +14,22 @@ To copy text from PuTTY select it with the mouse; to paste use SHIFT+INSERT or t
 
 ## Password
 
-- Without a password the console is open to anyone on your network; every login shows a warning.
-- Set a password (6–32 characters, use quotes for spaces):
+- The console asks for the **gateway password**, the same one as the web GUI. Set it in the web GUI: `Gateway` tab, `Security`.
+- Without any password the console is open to anyone on your network; every login shows a warning.
+- For a password on the console only, with the web GUI left open (6–32 characters, use quotes for spaces):
   ```
   SET-TELNET-PASSWORD "my console password"
   ```
-  From the next connection the gateway asks for it. The password is stored hashed (salted SHA-256), never in plain text.
+  `CLEAR-TELNET-PASSWORD CONFIRM` removes it. Setting a gateway password replaces it, and both commands are then refused.
+- Passwords are stored hashed (salted SHA-256), never in plain text.
 - 3 wrong passwords lock the console for 1 minute (then 2, 4 … up to 15 minutes).
-- Remove the password: `CLEAR-TELNET-PASSWORD CONFIRM`
-- **Forgot the password?** Put the gateway into Supla config mode (button / power cycles) and fill in
-  **NEW TELNET PASSWORD** – a new password, or `clear` to remove it. It is applied on the next boot.
+- **Forgot the password?** Put the gateway into Supla config mode (hold BOOT for 5 seconds, or switch the power on 4 times,
+  each within 10 seconds) and fill in **NEW GATEWAY PASSWORD** – a new password, or `clear` to remove it. It is applied on
+  the next boot, for the web GUI and for telnet.
+
+## Switching it off
+
+Turn off `Telnet console` in the web GUI (`Gateway` tab, `Security`). Port 23 closes at once and stays closed after a restart.
 
 Telnet itself is not encrypted – use it only in your own network.
 
@@ -58,8 +64,8 @@ Telnet itself is not encrypted – use it only in your own network.
 | `RESTART` | `[delay_ms]` | Restart the gateway (default 1000 ms) |
 | `START-GUI` | `[mode] [flags]` | Start the web GUI |
 | `STOP-GUI` | | Stop the web GUI |
-| `SET-TELNET-PASSWORD` | `"password"` | Set / replace the console password |
-| `CLEAR-TELNET-PASSWORD` | `CONFIRM` | Remove the console password |
+| `SET-TELNET-PASSWORD` | `"password"` | Set / replace the console password (refused while a gateway password is set) |
+| `CLEAR-TELNET-PASSWORD` | `CONFIRM` | Remove the console password (refused while a gateway password is set) |
 | `QUIT` / `EXIT` / `LOGOUT` | | Disconnect |
 
 ### Zigbee network

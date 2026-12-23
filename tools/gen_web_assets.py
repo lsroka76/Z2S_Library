@@ -40,6 +40,7 @@ ASSETS = [
     ("index.html", "Z2S_INDEX_HTML_GZ"),
     ("update_center.html", "Z2S_UPDATE_CENTER_HTML_GZ"),
     ("z2s_backup.js", "Z2S_BACKUP_JS_GZ"),
+    ("login.html", "Z2S_LOGIN_HTML_GZ"),
 ]
 
 S3_RE = re.compile(r"<!--Z2S:S3_ONLY-->(.*?)<!--Z2S:END_S3_ONLY-->", re.S)

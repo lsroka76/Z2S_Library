@@ -269,6 +269,13 @@ void Z2S_remoteRelayChanged(uint8_t ch) {
   if (Z2S_linkHasKey() && s_run) s_run->channels.relayChanged(ch);
 }
 
+void Z2S_oldCommandsOffByDefault() {
+  Preferences prefs;
+  if (!prefs.begin(NVS_NS, /*readOnly=*/false)) return;
+  if (!prefs.isKey(NVS_TCP)) prefs.putBool(NVS_TCP, false);
+  prefs.end();
+}
+
 bool Z2S_oldCommandsAllowed() { return s_old_commands; }
 
 bool Z2S_setOldCommandsAllowed(bool on) {

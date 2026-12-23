@@ -1,5 +1,6 @@
 #include "Z2S_ESPUI.h"
 #include "z2s_web_assets.h"
+#include "z2s_auth.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/portmacro.h"
 #include "esp_timer.h"
@@ -336,8 +337,6 @@ static bool isAnyHost(const Z2S_HostNames &names) {
   return names.extra[0] == '*' && names.extra[1] == '\0';
 }
 
-#if Z2S_GUI_REQUEST_GUARD
-
 static const char Z2S_GUARD_URL[] = "/__z2s/blocked";
 
 // Non-GET requests and WebSocket handshakes act on the gateway; a cross-site
@@ -358,6 +357,52 @@ static void guardLog(const char *what, const char *value, const char *url) {
         value);
 }
 
+// Longest body of POST /login: "p=" + 32 bytes, each up to 3 ("%C5")
+static constexpr size_t LOGIN_BODY_MAX = 128;
+
+// Without a password everything is open. With one, a request needs the login
+// cookie; only POST /login works without it. Checked here and not in the
+// handlers or a middleware: those run after an upload has been written.
+static bool loginAllows(AsyncWebServerRequest *request) {
+  if (!Z2S_authHasPassword()) return true;
+  if (request->method() == AsyncWebRequestMethod::HTTP_POST &&
+      request->url() == "/login" && request->contentLength() <= LOGIN_BODY_MAX)
+    return true;
+  return request->hasHeader("Cookie") &&
+         Z2S_authCookieValid(request->header("Cookie").c_str());
+}
+
+static void sendLoginCookie(AsyncWebServerRequest *request, const char *token,
+                            uint32_t seconds) {
+  AsyncWebServerResponse *response = request->beginResponse(204);
+  if (!response) return;
+  char cookie[Z2S_Auth::TOKEN_LEN + 96];
+  snprintf(cookie, sizeof(cookie),
+           "%s=%s; Path=/; Max-Age=%lu; HttpOnly; SameSite=Lax",
+           Z2S_Auth::COOKIE_NAME, token, (unsigned long)seconds);
+  response->addHeader("Set-Cookie", cookie);
+  response->addHeader("Cache-Control", "no-store");
+  request->send(response);
+}
+
+static void sendLoginNeeded(AsyncWebServerRequest *request) {
+  AsyncWebServerResponse *response;
+  if (request->method() == AsyncWebRequestMethod::HTTP_GET &&
+      request->hasHeader("Accept") &&
+      request->header("Accept").indexOf("text/html") >= 0) {
+    response = request->beginResponse(401, "text/html", Z2S_LOGIN_HTML_GZ,
+                                      Z2S_LOGIN_HTML_GZ_LEN);
+    if (response) response->addHeader("Content-Encoding", "gzip");
+  } else {
+    response = request->beginResponse(
+      401, "text/plain", "Log in first: reload the page");
+  }
+  if (!response) return;
+  response->addHeader("Cache-Control", "no-store");
+  response->addHeader("Connection", "close");
+  request->send(response);
+}
+
 // Runs for every request when its headers are complete, before a handler is
 // chosen, so a blocked upload never reaches its upload callback. A blocked
 // request is sent to Z2S_GUARD_URL. Keep this the last rewrite: the last
@@ -367,6 +412,7 @@ class Z2S_GuardRewrite : public AsyncWebRewrite {
   Z2S_GuardRewrite() : AsyncWebRewrite("", Z2S_GUARD_URL) {}
 
   bool match(AsyncWebServerRequest *request) override {
+#if Z2S_GUI_REQUEST_GUARD
     if (!ESPUI.requestHostAllowed(request)) {
       guardLog("host", request->host().c_str(), request->url().c_str());
       return true;
@@ -376,7 +422,8 @@ class Z2S_GuardRewrite : public AsyncWebRewrite {
                request->url().c_str());
       return true;
     }
-    return false;
+#endif
+    return !loginAllows(request);
   }
 };
 
@@ -476,8 +523,13 @@ class Z2S_GuardRejectHandler : public AsyncWebHandler {
   bool isRequestHandlerTrivial() const override { return true; }
 
   void handleRequest(AsyncWebServerRequest *request) override {
+#if Z2S_GUI_REQUEST_GUARD
     if (!ESPUI.requestHostAllowed(request)) {
       sendHostBlockedPage(request);
+      return;
+    }
+    if (!guardChecksOrigin(request) || ESPUI.requestOriginAllowed(request)) {
+      sendLoginNeeded(request);
       return;
     }
     AsyncWebServerResponse *response = request->beginResponse(
@@ -485,10 +537,11 @@ class Z2S_GuardRejectHandler : public AsyncWebHandler {
     if (!response) return;
     response->addHeader("Connection", "close");
     request->send(response);
+#else
+    sendLoginNeeded(request);
+#endif
   }
 };
-
-#endif // Z2S_GUI_REQUEST_GUARD
 
 } // namespace
 
@@ -678,11 +731,9 @@ void Z2S_ESPUIClass::begin(
   if (!_server) {
     _server = new AsyncWebServer(port);
 
-#if Z2S_GUI_REQUEST_GUARD
     // First handler, so no other route can claim the guard's URL.
     _server->addHandler(new Z2S_GuardRejectHandler());
     _server->addRewrite(new Z2S_GuardRewrite());
-#endif
 
     _ws = new AsyncWebSocket("/ws");
 
@@ -739,6 +790,44 @@ void Z2S_ESPUIClass::begin(
       response->addHeader("Connection", "close");
       request->send(response);
       scheduleHardRestart(500);
+    });
+
+    // Gateway password (z2s_auth.h). The guard lets only this one through
+    // without a login.
+    _server->on("/login", HTTP_POST, [](AsyncWebServerRequest *request) {
+      const AsyncWebParameter *p = request->getParam("p", true);
+      char token[Z2S_Auth::TOKEN_LEN + 1];
+      uint32_t locked = 0;
+      if (Z2S_authHasPassword()) {
+        switch (Z2S_authLogin(p ? p->value().c_str() : "", token, &locked)) {
+          case Z2S_LoginResult::OK:
+            break;
+          case Z2S_LoginResult::WRONG:
+            request->send(403, "text/plain", "Wrong password");
+            return;
+          case Z2S_LoginResult::LOCKED: {
+            char text[72];
+            snprintf(text, sizeof(text),
+                     "Too many wrong passwords. Try again in %lu s.",
+                     (unsigned long)locked);
+            request->send(429, "text/plain", text);
+            return;
+          }
+        }
+      } else {
+        token[0] = '\0';   // removed meanwhile: nothing to log in to
+      }
+      sendLoginCookie(request, token, Z2S_Auth::LOGIN_SECONDS);
+    });
+
+    _server->on("/logout", HTTP_POST, [](AsyncWebServerRequest *request) {
+      sendLoginCookie(request, "", 0);
+    });
+
+    // 204 if this browser may use the GUI, else the guard's 401: a page that
+    // can't open its WebSocket asks here why.
+    _server->on("/auth", HTTP_GET, [](AsyncWebServerRequest *request) {
+      request->send(204);
     });
 
     _server->on("/favicon.ico", HTTP_GET, [](AsyncWebServerRequest *request) {
@@ -811,8 +900,8 @@ size_t Z2S_ESPUIClass::_fillUiLayoutChunk(
     if (st.ctrl_idx == 0) {
       appendFmt(st.stage, sizeof(st.stage), st.stage_len, "{\"title\":\"");
       appendEscapedJson(st.stage, sizeof(st.stage), st.stage_len, _ui_title);
-      appendFmt(st.stage, sizeof(st.stage), st.stage_len, "\",\"boot\":\"%08lx\",\"controls\":[",
-                (unsigned long)_boot_id);
+      appendFmt(st.stage, sizeof(st.stage), st.stage_len, "\",\"boot\":\"%08lx\",\"auth\":%u,\"controls\":[",
+                (unsigned long)_boot_id, Z2S_authHasPassword() ? 1u : 0u);
     }
 
     if (st.ctrl_idx < _control_count) {
@@ -836,7 +925,9 @@ size_t Z2S_ESPUIClass::_fillUiLayoutChunk(
       ok = ok && appendEscapedJson(st.stage, sizeof(st.stage), st.stage_len, c.label);
       ok = ok && appendFmt(st.stage, sizeof(st.stage), st.stage_len, "\",\"v\":\"");
 
-      if (c.str_buf || c.static_str_val) {
+      if (c.control_flags & CONTROL_FLAG_PASSWORD) {
+        // typed but not saved yet: not for other windows
+      } else if (c.str_buf || c.static_str_val) {
         ok = ok && appendEscapedJson(st.stage, sizeof(st.stage), st.stage_len, c.getValueCstr());
       } else {
         ok = ok && appendFmt(st.stage, sizeof(st.stage), st.stage_len, "%ld", (long)c.int_val);
@@ -996,6 +1087,10 @@ bool Z2S_ESPUIClass::wsTextAll(const char *payload, size_t len, bool allow_wait)
   //Z2S_PsramScope psram_scope;
   _ws->textAll(payload, len);
   return true;
+}
+
+void Z2S_ESPUIClass::reloadWindows() {
+  if (_ws) _ws->closeAll(Z2S_WS_CLOSE_RELOAD, "reload");
 }
 
 void Z2S_ESPUIClass::flush(bool allow_wait) {
@@ -1317,6 +1412,8 @@ void Z2S_ESPUIClass::_handleWsEvent(
   }
 
   if (type != WS_EVT_DATA || !data || len == 0) return;
+  // being closed, e.g. because a password was set: takes no more orders
+  if (client && client->status() != WS_CONNECTED) return;
 
   AwsFrameInfo *info = static_cast<AwsFrameInfo *>(arg);
   if (!info->final || info->index != 0 || info->len != len || info->opcode != WS_TEXT) {

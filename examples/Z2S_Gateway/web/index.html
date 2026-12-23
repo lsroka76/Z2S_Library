@@ -72,6 +72,11 @@ input:checked+.slider:before{transform:translateX(22px)}
 #replaced-bar{display:none;background:#1e3a8a;color:#fff;font-size:12px;font-weight:600;padding:6px 16px;text-align:center}
 #replaced-bar.on{display:block}
 #replaced-bar button{margin-left:10px;background:#1d4ed8;color:#fff;border:1px solid #93c5fd;border-radius:4px;padding:2px 10px;font-size:11px;font-weight:700;cursor:pointer}
+#auth-bar{display:none;background:#b45309;color:#fff;font-size:12px;font-weight:600;padding:6px 16px;text-align:center}
+#auth-bar.on{display:block}
+#auth-bar button,#logout{margin-left:10px;background:#14171c;color:#fff;border:1px solid #cbd5e1;border-radius:4px;padding:2px 10px;font-size:11px;font-weight:700;cursor:pointer}
+#logout{display:none}
+#logout.on{display:inline-block}
 body.z2s-busy main{opacity:.55;pointer-events:none}
 </style>
 </head>
@@ -79,9 +84,10 @@ body.z2s-busy main{opacity:.55;pointer-events:none}
 <header>
   <div class="hdr-inner">
     <h1 id="ui-title">ZIGBEE ⇄ SUPLA CONTROL PANEL</h1>
-    <span id="ws-status">Connecting...</span>
+    <span><span id="ws-status">Connecting...</span><button id="logout" type="button" onclick="logOut()">Log out</button></span>
   </div>
 </header>
+<div id="auth-bar">No password: anyone in your network can change this gateway. Set one under Security on the Gateway tab.<button type="button" onclick="hideAuthBar()">Hide</button></div>
 <div id="replaced-bar">Opened in another window: this one is disconnected.<button type="button" onclick="wsReclaim()">Use this window</button></div>
 <div id="busy-bar"><span id="busy-text"></span><button id="busy-restart" type="button" onclick="restartGateway()">Restart gateway</button></div>
 <div class="tabs-bar"><nav class="tabs-nav" id="tabs-nav"></nav></div>
@@ -298,6 +304,8 @@ function createControlDom(c,isRootPanel,parentPanel){
     }else{
       el=document.createElement("input");
       el.type=(c.f&2)?"password":"text";
+      // or the browser fills in the gateway password, e.g. as Wi-Fi password
+      if(c.f&2)el.autocomplete="new-password";
     }
     el.id="text"+c.id;
     el.value=c.v??"";
@@ -829,9 +837,36 @@ function applySingleControlUpdate(u){
   }
 }
 
+// Gateway password: 1 = set, 0 = everything is open, undefined = no such
+// firmware. "Hide" is remembered in this browser until a password is set.
+function showAuth(auth){
+  let hidden=false;
+  try{
+    if(auth)localStorage.removeItem("z2sNoPwHide");
+    hidden=localStorage.getItem("z2sNoPwHide")==="1";
+  }catch(e){}
+  document.getElementById("auth-bar").classList.toggle("on",auth===0&&!hidden);
+  document.getElementById("logout").classList.toggle("on",auth===1);
+}
+function hideAuthBar(){
+  try{localStorage.setItem("z2sNoPwHide","1");}catch(e){}
+  document.getElementById("auth-bar").classList.remove("on");
+}
+function logOut(){
+  fetch("/logout",{method:"POST"}).finally(()=>location.reload());
+}
+// Not logged in (any more): the reload shows the login page.
+function needsLogin(res){
+  if(res.status!==401)return false;
+  location.reload();
+  return true;
+}
+
 async function loadUiLayout(){
   const res=await fetch("/api/ui");
+  if(needsLogin(res))return;
   const data=await res.json();
+  showAuth(data.auth);
   window.z2sBootId=data.boot||null;
   if(data.title)document.getElementById("ui-title").textContent=data.title;
   const nav=document.getElementById("tabs-nav");
@@ -987,6 +1022,7 @@ function reloadForNewBoot(){
 async function refreshValues(){
   try{
     const res=await fetch("/api/ui",{cache:"no-store"});
+    if(needsLogin(res))return;
     const data=await res.json();
     if(data.boot&&window.z2sBootId&&data.boot!==window.z2sBootId){reloadForNewBoot();return;}
     const focused=document.activeElement;
@@ -994,7 +1030,8 @@ async function refreshValues(){
       if(c.t===0)return;
       const u={id:c.id,l:c.l,e:c.e,ps:c.ps,es:c.es};
       const el=document.getElementById("text"+c.id)||document.getElementById("num"+c.id);
-      if(!(el&&el===focused))u.v=c.v;  // don't overwrite a field being edited
+      // don't overwrite a field being edited; passwords are never sent back
+      if(!(el&&(el===focused||el.type==="password")))u.v=c.v;
       applySingleControlUpdate(u);
     });
   }catch(e){console.warn("Z2S value refresh failed",e);}
@@ -1046,6 +1083,8 @@ function wsDrop(reason,retryMs){
   if(badge&&!window.z2sBusy.restarting){badge.textContent="Reconnecting...";badge.className="";}
   console.info("Z2S link: "+reason);
   s.fails++;
+  // a refused WebSocket doesn't tell why
+  if(s.fails>1)fetch("/auth",{cache:"no-store"}).then(needsLogin).catch(()=>{});
   wsScheduleConnect(retryMs!==undefined?retryMs:(s.fails>10?5000:2000));
 }
 function wsPing(waitMs){
@@ -1175,6 +1214,7 @@ function connectWebSocket(){
   ws.onclose=(ev)=>{
     if(gen!==s.gen)return;
     if(ev&&ev.code===4001){wsReplaced();return;}  // Z2S_WS_CLOSE_REPLACED
+    if(ev&&ev.code===4002){location.reload();return;}  // Z2S_WS_CLOSE_RELOAD
     wsDrop("connection closed");
   };
 }

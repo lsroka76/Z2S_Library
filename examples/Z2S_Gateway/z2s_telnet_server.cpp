@@ -1,9 +1,9 @@
 #include "z2s_telnet_server.h"
+#include "z2s_auth.h"
 #include "z2s_diag.h"
 #include <Z2S_log.h>
 
 #include <esp_random.h>
-#include <mbedtls/sha256.h>
 #include <supla/storage/config.h>
 #include <supla/storage/storage.h>
 
@@ -37,20 +37,10 @@ static const uint8_t IAC_WILL_ECHO[] = { 0xFF, 0xFB, 0x01 };
 static const uint8_t IAC_WONT_ECHO[] = { 0xFF, 0xFC, 0x01 };
 
 /*****************************************************************************/
-// Password hashing: "v1$<salt 16 hex>$<sha256 64 hex>", 2000 iterations
+// Password hashing: "v1$<salt 16 hex>$<Z2S_authHash() 64 hex>"
 
-static constexpr size_t   SALT_BYTES      = 8;
-static constexpr uint32_t HASH_ITERATIONS = 2000;
+static constexpr size_t   SALT_BYTES      = Z2S_AUTH_SALT_BYTES;
 static constexpr size_t   STORED_HASH_LEN = 3 + SALT_BYTES * 2 + 1 + 64;  // 84
-
-static void toHex(const uint8_t *in, size_t len, char *out) {
-  static const char digits[] = "0123456789abcdef";
-  for (size_t i = 0; i < len; i++) {
-    out[i * 2]     = digits[in[i] >> 4];
-    out[i * 2 + 1] = digits[in[i] & 0x0F];
-  }
-  out[len * 2] = '\0';
-}
 
 static bool fromHex(const char *in, uint8_t *out, size_t len) {
   for (size_t i = 0; i < len; i++) {
@@ -62,25 +52,6 @@ static bool fromHex(const char *in, uint8_t *out, size_t len) {
   return true;
 }
 
-static void hashPassword(const char *password, const uint8_t *salt,
-                         uint8_t out[32]) {
-  mbedtls_sha256_context ctx;
-
-  mbedtls_sha256_init(&ctx);
-  mbedtls_sha256_starts(&ctx, 0);
-  mbedtls_sha256_update(&ctx, salt, SALT_BYTES);
-  mbedtls_sha256_update(&ctx, (const uint8_t *)password, strlen(password));
-  mbedtls_sha256_finish(&ctx, out);
-
-  for (uint32_t i = 1; i < HASH_ITERATIONS; i++) {
-    mbedtls_sha256_starts(&ctx, 0);
-    mbedtls_sha256_update(&ctx, out, 32);
-    mbedtls_sha256_update(&ctx, salt, SALT_BYTES);
-    mbedtls_sha256_finish(&ctx, out);
-  }
-  mbedtls_sha256_free(&ctx);
-}
-
 static bool loadStoredHash(char *buf, size_t buf_size) {
   auto cfg = Supla::Storage::ConfigInstance();
   if (!cfg) return false;
@@ -89,11 +60,15 @@ static bool loadStoredHash(char *buf, size_t buf_size) {
 }
 
 bool Z2S_telnetHasPassword() {
+  if (Z2S_authHasPassword()) return true;
   char stored[STORED_HASH_LEN + 1];
   return loadStoredHash(stored, sizeof(stored));
 }
 
 static bool verifyPassword(const char *password) {
+  // the gateway password replaces a separate telnet password
+  if (Z2S_authHasPassword()) return Z2S_authCheckPassword(password);
+
   char stored[STORED_HASH_LEN + 1];
   if (!loadStoredHash(stored, sizeof(stored))) return false;
 
@@ -105,11 +80,9 @@ static bool verifyPassword(const char *password) {
     return false;
 
   uint8_t actual[32];
-  hashPassword(password, salt, actual);
+  Z2S_authHash(password, salt, actual);
 
-  uint8_t diff = 0;                       // constant-time compare
-  for (size_t i = 0; i < 32; i++) diff |= actual[i] ^ expected[i];
-  return diff == 0;
+  return Z2S_Auth::sameBytes(actual, expected, sizeof(actual));
 }
 
 bool Z2S_telnetSetPassword(const char *password) {
@@ -117,6 +90,8 @@ bool Z2S_telnetSetPassword(const char *password) {
   if (!cfg) return false;
 
   if (!password || !*password) {
+    char stored[STORED_HASH_LEN + 1];
+    if (!loadStoredHash(stored, sizeof(stored))) return true;
     cfg->eraseKey(Z2S_TELNET_PASSWORD_KEY);
     cfg->commit();
     log_i("Telnet password removed");
@@ -130,41 +105,18 @@ bool Z2S_telnetSetPassword(const char *password) {
   uint8_t salt[SALT_BYTES];
   esp_fill_random(salt, sizeof(salt));
   uint8_t digest[32];
-  hashPassword(password, salt, digest);
+  Z2S_authHash(password, salt, digest);
 
   char stored[STORED_HASH_LEN + 1];
   memcpy(stored, "v1$", 3);
-  toHex(salt, SALT_BYTES, stored + 3);
+  Z2S_Auth::toHex(salt, SALT_BYTES, stored + 3);
   stored[3 + SALT_BYTES * 2] = '$';
-  toHex(digest, 32, stored + 3 + SALT_BYTES * 2 + 1);
+  Z2S_Auth::toHex(digest, 32, stored + 3 + SALT_BYTES * 2 + 1);
 
   if (!cfg->setString(Z2S_TELNET_PASSWORD_KEY, stored)) return false;
   cfg->commit();
   log_i("Telnet password updated");
   return true;
-}
-
-void Z2S_telnetApplyPendingPassword() {
-  auto cfg = Supla::Storage::ConfigInstance();
-  if (!cfg) return;
-
-  char pending[Z2S_TELNET_PASSWORD_MAX_LEN + 2] = {};
-  if (!cfg->getString(Z2S_TELNET_NEW_PASSWORD_KEY, pending, sizeof(pending)))
-    return;
-
-  if (pending[0] != '\0') {
-    if (strcasecmp(pending, "clear") == 0) {
-      Z2S_telnetSetPassword(nullptr);
-    } else if (!Z2S_telnetSetPassword(pending)) {
-      log_e("Telnet password from config mode rejected (length %u..%u)",
-            (unsigned)Z2S_TELNET_PASSWORD_MIN_LEN,
-            (unsigned)Z2S_TELNET_PASSWORD_MAX_LEN);
-    }
-  }
-  // never keep the plain-text value
-  memset(pending, 0, sizeof(pending));
-  cfg->eraseKey(Z2S_TELNET_NEW_PASSWORD_KEY);
-  cfg->commit();
 }
 
 /*****************************************************************************/
@@ -183,8 +135,10 @@ static void startSession() {
     s_auth_state = TelnetAuthState::AUTHENTICATED;
     telnet.println("\n\r>Welcome " + telnet.getIP());
     telnet.println(
-      ">WARNING: no telnet password set - anyone on your network can use "
-      "this console.\n\r>Set one with: SET-TELNET-PASSWORD \"your password\"");
+      ">WARNING: no password set - anyone on your network can use this "
+      "console.\n\r>Set the gateway password in the web GUI (Gateway tab, "
+      "Security),\n\r>or one for telnet only: SET-TELNET-PASSWORD \"your "
+      "password\"");
     telnet.println(">Type HELP for commands, QUIT to disconnect.");
     telnet.printf("%s", ">");
   }
@@ -354,7 +308,7 @@ static void onTelnetInput(String str) {
 
 void setupTelnet() {
   // called after every registration; a second begin() can't listen on the port
-  if (is_Telnet_server) return;
+  if (is_Telnet_server || !Z2S_telnetEnabled()) return;
 
   telnet.onConnect(onTelnetConnect);
   telnet.onConnectionAttempt(onTelnetConnectionAttempt);
@@ -370,4 +324,15 @@ void setupTelnet() {
     is_Telnet_server = false;
     log_e("Telnet start failed");
   }
+}
+
+void stopTelnet() {
+  if (!is_Telnet_server) return;
+  telnet.stop();   // also closes an open session
+  is_Telnet_server = false;
+  log_i("Telnet stopped");
+}
+
+void Z2S_telnetEndSession() {
+  if (is_Telnet_server && telnet.isConnected()) telnet.disconnectClient();
 }

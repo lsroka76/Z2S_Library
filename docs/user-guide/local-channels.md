@@ -58,6 +58,8 @@ Without a key, gateways use the older commands on TCP port 1234, as before. They
 
 **Older firmware:** if a gateway doesn't answer on the link, it gets the old TCP command. So you can update the gateways one by one. When all of them have a key and firmware 1.9.53 or newer, turn off `Accept old TCP commands` on each. That closes port 1234.
 
+A new gateway, set up for the first time with firmware 1.9.54 or newer, starts with `Accept old TCP commands` off. Turn it on if an older gateway, or one without a key, has to send commands to it.
+
 ## DS18B20 thermometers
 
 DS18B20 sensors share one data wire, the **1-Wire bus**. Each sensor has its own fixed 64-bit address, so many of them can hang on one GPIO pin. The gateway gives each sensor its own Supla thermometer channel.
