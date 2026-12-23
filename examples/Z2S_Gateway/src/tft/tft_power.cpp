@@ -10,6 +10,10 @@
 // lv_layer_sys() and changes once a minute (with a small drift against
 // image retention); the main screen is not polled, so between minute ticks
 // the panel receives no SPI traffic at all.
+//
+// With a screensaver picture (saver_image) that picture wanders slowly over
+// the black screen instead. The bigger it is, the slower: a step redraws all of
+// it on core 1, where Lua runs too.
 // ============================================================================
 
 #include "tft_config.h"
@@ -44,6 +48,20 @@ lv_obj_t* s_n_date      = nullptr;
 lv_obj_t* s_n_val[2]    = {};
 int32_t   s_n_last_min  = -1;
 uint8_t   s_n_drift     = 0;
+
+// Screensaver picture
+bool      s_saver       = false;       // instead of the night clock
+lv_obj_t* s_s_img       = nullptr;     // nullptr = still loading
+int32_t   s_s_x = 0, s_s_y = 0;
+int32_t   s_s_dx = 1, s_s_dy = 1;      // direction, kept from one sleep to the next
+uint32_t  s_s_step_at   = 0;
+
+constexpr uint32_t SAVER_STEP_MS  = 100;     // 1 px, for a small picture
+constexpr uint32_t SAVER_BYTES_MS = 200;     // at most so many bytes drawn per ms
+constexpr uint32_t SAVER_FULL_MS  = 10000;   // no room to move: only a small drift
+constexpr int32_t  SAVER_DRIFT    = 8;
+constexpr uint32_t SAVER_HOP_MS   = 60000;   // animations off: a hop once a minute
+constexpr int32_t  SAVER_HOP      = 40;
 
 constexpr uint32_t NIGHT_CLOCK_COL = 0x5B6776;
 constexpr uint32_t NIGHT_TEXT_COL  = 0x3C4652;
@@ -122,11 +140,29 @@ void nightUpdate(bool force) {
   }
 }
 
-void enterSleep() {
-  modalClose();
-  s_state = P_SLEEP;
+// One axis: moves by n px and turns round at the ends. A picture (nearly) as
+// big as the screen drifts a little over the edges.
+void saverMove(int32_t& pos, int32_t& dir, int32_t size, int32_t screen, int32_t n) {
+  int32_t lo = 0, hi = screen - size;
+  if (hi < 2 * SAVER_DRIFT) {
+    lo = hi / 2 - SAVER_DRIFT;
+    hi = lo + 2 * SAVER_DRIFT;
+  }
+  pos += dir * n;
+  if (pos >= hi) { pos = LV_MAX(2 * hi - pos, lo); dir = -1; }
+  if (pos <= lo) { pos = LV_MIN(2 * lo - pos, hi); dir = 1; }
+}
+
+void saverStop() {
+  if (s_s_img) lv_obj_delete(s_s_img);
+  s_s_img = nullptr;
+  s_saver = false;
+}
+
+void showClockOrBlack() {
   if ((s_d.flags & TFT_DISP_FLAG_NIGHT_CLOCK) && s_d.night_brightness > 0) {
     setHidden(s_night, false);
+    setHidden(s_n_box, false);
     nightUpdate(true);
     s_bl_target = s_d.night_brightness;
   } else {
@@ -137,6 +173,55 @@ void enterSleep() {
   }
 }
 
+// 50 ms tick while asleep
+void saverTick() {
+  const uint32_t now = lv_tick_get();
+  if (!s_s_img) {
+    TftImagePtr img;
+    const TftImageState st = tftImageGet(s_d.saver_image, img);
+    if (st == TFT_IMG_LOADING) return;
+    if (st == TFT_IMG_READY) s_s_img = pictureCreate(s_night, img, SCR_W, SCR_H);
+    if (!s_s_img) {                      // deleted, damaged or no memory
+      saverStop();
+      showClockOrBlack();
+      return;
+    }
+    // start anywhere: always the same place would burn in
+    saverMove(s_s_x, s_s_dx, img->w, SCR_W, static_cast<int32_t>(now / 7 % SCR_W));
+    saverMove(s_s_y, s_s_dy, img->h, SCR_H, static_cast<int32_t>(now / 11 % SCR_H));
+    lv_obj_set_pos(s_s_img, s_s_x, s_s_y);
+    s_s_step_at = now;
+    return;
+  }
+
+  const int32_t w = lv_image_get_src_width(s_s_img), h = lv_image_get_src_height(s_s_img);
+  int32_t  n    = 1;
+  uint32_t wait = LV_MAX(SAVER_STEP_MS, static_cast<uint32_t>(w) * h * 2 / SAVER_BYTES_MS);
+  if (SCR_W - w < 2 * SAVER_DRIFT && SCR_H - h < 2 * SAVER_DRIFT) {
+    wait = SAVER_FULL_MS;
+  } else if (s_d.flags & TFT_DISP_FLAG_NO_ANIM) {
+    wait = SAVER_HOP_MS;
+    n = SAVER_HOP;
+  }
+  if (now - s_s_step_at < wait) return;
+  s_s_step_at = now;
+  saverMove(s_s_x, s_s_dx, w, SCR_W, n);
+  saverMove(s_s_y, s_s_dy, h, SCR_H, n);
+  lv_obj_set_pos(s_s_img, s_s_x, s_s_y);
+}
+
+void enterSleep() {
+  modalClose();
+  s_state = P_SLEEP;
+  TftImageInfo info;
+  s_saver = s_d.night_brightness > 0 && tftImageInfo(s_d.saver_image, info);
+  if (!s_saver) { showClockOrBlack(); return; }
+  setHidden(s_n_box, true);
+  setHidden(s_night, false);
+  s_bl_target = s_d.night_brightness;
+  saverTick();                           // asks for the picture
+}
+
 void wakeUp() {
   const bool was_asleep = (s_state == P_SLEEP);
   s_state = P_ACTIVE;
@@ -144,6 +229,7 @@ void wakeUp() {
   s_bl_target = s_d.active_brightness;
   applyBacklight(s_bl_target);                 // snap up, no fade
   if (was_asleep) {
+    saverStop();
     setHidden(s_night, true);
     setHidden(s_n_box, false);
     if (s_d.flags & TFT_DISP_FLAG_AUTO_HOME) goHome();
@@ -230,7 +316,8 @@ void powerTick50ms() {
       if (sleep_ms && idle_ms >= sleep_ms) enterSleep();
       break;
     case P_SLEEP:
-      if (!lv_obj_has_flag(s_n_box, LV_OBJ_FLAG_HIDDEN)) nightUpdate(false);
+      if (s_saver) saverTick();
+      else if (!lv_obj_has_flag(s_n_box, LV_OBJ_FLAG_HIDDEN)) nightUpdate(false);
       break;
   }
 

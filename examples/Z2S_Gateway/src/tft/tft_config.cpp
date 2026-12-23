@@ -37,6 +37,7 @@ bool tftConfigSanitize(TftConfigFile& cfg) {
   if (d.night_brightness > 30)   d.night_brightness = 30;
   if (d.rotation != 1 && d.rotation != 3) d.rotation = 1;
   if (d.default_page > TFT_MAX_PAGES) d.default_page = 0;
+  if (d.saver_image > TFT_IMAGES_MAX) d.saver_image = 0;
   if (d.sleep_timeout_s != 0 && d.dim_timeout_s != 0 &&
       d.sleep_timeout_s < d.dim_timeout_s) {
     d.sleep_timeout_s = d.dim_timeout_s;

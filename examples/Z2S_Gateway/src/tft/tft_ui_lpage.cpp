@@ -1,6 +1,6 @@
 // ============================================================================
 // Z2S TFT - pages filled by the Lua script (z2s.tft_page): value, list,
-// cards, chart, text and icon blocks on a 4 x 4 grid. UI task only; the data
+// cards, chart, text, icon and image blocks on a 4 x 4 grid. UI task only; the data
 // comes from tft_pages.h.
 //
 // A page is rebuilt when the script describes it again; after z2s.tft_set()
@@ -31,6 +31,8 @@ struct BlockUi {
   uint8_t   type   = 0;
   int32_t   w      = 0, h = 0;
   bool      stale  = false;
+  uint8_t   img_slot  = 0;           // image: what is drawn
+  uint8_t   img_state = TFT_IMG_MISSING;
   char      id[TFT_LP_ID_LEN] = {};
   // tappable parts (rows, cards, headlines), relative to the block
   uint8_t   items  = 0;
@@ -43,6 +45,7 @@ uint8_t     s_n          = 0;
 uint8_t     s_page       = 0;        // 1..12
 uint32_t    s_layout_rev = 0;
 uint32_t    s_changes    = 0;
+uint32_t    s_img_changes = 0;
 uint16_t    s_tap_mask   = 0;
 lv_obj_t*   s_parent     = nullptr;
 TftLpBlock* s_data       = nullptr;  // copy of the block being drawn (LVGL pool)
@@ -305,6 +308,45 @@ void drawIcon(BlockUi& b, const TftLpBlock& d) {
   const int32_t s = (room >= 64) ? 64 : (room >= 40) ? 40 : 24;
   icon(b.obj, v.icon, (b.w - s) / 2, y + (bottom - y - s) / 2, s, rgb(v.color, COL_TEXT),
        v.anim);
+}
+
+// ---------------------------------------------------------------------------
+// image: a picture uploaded in the web editor. It arrives a moment after it is
+// asked for (lpagePoll draws the block again then).
+// ---------------------------------------------------------------------------
+void drawImage(BlockUi& b, const TftLpBlock& d) {
+  const TftLpValue& v = d.u.value;
+  // on its own it needs no panel around it
+  const bool bare = !d.title[0] && !v.sub[0];
+  lv_obj_set_style_bg_opa(b.obj, bare ? LV_OPA_TRANSP : LV_OPA_COVER, 0);
+  lv_obj_set_style_border_width(b.obj, bare ? 0 : 1, 0);
+  const int32_t edge = bare ? 0 : 1;                  // children start inside the border
+  int32_t y = d.title[0] ? titleLine(b, d) : (bare ? 0 : 6);
+  int32_t bottom = b.h - (bare ? 0 : 6);
+  if (v.sub[0]) {
+    bottom -= lineH(&z2s_font_14);
+    label(b.obj, &z2s_font_14, COL_TEXT, v.sub, 6, bottom, b.w - 12, LV_TEXT_ALIGN_CENTER);
+    bottom -= 2;
+  }
+
+  TftImagePtr img;
+  b.img_slot = tftImageFind(v.value);
+  b.img_state = tftImageGet(b.img_slot, img);
+  if (b.img_state == TFT_IMG_LOADING) return;
+  if (b.img_state == TFT_IMG_READY) {
+    if (lv_obj_t* o = pictureCreate(b.obj, img, b.w - (bare ? 0 : 12), bottom - y)) {
+      const int32_t w = lv_image_get_src_width(o), h = lv_image_get_src_height(o);
+      lv_obj_set_pos(o, (b.w - w) / 2 - edge, y + (bottom - y - h) / 2 - edge);
+      return;
+    }
+  }
+  char msg[48];
+  if (b.img_state == TFT_IMG_DAMAGED) snprintf(msg, sizeof(msg), "%s: damaged file", v.value);
+  else if (b.img_state != TFT_IMG_MISSING) snprintf(msg, sizeof(msg), "%s: low memory", v.value);
+  else if (v.value[0]) snprintf(msg, sizeof(msg), "No image \"%s\"", v.value);
+  else return;
+  label(b.obj, &z2s_font_14, COL_DIM, msg, 2, y + (bottom - y - lineH(&z2s_font_14)) / 2, b.w - 4,
+        LV_TEXT_ALIGN_CENTER);
 }
 
 // ---------------------------------------------------------------------------
@@ -917,6 +959,7 @@ void drawBlock(uint8_t i) {
     case TFT_LP_CHART:    drawChart(b, d); break;
     case TFT_LP_TEXT:     drawText(b, d);  break;
     case TFT_LP_ICON:     drawIcon(b, d);  break;
+    case TFT_LP_IMAGE:    drawImage(b, d); break;
     default: break;
   }
 }
@@ -955,6 +998,24 @@ void buildAll() {
   applyTapMask();
 }
 
+// A picture was loaded, stored or deleted
+void pollImages() {
+  const uint32_t c = tftImageChangeCount();
+  const bool changed = c != s_img_changes;
+  s_img_changes = c;
+  for (uint8_t i = 0; i < s_n; ++i) {
+    const BlockUi& b = s_b[i];
+    if (b.type != TFT_LP_IMAGE) continue;
+    bool redraw = changed;
+    if (!redraw && b.img_state != TFT_IMG_READY && b.img_slot) {
+      TftImagePtr img;
+      redraw = tftImageGet(b.img_slot, img) != b.img_state;
+      if (redraw) { drawBlock(i); continue; }          // img keeps it alive until then
+    }
+    if (redraw) drawBlock(i);
+  }
+}
+
 }  // namespace
 
 // ============================================================================
@@ -964,12 +1025,14 @@ void lpageBuild(lv_obj_t* parent, uint8_t page_index) {
   s_parent  = parent;
   s_page    = page_index + 1;
   s_changes = tftLpChangeCount();
+  s_img_changes = tftImageChangeCount();
   buildAll();
   lpageTick1s();                     // old data is grey from the start
 }
 
 void lpagePoll() {
   if (tftLpTapMask() != s_tap_mask) applyTapMask();
+  pollImages();
   const uint32_t c = tftLpChangeCount();
   if (c == s_changes) return;
   s_changes = c;

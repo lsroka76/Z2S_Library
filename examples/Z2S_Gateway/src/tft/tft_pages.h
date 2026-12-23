@@ -37,6 +37,7 @@ enum TftLpType : uint8_t {
   TFT_LP_CHART,
   TFT_LP_TEXT,
   TFT_LP_ICON,
+  TFT_LP_IMAGE,
   TFT_LP_TYPE_COUNT
 };
 
@@ -139,6 +140,7 @@ struct TftLpBlock {
   uint32_t updated_s;                // uptime of the last update, set by the store
   union {
     TftLpValue value;                // also TFT_LP_ICON (icon, anim, color, sub)
+                                     // and TFT_LP_IMAGE (value = its name, sub)
     TftLpList  list;
     TftLpCards cards;
     TftLpChart chart;

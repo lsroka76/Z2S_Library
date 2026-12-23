@@ -12,6 +12,7 @@
 #include <lvgl.h>
 #include "tft_driver.h"
 #include "tft_fonts.h"
+#include "tft_images.h"
 #include "tft_z2s_bridge.h"
 
 namespace tftui {
@@ -137,6 +138,10 @@ void lpageGlobalPoll();         // 250 ms on every view: z2s.tft_show()
 // nullptr; a font symbol, or nullptr
 const lv_image_dsc_t* iconImage(uint16_t id, int32_t size);
 const char* iconSymbol(uint16_t id);
+
+// Uploaded picture (tft_ui_image.cpp) as an lv_image that holds on to its
+// pixels; scaled down to fit max_w x max_h. nullptr when PSRAM is short.
+lv_obj_t* pictureCreate(lv_obj_t* parent, const TftImagePtr& img, int32_t max_w, int32_t max_h);
 
 // ---------------------------------------------------------------------------
 // Modals (tft_ui_modals.cpp) - one shared thermostat and one slider overlay

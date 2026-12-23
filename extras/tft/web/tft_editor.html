@@ -33,6 +33,12 @@ button:disabled{opacity:.5;cursor:default}
 .slot{border:1px solid var(--line);border-radius:6px;padding:10px;margin-top:10px}
 .slot.sel{border-color:var(--acc)}
 .slot h3{margin:0 0 8px;font-size:13px}
+.imgs{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:10px}
+.imgs>div{border:1px solid var(--line);border-radius:6px;padding:8px;width:176px;display:flex;flex-direction:column;gap:6px;font-size:12px;color:var(--mut)}
+.imgs b{color:var(--txt);font-size:13px}
+.pic{width:158px;height:106px;background:#000;border-radius:4px;object-fit:contain}
+#new{display:flex;gap:16px;flex-wrap:wrap}
+#new canvas{background:#000;border:1px solid var(--line);border-radius:4px;max-width:100%;align-self:flex-start}
 .muted{color:var(--mut);font-size:12px}
 @media(max-width:560px){.prev{transform:scale(.66);margin-bottom:-80px}}
 </style>
@@ -51,6 +57,14 @@ button:disabled{opacity:.5;cursor:default}
 <section>
 <h2>Display</h2>
 <div class="grid" id="disp"></div>
+</section>
+<section>
+<h2>Images</h2>
+<div class="imgs" id="imgs"></div>
+<p><button id="bPic">Add image...</button> <span id="ist" class="muted"></span></p>
+<input id="fPic" type="file" accept="image/*" hidden>
+<div id="new" hidden></div>
+<p class="muted">For the screensaver (choose it under Display; a logo usually needs 10-20 % brightness) and for Lua pages: {type = "image", src = "name"}. The browser scales the picture, the gateway stores it at once, without "Save to gateway".</p>
 </section>
 <section>
 <h2>Custom pages</h2>
@@ -105,7 +119,8 @@ function drawDisplay(){const D=8,d=$("disp");d.innerHTML="";
  ["Sleep after (s, 0 = never)",num(u16(D+2),0,36000,v=>w16(D+2,v))],
  ["Active brightness %",num(u8(D+4),10,100,v=>w8(D+4,v))],
  ["Dimmed brightness %",num(u8(D+5),0,50,v=>w8(D+5,v))],
- ["Night clock brightness % (0 = off)",num(u8(D+12),0,30,v=>w8(D+12,v))],
+ ["Night clock / screensaver brightness % (0 = off)",num(u8(D+12),0,30,v=>w8(D+12,v))],
+ ["Screensaver",sel(saverOpts(),u8(D+13),v=>w8(D+13,v))],
  ["Rotation",sel([[1,"Landscape"],[3,"Landscape, flipped"]],u8(D+6),v=>w8(D+6,v))],
  ["Start page",sel([[0,"Home"],...Array.from({length:NP},(_,i)=>[i+1,"Page "+(i+1)])],u8(D+8),v=>w8(D+8,v))],
  ["Home card 1",sel(chOpts(),u8(D+10),v=>w8(D+10,v))],
@@ -154,6 +169,69 @@ function drawPage(){const o=PG+curPage*PGS,tp=u8(o),p=$("page");p.innerHTML="";
  top.append(el("div",{className:"prev",id:"prev"}),f);p.append(top);drawPreview();
  if(TPLN[tp]){if(curSlot>=TPLN[tp])curSlot=0;p.append(drawSlot(curSlot))}}
 
+// ---- images ----------------------------------------------------------------
+let imgs={images:[]},pic=null,imgBusy=false;
+const kb=n=>Math.round(n/1024)+" KB",wait=ms=>new Promise(r=>setTimeout(r,ms));
+const bytes=i=>i.w*i.h*(i.alpha?3:2);
+function ist(t,c){const s=$("ist");s.textContent=t;s.style.color=c||""}
+function saverOpts(){const v=u8(8+13),o=[[0,"Night clock"]];for(const i of imgs.images)o.push([i.slot,"Image: "+i.name]);
+ if(v&&!o.some(x=>x[0]==v))o.push([v,"Image "+v+" (missing)"]);return o}
+// gateway format <-> canvas: RGB565 little-endian, then opacity when there is any
+function unpack(ab,i){const c=el("canvas",{width:i.w,height:i.h}),x=c.getContext("2d"),d=x.createImageData(i.w,i.h),v=new DataView(ab),n=i.w*i.h;
+ for(let k=0;k<n;k++){const p=v.getUint16(k*2,true),r=p>>11,g=p>>5&63,b=p&31;
+  d.data[k*4]=r<<3|r>>2;d.data[k*4+1]=g<<2|g>>4;d.data[k*4+2]=b<<3|b>>2;d.data[k*4+3]=i.alpha?v.getUint8(n*2+k):255}
+ x.putImageData(d,0,0);return c}
+function pack(c){const d=c.getContext("2d").getImageData(0,0,c.width,c.height).data,n=c.width*c.height;
+ let alpha=false;for(let k=3;k<d.length;k+=4)if(d[k]<250){alpha=true;break}
+ const a=new ArrayBuffer(n*(alpha?3:2)),v=new DataView(a);
+ const q=(x,m)=>Math.round(x*m/255);
+ for(let k=0;k<n;k++){v.setUint16(k*2,q(d[k*4],31)<<11|q(d[k*4+1],63)<<5|q(d[k*4+2],31),true);if(alpha)v.setUint8(n*2+k,d[k*4+3])}
+ return{alpha,data:a}}
+async function loadImgs(){const r=await fetch("/api/tft/images",{cache:"no-store"});if(!r.ok)throw"HTTP "+r.status;imgs=await r.json()}
+async function drawImgs(){const box=$("imgs"),list=imgs.images;box.innerHTML="";
+ ist(list.length?list.length+" of "+imgs.max+" images, "+kb(imgs.used)+" of "+kb(imgs.max_total)+" used":"No images yet");
+ const cards=list.map(i=>{const p=el("div",{className:"pic"});
+  box.append(el("div",null,p,el("b",{textContent:i.name}),i.w+" x "+i.h+", "+kb(bytes(i)),
+   el("button",{textContent:"Delete",on:{click:()=>delImg(i)}})));return p});
+ for(let k=0;k<list.length;k++){try{const r=await fetch("/api/tft/image?slot="+list[k].slot,{cache:"no-store"});if(!r.ok)continue;
+  const ab=await r.arrayBuffer();if(ab.byteLength<bytes(list[k]))continue;
+  const c=unpack(ab,list[k]);c.className="pic";cards[k].replaceWith(c)}catch(e){}}}
+// after an upload or a delete: until loopTask is done with the file
+async function settle(){for(let n=0;n<60;n++){await wait(400);try{await loadImgs();if(!imgs.busy)break}catch(e){}}
+ if(buf)drawDisplay();await drawImgs();if(imgs.busy)throw"the gateway is still busy";if(imgs.error)throw imgs.error}
+async function imgPost(url,body,t){if(imgBusy)return false;imgBusy=true;ist(t);let ok=false;try{
+ const r=await fetch(url,{method:"POST",headers:{"Content-Type":"application/octet-stream"},body});
+ const x=await r.text();if(!r.ok)throw x||("HTTP "+r.status);await settle();ok=true}
+ catch(e){ist("Failed: "+e,"#ef4444")}imgBusy=false;return ok}
+async function delImg(i){if(confirm("Delete "+i.name+"?"))await imgPost("/api/tft/image_delete?slot="+i.slot,null,"Deleting...")}
+function openPic(f){const im=new Image(),u=URL.createObjectURL(f);
+ im.onerror=()=>{URL.revokeObjectURL(u);ist("This browser can't read "+f.name,"#ef4444")};
+ im.onload=()=>{URL.revokeObjectURL(u);const svg=/svg/.test(f.type),w=im.naturalWidth||300,h=im.naturalHeight||300;
+  const name=f.name.replace(/\.[^.]*$/,"").replace(/[łŁ]/g,"l").normalize("NFD").toLowerCase().replace(/[\u0300-\u036f]/g,"").replace(/[^a-z0-9_-]+/g,"-").replace(/^-+|-+$/g,"").slice(0,15)||"image";
+  pic={im,w,h,svg,name,mw:Math.min(480,svg?200:w),mh:Math.min(320,svg?200:h)};drawNew()};
+ im.src=u}
+function drawNew(){const b=$("new");b.innerHTML="";b.hidden=!pic;if(!pic)return;
+ const inf=el("p",{className:"muted"}),cv=el("canvas"),go=el("button",{className:"ok",textContent:"Upload"});
+ const render=()=>{let k=Math.min(pic.mw/pic.w,pic.mh/pic.h);if(!pic.svg)k=Math.min(k,1);
+  cv.width=Math.max(1,Math.round(pic.w*k));cv.height=Math.max(1,Math.round(pic.h*k));
+  const x=cv.getContext("2d");let src=pic.im,w=pic.w,h=pic.h;
+  // halve big photos step by step, one big step looks rough in some browsers
+  while(!pic.svg&&w>cv.width*2&&h>cv.height*2){const t=el("canvas",{width:w>>1,height:h>>1});t.getContext("2d").drawImage(src,0,0,t.width,t.height);src=t;w=t.width;h=t.height}
+  x.imageSmoothingQuality="high";x.drawImage(src,0,0,cv.width,cv.height);
+  const p=pack(cv),n=p.data.byteLength,old=imgs.images.find(i=>i.name==pic.name),left=imgs.max_total-imgs.used+(old?bytes(old):0);
+  const max=Math.min(left,imgs.ram_free);
+  inf.textContent=cv.width+" x "+cv.height+", "+kb(n)+(p.alpha?", transparent":"")+(n>max?" - too big, at most "+kb(max)+" now":"")+(old?" - replaces "+pic.name:"");
+  inf.style.color=n>max?"#ef4444":"";go.disabled=n>max||!pic.name};
+ const dim=(v,max,cb)=>{const i=el("input",{type:"number",min:1,max:max,value:v});i.onchange=()=>{i.value=Math.min(max,Math.max(1,Math.round(+i.value)||1));cb(+i.value);render()};return i};
+ const nm=el("input",{type:"text",maxLength:15,value:pic.name});nm.oninput=()=>{nm.value=nm.value.toLowerCase().replace(/[^a-z0-9_-]/g,"");pic.name=nm.value;render()};
+ go.onclick=async()=>{const p=pack(cv),q=new URLSearchParams({name:pic.name,w:cv.width,h:cv.height,alpha:p.alpha?1:0});
+  go.disabled=true;if(await imgPost("/api/tft/image?"+q,p.data,"Uploading...")){pic=null;drawNew()}else go.disabled=false};
+ const f=el("div",{className:"grid",style:"flex:1;min-width:220px;align-content:start"},el("label",null,"Name (a-z 0-9 _ -)",nm),
+  el("label",null,"Max width",dim(pic.mw,480,v=>pic.mw=v)),el("label",null,"Max height",dim(pic.mh,320,v=>pic.mh=v)));
+ b.append(cv,el("div",{style:"flex:1;min-width:240px"},f,inf,go," ",el("button",{textContent:"Cancel",on:{click:()=>{pic=null;drawNew()}}})));render()}
+$("bPic").onclick=()=>$("fPic").click();
+$("fPic").onchange=e=>{const f=e.target.files[0];if(f)openPic(f);e.target.value=""};
+
 function drawAll(){drawDisplay();drawTabs();drawPage()}
 function setBuf(ab){if(ab.byteLength!=SZ)throw"size "+ab.byteLength;const v=new DataView(ab);
  if(v.getUint32(0,true)!=MAGIC||v.getUint16(4,true)!=VER)throw"not a TFT layout v2";buf=ab;dv=v}
@@ -161,7 +239,8 @@ async function load(){st("Loading...");try{
  const [c,l]=await Promise.all([fetch("/api/tft/channels",{cache:"no-store"}),fetch("/api/tft/config",{cache:"no-store"})]);
  if(!c.ok||!l.ok)throw"HTTP "+(c.ok?l.status:c.status);
  chans=(await c.json()).channels||[];chMap={};for(const x of chans)chMap[x.ch]=x;
- setBuf(await l.arrayBuffer());dirty=false;$("bSave").disabled=true;drawAll();st("Loaded ("+chans.length+" channels)","#22c55e")}
+ try{await loadImgs()}catch(e){imgs={images:[]};ist("Images: "+e,"#ef4444")}
+ setBuf(await l.arrayBuffer());dirty=false;$("bSave").disabled=true;drawAll();if(imgs.max)drawImgs();st("Loaded ("+chans.length+" channels)","#22c55e")}
  catch(e){st("Load failed: "+e,"#ef4444")}}
 async function save(){$("bSave").disabled=true;st("Saving...");try{
  const r=await fetch("/api/tft/config",{method:"POST",headers:{"Content-Type":"application/octet-stream"},body:buf});

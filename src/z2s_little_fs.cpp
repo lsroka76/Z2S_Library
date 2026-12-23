@@ -828,6 +828,49 @@ size_t Z2S_loadBufferFromFile(
 
 /*****************************************************************************/
 
+bool Z2S_appendFile(
+  const char *z2s_file_name, const uint8_t *z2s_data, size_t z2s_size,
+  bool first) {
+
+  if (!z2s_file_name || !z2s_data || z2s_size == 0) {
+    return false;
+  }
+
+  char file_name[Z2S_FS_PATH_MAX] = {};
+  if (!buildGatewayPath(file_name, sizeof(file_name), z2s_file_name)) {
+    return false;
+  }
+
+  FsMutexGuard guard;
+  if (!guard.locked()) {
+    log_e("Z2S LittleFs: mutex timeout appending to \"%s\"!", z2s_file_name);
+    return false;
+  }
+
+  if (!ensureMountedLocked(false) || !ensureGatewayDirLocked()) {
+    return false;
+  }
+
+  File file = LittleFS.open(file_name, first ? "w" : "a");
+  if (!file) {
+    log_e("Z2S LittleFs: failed to open \"%s\" for append", file_name);
+    return false;
+  }
+
+  const size_t written = file.write(z2s_data, z2s_size);
+  file.flush();
+  file.close();
+
+  if (written != z2s_size) {
+    log_e("Z2S LittleFs: short write for \"%s\" (%u/%u B)",
+          z2s_file_name, (unsigned)written, (unsigned)z2s_size);
+    return false;
+  }
+  return true;
+}
+
+/*****************************************************************************/
+
 bool Z2S_deleteFile(const char *z2s_file_name) {
 
   char file_name[Z2S_FS_PATH_MAX] = {};

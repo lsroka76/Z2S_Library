@@ -6,6 +6,7 @@
 // (binary PPM, 480x320) after each step. Build: see Makefile.
 // ============================================================================
 
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <cstdlib>
@@ -21,6 +22,7 @@
 #include "tft_z2s_bridge.h"
 #include "tft_lua.h"
 #include "tft_pages.h"
+#include "tft_images.h"
 #include "sim_lua.h"
 
 // ---------------------------------------------------------------------------
@@ -284,6 +286,7 @@ static std::string g_console =
     "watch 12:on_change registered\n"
     "[ERR humidity] attempt to compare nil with number\n"
     "pump cycle 3/12 done\n";
+uint32_t tftSimMs() { return simMs(); }
 uint32_t tftSimUptimeS() { return simMs() / 1000U + 3600U; }
 void tftLuaReadStatus(TftLuaStatus& st) {
   st = TftLuaStatus();
@@ -345,6 +348,7 @@ static void run(uint32_t ms) {
       if (s_reload) { s_reload = false; tftUiReloadLayout(); }
       tftUiTick50ms();
     }
+    tftImagesLoop();
     lv_timer_handler();
     simLuaTaps();
   }
@@ -611,6 +615,180 @@ static int animScreens(const char* dir) {
   return errors || simLuaErrors() ? 1 : 0;
 }
 
+// Uploaded pictures: "./z2s_tft_sim out image"
+extern size_t g_sim_img_ram;          // tft_images.cpp: free PSRAM and LittleFS
+extern size_t g_sim_img_fs;
+
+// A test picture as the browser sends it: a ring with a bar, on nothing
+// (alpha) or on a colour gradient
+static const char* upload(const char* name, int w, int h, bool alpha) {
+  TftImageInfo i;
+  snprintf(i.name, sizeof(i.name), "%s", name);
+  i.w = w; i.h = h; i.alpha = alpha;
+  if (const char* e = tftImageCheck(i)) return e;
+  uint8_t* px = tftImageAlloc(i.bytes());
+  const float r = (w < h ? w : h) / 2.0f;
+  for (int y = 0; y < h; ++y) {
+    for (int x = 0; x < w; ++x) {
+      const float dx = x + 0.5f - w / 2.0f, dy = y + 0.5f - h / 2.0f, d = sqrtf(dx * dx + dy * dy);
+      const float edge = fminf(r - d, d - r * 0.72f);               // the ring, smooth edges
+      const float bar  = fminf(r * 0.12f - fabsf(dx), r * 0.5f - fabsf(dy));
+      const float a = fmaxf(0.0f, fminf(1.0f, fmaxf(edge, bar) + 0.5f));
+      const int bg[3] = {x * 31 / w, y * 40 / h, 12}, fg[3] = {2, 52, 8};   // 5, 6, 5 bits
+      int c[3];
+      for (int k = 0; k < 3; ++k) c[k] = alpha ? fg[k] : static_cast<int>(bg[k] + (fg[k] - bg[k]) * a);
+      const uint16_t p = static_cast<uint16_t>(c[0] << 11 | c[1] << 5 | c[2]);
+      memcpy(px + (y * w + x) * 2, &p, 2);
+      if (alpha) px[w * h * 2 + y * w + x] = static_cast<uint8_t>(a * 255);
+    }
+  }
+  const char* e = tftImageSubmit(i, px);
+  if (e) tftImageFree(px);
+  return e;
+}
+
+static int imageScreens(const char* dir) {
+  int errors = 0;
+  auto expect = [&](const char* what, bool ok) {
+    printf("  %s: %s\n", ok ? "ok" : "FAILED", what);
+    if (!ok) errors++;
+  };
+  auto refused = [&](const char* what, const char* e) {
+    printf("  %s: %s (%s)\n", e ? "ok" : "FAILED", what, e ? e : "accepted");
+    if (!e) errors++;
+  };
+  auto sent = [](uint32_t ms) { const uint32_t p = s_sent_px; run(ms); return s_sent_px - p; };
+  auto lit = []() {                                        // where the picture is
+    lv_refr_now(nullptr);
+    int x0 = W, y0 = H, x1 = -1, y1 = -1;
+    for (int i = 0; i < W * H; ++i) if (s_fb[i]) {
+      x0 = LV_MIN(x0, i % W); x1 = LV_MAX(x1, i % W); y0 = LV_MIN(y0, i / W); y1 = LV_MAX(y1, i / W);
+    }
+    return lv_area_t{x0, y0, x1, y1};
+  };
+  auto settings = [](uint8_t saver, uint8_t night, uint8_t set, uint8_t clear) {
+    TftConfigFile c;
+    tftConfigCopyOut(c);
+    c.display.saver_image = saver;
+    c.display.night_brightness = night;
+    c.display.flags = (c.display.flags | set) & ~clear;
+    tftConfigCommit(c);
+    run(600);
+  };
+  auto sleep = []() { run(301000); };
+  auto wake  = []() { tap(240, 160); };
+
+  // ---- store -------------------------------------------------------------
+  tftImagesBegin();
+  refused("a bad name", upload("Logo!", 10, 10, false));
+  refused("no name", upload("", 10, 10, false));
+  refused("too wide", upload("wide", 481, 10, false));
+  expect("a logo", !upload("logo", 120, 120, true));
+  refused("a second upload while the first is stored", upload("photo", 20, 20, false));
+  run(600);
+  expect("stored in slot 1", tftImageFind("logo") == 1);
+  expect("a full-screen photo", !upload("photo", 480, 320, false)); run(1500);
+  expect("stored in slot 2", tftImageFind("photo") == 2);
+  g_sim_img_fs = 300 * 1024;
+  expect("another one", !upload("big2", 480, 320, true)); run(300);
+  TftImagesStatus st;
+  tftImagesStatus(st);
+  expect("not stored: file system full", !tftImageFind("big2") && !st.busy && st.error[0]);
+  g_sim_img_fs = 3000 * 1024;
+  expect("again with space", !upload("big2", 480, 320, true)); run(1500);
+  refused("over 1 MB in total", upload("big3", 480, 320, true));
+  expect("delete", tftImageDelete(3)); run(100);
+  expect("deleted", !tftImageFind("big2"));
+
+  // ---- image blocks ------------------------------------------------------
+  TftConfigFile c;
+  tftConfigSetDefaults(c);
+  c.pages[0].template_id = c.pages[1].template_id = TFT_TPL_LUA;
+  tftConfigCommit(c);
+  run(600);
+  simLuaLoad("lua/image.lua");
+  tftLpRequestShow(1, true); run(800); shot(dir, "blocks");
+  expect("late upload", !upload("later", 60, 60, true)); run(800);
+  shot(dir, "blocks_late_upload");
+  simLuaEvent("tick1"); run(600); shot(dir, "blocks_changed");
+  tftLpRequestShow(2, true); run(800); shot(dir, "full_page");
+  lv_mem_monitor_t m0, m1;
+  lv_mem_monitor(&m0);
+  for (int i = 0; i < 40; ++i) { tftLpRequestShow(1 + i % 2, true); run(400); }
+  lv_mem_monitor(&m1);
+  expect("40 page changes leave no memory behind", m1.free_size + 512 >= m0.free_size);
+  expect("replace", !upload("logo", 90, 90, false)); run(800);
+  expect("keeps its slot", tftImageFind("logo") == 1);
+  tftLpRequestShow(1, true); run(600); shot(dir, "blocks_replaced");
+  expect("a deleted picture leaves the page", tftImageDelete(1)); run(600);
+  shot(dir, "blocks_deleted");
+
+  // little PSRAM: dropped when nobody shows it, a message when it does not fit
+  g_sim_img_ram = 900 * 1024;
+  nav(0); run(15000);
+  g_sim_img_ram = 500 * 1024;
+  tftLpRequestShow(2, true); run(600); shot(dir, "low_memory");
+  TftImagePtr img;
+  expect("no memory", tftImageGet(2, img) == TFT_IMG_NO_MEMORY);
+  refused("no memory for an upload", upload("big3", 480, 320, false));
+  g_sim_img_ram = 900 * 1024;
+  run(31000); shot(dir, "memory_back");
+  expect("loaded when there is memory again", tftImageGet(2, img) == TFT_IMG_READY);
+  img.reset();
+  g_sim_img_ram = 4096 * 1024;
+
+  // ---- screensaver -------------------------------------------------------
+  expect("logo again", !upload("logo", 120, 120, true)); run(800);
+  const uint8_t logo = tftImageFind("logo");
+  settings(logo, 20, 0, 0);
+  sleep(); shot(dir, "saver");
+  const lv_area_t a0 = lit();
+  expect("only the logo is shown", a0.x2 - a0.x1 < 120 && a0.y2 - a0.y1 < 120 && a0.x2 > a0.x1);
+  const uint32_t px = sent(10000);
+  const lv_area_t a1 = lit();
+  printf("  %d,%d -> %d,%d in 10 s, %u px/s = %u ms of SPI per second at 40 MHz\n",
+         (int)a0.x1, (int)a0.y1, (int)a1.x1, (int)a1.y1, px / 10, px / 10 * 16 / 40000);
+  expect("it moves", a0.x1 != a1.x1 && a0.y1 != a1.y1);
+  expect("slowly", px / 10 < 200000);
+  bool inside = true;
+  for (int i = 0; i < 600; ++i) {
+    run(1000);
+    const lv_area_t a = lit();
+    inside &= a.x2 - a.x1 == a0.x2 - a0.x1 && a.y2 - a.y1 == a0.y2 - a0.y1;
+  }
+  expect("ten minutes inside the screen", inside);
+  shot(dir, "saver_10min");
+  wake(); shot(dir, "saver_woken");
+  expect("the tap wakes the display", g_backlight == 85);
+
+  settings(logo, 20, TFT_DISP_FLAG_NO_ANIM, 0);
+  sleep();
+  expect("animations off: it rests", sent(50000) < 30000 && lit().x2 > 0);
+  expect("and hops once a minute", sent(62000) > 0);
+  wake();
+  settings(tftImageFind("photo"), 30, 0, TFT_DISP_FLAG_NO_ANIM);
+  sleep(); shot(dir, "saver_full");
+  expect("a full-screen picture is drawn rarely", sent(60000) < 7 * W * H + 1000);
+  wake();
+  settings(7, 20, 0, 0);
+  sleep(); shot(dir, "saver_missing");
+  expect("a missing picture: the night clock", lit().x2 > 0 && sent(5000) == 0);
+  wake();
+  settings(logo, 0, 0, 0);
+  sleep();
+  expect("brightness 0: black", lit().x2 < 0 && g_backlight == 0);
+  wake();
+  settings(logo, 20, 0, TFT_DISP_FLAG_NIGHT_CLOCK);
+  tftImageDelete(logo);
+  sleep();
+  expect("no picture and no night clock: black", lit().x2 < 0 && g_backlight == 0);
+  wake();
+  run(500); shot(dir, "home_after");
+
+  printf("\nimage errors: %d, Lua errors: %d\n", errors, simLuaErrors());
+  return errors || simLuaErrors() ? 1 : 0;
+}
+
 // Online update: "./z2s_tft_sim out ota"
 static int otaScreens(const char* dir) {
   const int CHECK_X = 244 + 10 + 46, UPDATE_X = 244 + 108 + 51, BTN_Y = 32 + 44 + 10 + 38 + 20;
@@ -808,6 +986,7 @@ int main(int argc, char** argv) {
   if (argc > 2 && strcmp(argv[2], "lua") == 0) return luaPages(dir);
 
   if (argc > 2 && strcmp(argv[2], "anim") == 0) return animScreens(dir);
+  if (argc > 2 && strcmp(argv[2], "image") == 0) return imageScreens(dir);
   if (argc > 2 && strcmp(argv[2], "ota") == 0) return otaScreens(dir);
   if (argc > 2 && strcmp(argv[2], "config") == 0) return configScreens(dir, disp);
   if (!g_ota_supported) {       // one app slot: the System view without the update part

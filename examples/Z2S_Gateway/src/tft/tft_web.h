@@ -6,6 +6,10 @@
 //   GET  /tft               editor page (gzip, tft_web_assets.h)
 //   GET  /api/tft/config    TftConfigFile, 2568 B little-endian
 //   POST /api/tft/config    same, stored by loopTask (tftGatewayLoop)
+//   GET  /api/tft/images    {"images":[{"slot","name","w","h","alpha"}...], limits, state}
+//   GET  /api/tft/image     ?slot=N: its pixels, see tft_images.h
+//   POST /api/tft/image     ?name=&w=&h=&alpha=0|1, body = the pixels
+//   POST /api/tft/image_delete  ?slot=N
 //   GET  /api/tft/channels  {"channels":[{"ch","name","kind","dev"}...]}
 //
 // plus a "TFT Display" tab in the ESPUI control panel that embeds /tft.
