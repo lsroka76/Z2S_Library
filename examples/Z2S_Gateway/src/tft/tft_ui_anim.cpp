@@ -23,7 +23,8 @@ namespace {
 
 constexpr uint32_t GLIDE_MS   = 300;
 constexpr uint32_t SLIDE_MS   = 250;
-constexpr uint8_t  ANIM_ICONS = 4;
+constexpr uint8_t  ANIM_ICONS = 10;      // on a page, of these
+constexpr uint8_t  FULL_ICONS = 4;       // redrawn as a whole: pulse, blink, spin
 
 constexpr uint32_t PULSE_MS   = 1600;    // full -> faint -> full
 constexpr int32_t  PULSE_LOW  = 70;      // faintest opacity, 0..255
@@ -362,6 +363,9 @@ void iconAnimate(lv_obj_t* obj, uint8_t kind, uint16_t image) {
     for (const Weather& w : WEATHER) if (w.icon == image) weather = &w;
     if (!weather) return;                // nothing to show for an arrow, an umbrella...
   }
+  uint8_t full = 0;
+  for (const IconAnim& a : s_icons) full += a.obj && !a.weather;
+  if (!weather && full >= FULL_ICONS) return;
   for (IconAnim& a : s_icons) {
     if (a.obj) continue;
     a.obj   = obj;
