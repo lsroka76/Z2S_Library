@@ -58,6 +58,12 @@ constexpr uint32_t FLUSH_MS        = 30UL * 1000UL;
 constexpr size_t   FLUSH_BYTES     = 2048;
 constexpr uint32_t SAVE_PERIOD_S   = 600;          // elapsed time, time mark
 constexpr uint32_t WRITER_STACK    = 5 * 1024;
+// A log line keeps its task busy until the serial port has sent it (about
+// 6 ms at 115200 baud). A burst from the Zigbee task (priority 15) leaves the
+// single core of the C6 to nobody below it, and fills the ring in 0.3 s: the
+// writer has to be above it.
+constexpr UBaseType_t WRITER_PRIORITY     = 16;
+constexpr UBaseType_t WRITER_PRIORITY_LOW = 1;     // slow work that can wait
 constexpr uint32_t CRASH_LOOP_S    = 60;
 constexpr uint32_t CRASH_LOOP_MAX  = 3;
 
@@ -104,7 +110,7 @@ RTC_NOINIT_ATTR Ring s_ring;
 
 SemaphoreHandle_t s_mutex   = nullptr;  // s_ctx and the producer side
 Context          *s_ctx     = nullptr;
-TaskHandle_t      s_writer  = nullptr;
+SemaphoreHandle_t s_wake    = nullptr;  // wakes the writer; never deleted
 vprintf_like_t    s_prev_vprintf = nullptr;
 
 volatile uint8_t  s_state        = IDLE;
@@ -232,9 +238,11 @@ void capture(char level, const char *file, unsigned line, const char *format,
     }
     len = appendClean(c->out, sizeof(c->out), len, c->text);
     if (!pushLine(len, file ? RING_RESERVE : 0)) countLost();
-    if (s_writer && (ringUsed(s_ring) >= FLUSH_BYTES)) xTaskNotifyGive(s_writer);
   }
   xSemaphoreGive(s_mutex);
+
+  // after the mutex: the writer runs at once, and others may want to log
+  if (c && (ringUsed(s_ring) >= FLUSH_BYTES)) xSemaphoreGive(s_wake);
 }
 
 void captureText(char level, const char *file, const char *format, ...) {
@@ -288,7 +296,8 @@ void hooksOff() {
 
 bool createContext() {
   if (!s_mutex) s_mutex = xSemaphoreCreateMutex();
-  if (!s_mutex) return false;
+  if (!s_wake) s_wake = xSemaphoreCreateBinary();
+  if (!s_mutex || !s_wake) return false;
   auto *c = new (std::nothrow) Context();
   if (!c) return false;
   xSemaphoreTake(s_mutex, portMAX_DELAY);
@@ -297,18 +306,10 @@ bool createContext() {
   return true;
 }
 
-// s_writer is only used under the mutex: the task may just be ending
-void wakeWriter() {
-  xSemaphoreTake(s_mutex, portMAX_DELAY);
-  if (s_writer) xTaskNotifyGive(s_writer);
-  xSemaphoreGive(s_mutex);
-}
-
 void freeContext() {
   xSemaphoreTake(s_mutex, portMAX_DELAY);
   Context *c = s_ctx;
-  s_ctx    = nullptr;
-  s_writer = nullptr;
+  s_ctx = nullptr;
   xSemaphoreGive(s_mutex);
   if (c) memset(&c->secrets, 0, sizeof(c->secrets));
   delete c;
@@ -373,7 +374,7 @@ void requestStop(Reason reason) {
   s_reason = reason;
   saveSettings(false);
   s_state = STOPPING;
-  wakeWriter();
+  xSemaphoreGive(s_wake);
 }
 
 /*****************************************************************************/
@@ -392,14 +393,17 @@ class Writer {
     }
 
     flush();
+    vTaskPrioritySet(nullptr, WRITER_PRIORITY_LOW);
+    checkFreeSpace();
     if (s_crash_details) writeCrashDetails();
+    vTaskPrioritySet(nullptr, WRITER_PRIORITY);
 
     last_flush_ms_ = millis();
     last_s_        = nowSeconds();
     saved_s_       = s_ring.h.elapsed_s;
 
     while (s_state == RECORDING) {
-      ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(500));
+      xSemaphoreTake(s_wake, pdMS_TO_TICKS(500));
       updateTime();
 
       size_t used = ringUsed(s_ring);
@@ -409,6 +413,11 @@ class Writer {
         if (ok) last_flush_ms_ = millis();
         s_flush_now = false;
         if (!ok) vTaskDelay(pdMS_TO_TICKS(200));
+        if (unchecked_ >= FREE_CHECK_STEP) {
+          vTaskPrioritySet(nullptr, WRITER_PRIORITY_LOW);
+          checkFreeSpace();
+          vTaskPrioritySet(nullptr, WRITER_PRIORITY);
+        }
       }
     }
 
@@ -424,7 +433,7 @@ class Writer {
   }
 
  private:
-  size_t   size_new_ = 0, size_old_ = 0, unchecked_ = FREE_CHECK_STEP;
+  size_t   size_new_ = 0, size_old_ = 0, unchecked_ = 0;
   uint32_t last_flush_ms_ = 0, last_s_ = 0, saved_s_ = 0;
   bool     clock_ok_ = false;
 
@@ -473,21 +482,12 @@ class Writer {
       }
     }
 
-    bool space = true;
-    if (unchecked_ >= FREE_CHECK_STEP) {
-      space = (freeLocked() >= MIN_FREE_FS);
-      unchecked_ = 0;
-    }
-
     bool ok = false;
-    // the last lines are saved even when space is short
-    if (space || (s_state == STOPPING)) {
-      File f = LittleFS.open(FILE_NEW, "a");
-      if (f) {
-        ok = (f.write((const uint8_t *)a, a_len) == a_len) &&
-             (!b_len || (f.write((const uint8_t *)b, b_len) == b_len));
-        f.close();
-      }
+    File f  = LittleFS.open(FILE_NEW, "a");
+    if (f) {
+      ok = (f.write((const uint8_t *)a, a_len) == a_len) &&
+           (!b_len || (f.write((const uint8_t *)b, b_len) == b_len));
+      f.close();
     }
     Z2S_unlockFs();
 
@@ -496,8 +496,16 @@ class Writer {
       unchecked_ += a_len + b_len;
       s_saved_bytes = size_new_ + size_old_;
     }
-    if (!space) requestStop(REASON_SPACE);
     return ok;
+  }
+
+  // walks through the whole file system: slow
+  void checkFreeSpace() {
+    if (!Z2S_lockFs()) return;
+    bool space = (freeLocked() >= MIN_FREE_FS);
+    Z2S_unlockFs();
+    unchecked_ = 0;
+    if (!space) requestStop(REASON_SPACE);
   }
 
   bool flush() {
@@ -593,8 +601,8 @@ void writerTask(void *) {
 }
 
 bool startWriterTask() {
-  return xTaskCreate(writerTask, "z2s_diag", WRITER_STACK, nullptr, 1,
-                     &s_writer) == pdPASS;
+  return xTaskCreate(writerTask, "z2s_diag", WRITER_STACK, nullptr,
+                     WRITER_PRIORITY, nullptr) == pdPASS;
 }
 
 /*****************************************************************************/
@@ -854,7 +862,7 @@ void Z2S_diagFlushForRestart() {
   if (s_state != RECORDING) return;
   // what doesn't make it stays in RTC memory
   s_flush_now = true;
-  wakeWriter();
+  xSemaphoreGive(s_wake);
   for (int i = 0; (i < 100) && s_flush_now; i++) delay(10);
 }
 
@@ -902,13 +910,14 @@ const char *Z2S_diagStart(uint32_t hours) {
        resetReasonText(esp_reset_reason()));
   hooksOn();
 
+  saveSettings(true);  // first: the writer may end the recording at once
   if (!startWriterTask()) {
     hooksOff();
     freeContext();
     s_state = IDLE;
+    saveSettings(false);
     return "Not enough memory.";
   }
-  saveSettings(true);
   log_i("Diagnostic mode: recording for %lu h, up to %u KB",
         (unsigned long)hours, (unsigned)(s_limit / 1024));
   return nullptr;

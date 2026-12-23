@@ -3197,6 +3197,33 @@ uint8_t getZigbeeTypeSize(uint8_t zigbee_type) {
 
 /******************************************************************************/
 
+// 32 bytes per line, as hex: "F7 attribute[0..31]: 3D 64 10 ..."
+// (one line per byte kept the Zigbee task busy for 6 ms each)
+static void logAttributeBytes(
+  const char *name, const esp_zb_zcl_attribute_t *attribute) {
+
+#if ARDUHAL_LOG_LEVEL >= ARDUHAL_LOG_LEVEL_INFO
+  constexpr size_t kPerLine = 32;
+
+  const uint8_t *data = static_cast<const uint8_t *>(attribute->data.value);
+  size_t size         = data ? attribute->data.size : 0;
+
+  for (size_t start = 0; start < size; start += kPerLine) {
+
+    size_t count = min(size - start, kPerLine);
+    char hex[3 * kPerLine + 1] = {};
+
+    for (size_t i = 0; i < count; i++)
+      snprintf(hex + 3 * i, sizeof(hex) - 3 * i, " %02X", data[start + i]);
+
+    log_i("%s attribute[%u..%u]:%s", name, (unsigned)start,
+          (unsigned)(start + count - 1), hex);
+  }
+#endif
+}
+
+/******************************************************************************/
+
 uint8_t scanLumiPayload(
   uint8_t lumi_attribute_id, uint8_t lumi_attribute_type, 
   const esp_zb_zcl_attribute_t* attribute) {
@@ -3241,11 +3268,8 @@ void Z2S_onLumiCustomClusterReceive(
 
     case 0xF7: {
 
-      for (uint8_t i = 0; i < attribute->data.size; i++)
-        log_i(
-          "F7 attribute[%d] = 0x%02X(%d)", i, readAttr<uint8_t>(attribute, i),
-          readAttr<uint8_t>(attribute, i));
-             
+      logAttributeBytes("F7", attribute);
+
       Z2S_Core *z2s_core = Z2S_findZ2SCore(
         short_addr, ALL_ENDPOINTS, LUMI_CUSTOM_CLUSTER, 
         ALL_SUPLA_CHANNEL_TYPES, NO_CUSTOM_CMD_SID);
@@ -3837,10 +3861,7 @@ void Z2S_onBasicReceive(
 
     case 0xFF01: {
 
-      for (uint8_t i = 0; i < attribute->data.size; i++)
-        log_i(
-          "FF01 attribute[%d] = 0x%02X(%d)", i, readAttr<uint8_t>(
-          attribute, i), readAttr<uint8_t>(attribute, i));
+      logAttributeBytes("FF01", attribute);
 
       Supla::Element* element = Z2S_findZ2SElement(
         short_addr, ALL_ENDPOINTS, ESP_ZB_ZCL_CLUSTER_ID_BASIC, 
