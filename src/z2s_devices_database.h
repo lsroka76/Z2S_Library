@@ -8080,6 +8080,14 @@ inline constexpr z2s_device_entity_t Z2S_DEVICES_LIST[] PROGMEM = {
       { 1, 0, 0, Z2S_DEVICE_DESC_LORATAP_WINDOW_COVERING_SINGLE},
       { 2, 0, 0, Z2S_DEVICE_DESC_LORATAP_WINDOW_COVERING_SINGLE }}},
 
+  {	.manufacturer_name = "_TZ3000_cet6ch1r", .model_name = "TS130F",
+    .z2s_device_uid = 25405,
+	  .z2s_device_desc_id = Z2S_DEVICE_DESC_LORATAP_WINDOW_COVERING_SINGLE,
+	  .z2s_device_endpoints_count = 2,
+    .z2s_device_endpoints = { 
+      { 1, 0, 0, Z2S_DEVICE_DESC_LORATAP_WINDOW_COVERING_SINGLE},
+      { 2, 0, 0, Z2S_DEVICE_DESC_LORATAP_WINDOW_COVERING_SINGLE }}},
+
   {	.manufacturer_name = "_TZ3000_c2yscrj8", .model_name = "TS0224",
     .z2s_device_uid = 25500,
 	  .z2s_device_desc_id = Z2S_DEVICE_DESC_TUYA_SIREN_ALARM,
@@ -8515,6 +8523,11 @@ inline constexpr z2s_device_entity_t Z2S_DEVICES_LIST[] PROGMEM = {
 
   { .manufacturer_name = "_TZE284_vvmbj46n", .model_name = "TS0601",
     .z2s_device_uid = 31000,
+    .z2s_device_desc_id = Z2S_DEVICE_DESC_TUYA_TEMPHUMIDITY_EF00_SENSOR_1,
+    .z2s_device_endpoints_count = 1},
+
+  { .manufacturer_name = "_TZE200_vvmbj46n", .model_name = "TS0601",
+    .z2s_device_uid = 31005,
     .z2s_device_desc_id = Z2S_DEVICE_DESC_TUYA_TEMPHUMIDITY_EF00_SENSOR_1,
     .z2s_device_endpoints_count = 1},
 
