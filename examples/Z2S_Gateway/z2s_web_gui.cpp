@@ -95,9 +95,9 @@ uint16_t force_config_switcher;
 uint16_t gui_start_delay_number;
 uint16_t auto_connection_reset_timeout_number;
 uint16_t gateway_mdns_name_text;
-static const char gateway_mdns_name_label[] =
-  "Gateway local mDNS name - max. 11 bytes (Polish letters take 2), "
-  "no spaces or dots";
+uint16_t gateway_mdns_name_info_label;
+static const char gateway_mdns_name_hint[] =
+  "Max. 11 bytes (Polish letters take 2), no spaces or dots.";
 uint16_t gateway_extra_host_text;
 uint16_t identity_guid_text, identity_authkey_text, identity_confirm_text;
 uint16_t identity_result_label;
@@ -831,6 +831,36 @@ static constexpr char *disabledstyle PROGMEM =
 
 static constexpr char *clearLabelStyle PROGMEM =
   "background-color: unset; width: 100%;";
+
+// Settings rows (Gateway tab). The page moves width and margin to the
+// wrapper of a field, so each row adds up to 100 % on any screen.
+static constexpr char *settingsEmptyLabelStyle PROGMEM = "display: none;";
+
+static constexpr char *settingsFieldStyle PROGMEM =
+  "width: calc(100% - 105px); margin: 6px 5px 0 5px;";
+
+static constexpr char *settingsHalfFieldStyle PROGMEM =
+  "width: calc(50% - 58px); min-width: 150px; margin: 6px 5px 0 5px;";
+
+static constexpr char *settingsWideFieldStyle PROGMEM =
+  "width: calc(100% - 10px); margin: 6px 5px 0 5px;";
+
+static constexpr char *settingsButtonStyle PROGMEM =
+  "width: 85px; margin: 6px 5px 0 5px;";
+
+static constexpr char *settingsSwitcherStyle PROGMEM =
+  "width: calc(100% - 10px); margin: 10px 5px 0 5px;";
+
+static constexpr char *settingsHintStyle PROGMEM =
+  "display: block; width: calc(100% - 10px); margin: 2px 5px 10px 5px; "
+  "padding: 0; background-color: unset; text-align: left; font-size: 85%; "
+  "font-style: normal; font-weight: normal;";
+
+// Under a switcher, which is centred
+static constexpr char *settingsSwitcherHintStyle PROGMEM =
+  "display: block; width: calc(100% - 10px); margin: 2px 5px 10px 5px; "
+  "padding: 0; background-color: unset; text-align: center; font-size: 85%; "
+  "font-style: normal; font-weight: normal;";
 
 static constexpr char *clearFlagsLabelStyle PROGMEM =
   "background-color: unset; width: 50%; "
@@ -1846,6 +1876,75 @@ static void buildDiagnosticsGUI(uint16_t gatewaytab) {
 #endif  // Z2S_DIAG_ENABLED
 
 /*****************************************************************************/
+/* Settings panels of the Gateway tab: a field, its button at the right end   */
+/* of the row and the explanation in a line below.                            */
+
+static uint16_t addSettingsPanel(const char *title, uint16_t tab_id) {
+
+	auto panel_id = ESPUI.addControl(
+	  Control::Type::Label, title, empty_str, Control::Color::Dark, tab_id);
+	ESPUI.setElementStyle(panel_id, settingsEmptyLabelStyle);
+	ESPUI.setPanelWide(panel_id, true);
+	return panel_id;
+}
+
+// The text is not copied: pass a literal, or fill it with updateLabel().
+static uint16_t addSettingsHint(
+  const char *text, uint16_t parent_id,
+  const char *style = settingsHintStyle) {
+
+	auto label_id = ESPUI.addControl(
+	  Control::Type::Label, empty_str, text, Control::Color::None, parent_id);
+	ESPUI.setElementStyle(label_id, style);
+	return label_id;
+}
+
+static void addSettingsButton(const char *text, uint16_t parent_id, int flag) {
+
+	auto button_id = ESPUI.addControl(
+	  Control::Type::Button, empty_str, text, Control::Color::Dark, parent_id,
+	  gatewayCallback, (void *)(intptr_t)flag);
+	ESPUI.setElementStyle(button_id, settingsButtonStyle);
+}
+
+static void addSettingsSaveButton(uint16_t parent_id, int flag) {
+
+	addSettingsButton("Save", parent_id, flag);
+}
+
+#if defined(USE_GEMINI_PROTOCOL_HOST) || !CONFIG_IDF_TARGET_ESP32S3
+static uint16_t addC6AntennaSelector(uint16_t parent_id) {
+
+	auto selector_id = ESPUI.addControl(
+	  Control::Type::Select, "C6 antenna (XIAO C6)",
+	  (long int)_c6_antenna, Control::Color::Dark, parent_id, generalCallback);
+
+	ESPUI.addControl(
+	  Control::Type::Option, "External (U.FL)",
+	  (long int)GEMINI_C6_ANT_EXTERNAL, Control::Color::None,
+	  selector_id);
+	ESPUI.addControl(
+	  Control::Type::Option, "Built-in (ceramic)",
+	  (long int)GEMINI_C6_ANT_BUILTIN, Control::Color::None,
+	  selector_id);
+	ESPUI.addControl(
+	  Control::Type::Option, "Not a XIAO C6 (GPIO3/14 free)",
+	  (long int)GEMINI_C6_ANT_NONE, Control::Color::None,
+	  selector_id);
+
+	return selector_id;
+}
+
+static void addC6BoardInfoLabel(uint16_t parent_id) {
+
+	char board_info[320];
+	fillC6BoardInfo(board_info, sizeof(board_info), nullptr);
+
+	// addControl() keeps the value pointer - copy the text with updateLabel()
+	c6_board_info_label = addSettingsHint(empty_str, parent_id);
+	ESPUI.updateLabel(c6_board_info_label, board_info);
+}
+#endif
 
 void buildGatewayTabGUI() {
 
@@ -1905,164 +2004,93 @@ void buildGatewayTabGUI() {
 	buildDiagnosticsGUI(gatewaytab);
 #endif
 
-	auto gateway_settings_label = ESPUI.addControl(
-	  Control::Type::Label, "Gateway settings", empty_str, Control::Color::Dark,
-	  gatewaytab);
-
-	ESPUI.setElementStyle(gateway_settings_label, clearLabelStyle);
+	// --- Gateway settings
+	auto gateway_settings_panel = addSettingsPanel("Gateway settings", gatewaytab);
 
 	gateway_mdns_name_text = ESPUI.addControl(
-	  Control::Type::Text,
-	  gateway_mdns_name_label, empty_str,
-	  Control::Color::Dark, gateway_settings_label, generalCallback);
+	  Control::Type::Text, "Local mDNS name", empty_str, Control::Color::Dark,
+	  gateway_settings_panel, generalCallback);
+	ESPUI.setElementStyle(gateway_mdns_name_text, settingsFieldStyle);
 
-	//ESPUI.getControl(gateway_mdns_name_text)->reserve(12);
+	addSettingsSaveButton(gateway_settings_panel, GUI_CB_SAVE_MDNS_NAME_FLAG);
 
-	ESPUI.setElementStyle(
-	  gateway_mdns_name_text,
-	  "width: calc(37% - 10px); min-width: 180px; margin: 0 5px 10px 5px;");
-
-	auto gateway_mdns_name_save_button = ESPUI.addControl(
-	  Control::Type::Button, empty_str, "Save", Control::Color::Dark,
-	  gateway_settings_label, gatewayCallback,
-	  (void *)GUI_CB_SAVE_MDNS_NAME_FLAG);
-
-	ESPUI.setElementStyle(
-	  gateway_mdns_name_save_button,
-	  "width: calc(13% - 20px); min-width: 75px; margin: 0 15px 10px 5px;");
+	gateway_mdns_name_info_label = addSettingsHint(
+	  gateway_mdns_name_hint, gateway_settings_panel);
 
 	gateway_extra_host_text = ESPUI.addControl(
-	  Control::Type::Text,
-	  "Extra allowed host name - only for your own DNS name or a reverse proxy"
-	  " (IP address and .local names always work), * = any name", empty_str,
-	  Control::Color::Dark, gateway_settings_label, generalCallback);
+	  Control::Type::Text, "Extra allowed host name", empty_str,
+	  Control::Color::Dark, gateway_settings_panel, generalCallback);
+	ESPUI.setElementStyle(gateway_extra_host_text, settingsFieldStyle);
 
-	ESPUI.setElementStyle(
-	  gateway_extra_host_text,
-	  "width: calc(37% - 10px); min-width: 180px; margin: 0 5px 10px 5px;");
+	addSettingsSaveButton(gateway_settings_panel, GUI_CB_SAVE_EXTRA_HOST_FLAG);
 
-	auto gateway_extra_host_save_button = ESPUI.addControl(
-	  Control::Type::Button, empty_str, "Save", Control::Color::Dark,
-	  gateway_settings_label, gatewayCallback,
-	  (void *)GUI_CB_SAVE_EXTRA_HOST_FLAG);
-
-	ESPUI.setElementStyle(
-	  gateway_extra_host_save_button,
-	  "width: calc(13% - 20px); min-width: 75px; margin: 0 15px 10px 5px;");
-
-	auto_connection_reset_timeout_number = ESPUI.addControl(
-	  Control::Type::Number, "Automatic connection reset timeout (s) -"
-	  " enter 0 to disable this function.",
-	  (long int)0, Control::Color::Dark, gateway_settings_label,
-	  generalMinMaxCallback, (void *)3600);
-
-	ESPUI.setElementStyle(
-	  auto_connection_reset_timeout_number,
-	  "width: calc(37% - 20px); min-width: 180px; margin: 0 5px 10px 15px;");
-
-	auto auto_connection_reset_timeout_save_button = ESPUI.addControl(
-	  Control::Type::Button, empty_str, "Save", Control::Color::Dark,
-	  gateway_settings_label, gatewayCallback, (void *)GUI_CB_ACR_TIMEOUT_FLAG);
-
-	ESPUI.setElementStyle(
-	  auto_connection_reset_timeout_save_button,
-	  "width: calc(13% - 10px); min-width: 75px; margin: 0 5px 10px 5px;");
+	addSettingsHint(
+	  "Only for your own DNS name or a reverse proxy; * = any name. "
+	  "The IP address and .local names always work.", gateway_settings_panel);
 
 	gateway_solar_location_text = ESPUI.addControl(
-	  Control::Type::Text,
-	  "Solar location: Lat,Lon,TzH,EuDst (e.g. 52.41,16.93,1,1; empty = off)",
-	  empty_str, Control::Color::Dark, gateway_settings_label, generalCallback);
+	  Control::Type::Text, "Solar location", empty_str, Control::Color::Dark,
+	  gateway_settings_panel, generalCallback);
+	ESPUI.setElementStyle(gateway_solar_location_text, settingsFieldStyle);
 
+	addSettingsSaveButton(
+	  gateway_settings_panel, GUI_CB_SAVE_SOLAR_LOCATION_FLAG);
+
+	addSettingsHint(
+	  "Latitude, longitude, time zone (h), EU summer time (1/0), for example "
+	  "52.41,16.93,1,1. Empty = off.", gateway_settings_panel);
+
+	auto_connection_reset_timeout_number = ESPUI.addControl(
+	  Control::Type::Number, "Connection timeout (s)", (long int)0,
+	  Control::Color::Dark, gateway_settings_panel, generalMinMaxCallback,
+	  (void *)3600);
 	ESPUI.setElementStyle(
-	  gateway_solar_location_text,
-	  "width: calc(84% - 10px); min-width: 220px; margin: 0 5px 10px 5px;");
+	  auto_connection_reset_timeout_number, settingsFieldStyle);
 
-	auto gateway_solar_location_save_button = ESPUI.addControl(
-	  Control::Type::Button, empty_str, "Save", Control::Color::Dark,
-	  gateway_settings_label, gatewayCallback,
-	  (void *)GUI_CB_SAVE_SOLAR_LOCATION_FLAG);
+	addSettingsSaveButton(gateway_settings_panel, GUI_CB_ACR_TIMEOUT_FLAG);
 
-	ESPUI.setElementStyle(
-	  gateway_solar_location_save_button,
-	  "width: calc(16% - 10px); min-width: 75px; margin: 0 5px 10px 5px;");
+	addSettingsHint(
+	  "Automatic reset after this long without a connection. 0 = off.",
+	  gateway_settings_panel);
 
-	// --- Supla identity restore (same as telnet CONFIG-RESTORE-IDENTITY)
-	identity_guid_text = ESPUI.addControl(
-	  Control::Type::Text,
-	  "Restore Supla identity - GUID (32 hex digits, from a backup)",
-	  empty_str, Control::Color::Dark, gateway_settings_label, generalCallback);
+#if !defined(USE_GEMINI_PROTOCOL_HOST) && !CONFIG_IDF_TARGET_ESP32S3
+	// A standalone C6 has only the antenna to set, so it gets no own panel.
+	c6_antenna_selector = addC6AntennaSelector(gateway_settings_panel);
+	ESPUI.setElementStyle(c6_antenna_selector, settingsFieldStyle);
 
-	ESPUI.setElementStyle(
-	  identity_guid_text,
-	  "width: calc(37% - 10px); min-width: 180px; margin: 0 5px 10px 5px;");
-
-	identity_authkey_text = ESPUI.addControl(
-	  Control::Type::Text, "AuthKey (32 hex digits)", empty_str,
-	  Control::Color::Dark, gateway_settings_label, generalCallback);
-
-	ESPUI.setInputType(identity_authkey_text, "password");
-	ESPUI.setElementStyle(
-	  identity_authkey_text,
-	  "width: calc(37% - 10px); min-width: 180px; margin: 0 5px 10px 5px;");
-
-	identity_confirm_text = ESPUI.addControl(
-	  Control::Type::Text, "Type RESTORE to confirm", empty_str,
-	  Control::Color::Dark, gateway_settings_label, generalCallback);
-
-	ESPUI.setElementStyle(
-	  identity_confirm_text,
-	  "width: calc(16% - 10px); min-width: 100px; margin: 0 5px 10px 5px;");
-
-	auto identity_restore_button = ESPUI.addControl(
-	  Control::Type::Button, empty_str, "Restore", Control::Color::Dark,
-	  gateway_settings_label, gatewayCallback,
-	  (void *)GUI_CB_RESTORE_IDENTITY_FLAG);
-
-	ESPUI.setElementStyle(
-	  identity_restore_button,
-	  "width: calc(10% - 10px); min-width: 75px; margin: 0 5px 10px 5px;");
-
-	identity_result_label = ESPUI.addControl(
-	  Control::Type::Label, empty_str,
-	  "Replaces GUID/AuthKey and restarts - the gateway comes back as the Supla "
-	  "Cloud device of that identity.", Control::Color::Dark,
-	  gateway_settings_label);
-
-	ESPUI.setElementStyle(identity_result_label,
-	  "width: calc(100% - 10px); margin: 0 5px 10px 5px; "
-	  "background-color: unset; text-align: left;");
-
-	force_config_switcher = ESPUI.addControl(
-	  Control::Type::Switcher, "Force config mode on next gateway restart.",
-	  (long int)0, Control::Color::Dark, gateway_settings_label,
-	  gatewayCallback, (void *)GUI_CB_FORCE_CONFIG_FLAG);
-
-	ESPUI.setElementStyle(
-	  force_config_switcher,
-	  "width: calc(50% - 10px); min-width: 200px; margin: 4px 5px;");
+	addSettingsSaveButton(gateway_settings_panel, GUI_CB_SAVE_C6_BOARD_FLAG);
+	addC6BoardInfoLabel(gateway_settings_panel);
+#endif
 
 	use_new_at_model_switcher = ESPUI.addControl(
-	  Control::Type::Switcher, "Use new AT model for smart buttons - "
-	  "new ones will add as AT with Cloud and local actions.",
-	  (long int)0, Control::Color::Dark, gateway_settings_label,
-	  gatewayCallback, (void *)GUI_CB_USE_NEW_AT_FLAG);
+	  Control::Type::Switcher, "New AT model for smart buttons", (long int)0,
+	  Control::Color::Dark, gateway_settings_panel, gatewayCallback,
+	  (void *)GUI_CB_USE_NEW_AT_FLAG);
+	ESPUI.setElementStyle(use_new_at_model_switcher, settingsSwitcherStyle);
 
-	ESPUI.setElementStyle(
-	  use_new_at_model_switcher,
-	  "width: calc(50% - 10px); min-width: 200px; margin: 4px 5px;");
+	addSettingsHint(
+	  "Newly added buttons become action triggers with Cloud and local "
+	  "actions.", gateway_settings_panel, settingsSwitcherHintStyle);
+
+	// --- Gateway Link
+	Z2S_buildLinkWebGUI(gatewaytab);
 
 #if defined(USE_GEMINI_PROTOCOL_HOST)
-	zigbee_ncp_disabled_switcher = ESPUI.addControl(
-	  Control::Type::Switcher, "Run without Zigbee coprocessor (C6 NCP) - "
-	  "Supla device only, the NCP UART is not used. Requires restart.",
-	  (long int)0, Control::Color::Dark, gateway_settings_label,
-	  gatewayCallback, (void *)GUI_CB_ZIGBEE_NCP_MODE_FLAG);
-
-	ESPUI.setElementStyle(
-	  zigbee_ncp_disabled_switcher,
-	  "width: calc(100% - 10px); min-width: 200px; margin: 4px 5px;");
-
+	// --- C6 coprocessor
 	{
+		auto c6_panel = addSettingsPanel("C6 coprocessor", gatewaytab);
+
+		zigbee_ncp_disabled_switcher = ESPUI.addControl(
+		  Control::Type::Switcher, "Run without Zigbee coprocessor (C6 NCP)",
+		  (long int)0, Control::Color::Dark, c6_panel, gatewayCallback,
+		  (void *)GUI_CB_ZIGBEE_NCP_MODE_FLAG);
+		ESPUI.setElementStyle(
+		  zigbee_ncp_disabled_switcher, settingsSwitcherStyle);
+
+		addSettingsHint(
+		  "Supla device only, the link to the C6 is not used. "
+		  "Requires restart.", c6_panel, settingsSwitcherHintStyle);
+
 		int32_t ncp_tx = Z2S_DEFAULT_NCP_PIN_TX;
 		int32_t ncp_rx = Z2S_DEFAULT_NCP_PIN_RX;
 
@@ -2070,71 +2098,42 @@ void buildGatewayTabGUI() {
 		Supla::Storage::ConfigInstance()->getInt32(Z2S_NCP_PIN_RX, &ncp_rx);
 
 		ncp_pin_tx_number = ESPUI.addControl(
-		  Control::Type::Number, "C6 link TX GPIO (to C6 D-)", (long int)ncp_tx,
-		  Control::Color::Dark, gateway_settings_label, generalMinMaxCallback,
+		  Control::Type::Number, "C6 link TX GPIO", (long int)ncp_tx,
+		  Control::Color::Dark, c6_panel, generalMinMaxCallback,
 		  (void *)(SOC_GPIO_PIN_COUNT - 1));
+		ESPUI.setElementStyle(ncp_pin_tx_number, settingsHalfFieldStyle);
 
 		ncp_pin_rx_number = ESPUI.addControl(
-		  Control::Type::Number, "C6 link RX GPIO (from C6 D+)", (long int)ncp_rx,
-		  Control::Color::Dark, gateway_settings_label, generalMinMaxCallback,
+		  Control::Type::Number, "C6 link RX GPIO", (long int)ncp_rx,
+		  Control::Color::Dark, c6_panel, generalMinMaxCallback,
 		  (void *)(SOC_GPIO_PIN_COUNT - 1));
+		ESPUI.setElementStyle(ncp_pin_rx_number, settingsHalfFieldStyle);
 
-		auto ncp_pins_save_button = ESPUI.addControl(
-		  Control::Type::Button, empty_str, "Save", Control::Color::Dark,
-		  gateway_settings_label, gatewayCallback,
-		  (void *)GUI_CB_SAVE_NCP_PINS_FLAG);
+		addSettingsSaveButton(c6_panel, GUI_CB_SAVE_NCP_PINS_FLAG);
 
-		ESPUI.setElementStyle(
-		  ncp_pin_tx_number,
-		  "width: calc(18% - 10px); min-width: 90px; margin: 0 5px 10px 5px;");
-		ESPUI.setElementStyle(
-		  ncp_pin_rx_number,
-		  "width: calc(18% - 10px); min-width: 90px; margin: 0 5px 10px 5px;");
-		ESPUI.setElementStyle(
-		  ncp_pins_save_button,
-		  "width: calc(13% - 20px); min-width: 75px; margin: 0 15px 10px 5px;");
+		addSettingsHint(
+		  "TX goes to the C6's D-, RX to its D+. Requires restart.", c6_panel);
 
 		char ncp_info[192];
 		fillNcpPinsInfo(ncp_info, sizeof(ncp_info), nullptr);
 
 		// addControl() keeps the value pointer - copy the text with updateLabel()
-		ncp_pins_info_label = ESPUI.addControl(
-		  Control::Type::Label, empty_str, empty_str, Control::Color::Dark,
-		  gateway_settings_label);
-
-		ESPUI.setElementStyle(ncp_pins_info_label, clearLabelStyle);
+		ncp_pins_info_label = addSettingsHint(empty_str, c6_panel);
 		ESPUI.updateLabel(ncp_pins_info_label, ncp_info);
-	}
-#endif
 
-#if defined(USE_GEMINI_PROTOCOL_HOST) || !CONFIG_IDF_TARGET_ESP32S3
-	{
-		c6_antenna_selector = ESPUI.addControl(
-		  Control::Type::Select, "C6 antenna (XIAO C6 RF switch)",
-		  (long int)_c6_antenna, Control::Color::Dark, gateway_settings_label,
-		  generalCallback);
+		c6_antenna_selector = addC6AntennaSelector(c6_panel);
+		ESPUI.setElementStyle(c6_antenna_selector, settingsWideFieldStyle);
 
-		ESPUI.addControl(
-		  Control::Type::Option, "External (U.FL)",
-		  (long int)GEMINI_C6_ANT_EXTERNAL, Control::Color::None,
-		  c6_antenna_selector);
-		ESPUI.addControl(
-		  Control::Type::Option, "Built-in (ceramic)",
-		  (long int)GEMINI_C6_ANT_BUILTIN, Control::Color::None,
-		  c6_antenna_selector);
-		ESPUI.addControl(
-		  Control::Type::Option, "Not a XIAO C6 (GPIO3/14 free)",
-		  (long int)GEMINI_C6_ANT_NONE, Control::Color::None,
-		  c6_antenna_selector);
+		c6_led_traffic_switcher = ESPUI.addControl(
+		  Control::Type::Switcher, "C6 LED: flash on Zigbee traffic",
+		  (long int)(_c6_led_traffic ? 1 : 0), Control::Color::Dark,
+		  c6_panel, generalCallback);
+		ESPUI.setElementStyle(c6_led_traffic_switcher, settingsSwitcherStyle);
 
-		ESPUI.setElementStyle(
-		  c6_antenna_selector,
-		  "width: calc(37% - 10px); min-width: 200px; margin: 0 5px 10px 5px;");
-
-#if defined(USE_GEMINI_PROTOCOL_HOST)
 		c6_led_type_selector = ESPUI.addControl(
 		  Control::Type::Select, "C6 LED type", (long int)_c6_led_type,
-		  Control::Color::Dark, gateway_settings_label, generalCallback);
+		  Control::Color::Dark, c6_panel, generalCallback);
+		ESPUI.setElementStyle(c6_led_type_selector, settingsHalfFieldStyle);
 
 		ESPUI.addControl(
 		  Control::Type::Option, "RGB (WS2812)",
@@ -2154,48 +2153,21 @@ void buildGatewayTabGUI() {
 		c6_led_pin_number = ESPUI.addControl(
 		  Control::Type::Number, "C6 LED GPIO",
 		  (long int)((_c6_led_pin < 0) ? GEMINI_C6_LED_DEFAULT_PIN : _c6_led_pin),
-		  Control::Color::Dark, gateway_settings_label, generalMinMaxCallback,
+		  Control::Color::Dark, c6_panel, generalMinMaxCallback,
 		  (void *)(GEMINI_C6_GPIO_COUNT - 1));
+		ESPUI.setElementStyle(c6_led_pin_number, settingsHalfFieldStyle);
 
-		c6_led_traffic_switcher = ESPUI.addControl(
-		  Control::Type::Switcher, "C6 LED: flash on Zigbee traffic",
-		  (long int)(_c6_led_traffic ? 1 : 0), Control::Color::Dark,
-		  gateway_settings_label, generalCallback);
+		// Saves the antenna and the C6 LED together
+		addSettingsSaveButton(c6_panel, GUI_CB_SAVE_C6_BOARD_FLAG);
 
-		ESPUI.setElementStyle(
-		  c6_led_type_selector,
-		  "width: calc(24% - 10px); min-width: 140px; margin: 0 5px 10px 5px;");
-		ESPUI.setElementStyle(
-		  c6_led_pin_number,
-		  "width: calc(13% - 10px); min-width: 80px; margin: 0 5px 10px 5px;");
-		ESPUI.setElementStyle(
-		  c6_led_traffic_switcher,
-		  "width: calc(37% - 10px); min-width: 200px; margin: 0 5px 10px 5px;");
-#endif
-
-		auto c6_board_save_button = ESPUI.addControl(
-		  Control::Type::Button, empty_str, "Save", Control::Color::Dark,
-		  gateway_settings_label, gatewayCallback,
-		  (void *)GUI_CB_SAVE_C6_BOARD_FLAG);
-
-		ESPUI.setElementStyle(
-		  c6_board_save_button,
-		  "width: calc(13% - 20px); min-width: 75px; margin: 0 15px 10px 5px;");
-
-		char board_info[320];
-		fillC6BoardInfo(board_info, sizeof(board_info), nullptr);
-
-		// addControl() keeps the value pointer - copy the text with updateLabel()
-		c6_board_info_label = ESPUI.addControl(
-		  Control::Type::Label, empty_str, empty_str, Control::Color::Dark,
-		  gateway_settings_label);
-
-		ESPUI.setElementStyle(c6_board_info_label, clearLabelStyle);
-		ESPUI.updateLabel(c6_board_info_label, board_info);
+		addC6BoardInfoLabel(c6_panel);
 	}
 #endif
 
+	// --- Status LED
 	{
+		auto status_led_panel = addSettingsPanel("Status LED", gatewaytab);
+
 		int32_t led_pin  = Z2S_DEFAULT_STATUS_LED_PIN;
 		int8_t  led_type = Z2S_STATUS_LED_TYPE_RGB;
 
@@ -2208,7 +2180,8 @@ void buildGatewayTabGUI() {
 
 		status_led_type_selector = ESPUI.addControl(
 		  Control::Type::Select, "Status LED type", (long int)led_type,
-		  Control::Color::Dark, gateway_settings_label, generalCallback);
+		  Control::Color::Dark, status_led_panel, generalCallback);
+		ESPUI.setElementStyle(status_led_type_selector, settingsHalfFieldStyle);
 
 		ESPUI.addControl(
 		  Control::Type::Option, "RGB (WS2812)",
@@ -2230,39 +2203,55 @@ void buildGatewayTabGUI() {
 		status_led_pin_number = ESPUI.addControl(
 		  Control::Type::Number, "Status LED GPIO",
 		  (long int)((led_pin < 0) ? 0 : led_pin), Control::Color::Dark,
-		  gateway_settings_label, generalMinMaxCallback,
+		  status_led_panel, generalMinMaxCallback,
 		  (void *)(SOC_GPIO_PIN_COUNT - 1));
+		ESPUI.setElementStyle(status_led_pin_number, settingsHalfFieldStyle);
 
-		auto status_led_save_button = ESPUI.addControl(
-		  Control::Type::Button, empty_str, "Save", Control::Color::Dark,
-		  gateway_settings_label, gatewayCallback,
-		  (void *)GUI_CB_SAVE_STATUS_LED_FLAG);
-
-		ESPUI.setElementStyle(
-		  status_led_type_selector,
-		  "width: calc(24% - 10px); min-width: 140px; margin: 0 5px 10px 5px;");
-		ESPUI.setElementStyle(
-		  status_led_pin_number,
-		  "width: calc(13% - 10px); min-width: 80px; margin: 0 5px 10px 5px;");
-		ESPUI.setElementStyle(
-		  status_led_save_button,
-		  "width: calc(13% - 20px); min-width: 75px; margin: 0 15px 10px 5px;");
+		addSettingsSaveButton(status_led_panel, GUI_CB_SAVE_STATUS_LED_FLAG);
 
 		char led_info[160];
 		fillStatusLedInfo(led_info, sizeof(led_info), nullptr);
 
 		// addControl() keeps the value pointer - copy the text with updateLabel()
-		status_led_info_label = ESPUI.addControl(
-		  Control::Type::Label, empty_str, empty_str, Control::Color::Dark,
-		  gateway_settings_label);
-
-		ESPUI.setElementStyle(status_led_info_label, clearLabelStyle);
+		status_led_info_label = addSettingsHint(empty_str, status_led_panel);
 		ESPUI.updateLabel(status_led_info_label, led_info);
 	}
 
-	ESPUI.setPanelWide(gateway_settings_label, true);
+	// --- Recovery
+	{
+		auto recovery_panel = addSettingsPanel("Recovery", gatewaytab);
 
-	Z2S_buildLinkWebGUI(gatewaytab);
+		force_config_switcher = ESPUI.addControl(
+		  Control::Type::Switcher, "Force config mode on next restart",
+		  (long int)0, Control::Color::Dark, recovery_panel, gatewayCallback,
+		  (void *)GUI_CB_FORCE_CONFIG_FLAG);
+		ESPUI.setElementStyle(force_config_switcher, settingsSwitcherStyle);
+
+		// Supla identity restore (same as telnet CONFIG-RESTORE-IDENTITY)
+		identity_guid_text = ESPUI.addControl(
+		  Control::Type::Text, "Supla identity: GUID (32 hex digits)",
+		  empty_str, Control::Color::Dark, recovery_panel, generalCallback);
+		ESPUI.setElementStyle(identity_guid_text, settingsWideFieldStyle);
+
+		identity_authkey_text = ESPUI.addControl(
+		  Control::Type::Text, "AuthKey (32 hex digits)", empty_str,
+		  Control::Color::Dark, recovery_panel, generalCallback);
+		ESPUI.setInputType(identity_authkey_text, "password");
+		ESPUI.setElementStyle(identity_authkey_text, settingsWideFieldStyle);
+
+		identity_confirm_text = ESPUI.addControl(
+		  Control::Type::Text, "Type RESTORE to confirm", empty_str,
+		  Control::Color::Dark, recovery_panel, generalCallback);
+		ESPUI.setElementStyle(identity_confirm_text, settingsFieldStyle);
+
+		addSettingsButton(
+		  "Restore", recovery_panel, GUI_CB_RESTORE_IDENTITY_FLAG);
+
+		identity_result_label = addSettingsHint(
+		  "GUID and AuthKey come from a backup. Restoring replaces them and "
+		  "restarts: the gateway comes back as the Supla Cloud device of that "
+		  "identity.", recovery_panel);
+	}
 
 	auto build_gateway_switcher = addClearLabel(
 	  "Select GUI tabs (requires restart)", gatewaytab);
@@ -2295,7 +2284,7 @@ void buildGatewayTabGUI() {
 	  (void *)3600);
 
 	auto gui_start_delay_save_button = ESPUI.addControl(
-	  Control::Type::Button, empty_str, "SAVE",
+	  Control::Type::Button, empty_str, "Save",
 	  Control::Color::Dark, build_gateway_switcher, gatewayCallback,
 	  (void *)GUI_CB_GUI_DELAY_FLAG);
 
@@ -12639,16 +12628,15 @@ void gatewayCallback(BasicControl *sender, int type, void *param) {
 				ESPUI.getControl(gateway_mdns_name_text)->getValueCstr(),
 				mdns_name, sizeof(mdns_name));
 
-			// static: updateControlLabel() keeps the pointer, it does not copy
-			static char mdns_label[sizeof(gateway_mdns_name_label) + 96];
+			char mdns_info[sizeof(gateway_mdns_name_hint) + 96];
 
 			if (mdns_result == Z2S_MDNS_NAME_INVALID) {
 
-				snprintf(mdns_label, sizeof(mdns_label),
-				         "%s. NOT SAVED: empty name or forbidden character "
+				snprintf(mdns_info, sizeof(mdns_info),
+				         "%s<br>NOT SAVED: empty name or forbidden character "
 				         "(space, dot, slash, quotes, brackets, : ? # @ %%)",
-				         gateway_mdns_name_label);
-				ESPUI.updateControlLabel(gateway_mdns_name_text, mdns_label);
+				         gateway_mdns_name_hint);
+				ESPUI.updateLabel(gateway_mdns_name_info_label, mdns_info);
 				break;
 			}
 
@@ -12656,10 +12644,10 @@ void gatewayCallback(BasicControl *sender, int type, void *param) {
 						Z2S_GATEWAY_MDNS_LOCAL_NAME, mdns_name) ||
 			    !Supla::Storage::ConfigInstance()->commit()) {
 
-				snprintf(mdns_label, sizeof(mdns_label),
-				         "%s. NOT SAVED: config write failed",
-				         gateway_mdns_name_label);
-				ESPUI.updateControlLabel(gateway_mdns_name_text, mdns_label);
+				snprintf(mdns_info, sizeof(mdns_info),
+				         "%s<br>NOT SAVED: config write failed",
+				         gateway_mdns_name_hint);
+				ESPUI.updateLabel(gateway_mdns_name_info_label, mdns_info);
 				break;
 			}
 
@@ -12675,11 +12663,11 @@ void gatewayCallback(BasicControl *sender, int type, void *param) {
 			Z2S_applyGuiHostNames();
 			ESPUI.updateText(gateway_mdns_name_text, GatewayMDNSLocalName);
 
-			snprintf(mdns_label, sizeof(mdns_label), "%s. Saved: %s.local%s",
-			         gateway_mdns_name_label, GatewayMDNSLocalName,
+			snprintf(mdns_info, sizeof(mdns_info), "%s<br>Saved: %s.local%s",
+			         gateway_mdns_name_hint, GatewayMDNSLocalName,
 			         (mdns_result == Z2S_MDNS_NAME_SHORTENED) ?
 			           " (shortened to 11 bytes)" : "");
-			ESPUI.updateControlLabel(gateway_mdns_name_text, mdns_label);
+			ESPUI.updateLabel(gateway_mdns_name_info_label, mdns_info);
 		} break;
 
 
