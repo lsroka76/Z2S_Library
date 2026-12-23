@@ -700,6 +700,37 @@ static int weatherScreens(const char* dir, bool frames) {
   lv_mem_monitor(&m1);
   expect("40 redraws leave no memory behind", m1.free_size + 512 >= m0.free_size);
 
+  // the limits: ten icons on a page, four of them redrawn as a whole
+  auto moved = [&](int x1, int y1, int x2, int y2) {
+    keep();
+    for (int t = 0; t < 1500; t += 50) {
+      run(50); lv_refr_now(nullptr);
+      for (int y = y1; y < y2; ++y) {
+        if (memcmp(kept + y * W + x1, s_fb + y * W + x1, (x2 - x1) * 2)) return true;
+      }
+    }
+    return false;
+  };
+  awake(); simLuaEvent("tick5"); run(300); shot(dir, "limit");
+  const int row = (H - 32 - 36) / 4;             // height of a grid row, about
+  expect("the fourth bell moves", moved(364, 34, 476, 30 + row));
+  expect("the fifth bell stays still", !moved(4, 36 + row, 116, 28 + 2 * row));
+  expect("the sixth weather icon moves", moved(345, 40 + 2 * row, 400, 24 + 4 * row));
+  expect("the seventh stays still", !moved(415, 40 + 2 * row, 470, 24 + 4 * row));
+  for (const char* t : {"tick6", "tick7"}) {
+    awake(); simLuaEvent(t); run(300); shot(dir, t[4] == '6' ? "ten" : "forecast");
+    for (int i = 0; i < 60; ++i) {
+      run(70); keep();
+      lv_obj_invalidate(lv_screen_active());
+      const int d = diff();
+      if (d > 4) { ghosts++; printf("    %s: %d px differ\n", t, d); }
+    }
+    const uint32_t px = sent(12000) / 12;
+    printf("  %s: %u px/s = %u ms of SPI per second at 40 MHz\n", t[4] == '6' ? "ten icons" : "forecast",
+           px, px * 16 / 40000);
+  }
+  expect("no traces with many icons", ghosts == 0);
+
   // at rest the plain image shows, the same as without anim
   auto flags = [](uint8_t set, uint8_t clear) {
     TftConfigFile f;
