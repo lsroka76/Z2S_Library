@@ -4637,8 +4637,12 @@ void Z2S_onElectricalMeasurementReceive(
     return;
   }
 
-  if (z2s_core->getChannelModelId() ==
-      Z2S_DEVICE_DESC_LUMI_SMART_WALL_OUTLET) {
+  // these report voltage/current/power in 0xFCC0 (and 0x000C), their 0x0B04
+  // values (read by the EM keep-alive) are zero or scaled differently
+  if ((z2s_core->getChannelModelId() ==
+       Z2S_DEVICE_DESC_LUMI_SMART_WALL_OUTLET) ||
+      (z2s_core->getChannelModelId() ==
+       Z2S_DEVICE_DESC_LUMI_RELAY_ELECTRICITY_METER)) {
 
     log_i("LumiEM active - skipping EM attribute reporting");
     return;
