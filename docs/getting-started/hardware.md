@@ -16,7 +16,7 @@ One board does everything: Wi-Fi, the Supla connection, the web GUI and the Zigb
 
 - **4 MB flash** is enough for the gateway, but not for online updates: every update is written over USB.
 - **8 MB flash or more** adds online updates from the gateway's Update Center and from Supla Cloud.
-- **Lua scripts** work on both from version 1.9.0, but are off by default and limited to 8 KB, because the C6 has no PSRAM. See [Lua scripts](../user-guide/lua.md#turn-lua-on-or-off).
+- **Lua scripts** work on both from version 1.9.0, but are off by default and limited to 12 KB (8 KB before firmware 1.9.52), because the C6 has no PSRAM. See [Lua scripts](../user-guide/lua.md#turn-lua-on-or-off).
 
 On a **XIAO ESP32C6**, check the antenna setting: by default the gateway uses the board's U.FL socket, so without an external antenna, choose the built-in one. See [C6 antenna](../user-guide/web-gui.md#c6-antenna-xiao-c6).
 
