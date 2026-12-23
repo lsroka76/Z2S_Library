@@ -763,6 +763,23 @@ function syncSubactionDropdown(){
   helperSelect.classList.remove("z2s-force-hidden");
 }
 
+// New text for a label. While part of the old text is selected (to copy it)
+// the new one waits, because replacing it would clear the selection.
+const heldLabels=new Map();
+function isTextSelected(el){
+  const sel=window.getSelection();
+  return !!sel&&!sel.isCollapsed&&sel.rangeCount>0&&sel.getRangeAt(0).intersectsNode(el);
+}
+function setLabelText(wrap,el,html){
+  if(isTextSelected(el)){heldLabels.set(el,{wrap,html});return;}
+  heldLabels.delete(el);
+  el.innerHTML=html;
+  syncLabelVisibility(wrap,el);
+}
+document.addEventListener("selectionchange",()=>{
+  for(const [el,h] of [...heldLabels])setLabelText(h.wrap,el,h.html);
+});
+
 function applySingleControlUpdate(u){
   const id=u.id;
   if(id===undefined||id<0)return;
@@ -776,10 +793,9 @@ function applySingleControlUpdate(u){
   const val=(u.v!==undefined)?u.v:(u.op==="val"?u.value:undefined);
   if(val!==undefined&&el){
     if(el.type==="checkbox")el.checked=Number(val)>0;
-    else if(el.tagName==="DIV"||el.tagName==="BUTTON"){
-      el.innerHTML=val;
-      if(el.tagName==="DIV")syncLabelVisibility(wrap,el);
-    }else if(el.tagName==="SELECT"){
+    else if(el.tagName==="DIV")setLabelText(wrap,el,val);
+    else if(el.tagName==="BUTTON")el.innerHTML=val;
+    else if(el.tagName==="SELECT"){
       el.dataset.initVal=String(val);
       el.value=String(val);
     }else el.value=val;
