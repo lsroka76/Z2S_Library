@@ -7,6 +7,7 @@
 #   ./out/z2s_tft_sim out        (writes out/*.ppm, then png.py converts)
 #   ./out/z2s_tft_sim out ota    (online update states; "noota": a board without it)
 #   ./out/z2s_tft_sim out config (config mode button and screen, with checks)
+#   ./out/z2s_tft_sim out setup (Wi-Fi and Supla data entered on the display, with checks)
 #   ./out/z2s_tft_sim out anim   (small animations, with checks)
 #   ./out/z2s_tft_sim out image (uploaded pictures: screensaver, image blocks, with checks)
 #   ./out/z2s_tft_sim out lua    (pages filled by Lua scripts, see lua/ and ../lua/)

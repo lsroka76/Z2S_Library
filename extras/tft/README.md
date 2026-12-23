@@ -231,6 +231,17 @@ nothing. Simulator: `z2s_tft_sim <dir> nozb`.
   The QR code needs `LV_USE_QRCODE` and `LV_USE_CANVAS` from `extras/tft/lv_conf.h`: after pulling this
   version, copy the file to the Arduino libraries folder again for a local build. With the old one
   everything works, but without the QR code.
+* **Set up here** (`tft_ui_setup.cpp`), a button on the config mode screen: Wi-Fi, Supla e-mail and
+  server without a phone. The Wi-Fi is picked from a scan or typed in. The gateway then tries to
+  connect (two tries, 25 s at most) and says what went wrong. A network that was not found, or a
+  router that gives no address, can be kept with *Use it anyway*; a refused password can't. Nothing is saved until
+  *Save and restart*, which uses the same setters as the configuration page. The access point stays
+  up during the test but moves to the router's channel, so a phone on it may drop off.
+  loopTask scans, tests and saves (`tftBridgeConfigModeLoop()`); the saved Wi-Fi password is never
+  shown. Not offered while the Supla identity is locked. Networks without a password don't work:
+  the Supla library counts a missing password as "not set up".
+  It needs `LV_USE_KEYBOARD`, `LV_USE_TEXTAREA` and `LV_USE_BUTTONMATRIX` from
+  `extras/tft/lv_conf.h`: copy the file again for a local build. Without them the button is missing.
 * **Lua**: two tabs.
   *Messages* lists what scripts post with `z2s.tft_msg()`, newest first, 4 per page.
   A tap on a row shows the whole text. *Console* shows the script state, Lua memory,
@@ -284,6 +295,7 @@ make LVGL=/tmp/lvgl
 ./out/z2s_tft_sim out weather  # moving weather images, with checks; "weather frames" saves them at 20 fps
 ./out/z2s_tft_sim out image  # uploaded pictures: screensaver, image blocks, with checks
 ./out/z2s_tft_sim out config # config mode button and screen, with checks
+./out/z2s_tft_sim out setup  # Wi-Fi and Supla data entered on the display, with checks
 ./out/z2s_tft_sim out ota    # online update: every state and error
 ./out/z2s_tft_sim out noota  # System view of a board that can't update itself
 ```
@@ -318,7 +330,7 @@ NODE_PATH=<that folder>/node_modules node extras/tft/tools/gen_icons.mjs
 
 * Online update from the display: checked in the simulator only.
 
-* Config mode button and screen: checked in the simulator only (23 Dec 2026).
+* Wi-Fi and Supla data entered on the display: checked in the simulator only (23 Dec 2026).
 
 * Pictures: display side checked in the simulator, the editor in a desktop browser against a
   fake gateway (23 Dec 2026). Page backgrounds and pictures over HTTP are not included.

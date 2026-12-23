@@ -140,6 +140,15 @@ static bool           g_cfg_locked  = false;
 static TftCfgModeSnap g_cfg;
 bool tftBridgeConfigMode() { return g_config_mode; }
 void tftBridgeReadCfgMode(TftCfgModeSnap& c) { c = g_cfg; }
+static TftSetupSnap                 g_setup;
+static std::vector<TftSetupRequest> g_setup_req;
+static bool                         g_setup_full = false;   // the last request still waits
+void tftBridgeReadSetup(TftSetupSnap& s) { s = g_setup; }
+uint16_t tftBridgeSetupRequest(const TftSetupRequest& r) {
+  if (g_setup_full) return 0;
+  g_setup_req.push_back(r);
+  return static_cast<uint16_t>(g_setup_req.size());
+}
 void tftBridgeSetConfigMode() { g_config_mode = true; }
 void tftBridgeConfigModeLoop() {}
 
@@ -1064,12 +1073,205 @@ static int configScreens(const char* dir, lv_display_t* disp) {
   run(5000);
   expect("nothing is redrawn while nothing changes", s_sent_px == px);
   g_cfg.clients = 0; run(1000);
-  tap(350, 280); shot(dir, "cfgmode_tap_again");
+  tap(412, 280); shot(dir, "cfgmode_tap_again");
   expect("one tap does not reboot", g_log.empty());
-  tap(350, 280); shot(dir, "cfgmode_restarting");
+  tap(412, 280); shot(dir, "cfgmode_restarting");
   expect("two taps reboot once", sent(REBOOT) == 1 && g_log.size() == 1);
   g_cfg.ap_up = false; run(1000); shot(dir, "cfgmode_ap_down");
   printf("\nconfig mode errors: %d\n", errors);
+  return errors ? 1 : 0;
+}
+
+// Wi-Fi and Supla data entered on the display: "./z2s_tft_sim out setup"
+static void typeText(const char* s) {
+  static const char* const LOWER[] = { "1234567890", "qwertyuiop", "asdfghjkl" };
+  static const char* const SPECIAL[] = { "1234567890", "!\"#$%&'()*", "+,-./:;<=>" };
+  constexpr int KB_Y = 88, ROW = 46;
+  auto rowY = [](int r) { return KB_Y + r * ROW + ROW / 2; };
+  auto third = [&](const char* keys, char c, int x0, int w) {     // the row with backspace
+    const char* p = strchr(keys, c);
+    if (!p) return false;
+    tap(x0 + static_cast<int>(p - keys) * w + w / 2, rowY(3), 40);
+    return true;
+  };
+  for (; *s; ++s) {
+    const char c = *s;
+    auto rows = [&](const char* const* r, char k) {
+      for (int i = 0; i < 3; ++i) {
+        const char* p = strchr(r[i], k);
+        if (!p) continue;
+        const int n = static_cast<int>(strlen(r[i]));
+        tap(static_cast<int>(p - r[i]) * W / n + W / n / 2, rowY(i), 40);
+        return true;
+      }
+      return false;
+    };
+    auto bottom = [&](const char* keys) {                         // 3 2 2 6 2 2 3 of 20
+      static const int X[] = { 96, 144, 240, 336, 384 };
+      const char* p = strchr(keys, c);
+      if (!p) return false;
+      tap(X[p - keys], rowY(4), 40);
+      return true;
+    };
+    const char low = static_cast<char>(tolower(c));
+    if (c != low) {
+      tap(30, rowY(3), 40);                                       // ABC
+      if (!rows(LOWER, low)) third("zxcvbnm", low, 72, 48);
+      tap(30, rowY(3), 40);                                       // abc
+    } else if (rows(LOWER, c) || third("zxcvbnm", c, 72, 48) || bottom("@- _.")) {
+    } else {
+      tap(30, rowY(4), 40);                                       // 1#
+      if (!rows(SPECIAL, c) && !third("?@[\\]^_`", c, 0, 48)) bottom("{| }~");
+      tap(30, rowY(4), 40);                                       // abc
+    }
+  }
+}
+
+static int setupScreens(const char* dir, lv_display_t* disp) {
+  int errors = 0;
+  auto expect = [&](const char* what, bool ok) {
+    printf("  %s: %s\n", ok ? "ok" : "FAILED", what);
+    if (!ok) errors++;
+  };
+  auto answer = [](uint8_t state, uint8_t reason = 0) {
+    g_setup.seq = static_cast<uint16_t>(g_setup_req.size());
+    g_setup.state = state; g_setup.reason = reason;
+    run(400);
+  };
+  auto last = [] { return g_setup_req.empty() ? TftSetupRequest() : g_setup_req.back(); };
+  auto net = [](int i, const char* ssid, int rssi) {
+    snprintf(g_setup.nets[i].ssid, sizeof(g_setup.nets[i].ssid), "%s", ssid);
+    g_setup.nets[i].rssi = static_cast<int8_t>(rssi);
+  };
+  auto back  = [] { tap(50, 21); };
+  auto ok    = [] { tap(450, 295); };
+  auto right = [] { tap(358, 288); };
+  auto left  = [] { tap(122, 288); };
+  auto clear = [] { tap(450, 249, 8000); };                     // hold backspace
+  const int ROW_WIFI = 75, ROW_EMAIL = 135, ROW_SERVER = 195;
+
+  lv_obj_clean(lv_screen_active());
+  lv_obj_clean(lv_layer_top());
+  g_config_mode = true;
+  strcpy(g_cfg.ssid, "SUPLA-ZIGBEE-GATE-A1B2C3D4E5F6");
+  strcpy(g_cfg.ip, "192.168.4.1");
+  g_cfg.ap_up = true;
+  tftUiInit(disp);
+  run(1000);
+  lv_mem_monitor_t m0, m1;
+  lv_mem_monitor(&m0);
+
+  g_cfg.locked = true;
+  tap(290, 280); shot(dir, "setup_locked");
+  g_cfg.locked = false; run(3000);
+  shot(dir, "setup_button");
+  tap(290, 280); shot(dir, "setup_empty");
+  right(); shot(dir, "setup_missing");
+  expect("an empty form can't be saved", g_setup_req.empty());
+  run(3000);
+
+  // Wi-Fi
+  tap(240, ROW_WIFI); shot(dir, "setup_scan_wait");
+  expect("no scan yet: one is asked for", g_setup_req.size() == 1 && last().action == TFT_SETUP_SCAN);
+  g_setup.scanning = true; answer(TFT_SETUP_IDLE);
+  tap(420, 21);
+  expect("no second scan while one runs", g_setup_req.size() == 1);
+  g_setup.scanning = false; g_setup.scanned = true; g_setup.net_count = 8;
+  net(0, "Dom Łukowska 2.4", -48); net(1, "FunBox-7C21", -63); net(2, "UPC1234567", -70);
+  net(3, "A network name of 32 characters!", -74); net(4, "Sasiad", -79); net(5, "DIRECT-printer", -82);
+  net(6, "TP-Link_88AA", -86); net(7, "guest", -90);
+  run(400); shot(dir, "setup_nets");
+  s_tx = 240; s_ty = 280; s_touch = true; run(60);
+  for (int y = 280; y > 40; y -= 8) { s_ty = y; run(20); }
+  s_touch = false; run(1500); shot(dir, "setup_nets_end");
+  tap(240, 290); shot(dir, "setup_name");
+  back(); back(); tap(240, ROW_WIFI);
+  tap(200, 46 + 48 + 22); shot(dir, "setup_password_empty");
+  typeText("short"); ok(); shot(dir, "setup_password_short");
+  expect("a short password is not tried", g_setup_req.size() == 1);
+  clear();
+  const char* const PASS = "aZ9 !\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~qwertyuiopsdfghjklxcvbnm";
+  typeText(PASS); shot(dir, "setup_password_hidden");
+  tap(444, 62); shot(dir, "setup_password_shown");
+  tap(30, 249); shot(dir, "setup_keys_upper"); tap(30, 249);
+  tap(30, 295); shot(dir, "setup_keys_special"); tap(30, 295);
+  g_setup_full = true; ok(); shot(dir, "setup_busy"); g_setup_full = false;
+  expect("a full queue loses nothing", g_setup_req.size() == 1);
+  ok(); run(2000); shot(dir, "setup_testing");
+  expect("every key types its character", last().action == TFT_SETUP_TEST && strcmp(last().password, PASS) == 0);
+  if (strcmp(last().password, PASS)) printf("    got %s\n", last().password);
+  expect("the chosen network is tested", strcmp(last().ssid, "FunBox-7C21") == 0);
+  g_setup.rssi = -63;
+  answer(TFT_SETUP_TESTING); run(3000); shot(dir, "setup_testing_3s");
+  answer(TFT_SETUP_WRONG_PASSWORD, 15); shot(dir, "setup_wrong_password");
+  size_t n = g_setup_req.size();
+  left();
+  expect("a wrong password can't be kept", g_setup_req.size() == n);
+  back(); shot(dir, "setup_password_again");
+  ok(); answer(TFT_SETUP_NOT_FOUND, 201); shot(dir, "setup_not_found");
+  right();
+  expect("try again sends the test again", last().action == TFT_SETUP_TEST && strcmp(last().password, PASS) == 0);
+  answer(TFT_SETUP_NO_IP); shot(dir, "setup_no_ip");
+  right(); answer(TFT_SETUP_NO_CONNECTION, 211); shot(dir, "setup_no_connection");
+  right(); answer(TFT_SETUP_TESTING); right();
+  expect("cancel stops the test", last().action == TFT_SETUP_CANCEL);
+  answer(TFT_SETUP_IDLE);
+  ok(); answer(TFT_SETUP_NOT_FOUND, 201); left(); shot(dir, "setup_not_tested");
+  tap(240, ROW_WIFI); tap(200, 46 + 48 + 22);
+  ok(); answer(TFT_SETUP_CONNECTED); shot(dir, "setup_connected");
+  right(); shot(dir, "setup_wifi_done");
+  right();
+  expect("Wi-Fi alone can't be saved on a first start", last().action != TFT_SETUP_SAVE);
+  run(3000);
+
+  // leaving asks once
+  back(); shot(dir, "setup_discard");
+  expect("one tap on Back does not drop the data", last().action == TFT_SETUP_TEST);
+  run(5000);
+
+  // e-mail, server
+  tap(240, ROW_EMAIL); typeText("jan.kowalski"); ok(); shot(dir, "setup_email_bad");
+  typeText("@example.com"); shot(dir, "setup_email"); ok();
+  tap(240, ROW_SERVER); shot(dir, "setup_server_empty");
+  typeText("https://svr1"); ok(); shot(dir, "setup_server_bad");
+  clear(); typeText("svr12.supla.org "); ok(); shot(dir, "setup_complete");
+  g_cfg.clients = 1; run(1000);
+  right(); shot(dir, "setup_saving");
+  const TftSetupRequest r = last();
+  expect("everything is saved in one go", r.action == TFT_SETUP_SAVE && !strcmp(r.ssid, "FunBox-7C21") &&
+         !strcmp(r.password, PASS) && !strcmp(r.email, "jan.kowalski@example.com") && !strcmp(r.server, "svr12.supla.org"));
+  answer(TFT_SETUP_NOT_SAVED); run(1000); shot(dir, "setup_not_saved");
+  right(); answer(TFT_SETUP_SAVED); shot(dir, "setup_saved");
+  n = g_setup_req.size();
+  right(); back(); tap(240, ROW_EMAIL);
+  expect("no taps while it restarts", g_setup_req.size() == n);
+
+  // a configured gateway: only the changed field is sent
+  answer(TFT_SETUP_NOT_SAVED);
+  back(); back(); run(200);
+  strcpy(g_setup.ssid, "FunBox-7C21"); g_setup.has_password = true;
+  strcpy(g_setup.email, "jan.kowalski@example.com"); strcpy(g_setup.server, "svr12.supla.org");
+  g_cfg.configured = true; run(1000);
+  tap(290, 280); shot(dir, "setup_configured");
+  n = g_setup_req.size();
+  right();
+  expect("nothing changed, nothing saved", g_setup_req.size() == n);
+  tap(240, ROW_SERVER); ok(); right();
+  expect("the same text is not a change", g_setup_req.size() == n);
+  tap(240, ROW_SERVER); clear(); typeText("svr7.supla.org"); ok(); right();
+  expect("only the server is sent", last().action == TFT_SETUP_SAVE && !last().ssid[0] && !last().password[0] &&
+         !last().email[0] && !strcmp(last().server, "svr7.supla.org"));
+  answer(TFT_SETUP_NOT_SAVED);
+  back(); back(); run(500); shot(dir, "setup_left");
+
+  for (int i = 0; i < 30; ++i) {
+    tap(290, 280); tap(240, ROW_WIFI); tap(240, 68); back(); back(); back(); run(100);
+  }
+  run(3000);
+  lv_mem_monitor(&m1);
+  expect("opening it 30 times leaves no memory behind", m1.free_size + 2048 >= m0.free_size);
+  printf("  LVGL pool: most used %u of %u bytes\n", (unsigned)m1.max_used, (unsigned)m1.total_size);
+  printf("\nsetup errors: %d\n", errors);
   return errors ? 1 : 0;
 }
 
@@ -1104,6 +1306,7 @@ int main(int argc, char** argv) {
   if (argc > 2 && strcmp(argv[2], "image") == 0) return imageScreens(dir);
   if (argc > 2 && strcmp(argv[2], "ota") == 0) return otaScreens(dir);
   if (argc > 2 && strcmp(argv[2], "config") == 0) return configScreens(dir, disp);
+  if (argc > 2 && strcmp(argv[2], "setup") == 0) return setupScreens(dir, disp);
   if (!g_ota_supported) {       // one app slot: the System view without the update part
     sysActions(); shot(dir, "system_no_ota");
     return 0;

@@ -143,9 +143,61 @@ struct TftOtaSnap {
 struct TftCfgModeSnap {
   bool    ap_up      = false;
   bool    configured = false;  // Wi-Fi and Supla are set: a restart leaves config mode
+  bool    locked     = false;  // Supla identity locked: nothing can be saved
   uint8_t clients    = 0;      // phones / computers on the access point
   char    ssid[33]   = {};
   char    ip[16]     = {};
+};
+
+// Settings entered on the display in config mode. The Wi-Fi password only goes
+// from the UI to the gateway, never back.
+constexpr uint8_t TFT_SETUP_NETS = 8;
+
+struct TftSetupNet {
+  char   ssid[33] = {};
+  int8_t rssi     = 0;
+};
+
+enum TftSetupState : uint8_t {
+  TFT_SETUP_IDLE = 0,
+  TFT_SETUP_TESTING,           // connecting to the entered network
+  TFT_SETUP_CONNECTED,         // the test got an IP address
+  TFT_SETUP_WRONG_PASSWORD,
+  TFT_SETUP_NOT_FOUND,
+  TFT_SETUP_NO_IP,             // joined, but no address from the router
+  TFT_SETUP_NO_CONNECTION,     // any other reason, see TftSetupSnap::reason
+  TFT_SETUP_SAVED,             // the gateway restarts
+  TFT_SETUP_NOT_SAVED,
+};
+
+struct TftSetupSnap {
+  char        ssid[33]    = {};  // saved settings
+  char        email[256]  = {};
+  char        server[65]  = {};
+  bool        has_password = false;
+  bool        scanning    = false;
+  bool        scanned     = false;   // nets[] holds the result of a scan
+  uint8_t     net_count   = 0;
+  TftSetupNet nets[TFT_SETUP_NETS];
+  uint16_t    seq         = 0;       // request that state / reason / rssi belong to
+  uint8_t     state       = TFT_SETUP_IDLE;
+  uint8_t     reason      = 0;       // wifi_err_reason_t of a failed test
+  int8_t      rssi        = 0;       // of the tested network
+};
+
+enum TftSetupAction : uint8_t {
+  TFT_SETUP_SCAN = 1,
+  TFT_SETUP_TEST,              // ssid + password; nothing is saved
+  TFT_SETUP_CANCEL,            // stop a running test
+  TFT_SETUP_SAVE,              // the texts that are not empty, then restart
+};
+
+struct TftSetupRequest {
+  uint8_t action       = 0;
+  char    ssid[33]     = {};
+  char    password[64] = {};
+  char    email[256]   = {};
+  char    server[65]   = {};
 };
 
 // ---------------------------------------------------------------------------
@@ -162,6 +214,9 @@ bool     tftBridgeZigbeeDisabled();
 // Fixed before the UI starts.
 bool     tftBridgeConfigMode();
 void     tftBridgeReadCfgMode(TftCfgModeSnap& out);
+void     tftBridgeReadSetup(TftSetupSnap& out);
+// Returns the request's number (TftSetupSnap::seq), 0 = the last one still waits
+uint16_t tftBridgeSetupRequest(const TftSetupRequest& req);
 
 // false on boards that can't update themselves (one app slot, small flash)
 bool     tftBridgeOtaSupported();
