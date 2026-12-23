@@ -8,6 +8,8 @@
 
 #include <WiFi.h>
 #include <errno.h>
+#include <lwip/netdb.h>
+#include <lwip/sockets.h>
 
 // Must match z2s_pushover.cpp, z2s_version_info.cpp, z2s_supla_tls_client.cpp
 // and Z2S_local_action_handlers.cpp: these macros change the layout of
@@ -369,6 +371,19 @@ int tlsError(BSSL_SSLClient *ssl) {
   return ssl->getLastSSLError(msg, sizeof(msg));
 }
 
+// Not hostByName(): this task runs next to loopTask, and hostByName() can crash
+// the gateway while SuplaDevice looks up its server (see z2s_esp_wifi.h).
+bool resolveHost(const char *host, IPAddress &ip) {
+  addrinfo hints = {};
+  hints.ai_family   = AF_INET;
+  hints.ai_socktype = SOCK_STREAM;
+  addrinfo *res = nullptr;
+  if (lwip_getaddrinfo(host, "0", &hints, &res) != 0 || !res) return false;
+  ip = IPAddress(reinterpret_cast<sockaddr_in *>(res->ai_addr)->sin_addr.s_addr);
+  lwip_freeaddrinfo(res);
+  return true;
+}
+
 // One request/response on one connection. RETRY_BIG: try again with a
 // 16 KB TLS buffer.
 // method: the request's, or GET after a redirect (then no body is sent).
@@ -399,7 +414,14 @@ Outcome exchange(const Req &q, uint8_t method, bool same_origin, const Url &u,
 
   int32_t left = remaining();
   if (left <= 0) { setErr(r, "timeout"); return Outcome::FAILED; }
-  if (!basic.connect(u.host, u.port, left > 10000 ? 10000 : left)) {
+  IPAddress ip;
+  if (!resolveHost(u.host, ip)) {
+    setErr(r, "connect to %s:%u failed", u.host, (unsigned)u.port);
+    return Outcome::FAILED;
+  }
+  left = remaining();
+  if (left <= 0) { setErr(r, "timeout"); return Outcome::FAILED; }
+  if (!basic.connect(ip, u.port, left > 10000 ? 10000 : left)) {
     setErr(r, "connect to %s:%u failed", u.host, (unsigned)u.port);
     return Outcome::FAILED;
   }
