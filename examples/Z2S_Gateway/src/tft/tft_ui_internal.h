@@ -109,6 +109,9 @@ void fmtUptime(char* buf, size_t n, uint32_t s);
 // Commands (queued to loopTask) ----------------------------------------------
 bool sendCmd(uint8_t ch, uint8_t action, int32_t value, int16_t param = 0);
 
+// "Rotate screen" button: turns the picture by 180 degrees on the first tap
+lv_obj_t* mkRotateButton(lv_obj_t* parent, int32_t x, int32_t y, int32_t w, int32_t h);
+
 // ---------------------------------------------------------------------------
 // Frame (tft_ui.cpp)
 // ---------------------------------------------------------------------------

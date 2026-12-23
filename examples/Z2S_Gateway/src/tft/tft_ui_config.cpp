@@ -117,6 +117,9 @@ void cfgModeBuild(lv_obj_t* screen) {
   lv_obj_align(l, LV_ALIGN_LEFT_MID, 12, 0);
   l = mkLabel(top, &z2s_font_14, COL_MUTED, sys().fw);
   lv_obj_align(l, LV_ALIGN_RIGHT_MID, -12, 0);
+  // here too: after a full flash this is the first screen, maybe upside down
+  lv_obj_t* rot = mkRotateButton(top, 158, 2, 148, TOP_H - 4);
+  lv_obj_set_ext_click_area(rot, 10);
 
   // white card: a QR code needs a light margin
   s_qr_card = mkPanel(screen, 16, 48, QR_CARD, QR_CARD, 0xFFFFFF);

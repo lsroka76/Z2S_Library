@@ -526,6 +526,7 @@ void twoTapCard(lv_obj_t* parent, int32_t x, TwoTapBtn& b, const char* idle, con
 }
 
 void actionsBuild(lv_obj_t* parent) {
+  mkRotateButton(parent, 324, 4, 148, 34);    // right end of the tab row
   lv_obj_t* zb = mkPanel(parent, 8, 44, 228, 104, COL_PANEL);
   s_s_pair_btn = mkButton(zb, 10, 10, 208, 48, nullptr, &z2s_font_16, COL_PANEL_HI, pairCb, nullptr);
   s_s_pair_lbl = mkLabel(s_s_pair_btn, &z2s_font_16, COL_TEXT, "");

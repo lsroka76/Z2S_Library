@@ -193,6 +193,17 @@ bool sendCmd(uint8_t ch, uint8_t action, int32_t value, int16_t param) {
   return true;
 }
 
+// The new rotation is sent, not "turn it": a second tap before the picture
+// has turned asks for the same again
+static void rotateCb(lv_event_t*) {
+  sendCmd(0xFF, TFT_ACT_ROTATE, s_layout->display.rotation == 3 ? 1 : 3);
+}
+
+lv_obj_t* mkRotateButton(lv_obj_t* parent, int32_t x, int32_t y, int32_t w, int32_t h) {
+  return mkButton(parent, x, y, w, h, LV_SYMBOL_LOOP "  Rotate screen", &z2s_font_14,
+                  COL_PANEL_HI, rotateCb, nullptr);
+}
+
 // ---------------------------------------------------------------------------
 // Formatting
 // ---------------------------------------------------------------------------
