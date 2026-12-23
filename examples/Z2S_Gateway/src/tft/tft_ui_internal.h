@@ -137,6 +137,8 @@ void lpageGlobalPoll();         // 250 ms on every view: z2s.tft_show()
 // Icons (tft_icons.cpp, generated): the largest image not over size px, or
 // nullptr; a font symbol, or nullptr
 const lv_image_dsc_t* iconImage(uint16_t id, int32_t size);
+struct IconPart { const lv_image_dsc_t* img; int8_t x, y; };   // and its place in the icon
+const IconPart& iconPart(uint8_t part, int32_t size);          // TftIconPartId; 24, 40 or 64 px
 const char* iconSymbol(uint16_t id);
 
 // Uploaded picture (tft_ui_image.cpp) as an lv_image that holds on to its
@@ -204,7 +206,9 @@ void barGlideStop(lv_obj_t* bar);          // before the user drags a slider
 void arcGlide(lv_obj_t* arc, int32_t v, bool glide = true);   // one arc at a time
 void arcGlideStop(lv_obj_t* arc);
 void slideIn(lv_obj_t* obj, int32_t y);    // from above the screen down to y
-void iconAnimate(lv_obj_t* obj, uint8_t kind, bool image);    // TftLpAnim, until deleted
+// kind: TftLpAnim, until the object is deleted. image: TftIconId of an image,
+// 0 for a font symbol
+void iconAnimate(lv_obj_t* obj, uint8_t kind, uint16_t image);
 void animTick50ms();
 
 // ---------------------------------------------------------------------------

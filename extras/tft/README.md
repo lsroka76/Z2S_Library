@@ -244,7 +244,8 @@ nothing. Simulator: `z2s_tft_sim <dir> nozb`.
   (dimmer %, RGB colour %, shutter position, quick buttons).
 * **Animations** (`tft_ui_anim.cpp`): the bars of tiles, the slider and the thermostat arc glide
   to a new value (0.3 s), the alert banner slides in, icons of Lua blocks can pulse, blink or
-  spin (`anim`). The UI task preempts Lua on core 1, so the endless ones are small, at most 4
+  spin (`anim`), and weather images can show their weather (`anim = "weather"`: put together
+  from parts of the same drawings, only what moved is sent). The UI task preempts Lua on core 1, so the endless ones are small, at most 4
   at a time and 20 frames a second. They stop while the display is dimmed or asleep and under
   a full-screen view. *Animations* in the web editor switches them all off.
 * **Power**: active, dimmed after `dim_timeout_s`, night clock (drifting, two pinned
@@ -280,6 +281,7 @@ make LVGL=/tmp/lvgl
 ./out/z2s_tft_sim out        # out/NN_name.ppm, 480x320
 ./out/z2s_tft_sim out lua    # pages filled by Lua scripts
 ./out/z2s_tft_sim out anim   # small animations, with checks
+./out/z2s_tft_sim out weather  # moving weather images, with checks; "weather frames" saves them at 20 fps
 ./out/z2s_tft_sim out image  # uploaded pictures: screensaver, image blocks, with checks
 ./out/z2s_tft_sim out config # config mode button and screen, with checks
 ./out/z2s_tft_sim out ota    # online update: every state and error

@@ -7,6 +7,10 @@
 // Images are RGB565A8 (RGB565 plane, then an 8 bit alpha plane), drawn from
 // flash without a decode buffer. The SVGs have wide margins: they are cropped
 // to the middle CROP units of the 128 unit canvas.
+//
+// The moving parts for anim = "weather" are single elements of the same SVGs,
+// cropped to what they cover, with their place in the icon. The animation puts
+// them together (tft_ui_anim.cpp).
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -61,6 +65,24 @@ const SYMBOLS = [
   ['list', 'LV_SYMBOL_LIST'], ['power', 'LV_SYMBOL_POWER'], ['charge', 'LV_SYMBOL_CHARGE'],
 ];
 
+// Moving parts: enum suffix, svg, element. A part with a centre turns around it.
+const SKY_CENTRE = [39, 51];                       // the small sun and moon behind the cloud
+const PARTS = [
+  ['CLOUD', 'rain', path_('Cloud_2')],
+  ['CLOUD_BACK', 'overcast', path_('Cloud')],
+  ['SUN', 'partly-cloudy-day', /<g id="Sun">[\s\S]*?<\/g>\s*<\/g>/, SKY_CENTRE],
+  ['MOON', 'partly-cloudy-night', path_('Moon_2'), SKY_CENTRE],
+  ['DROP', 'rain', path_('Raindrop 2')],
+  ['DROP_SHORT', 'drizzle', path_('Raindrop 2')],
+  ['FLAKE', 'snow', path_('Snowflake 2')],
+  ['HAIL', 'hail', path_('Ice Ball 2')],
+  ['BOLT', 'thunderstorms-rain', path_('Lightning Bolt')],
+  ['FOG_LINE', 'fog', path_('Line 2')],
+  ['WIND_UPPER', 'wind', path_('Wind Line 1')],
+  ['WIND_LOWER', 'wind', path_('Wind Line 1_2')],
+];
+function path_(id) { return new RegExp(`<path id="${id}" [^>]*/>`); }
+
 function render(svg, size) {
   const m = (128 - CROP) / 2;
   if (!/viewBox="0 0 128 128"/.test(svg)) throw new Error('unexpected viewBox');
@@ -68,7 +90,11 @@ function render(svg, size) {
            .replace(/(<svg[^>]*?) width="[^"]*"/, '$1').replace(/(<svg[^>]*?) height="[^"]*"/, '$1');
   const r = new Resvg(svg, { fitTo: { mode: 'width', value: size } }).render();
   if (r.width !== size || r.height !== size) throw new Error('size');
-  const px = r.pixels, n = size * size, out = Buffer.alloc(n * 3);
+  return pack(r.pixels, size * size);
+}
+
+function pack(px, n) {
+  const out = Buffer.alloc(n * 3);
   for (let i = 0; i < n; i++) {
     const a = px[i * 4 + 3];                       // premultiplied -> straight
     const c = k => (a ? Math.min(255, Math.round(px[i * 4 + k] * 255 / a)) : 0);
@@ -80,31 +106,71 @@ function render(svg, size) {
   return out;
 }
 
-const imgs = [], table = [];
-let bytes = 0;
+// One element: {x, y, w, h, d}, its box in the icon of this size
+function renderPart(file, re, size, centre) {
+  const src = fs.readFileSync(path.join(SVG, file + '.svg'), 'utf8');
+  const el = src.match(re), defs = src.match(/<defs>[\s\S]*<\/defs>/);
+  if (!el) throw new Error(`${file}: ${re} not found`);
+  const m = (128 - CROP) / 2, k = size / CROP;
+  // a centre lands between pixels: an even box turns without wobbling
+  const mid = centre && centre.map(c => Math.round((c - m) * k));
+  const shift = centre ? centre.map((c, i) => mid[i] / k + m - c) : [0, 0];
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="${m} ${m} ${CROP} ${CROP}">` +
+              `<g transform="translate(${shift})">${el[0]}</g>${defs ? defs[0] : ''}</svg>`;
+  const px = new Resvg(svg, { fitTo: { mode: 'width', value: size } }).render().pixels;
+  let x1 = size, y1 = size, x2 = -1, y2 = -1;
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+    if (px[(y * size + x) * 4 + 3] < 8) continue;
+    x1 = Math.min(x1, x); x2 = Math.max(x2, x); y1 = Math.min(y1, y); y2 = Math.max(y2, y);
+  }
+  if (x2 < 0) throw new Error(`${file}: ${re} is empty`);
+  if (mid) {
+    const r = Math.max(mid[0] - x1, mid[1] - y1, x2 + 1 - mid[0], y2 + 1 - mid[1]);
+    x1 = mid[0] - r; y1 = mid[1] - r; x2 = mid[0] + r - 1; y2 = mid[1] + r - 1;
+    if (x1 < 0 || y1 < 0 || x2 >= size || y2 >= size) throw new Error(`${file}: ${re} leaves the icon`);
+  }
+  const w = x2 - x1 + 1, h = y2 - y1 + 1, out = Buffer.alloc(w * h * 4);
+  for (let y = 0; y < h; y++) px.copy(out, y * w * 4, ((y1 + y) * size + x1) * 4, ((y1 + y) * size + x1 + w) * 4);
+  return { x: x1, y: y1, w, h, d: pack(out, w * h) };
+}
+
+const imgs = [], table = [], parts = [];
+let bytes = 0, partBytes = 0;
+function emit(id, d, dsc) {
+  if (d.length % 4) d = Buffer.concat([d, Buffer.alloc(4 - d.length % 4)]);
+  const w = [];
+  for (let i = 0; i < d.length; i += 4) {
+    const v = d.readUInt32LE(i);
+    w.push(v < 10 ? String(v) : '0x' + v.toString(16));
+  }
+  const lines = [];
+  for (let i = 0; i < w.length; i += 12) lines.push('  ' + w.slice(i, i + 12).join(',') + ',');
+  imgs.push(`static const uint32_t ${id}_px[] = {\n${lines.join('\n')}\n};\n` +
+            `static const lv_image_dsc_t ${id} = ${dsc}, ${id}_px);\n`);
+}
 function add(name, svg, sizes) {
   const row = [];
   for (const s of SIZES) {
     if (!sizes.includes(s)) { row.push('nullptr'); continue; }
-    let d = render(svg, s);
+    const d = render(svg, s);
     bytes += d.length;
-    if (d.length % 4) d = Buffer.concat([d, Buffer.alloc(4 - d.length % 4)]);
     const id = `ic_${name.toLowerCase()}_${s}`;
-    const w = [];
-    for (let i = 0; i < d.length; i += 4) {
-      const v = d.readUInt32LE(i);
-      w.push(v < 10 ? String(v) : '0x' + v.toString(16));
-    }
-    const lines = [];
-    for (let i = 0; i < w.length; i += 12) lines.push('  ' + w.slice(i, i + 12).join(',') + ',');
-    imgs.push(`static const uint32_t ${id}_px[] = {\n${lines.join('\n')}\n};\n` +
-              `static const lv_image_dsc_t ${id} = ICON_DSC(${s}, ${id}_px);\n`);
+    emit(id, d, `ICON_DSC(${s}`);
     row.push('&' + id);
   }
   table.push(`  {${row.join(', ')}},   // ${name}`);
 }
 for (const [n, f] of ICONS) add(n, fs.readFileSync(path.join(SVG, f + '.svg'), 'utf8'), SIZES);
 ARROWS.forEach((a, i) => add('ARROW_' + a, arrowSvg(i * 45), [24, 40]));
+for (const [n, f, re, centre] of PARTS) {
+  const row = SIZES.map(s => {
+    const p = renderPart(f, re, s, centre), id = `pt_${n.toLowerCase()}_${s}`;
+    partBytes += p.d.length;
+    emit(id, p.d, `IMAGE_DSC(${p.w}, ${p.h}`);
+    return `{&${id}, ${p.x}, ${p.y}}`;
+  });
+  parts.push(`  {${row.join(', ')}},   // ${n}`);
+}
 
 const all = [...ICONS.map(i => i[0]), ...ARROWS.map(a => 'ARROW_' + a)];
 const names = [];
@@ -129,6 +195,13 @@ ${all.map(n => `  TFT_ICON_${n},`).join('\n')}
   TFT_ICON_SYMBOL_BASE = 100       // font symbols, tinted
 };
 
+// Moving parts of the weather images (anim = "weather")
+enum TftIconPartId : uint8_t {
+  TFT_PART_NONE = 0,
+${PARTS.map(p => `  TFT_PART_${p[0]},`).join('\n')}
+  TFT_PART_END
+};
+
 struct TftIconName { const char* name; uint16_t id; };
 
 static constexpr uint16_t TFT_ICON_NAME_COUNT   = ${names.length};
@@ -144,18 +217,23 @@ fs.writeFileSync(path.join(OUT, 'tft_icons.cpp'), `${HEAD}
 
 #include "tft_ui_internal.h"
 
-// ${bytes} B of pixels
-#define ICON_DSC(s, px) { \\
+// ${bytes} B of pixels, ${partBytes} B more for the moving parts
+#define IMAGE_DSC(iw, ih, px) { \\
   .header = { .magic = LV_IMAGE_HEADER_MAGIC, .cf = LV_COLOR_FORMAT_RGB565A8, .flags = 0, \\
-              .w = (s), .h = (s), .stride = (s) * 2, .reserved_2 = 0 }, \\
-  .data_size = (s) * (s) * 3, .data = reinterpret_cast<const uint8_t*>(px), \\
+              .w = (iw), .h = (ih), .stride = (iw) * 2, .reserved_2 = 0 }, \\
+  .data_size = (iw) * (ih) * 3, .data = reinterpret_cast<const uint8_t*>(px), \\
   .reserved = nullptr, .reserved_2 = nullptr }
+#define ICON_DSC(s, px) IMAGE_DSC(s, s, px)
 
 ${imgs.join('\n')}
 static const lv_image_dsc_t* const IMAGES[][3] = {   // ${SIZES.join(', ')} px
 ${table.join('\n')}
 };
 static_assert(sizeof(IMAGES) / sizeof(IMAGES[0]) == TFT_ICON_IMAGE_END - 1, "icon table");
+
+static const tftui::IconPart PARTS[TFT_PART_END - 1][3] = {
+${parts.join('\n')}
+};
 
 static const char* const SYMBOLS[TFT_ICON_SYMBOL_COUNT] = {
 ${SYMBOLS.map(s => '  ' + s[1] + ',').join('\n')}
@@ -166,6 +244,10 @@ ${names.map(([k, v]) => `  {"${k}", ${v}},`).join('\n')}
 };
 
 namespace tftui {
+
+const IconPart& iconPart(uint8_t part, int32_t size) {
+  return PARTS[part - 1][(size >= 64) ? 2 : (size >= 40) ? 1 : 0];
+}
 
 const lv_image_dsc_t* iconImage(uint16_t id, int32_t size) {
   if (id == 0 || id >= TFT_ICON_IMAGE_END) return nullptr;
@@ -184,4 +266,4 @@ const char* iconSymbol(uint16_t id) {
 
 #endif  // USE_TFT_DISPLAY
 `);
-console.log(`${all.length} icons, ${bytes} B`);
+console.log(`${all.length} icons, ${bytes} B, ${PARTS.length} moving parts, ${partBytes} B`);

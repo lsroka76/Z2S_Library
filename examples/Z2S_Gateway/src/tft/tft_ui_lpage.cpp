@@ -112,7 +112,7 @@ bool icon(lv_obj_t* p, uint16_t id, int32_t x, int32_t y, int32_t size, uint32_t
     lv_image_set_src(o, img);
     const int32_t s = img->header.w;
     lv_obj_set_pos(o, x + (size - s) / 2, y + (size - s) / 2);
-    iconAnimate(o, anim, true);        // an image turns around its centre
+    iconAnimate(o, anim, id);        // an image turns around its centre
     return true;
   }
   if (const char* sym = iconSymbol(id)) {
@@ -130,7 +130,7 @@ bool icon(lv_obj_t* p, uint16_t id, int32_t x, int32_t y, int32_t size, uint32_t
         lv_obj_set_style_transform_pivot_y(l, lineH(f) - f->base_line - g.ofs_y - g.box_h / 2, 0);
       }
     }
-    iconAnimate(l, anim, false);
+    iconAnimate(l, anim, 0);
     return true;
   }
   return false;

@@ -49,6 +49,7 @@ constexpr Name TYPES[] = {
 
 constexpr Name ANIMS[] = {
   {"pulse", TFT_LP_ANIM_PULSE}, {"blink", TFT_LP_ANIM_BLINK}, {"spin", TFT_LP_ANIM_SPIN},
+  {"weather", TFT_LP_ANIM_WEATHER},
 };
 
 // the accent palette of the display
@@ -177,7 +178,7 @@ void getIcon(lua_State* L, int t, uint16_t& dst) {
 void getAnim(lua_State* L, int t, uint8_t& dst) {
   if (lua_getfield(L, t, "anim") != LUA_TNIL) {
     const Name* n = (lua_type(L, -1) == LUA_TSTRING) ? find(ANIMS, lua_tostring(L, -1)) : nullptr;
-    if (!n && lua_toboolean(L, -1)) luaL_error(L, "tft: anim must be pulse, blink or spin");
+    if (!n && lua_toboolean(L, -1)) luaL_error(L, "tft: anim must be pulse, blink, spin or weather");
     dst = n ? static_cast<uint8_t>(n->v) : static_cast<uint8_t>(TFT_LP_ANIM_NONE);
   }
   lua_pop(L, 1);
