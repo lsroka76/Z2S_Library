@@ -1478,6 +1478,77 @@ void Supla::Control::Z2S_TRVInterface::sendTRVTemperatureHysteresis(
 
 /*****************************************************************************/
 
+//Reads the attribute that tells whether the TRV is heating - the same one
+//its reports use. Returns false for TRVs without such a read (Tuya, Salus,
+//Lumi E1).
+
+bool Supla::Control::Z2S_TRVInterface::readTRVRunningState() {
+
+  switch (_trv_commands_set) {
+
+
+    case TRVZB_CMD_SET:
+    case TP_WGZBA_CMD_SET:
+    case LUMI_W500_CMD_SET:
+
+      zbGateway.sendAttributeRead(
+        _short_addr, _endpoint, ESP_ZB_ZCL_CLUSTER_ID_THERMOSTAT,
+        ESP_ZB_ZCL_ATTR_THERMOSTAT_THERMOSTAT_RUNNING_STATE_ID);
+    return true;
+
+
+    case EUROTRONIC_CMD_SET:
+    case DANFOSS_CMD_SET:
+
+      zbGateway.sendAttributeRead(
+        _short_addr, _endpoint, ESP_ZB_ZCL_CLUSTER_ID_THERMOSTAT,
+        ESP_ZB_ZCL_ATTR_THERMOSTAT_PI_HEATING_DEMAND_ID);
+    return true;
+
+
+    case BOSCH_CMD_SET:
+
+      zbGateway.sendAttributeRead(
+        _short_addr, _endpoint, ESP_ZB_ZCL_CLUSTER_ID_THERMOSTAT,
+        BOSCH_HEATING_DEMAND_ID, false, ESP_ZB_ZCL_CMD_DIRECTION_TO_SRV,
+        1, 1, BOSCH_MANUFACTURER_CODE);
+    return true;
+
+
+    default:
+    return false;
+  }
+}
+
+/*****************************************************************************/
+
+//After a restart the heating state is unknown until the TRV reports it.
+//Ask once, as soon as the TRV has been heard (a battery one is then usually
+//still awake). At least 1 s between requests of all TRVs: on S3 hosts the
+//last-seen times can survive the restart and all TRVs would ask at once.
+
+void Supla::Control::Z2S_TRVInterface::requestRunningStateOnce(
+  uint32_t millis_ms) {
+
+  static uint32_t last_request_ms = 0;
+
+  if (_trv_running_state_requested || _trv_running_state_updated)
+    return;
+
+  if (!Zigbee.started() || (millis_ms - last_request_ms < 1000))
+    return;
+
+  _trv_running_state_requested = true;
+
+  if (readTRVRunningState()) {
+
+    last_request_ms = millis_ms;
+    log_i("TRV 0x%04X: heating state requested", _short_addr);
+  }
+}
+
+/*****************************************************************************/
+
 void Supla::Control::Z2S_TRVInterface::sendTRVPing() {
 
   if (Zigbee.started()) {
@@ -1491,16 +1562,17 @@ void Supla::Control::Z2S_TRVInterface::sendTRVPing() {
         (_trv_commands_set == DANFOSS_CMD_SET) ||
         (_trv_commands_set == LUMI_W500_CMD_SET)) {
 
-      uint16_t attributes[5] = {
+      uint16_t attributes[4] = {
         ESP_ZB_ZCL_ATTR_THERMOSTAT_LOCAL_TEMPERATURE_ID,
         ESP_ZB_ZCL_ATTR_THERMOSTAT_OCCUPIED_HEATING_SETPOINT_ID,
         ESP_ZB_ZCL_ATTR_THERMOSTAT_LOCAL_TEMPERATURE_CALIBRATION_ID,
-        ESP_ZB_ZCL_ATTR_THERMOSTAT_SYSTEM_MODE_ID,
-        ESP_ZB_ZCL_ATTR_THERMOSTAT_THERMOSTAT_RUNNING_STATE_ID };
+        ESP_ZB_ZCL_ATTR_THERMOSTAT_SYSTEM_MODE_ID };
 
       zbGateway.sendAttributesRead(
-        _short_addr, _endpoint, ESP_ZB_ZCL_CLUSTER_ID_THERMOSTAT, 5, 
+        _short_addr, _endpoint, ESP_ZB_ZCL_CLUSTER_ID_THERMOSTAT, 4, 
         &attributes[0]);
+
+      readTRVRunningState();
     }
 
     if (_trv_commands_set == TP_WGZBA_CMD_SET)
@@ -1917,6 +1989,8 @@ void Supla::Control::Z2S_TRVInterface::iterateAlways() {
   
   if (_last_seen_ms == 0)
     return;
+
+  requestRunningStateOnce(millis_ms);
 
   int16_t hvacLastTemperature = INT16_MIN;
 
