@@ -251,6 +251,8 @@ nothing. Simulator: `z2s_tft_sim <dir> nozb`.
   A tap on a row shows the whole text. *Console* shows the script state, Lua memory,
   events, the last error and the newest `print()` lines (the same 1 KB buffer as the
   web console). *Clear* empties the tab you are on.
+  In Lua safe mode a card takes the place of both tabs. Its button clears safe mode and starts
+  the script, like the one in the web GUI. Checked in the simulator only (24 Dec 2026).
   An `"alert"` message wakes the display (if "wake on alert" is set) and shows a red
   banner on every other view. A tap on the banner opens the page, and it hides after 20 s.
   Messages you have not seen yet show as a counter on the Lua button, coloured by

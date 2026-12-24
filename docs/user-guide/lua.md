@@ -75,8 +75,10 @@ The editor's buttons:
     - Each event callback, and the window check after loading, may take at most **200 ms on an S3 (20 ms on a C6 and before firmware 1.9.42) or 25,000 instructions**.
     - When a limit is exceeded, the code is stopped with an error, even inside `pcall()`, so an endless loop can't hang the gateway. `Lua VM Telemetry` counts these as watchdog trips.
 - **Crash guard (safe mode):**
-    - If the gateway crashes twice while running Lua code, the script is blocked at the next start and the engine shows `SAFE MODE`. Fix the script, then click `Clear Safe Mode & Reload`.
+    - If the gateway crashes twice while running Lua code, the script is blocked at the next start and the engine shows `SAFE MODE`. Fix the script, then click `Clear Safe Mode & Reload`. Since 1.9.56 the **Lua** page of the TFT display has the same button, `Clear safe mode & start script`.
+    - Restarting the gateway doesn't end safe mode. Unplugging it does.
     - The crash count resets after 60 seconds of stable running, and when you unplug the gateway.
+    - The script isn't always the cause: a crash elsewhere in the gateway or a drop in supply voltage counts too, if Lua code was running at that moment. To find out what happened, [send a report](troubleshooting.md#sending-a-report-of-a-problem).
 - **Sandbox:**
     - Available: the safe basic functions (`print`, `pcall`, `xpcall`, `error`, `assert`, `pairs`, `ipairs`, `next`, `select`, `type`, `tonumber`, `tostring`, `setmetatable`, `getmetatable` and the `raw*` functions) and the `table`, `string` and `math` libraries.
     - Not available: `os`, `io`, `package`, `require`, `debug`, `coroutine`, `utf8`, `load`, `loadfile`, `dofile` and `collectgarbage`.

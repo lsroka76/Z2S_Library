@@ -197,6 +197,7 @@ void tftLuaReadStatus(TftLuaStatus& out) {
   out.available   = true;
   out.state       = static_cast<uint8_t>(st.state);
   out.safe_mode   = st.safe_mode;
+  out.crash_count = st.crash_count;
   out.used_bytes  = st.used_bytes;
   out.arena_bytes = st.arena_bytes;
   out.events      = st.events_processed;
@@ -216,6 +217,10 @@ void tftLuaClearConsole() {
   Z2S_LuaEngine::instance().clearConsoleLog();
 }
 
+bool tftLuaClearSafeMode() {
+  return Z2S_LuaEngine::instance().clearSafeMode(/*reload_now=*/true);
+}
+
 #else  // Lua not compiled in
 
 void tftLuaReadStatus(TftLuaStatus& out) { out = TftLuaStatus(); }
@@ -224,6 +229,7 @@ size_t tftLuaCopyConsole(char* dst, size_t cap) {
   return 0;
 }
 void tftLuaClearConsole() {}
+bool tftLuaClearSafeMode() { return false; }
 
 #endif  // Z2S_ENABLE_LUA
 #endif  // !TFT_HOST_SIM

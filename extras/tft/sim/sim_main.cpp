@@ -301,9 +301,17 @@ static std::string g_console =
     "pump cycle 3/12 done\n";
 uint32_t tftSimMs() { return simMs(); }
 uint32_t tftSimUptimeS() { return simMs() / 1000U + 3600U; }
+static bool g_lua_safe = false;
+bool tftLuaClearSafeMode() { g_lua_safe = false; return true; }
 void tftLuaReadStatus(TftLuaStatus& st) {
   st = TftLuaStatus();
   st.available = true;
+  if (g_lua_safe) {
+    st.state = 4;  // SAFE_MODE
+    st.safe_mode = true;
+    st.crash_count = 2;
+    return;
+  }
   st.state = 2;  // RUNNING
   st.used_bytes = 41 * 1024 + 300;
   st.arena_bytes = 512 * 1024;
@@ -1433,6 +1441,11 @@ int main(int argc, char** argv) {
   }
   if (g_console.size() > 1024) g_console.erase(0, g_console.size() - 1024);
   run(1200); shot(dir, "lua_console_full");
+  g_lua_safe = true;
+  run(1200); shot(dir, "lua_safe_mode");
+  tap(240, 32 + 44 + 158); run(300); shot(dir, "lua_safe_mode_cleared");
+  if (g_lua_safe) { printf("FAIL: safe mode not cleared by the button\n"); return 1; }
+  run(3000);
   tap(60, 32 + 21); run(300);
   nav(0);
   luaMsg("ZALANIE! Czujnik w łazience wykrył wodę", TFT_LUA_ALERT);
