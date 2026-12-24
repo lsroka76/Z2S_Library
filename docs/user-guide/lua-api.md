@@ -89,13 +89,17 @@ The `Download channels list (CSV)` link on the `Supla channels` tab lists every 
 | Dimmer, Local PWM | Brightness 0–100 | `"cct"`: colour temperature (dimmers) |
 | RGB | Colour brightness | `"r"`, `"g"`, `"b"`, `"hue"` (0–359), `"sat"` (0–100), `"mode"` |
 | Dimmer + RGB (RGBCCT) | Brightness | `"color"`, `"cct"`, `"r"`, `"g"`, `"b"`, `"hue"` (0–359), `"sat"` (0–100), `"mode"` |
-| Thermostat | Heating setpoint, °C | `"cool"`: cooling setpoint; `"mode"`: mode number; `"heating"`, `"cooling"`: `true` while it heats or cools (since 1.9.55) |
+| Thermostat | Heating setpoint, °C | `"cool"`: cooling setpoint; `"mode"`: mode number; `"heating"`, `"cooling"`: `true` while it heats or cools (since 1.9.55); `"valve"`: valve opening 0–100 % (since 1.9.56) |
 | Electricity meter | Power, W | `"voltage"` (V), `"current"` (A), `"freq"` (Hz), `"energy"` or `"fwd_energy"` (kWh), `"rvr_energy"` (kWh, returned) |
 | Logic gate | Output, boolean | `"mask"` or `"value"`: input bits; `"pins"`: number of inputs |
 
 `"mode"` of a light: `0` = off, `1` = white on, `2` = colour on (white and colour are never on together).
 
 `"heating"` and `"cooling"` of a thermostat are `nil` after a restart until the state is known. A local thermostat needs about 30 seconds. A Zigbee thermostat has to report its state first, which can take longer: the gateway asks Sonoff, Bosch, Eurotronic, Danfoss and Aqara W500 ones for it once, right after their first message. One that never reports it stays `nil` (unless it is switched off, then both are `false`). Check for `nil` before you use the value: `if z2s.get(ch, "heating") == nil then return end`. Up to 1.9.54 these two fields return the heating setpoint.
+
+Since 1.9.56, the last known state of a Zigbee thermostat is also kept over a planned restart, for at most 10 minutes, so these fields work right after it.
+
+`"valve"` works with the Zigbee thermostats that report a percentage: Bosch, Eurotronic, Danfoss, and Tuya TRV602Z, Moes and most ME167 versions. For every other thermostat it's `nil`, and it's also `nil` until the state is known.
 
 For electricity meters, `phase` selects 1–3. Without it, power and energy are the sum of all phases, and voltage, current and frequency come from phase 1.
 

@@ -12,7 +12,9 @@
 #include <Z2S_sensor/Z2S_general_purpose_measurement.h>
 #include <Z2S_sensor/Z2S_general_purpose_meter.h>
 #include <Z2S_control/Z2S_local_action_handlers.h>
+#include <Z2S_control/Z2S_trv_interface.h>
 
+#include "z2s_devices_table.h"
 #include "z2s_little_fs.h"
 #include "z2s_values_snapshot.h"
 
@@ -55,7 +57,7 @@ typedef struct {
   uint8_t  local_channel_func;
   uint8_t  reserved[2];
   uint32_t age_ms;          // age of the value at save (REC_FLAG_AGE_KNOWN)
-  double   v1;              // temperature / GPM value
+  double   v1;              // temperature / GPM value / valve opening
   double   v2;              // humidity
 } __attribute__((packed)) z2s_values_snapshot_rec_t;
 
@@ -76,8 +78,45 @@ enum class SnapshotKind : uint8_t {
   LOCAL_VIRTUAL_TH,     // LocalVirtualThermHygroMeter (0x50)
   LOCAL_CALC_THERMO,    // CalculatedThermometer (0x51), dew point / heat index
   LOCAL_VIRTUAL_GPM,    // LocalVirtualGPM (0x04)
-  ZB_GP_METER           // Z2S_GeneralPurposeMeter
+  ZB_GP_METER,          // Z2S_GeneralPurposeMeter
+  ZB_TRV                // Z2S_TRVInterface: heating state / valve opening
 };
+
+// Zigbee thermostats: switched off with TRV-RESTORE OFF. Firmware before
+// 1.9.56 skips their records ("channel changed") and restores the others.
+static bool s_trv_restore = true;
+
+static void readTRVRestoreSetting() {
+
+  uint8_t enabled = 1;
+  auto *config = Supla::Storage::ConfigInstance();
+  if (config)
+    config->getUInt8(Z2S_TRV_RESTORE, &enabled);
+  s_trv_restore = (enabled != 0);
+}
+
+static Supla::Control::Z2S_TRVInterface *getTRV(Z2S_Core *core) {
+
+  return static_cast<Supla::Control::Z2S_TRVInterface *>(
+    core->getZ2SElementPtr());
+}
+
+static bool isZigbeeTRV(Z2S_Core *core) {
+
+  return (core->getZ2SLocalChannelType() == 0) && core->isHvacChannel() &&
+         core->getZ2SElementPtr();
+}
+
+// The Supla channel of a core. A TRV's belongs to its HvacBase element.
+static Supla::Channel *getSnapshotChannel(Z2S_Core *core) {
+
+  if (isZigbeeTRV(core)) {
+    auto *hvac = getTRV(core)->getTRVHvac();
+    return hvac ? hvac->getChannel() : nullptr;
+  }
+  Supla::Element *element = core->getZ2SElementPtr();
+  return element ? element->getChannel() : nullptr;
+}
 
 // Explicit allow-list. Everything else (headless elements, remote
 // thermometers, calculated GPM, local hardware sensors...) is never saved.
@@ -85,6 +124,10 @@ static SnapshotKind getSnapshotKind(Z2S_Core *core) {
 
   if (!core)
     return SnapshotKind::NONE;
+
+  if (isZigbeeTRV(core))
+    return (s_trv_restore && getSnapshotChannel(core)) ?
+      SnapshotKind::ZB_TRV : SnapshotKind::NONE;
 
   Supla::Element *element = core->getZ2SElementPtr();
   if (!element || !element->getChannel())
@@ -169,10 +212,10 @@ static bool fillRecord(Z2S_Core *core, z2s_values_snapshot_rec_t &rec) {
     return false;
 
   Supla::Element *element = core->getZ2SElementPtr();
-  Supla::Channel *channel = element->getChannel();
+  Supla::Channel *channel = getSnapshotChannel(core);
   z2s_device_params_t *params = core->getZ2SChannel();
 
-  int channel_number = element->getChannelNumber();
+  int channel_number = channel->getChannelNumber();
   if ((channel_number < 0) || (channel_number > 0xFF))
     return false;
 
@@ -229,6 +272,18 @@ static bool fillRecord(Z2S_Core *core, z2s_values_snapshot_rec_t &rec) {
       rec.flags |= REC_FLAG_ONLINE;  // no source, age = downtime only
       break;
 
+    case SnapshotKind::ZB_TRV: {
+
+      auto *trv = getTRV(core);
+      if (!channel->isStateOnline() || !trv->isTRVRunningStateKnown() ||
+          trv->getTRVHvac()->isThermostatDisabled())
+        return false;
+      // not the age of the report (hours for a steady state): counted from
+      // the save, and carried on when the shown value was itself restored
+      age_ms = trv->getTRVOutputAgeMs();
+      rec.flags |= REC_FLAG_ONLINE | REC_FLAG_AGE_KNOWN;
+    } break;
+
     default:
       return false;
   }
@@ -271,6 +326,10 @@ static bool fillRecord(Z2S_Core *core, z2s_values_snapshot_rec_t &rec) {
         return false;
       break;
 
+    case SnapshotKind::ZB_TRV:
+      rec.v1 = getTRV(core)->getOutputValue();
+      break;
+
     default:
       return false;
   }
@@ -303,6 +362,8 @@ bool Z2S_saveValuesSnapshot(uint8_t reason) {
     return false;
   }
   Z2S_unlockFs();
+
+  readTRVRestoreSetting();
 
   std::vector<uint8_t> buffer;
   buffer.reserve(sizeof(z2s_values_snapshot_hdr_t) +
@@ -381,7 +442,7 @@ static bool recordMatches(
   Z2S_Core *core, SnapshotKind kind, const z2s_values_snapshot_rec_t &rec) {
 
   z2s_device_params_t *params = core->getZ2SChannel();
-  Supla::Channel *channel = core->getZ2SElementPtr()->getChannel();
+  Supla::Channel *channel = getSnapshotChannel(core);
 
   return (channel->getChannelType() == rec.channel_type) &&
          (params->local_channel_type == rec.local_channel_type) &&
@@ -447,6 +508,7 @@ void Z2S_loadValuesSnapshot() {
 
   s_restored_count = 0;
   s_pending_age_checks.clear();
+  readTRVRestoreSetting();
 
   Z2S_FsLoadResult status = Z2S_FsLoadResult::OK;
   size_t data_size = Z2S_getFileSizeWithCRC(Z2S_VALUES_SNAPSHOT_FILE, &status);
@@ -519,6 +581,22 @@ void Z2S_loadValuesSnapshot() {
 
     if (!(rec.flags & REC_FLAG_ONLINE))
       continue;
+
+    // Thermostats: own limit, whatever the channel timeout is, and only when
+    // the length of the restart is known
+    if (kind == SnapshotKind::ZB_TRV) {
+
+      uint32_t trv_age_ms = rec.age_ms + downtime_ms;
+      if (!clock_valid || (trv_age_ms >= Z2S_TRVRestoredOutput::LIMIT_MS) ||
+          !(rec.v1 >= 0) || (rec.v1 > 100)) {
+        log_i("Values snapshot: thermostat channel %u skipped (%lu s, clock %u)",
+              rec.channel, (unsigned long)(trv_age_ms / 1000), clock_valid);
+        continue;
+      }
+      getTRV(core)->restoreTRVOutput((uint8_t)rec.v1, trv_age_ms);
+      s_restored_count++;
+      continue;
+    }
 
     uint32_t limit_ms = getLimitMs(core);
     uint32_t saved_age_ms = (rec.flags & REC_FLAG_AGE_KNOWN) ? rec.age_ms : 0;

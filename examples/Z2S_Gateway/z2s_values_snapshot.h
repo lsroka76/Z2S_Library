@@ -5,7 +5,8 @@
 
 /*****************************************************************************/
 /*
- * Last T/H/GPM values kept over a planned restart.
+ * Last T/H/GPM values, and the heating state / valve opening of Zigbee
+ * thermostats (at most 10 minutes), kept over a planned restart.
  *
  * Save: once, just before a planned restart. Every SuplaDevice soft restart
  * (GUI restart, /restart, web OTA, Supla Cloud restart, config mode timeout,

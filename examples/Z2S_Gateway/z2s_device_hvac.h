@@ -31,6 +31,7 @@ inline constexpr char *HVAC_DEFAULT_NAME = "THERMOSTAT";
 #define TRV_PI_HEATING_DEMAND_MSG       0x0F
 #define TRV_SCHEDULE_MODE_ALT_MSG       0x10
 #define TRV_SUNDAY_SCHEDULE_MSG         0x11
+#define TRV_RUNNING_ON_OFF_MSG          0x12  //ZCL running state (0/1)
 
 /*****************************************************************************/
 

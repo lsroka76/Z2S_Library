@@ -196,6 +196,11 @@ inline constexpr const char Z2S_AUTO_CONNECTION_RESET_TIMEOUT[] PROGMEM =
 inline constexpr const char Z2S_ENABLE_CLOUD_OTA[] PROGMEM =
   "z2s_cloud_ota";
 
+// uint8, missing = on: 0 = don't keep the heating state / valve opening of
+// Zigbee thermostats over a planned restart (telnet TRV-RESTORE OFF)
+inline constexpr const char Z2S_TRV_RESTORE[] PROGMEM =
+  "Z2S_trv_rest";
+
 // Set by RESET-STATE-STORAGE: clear the saved channel states at next boot
 inline constexpr const char Z2S_RESET_STATE_STORAGE[] PROGMEM =
   "Z2S_rst_state";

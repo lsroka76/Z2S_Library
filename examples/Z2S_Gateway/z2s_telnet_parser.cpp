@@ -557,6 +557,29 @@ void cmdConfigPrune(const Args &a) {
     TOUT("\n\rList in the log; CONFIG-PRUNE CONFIRM removes them");
 }
 
+void cmdTrvRestore(const Args &a) {
+  auto *cfg = Supla::Storage::ConfigInstance();
+  if (a.has(0)) {
+    const bool on = a.is(0, "ON");
+    if (!on && !a.is(0, "OFF")) {
+      TOUT("\n\rUsage: TRV-RESTORE [ON|OFF]");
+      return;
+    }
+    // ON is the default: no key, the settings are as they were before
+    if (on) {
+      cfg->eraseKey(Z2S_TRV_RESTORE);
+    } else if (!cfg->setUInt8(Z2S_TRV_RESTORE, 0)) {
+      TOUT("\n\rSaving the setting FAILED");
+      return;
+    }
+    cfg->commit();
+  }
+  uint8_t enabled = 1;
+  cfg->getUInt8(Z2S_TRV_RESTORE, &enabled);
+  TOUT("\n\rThermostat heating state kept over a restart: %s%s",
+       enabled ? "ON" : "OFF", a.has(0) ? " (used from the next restart)" : "");
+}
+
 void cmdResetStateStorage(const Args &) {
   if (!Supla::Storage::ConfigInstance()->setUInt8(Z2S_RESET_STATE_STORAGE, 1)) {
     TOUT("\n\rSaving the reset request FAILED");
@@ -1287,6 +1310,8 @@ const TelnetCommand TELNET_COMMANDS[] = {
   {"RESET-STATE-STORAGE", nullptr, 0, 0, CMD_FLAG_CONFIRM,
    cmdResetStateStorage, "CONFIRM",
    "Clear saved channel states at next boot and restart"},
+  {"TRV-RESTORE", nullptr, 0, 1, 0, cmdTrvRestore, "[ON|OFF]",
+   "Keep Zigbee thermostats' heating state over a planned restart"},
   {"CONFIG-INFO", nullptr, 0, 0, 0, cmdConfigInfo, "",
    "Supla config size and gateway identity state"},
   {"CONFIG-RESTORE-IDENTITY", nullptr, 2, 2,

@@ -2651,7 +2651,7 @@ void Z2S_onThermostatReceive(
 
       uint8_t running_mode = readAttr<uint16_t>(attribute) & 1;
       
-      msgZ2SDeviceHvac(element_2, TRV_RUNNING_STATE_MSG, running_mode);
+      msgZ2SDeviceHvac(element_2, TRV_RUNNING_ON_OFF_MSG, running_mode);
     } break;
 
     //ESP_ZB_ZCL_ATTR_TYPE_8BIT_ENUM

@@ -462,6 +462,20 @@ void msgZ2SDeviceHvac(
   
   Supla_Z2S_TRVInterface->setZbDeviceLastSeenMs(millis());
 
+  //Danfoss reports both on/off (0/1) and the valve opening (0..100 %) - once
+  //the opening is known, an on/off report must not turn e.g. 45 % into 1 %
+  if (msg_id == TRV_RUNNING_ON_OFF_MSG) {
+
+    if (Supla_Z2S_TRVInterface->isTRVPercentageKnown()) {
+
+      log_i("TRV on/off report %d ignored - valve opening is known", 
+            msg_value);
+      return;
+    }
+    msg_id = TRV_RUNNING_STATE_MSG;
+  } else if (msg_id == TRV_RUNNING_STATE_MSG)
+    Supla_Z2S_TRVInterface->setTRVPercentageKnown();
+
   if (Supla_Z2S_HvacBase->isHvacFlagForcedOffBySensor()) {
 
     log_i(
@@ -479,9 +493,9 @@ void msgZ2SDeviceHvac(
       Supla_Z2S_TRVInterface->setTRVRunningState(msg_value);
       
       if (Supla_Z2S_TRVInterface->isOnOffOnly())
-        Supla_Z2S_TRVInterface->setOutputValueFromRemote(msg_value * 100);
+        Supla_Z2S_TRVInterface->setTRVOutput(msg_value * 100);
       else 
-        Supla_Z2S_TRVInterface->setOutputValueFromRemote(msg_value);
+        Supla_Z2S_TRVInterface->setTRVOutput(msg_value);
     }
     
     return; //? 
@@ -577,6 +591,7 @@ void msgZ2SDeviceHvac(
           if (!Supla_Z2S_HvacBase->isThermostatDisabled())
             Supla_Z2S_HvacBase->setTargetMode(SUPLA_HVAC_MODE_OFF, false); 
           
+          Supla_Z2S_TRVInterface->clearRestoredTRVOutput();
           Supla_Z2S_TRVInterface->setOutputValueFromRemote(0);
           
           Supla_Z2S_TRVInterface->clearChannelUserDataFlags(
@@ -661,9 +676,9 @@ void msgZ2SDeviceHvac(
       Supla_Z2S_TRVInterface->setTRVRunningState(msg_value);
       
       if (Supla_Z2S_TRVInterface->isOnOffOnly())
-        Supla_Z2S_TRVInterface->setOutputValueFromRemote(msg_value * 100);
+        Supla_Z2S_TRVInterface->setTRVOutput(msg_value * 100);
       else 
-        Supla_Z2S_TRVInterface->setOutputValueFromRemote(msg_value);
+        Supla_Z2S_TRVInterface->setTRVOutput(msg_value);
     } break;
 
     //degrees*100
