@@ -44,6 +44,7 @@ struct TftLuaStatus {
   bool     available    = false;   // Lua compiled in
   uint8_t  state        = 0;       // Z2S_LuaState
   bool     safe_mode    = false;
+  uint8_t  crash_count  = 0;       // crash restarts that led to safe mode
   uint32_t used_bytes   = 0;
   uint32_t arena_bytes  = 0;
   uint32_t events       = 0;
@@ -77,6 +78,8 @@ uint32_t tftLuaUptimeS();
 void     tftLuaReadStatus(TftLuaStatus& out);
 size_t   tftLuaCopyConsole(char* dst, size_t cap);   // tail, '\0'-terminated
 void     tftLuaClearConsole();
+// Leaves safe mode and starts the saved script; false = the engine is busy
+bool     tftLuaClearSafeMode();
 const char* tftLuaStateName(uint8_t state);
 
 #else

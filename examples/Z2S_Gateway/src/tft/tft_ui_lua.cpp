@@ -46,6 +46,7 @@ lv_obj_t* s_status      = nullptr;
 lv_obj_t* s_error       = nullptr;
 lv_obj_t* s_cons_box    = nullptr;
 lv_obj_t* s_cons_lbl    = nullptr;
+bool      s_safe        = false;         // the safe mode card is shown
 
 LuaTab    s_tab         = TAB_MSGS;
 uint8_t   s_page        = 0;
@@ -324,6 +325,48 @@ void fillAsyncCb(void*) {
   if (activeView() == VIEW_LUA) luaFill();
 }
 
+// ---------------------------------------------------------------------------
+// Safe mode: a card instead of both tabs. The script has not run since the
+// restart, so there are no messages or console lines to hide.
+// ---------------------------------------------------------------------------
+bool safeModeOn() {
+  TftLuaStatus st;
+  tftLuaReadStatus(st);
+  return st.available && st.safe_mode;
+}
+
+void safeClearCb(lv_event_t*) {
+  toast(tftLuaClearSafeMode() ? "Safe mode cleared, starting the script"
+                              : "Lua is busy, script not started");
+  lv_async_call(fillAsyncCb, nullptr);   // never delete the button in its own event
+}
+
+void safeBuild(lv_obj_t* parent) {
+  TftLuaStatus st;
+  tftLuaReadStatus(st);
+
+  lv_obj_t* card = mkPanel(parent, 8, 44, 464, CONTENT_H - 44 - 4);
+  lv_obj_set_style_border_color(card, lv_color_hex(COL_ALERT), 0);
+
+  lv_obj_t* title = mkLabel(card, &z2s_font_22, COL_ALERT,
+                            LV_SYMBOL_WARNING "  Lua safe mode");
+  lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 12);
+
+  char buf[200];
+  snprintf(buf, sizeof(buf),
+           "The gateway crashed %u times while the Lua script was running, "
+           "so the script is not started. Restarting the gateway does not change this.",
+           static_cast<unsigned>(st.crash_count));
+  lv_obj_t* text = mkLabel(card, &z2s_font_16, COL_TEXT, buf);
+  lv_label_set_long_mode(text, LV_LABEL_LONG_WRAP);
+  lv_obj_set_width(text, 430);
+  lv_obj_set_style_text_align(text, LV_TEXT_ALIGN_CENTER, 0);
+  lv_obj_align(text, LV_ALIGN_TOP_MID, 0, 50);
+
+  mkButton(card, (464 - 330) / 2, CONTENT_H - 48 - 62, 330, 48,
+           "Clear safe mode & start script", &z2s_font_16, COL_PANEL_HI, safeClearCb, nullptr);
+}
+
 void segCb(lv_event_t* e) {
   const intptr_t v = reinterpret_cast<intptr_t>(lv_event_get_user_data(e));
   s_tab = (v == 1) ? TAB_CONSOLE : TAB_MSGS;
@@ -362,6 +405,11 @@ void luaFill() {
                         &z2s_font_14, on ? COL_ACCENT : COL_PANEL, segCb,
                         reinterpret_cast<void*>(static_cast<intptr_t>(i)));
     if (on) setTextColor(lv_obj_get_child(s_seg[i], 0), COL_BG);
+  }
+  s_safe = safeModeOn();
+  if (s_safe) {
+    safeBuild(s_parent);
+    return;
   }
   mkButton(s_parent, 216, 4, 92, 34, LV_SYMBOL_TRASH "  Clear", &z2s_font_14, COL_PANEL,
            clearCb, nullptr);
@@ -404,6 +452,10 @@ void luaPoll() {
 }
 
 void luaTick1s() {
+  if (safeModeOn() != s_safe) {   // also cleared in the web GUI
+    luaFill();
+    return;
+  }
   if (s_tab == TAB_MSGS) {
     if (s_rows[0].row && tftLuaMsgCount(tftLuaUptimeS()) != s_view_live) msgsRefresh();
   } else if (s_cons_lbl) {
