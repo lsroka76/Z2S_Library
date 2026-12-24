@@ -12,6 +12,7 @@
 
 #include <Z2S_common.h>
 #include <Z2S_control/Z2S_local_action_handlers.h>
+#include <Z2S_control/Z2S_trv_interface.h>
 
 #include "z2s_devices_table.h"
 #include <Z2S_control/rgbhsv.h>
@@ -31,6 +32,19 @@ static Z2S_ValSnapshot lightHueSat(const Supla::Channel* ch, bool hue) {
       hsv.m_s > 0.0f ? (static_cast<int32_t>(lroundf(hsv.m_h * 360)) % 360) : 0);
   }
   return Z2S_ValSnapshot::makeInt(static_cast<int32_t>(lroundf(hsv.m_s * 100)));
+}
+
+// After a restart the channel says "not heating" until the real state is
+// known: a Zigbee thermostat has to report it, a local one first waits up to
+// 30 s for its thermometer (startup delay of HvacBase).
+static bool hvacOutputKnown(Supla::Control::HvacBase* hvac, Z2S_Core* core) {
+  if (core && core->isHvacChannel()) {
+    auto* trv = static_cast<Supla::Control::Z2S_TRVInterface*>(
+      core->getZ2SElementPtr());
+    return hvac->isThermostatDisabled() ||
+           (trv && trv->isTRVRunningStateKnown());
+  }
+  return !hvac->isWeeklyScheduleStartupDelay();
 }
 
 Z2S_ValSnapshot Z2S_readChannelValue(
@@ -171,6 +185,14 @@ Z2S_ValSnapshot Z2S_readChannelValue(
       auto* hvac = static_cast<Supla::Control::HvacBase*>(el);
       if (fieldEq(field, "mode")) {
         return Z2S_ValSnapshot::makeInt(hvac->getMode());
+      }
+      if (fieldEq(field, "heating") || fieldEq(field, "cooling")) {
+        if (!hvacOutputKnown(hvac, core)) {
+          return Z2S_ValSnapshot::makeNil();
+        }
+        return Z2S_ValSnapshot::makeBool(fieldEq(field, "heating")
+                                           ? ch->isHvacFlagHeating()
+                                           : ch->isHvacFlagCooling());
       }
       if (fieldEq(field, "cool")) {
         int sp = hvac->getTemperatureSetpointCool();

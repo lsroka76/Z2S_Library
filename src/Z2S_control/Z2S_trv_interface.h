@@ -1989,6 +1989,12 @@ public Z2S_Core {
   void setTRVSystemMode(uint8_t trv_system_mode);
   void setTRVRunningState(uint8_t trv_running_state);
 
+  //false after a restart, until the TRV reports whether it is heating
+  bool isTRVRunningStateKnown() const {
+
+    return _trv_running_state_updated;
+  }
+
   void setTRVLocalTemperature(int32_t trv_local_temperature);
   void setTRVTemperatureCalibration(int32_t trv_temperature_calibration);
   void setTRVTemperatureHysteresis(int32_t trv_temperature_hysteresis);

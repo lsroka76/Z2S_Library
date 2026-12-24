@@ -92,7 +92,8 @@ z2s.get(ch [, field [, phase]]) -> bool | integer | number | nil
   RGB: colour brightness, fields "r","g","b","hue","sat","mode";
   RGBCCT: brightness, "color","cct","r","g","b","hue" (0..359),"sat" (0..100),
   "mode" (0 off, 1 white, 2 colour)
-  thermostat: heating setpoint, fields "cool", "mode"
+  thermostat: heating setpoint, fields "cool", "mode", "heating"/"cooling" (true/false,
+    nil after a restart until known: test for nil)
   electricity meter: power W; "voltage","current","freq","energy"/"fwd_energy","rvr_energy"
     (kWh); phase 1..3, default = sum (power/energy) or phase 1 (V/I/Hz)
   logic gate: output bool; "mask"/"value", "pins"
