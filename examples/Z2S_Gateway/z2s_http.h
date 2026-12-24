@@ -3,7 +3,7 @@
 // HTTP/HTTPS client for Lua (z2s.http).
 //
 // Lua queues a request and gets an id at once. One worker task (created on
-// demand, like the Pushover sender) runs the requests one at a time and
+// demand; the S3 then keeps it, the C6 ends it) runs the requests one at a time and
 // stores the result; the Lua engine then gets the gateway event
 // Z2S_SUPLA_EVENT_ON_HTTP_DONE with the id in watch_slot and runs the
 // script's callback (z2s_lua_bindings.cpp).

@@ -68,6 +68,14 @@ Z2S_HttpResult *s_results[Z2S_HTTP_MAX_PENDING];
 uint32_t        s_result_ms[Z2S_HTTP_MAX_PENDING];
 uint8_t         s_result_gen[Z2S_HTTP_MAX_PENDING];
 bool            s_worker_running = false;
+#if Z2S_HTTP_BIG
+// The S3 keeps the task once it was started. A task that ends is cleaned up by
+// the idle task, on a stack of only ~1 KB. A script that answers one response
+// with the next request did that every time, and started a new task right
+// then. Six crash dumps of 24 Dec 2026 show the idle task out of stack just
+// after such a response.
+TaskHandle_t    s_worker = nullptr;
+#endif
 uint8_t         s_next_id = 1;
 volatile uint8_t s_gen = 0;
 
@@ -770,7 +778,7 @@ void logLine(const Req &q, const Z2S_HttpResult *r) {
           (unsigned)r->tls_rx, (unsigned)hw);
 }
 
-void worker(void *) {
+void runQueue() {
   uint8_t gen;
   while (Req *q = popReq(gen)) {
     expireResults();
@@ -796,7 +804,31 @@ void worker(void *) {
     free(q);
     storeResult(r, gen);
   }
-  vTaskDelete(nullptr);
+}
+
+void worker(void *) {
+#if Z2S_HTTP_BIG
+  for (;;) {
+    runQueue();
+    ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+  }
+#else
+  runQueue();
+  vTaskDelete(nullptr);   // 8 KB of internal RAM the C6 needs back
+#endif
+}
+
+// s_worker_running is already set. Only the Lua task gets here.
+bool startWorker() {
+#if Z2S_HTTP_BIG
+  if (s_worker) {
+    xTaskNotifyGive(s_worker);
+    return true;
+  }
+  return xTaskCreate(worker, "z2s_http", WORKER_STACK, nullptr, 1, &s_worker) == pdPASS;
+#else
+  return xTaskCreate(worker, "z2s_http", WORKER_STACK, nullptr, 1, nullptr) == pdPASS;
+#endif
 }
 
 }  // namespace
@@ -860,8 +892,7 @@ uint8_t Z2S_httpSubmit(const Z2S_HttpSpec &s, const char **err) {
     return 0;
   }
   uint8_t id = q->id;   // q may be freed by the worker from here on
-  if (start &&
-      xTaskCreate(worker, "z2s_http", WORKER_STACK, nullptr, 1, nullptr) != pdPASS) {
+  if (start && !startWorker()) {
     // take it back out of the queue
     taskENTER_CRITICAL(&s_mux);
     s_worker_running = false;
