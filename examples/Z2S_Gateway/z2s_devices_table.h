@@ -200,6 +200,12 @@ inline constexpr const char Z2S_ENABLE_CLOUD_OTA[] PROGMEM =
 inline constexpr const char Z2S_RESET_STATE_STORAGE[] PROGMEM =
   "Z2S_rst_state";
 
+// S3 host only (uint8, missing = on): 0 = after a restart of the S3 alone,
+// keep commands to a BOTR9V blocked until it reports its Sunday schedule or
+// rejoins (telnet BOTR9V-BOOT-TIMER OFF)
+inline constexpr const char Z2S_BOTR9V_BOOT_TIMER[] PROGMEM =
+  "Z2S_botr9v_t";
+
 // S3 host only (int8): 0 = C6 NCP connected (default), 1 = no Zigbee
 // coprocessor - the gateway runs as a Supla device without Zigbee and never
 // opens the NCP UART (GPIO19/20, the USB pins on many S3 boards).

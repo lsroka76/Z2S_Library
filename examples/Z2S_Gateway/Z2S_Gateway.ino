@@ -81,6 +81,10 @@
 #include "web_gui_templates.h"
 #include "z2s_little_fs.h"
 #include "z2s_values_snapshot.h"
+
+#if defined(USE_GEMINI_PROTOCOL_HOST)
+#include <Z2S_control/Z2S_trv_interface.h>
+#endif
 #include "z2s_diag.h"
 #include "z2s_device_tuya_custom_cluster.h"
 #include "SalusIt600.h"
@@ -1299,6 +1303,15 @@ void setup() {
   else {
 
     Z2S_initWebGUI();
+
+#if defined(USE_GEMINI_PROTOCOL_HOST)
+    {
+      uint8_t boot_timer = 1;
+      Supla::Storage::ConfigInstance()->getUInt8(
+        Z2S_BOTR9V_BOOT_TIMER, &boot_timer);
+      Supla::Control::Z2S_TRVInterface::enableBootReadyTimer(boot_timer != 0);
+    }
+#endif
 
     if (Z2S_loadZbDevicesTable()) {
 
