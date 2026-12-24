@@ -95,7 +95,7 @@ The `Download channels list (CSV)` link on the `Supla channels` tab lists every 
 
 `"mode"` of a light: `0` = off, `1` = white on, `2` = colour on (white and colour are never on together).
 
-`"heating"` and `"cooling"` of a thermostat are `nil` after a restart until the state is known. A local thermostat needs about 30 seconds. A Zigbee thermostat has to report its state first, which can take longer; one that never reports it stays `nil` (unless it is switched off, then both are `false`). Check for `nil` before you use the value: `if z2s.get(ch, "heating") == nil then return end`. Up to 1.9.54 these two fields return the heating setpoint.
+`"heating"` and `"cooling"` of a thermostat are `nil` after a restart until the state is known. A local thermostat needs about 30 seconds. A Zigbee thermostat has to report its state first, which can take longer: the gateway asks Sonoff, Bosch, Eurotronic, Danfoss and Aqara W500 ones for it once, right after their first message. One that never reports it stays `nil` (unless it is switched off, then both are `false`). Check for `nil` before you use the value: `if z2s.get(ch, "heating") == nil then return end`. Up to 1.9.54 these two fields return the heating setpoint.
 
 For electricity meters, `phase` selects 1–3. Without it, power and energy are the sum of all phases, and voltage, current and frequency come from phase 1.
 

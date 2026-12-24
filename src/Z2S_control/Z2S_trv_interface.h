@@ -2031,6 +2031,7 @@ protected:
 
   uint8_t _trv_running_state         = 0;
   bool    _trv_running_state_updated = false;
+  bool    _trv_running_state_requested = false; //once per restart
 
   int32_t _trv_temperature_setpoint         = 0;
   bool    _trv_temperature_setpoint_updated = false;
@@ -2145,6 +2146,8 @@ protected:
     uint8_t sensor_status, int32_t temperature);
   void sendTRVScheduleMode(uint8_t trv_schedule_mode);
   void sendTRVTemperatureHysteresis(int32_t temperature_hysteresis);
+  bool readTRVRunningState();
+  void requestRunningStateOnce(uint32_t millis_ms);
   void sendTRVPing();
 
   void sendHvacTemperatureSetpoint(int32_t temperature_setpoint);
