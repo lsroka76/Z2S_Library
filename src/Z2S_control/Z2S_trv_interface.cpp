@@ -1771,6 +1771,75 @@ void Supla::Control::Z2S_TRVInterface::setTRVRunningState(
   refreshTimeout();
 }
 
+//Heating state / valve opening kept over a planned restart, see
+//Z2S_trv_restored_output.h. Nothing is sent to the TRV here.
+
+Z2S_TRVRestoredOutput::Phase
+Supla::Control::Z2S_TRVInterface::getRestoredOutputPhase() const {
+
+  switch (_init_sequence) {
+
+    case TRV_INIT_START:
+    case TRV_INIT_QUERY:
+    return Z2S_TRVRestoredOutput::BEFORE;
+
+    case TRV_INIT_DRIVE_MIN:
+    return Z2S_TRVRestoredOutput::MINIMUM;
+
+    case TRV_INIT_RESTORE: //_init_ticks > 0: the setpoint has been sent back
+    return (_init_ticks > 0) ? Z2S_TRVRestoredOutput::AFTER :
+                               Z2S_TRVRestoredOutput::MINIMUM;
+
+    default:
+    return Z2S_TRVRestoredOutput::NONE;
+  }
+}
+
+void Supla::Control::Z2S_TRVInterface::setTRVOutput(int32_t value) {
+
+  uint8_t output = (value < 0) ? 0 : ((value > 100) ? 100 : value);
+
+  //closed because of an open window - a real change
+  if (_trv_hvac && _trv_hvac->isHvacFlagForcedOffBySensor())
+    _restored_output.clear();
+
+  if (_restored_output.onReport(output, getRestoredOutputPhase()))
+    setOutputValueFromRemote(output);
+  else
+    log_i("TRV 0x%04X: %u%% reported during the setpoint sequence - "
+          "%d%% stays for now", _short_addr, output, getOutputValue());
+}
+
+void Supla::Control::Z2S_TRVInterface::restoreTRVOutput(
+    uint8_t value, uint32_t age_ms) {
+
+  setOutputValueFromRemote(value);
+  _restored_output.restore(millis(), age_ms);
+}
+
+void Supla::Control::Z2S_TRVInterface::updateRestoredOutput(
+    uint32_t millis_ms) {
+
+  if (!_restored_output.active)
+    return;
+
+  if (_trv_hvac && _trv_hvac->isThermostatDisabled()) {
+
+    _restored_output.clear();
+    setOutputValueFromRemote(0);
+    return;
+  }
+
+  uint8_t output = 0;
+
+  if (_restored_output.update(millis_ms, getRestoredOutputPhase(), output)) {
+
+    log_i("TRV 0x%04X: restored state replaced with %u%%", 
+          _short_addr, output);
+    setOutputValueFromRemote(output);
+  }
+}
+
 void Supla::Control::Z2S_TRVInterface::setTRVLocalTemperature(
     int32_t trv_local_temperature) {
   
@@ -1927,6 +1996,8 @@ void Supla::Control::Z2S_TRVInterface::forceTRVTemperature() {
 void Supla::Control::Z2S_TRVInterface::iterateAlways() {
 
   uint32_t millis_ms = millis();
+
+  updateRestoredOutput(millis_ms);
 
   if (_ready_to_send_delay_ms && 
       ((millis_ms - _ready_to_send_delay_ms) > 60000)) {

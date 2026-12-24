@@ -24,6 +24,7 @@
 #include "SalusIt600.h"
 
 #include "hvac_base_ee.h"
+#include "Z2S_trv_restored_output.h"
 #include "Z2S_common.h"
 
 #include <supla/element.h>
@@ -1989,10 +1990,41 @@ public Z2S_Core {
   void setTRVSystemMode(uint8_t trv_system_mode);
   void setTRVRunningState(uint8_t trv_running_state);
 
-  //false after a restart, until the TRV reports whether it is heating
+  //false after a restart, until the TRV reports whether it is heating or its
+  //last state from before a planned restart is restored
   bool isTRVRunningStateKnown() const {
 
-    return _trv_running_state_updated;
+    return _trv_running_state_updated || _restored_output.active;
+  }
+
+  //heating state (0/100) or valve opening (0..100) reported by the TRV
+  void setTRVOutput(int32_t value);
+
+  //a percentage is shown - an on/off report must not overwrite it
+  bool isTRVPercentageKnown() const {
+
+    return !isOnOffOnly() && (_trv_percentage_known ||
+      (_restored_output.active && (getOutputValue() > 0)));
+  }
+
+  void setTRVPercentageKnown() {
+
+    _trv_percentage_known = !isOnOffOnly();
+  }
+
+  //planned-restart snapshot (z2s_values_snapshot.cpp); age_ms = since the save
+  void restoreTRVOutput(uint8_t value, uint32_t age_ms);
+
+  void clearRestoredTRVOutput() {
+
+    _restored_output.clear();
+  }
+
+  //0 when the shown state was reported since the last restart
+  uint32_t getTRVOutputAgeMs() const {
+
+    return _restored_output.isOnlyRestored() ? 
+      _restored_output.ageNow(millis()) : 0;
   }
 
   void setTRVLocalTemperature(int32_t trv_local_temperature);
@@ -2032,6 +2064,9 @@ protected:
   uint8_t _trv_running_state         = 0;
   bool    _trv_running_state_updated = false;
   bool    _trv_running_state_requested = false; //once per restart
+  bool    _trv_percentage_known = false;
+
+  Z2S_TRVRestoredOutput _restored_output;
 
   int32_t _trv_temperature_setpoint         = 0;
   bool    _trv_temperature_setpoint_updated = false;
@@ -2133,6 +2168,9 @@ protected:
   void enterInitState(uint8_t init_state, uint32_t millis_ms);
   void finishInitSequence(const char *reason);
   bool runInitSequence(uint32_t millis_ms);
+
+  Z2S_TRVRestoredOutput::Phase getRestoredOutputPhase() const;
+  void updateRestoredOutput(uint32_t millis_ms);
 
   void sendEurotronicHostFlags(uint8_t mode_flag, uint8_t child_lock);
 

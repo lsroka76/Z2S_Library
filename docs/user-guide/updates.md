@@ -33,7 +33,8 @@ Devices, channels, local actions, the Lua script and the Zigbee network are stor
 Since 1.8.28, the gateway also keeps the **last readings** of these channels over a planned restart:
 
 - Zigbee thermometers, temperature and humidity sensors, general-purpose measurements and meters;
-- virtual thermhygrometers, dew point and heat index thermometers, and virtual GPM channels.
+- virtual thermhygrometers, dew point and heat index thermometers, and virtual GPM channels;
+- since 1.9.56, the heating state of Zigbee thermostats, and the valve opening of those that report it.
 
 Without this, those channels show no value after a restart until each sensor reports again, which can take a long time for a battery sensor. Local actions with conditions such as "temperature below 19 °C" could also fire again, just because the first new reading looked like a change.
 
@@ -42,6 +43,7 @@ How it works:
 - The values are saved just before a planned restart: `Restart gateway` in the GUI, an update from the Update Center or Supla Cloud, `RESTART` in telnet, a restart from Supla Cloud, and entering configuration mode.
 - At the next start they are restored before local actions are set up, so a restored value doesn't trigger anything. Conditions start from the restored value.
 - A value is restored only while it is still valid: the channel's timeout keeps counting from the last real reading. A channel with no timeout keeps its restored value for at most 30 minutes, and nothing is restored after more than 24 hours off.
+- A thermostat's heating state is kept for at most 10 minutes, counted from the restart. The thermostat's own report replaces it as soon as it's known, and nothing extra is sent to the thermostat. `TRV-RESTORE OFF` in [telnet](../reference/telnet.md) turns this off.
 - Readings that were already offline or never arrived are not saved.
 
 Not covered: a power cut, a crash, and a filesystem update. After those, channels start empty as before. `RESET-STATE-STORAGE CONFIRM` in telnet starts clean on purpose: it clears the saved channel states and skips the readings too.
