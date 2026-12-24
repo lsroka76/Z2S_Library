@@ -121,6 +121,9 @@ struct Z2S_PsramScope {
 //    must match Host (or the extra name). Stops other sites from sending
 //    commands, uploads, firmware or a restart through the visitor's browser.
 // Rejected requests get 403. Set to 0 to turn both checks off.
+// The same place asks for the login (z2s_auth.h) once a gateway password is
+// set: 401, with the login page if the browser asked for a page. The login
+// check doesn't depend on this switch.
 #ifndef Z2S_GUI_REQUEST_GUARD
 #define Z2S_GUI_REQUEST_GUARD 1
 #endif
@@ -494,6 +497,10 @@ public:
   using WsMaxClientsFn_t = uint8_t (*)();
   void setWsMaxClientsFn(WsMaxClientsFn_t fn) { _ws_max_clients_fn = fn; }
   static constexpr uint16_t Z2S_WS_CLOSE_REPLACED = 4001;
+  // Closes every GUI window; the pages reload, and so ask for the password
+  // if one is set now.
+  void reloadWindows();
+  static constexpr uint16_t Z2S_WS_CLOSE_RELOAD = 4002;
   void setOnWsCustomCmdCallback(WsCustomCmdCallback_t cb) { _on_ws_custom_cmd = cb; }
   // Called on loopTask (from loop()) when POST /restart asks for a graceful
   // restart while the loop is responsive.

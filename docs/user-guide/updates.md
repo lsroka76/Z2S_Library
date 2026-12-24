@@ -51,6 +51,7 @@ Not covered: a power cut, a crash, and a filesystem update. After those, channel
 You can install an older `update_only` file in the Update Center like any other. Check these first:
 
 - **Make a backup** before going back.
+- **1.9.53 and older** have no GUI password, so the web GUI is open again.
 - **1.8.0** moved to a newer Supla device library, which converts the settings of thermostat, valve and container channels to a new format. Firmware older than 1.8.0 can't read them, so these channels lose their settings when you go back past 1.8.0.
 - **1.8.30 and older** read only the first 4,160 bytes of the Supla settings file. The gateway keeps a trimmed copy for them, with the identity first, but some channel settings may be missing. See [The Supla settings file](backup-identity.md#the-supla-settings-file).
 

@@ -82,22 +82,21 @@ void onTelnetCmd(void (*_callback)(char *cmd, uint8_t params_number, char **para
 
 void log_i_telnet(char *log_line, bool toTelnet = false);
 
+// Does nothing while the "Telnet console" switch is off
 void setupTelnet();
+void stopTelnet();
+// The password has changed: whoever is connected has to log in again
+void Z2S_telnetEndSession();
 
 /*****************************************************************************/
 // Password protection
 //
-// The password is stored as salted, iterated SHA-256 in the Supla config
-// (key Z2S_TELNET_PASSWORD_KEY), never in plain text. Without a password the
-// console stays open (as before) but warns on every login.
-//
-// Recovery: in Supla config mode (physical access to the gateway) the
-// "NEW TELNET PASSWORD" field writes Z2S_TELNET_NEW_PASSWORD_KEY; on the next
-// boot Z2S_telnetApplyPendingPassword() hashes it (or "clear" removes the
-// password) and erases the plain-text value.
+// With a gateway password (z2s_auth.h) the console asks for that one. Without
+// it the console can have its own, stored as salted, iterated SHA-256 in the
+// Supla config (key Z2S_TELNET_PASSWORD_KEY). Setting a gateway password
+// removes it. Without any password the console is open and says so.
 
-inline constexpr const char Z2S_TELNET_PASSWORD_KEY[]     = "Z2S_tn_pass";
-inline constexpr const char Z2S_TELNET_NEW_PASSWORD_KEY[] = "Z2S_tn_newpw";
+inline constexpr const char Z2S_TELNET_PASSWORD_KEY[] = "Z2S_tn_pass";
 
 static constexpr size_t Z2S_TELNET_PASSWORD_MIN_LEN = 6;
 static constexpr size_t Z2S_TELNET_PASSWORD_MAX_LEN = 32;
@@ -106,7 +105,5 @@ bool Z2S_telnetHasPassword();
 // Empty or nullptr removes the password. Returns false on invalid length or
 // storage error.
 bool Z2S_telnetSetPassword(const char *password);
-// Call once in setup() after Supla::Storage::Init().
-void Z2S_telnetApplyPendingPassword();
 
 #endif //Z2S_TELNET_SERVER_H_

@@ -12,12 +12,12 @@ Open the Update Center (`Gateway Update Center` on the `Gateway` tab) and go to 
 
 | Button | What it saves |
 | --- | --- |
-| `NVS` | Settings kept outside the file system, such as the saved channel states and the GUI and Lua settings |
+| `NVS` | Settings kept outside the file system, such as the saved channel states, the GUI and Lua settings, and the GUI password (as a hash) |
 | `LittleFS (spiffs)` | The gateway's file system: the Supla settings file with the identity, devices, channels, local actions and the Lua script |
 | `ZigBee (zb_storage)` | The Zigbee network, so paired devices stay paired. Not shown on an S3 without the C6 coprocessor. |
 | `Backup All Partitions` | All of the above, one file each |
 
-The files are named after the address you opened the GUI with, for example `192.168.1.20_spiffs_backup.bin`. Keep them somewhere safe. The `spiffs` file holds the AuthKey, which works like a password for the gateway.
+The files are named after the address you opened the GUI with, for example `192.168.1.20_spiffs_backup.bin`. Keep them somewhere safe. The `spiffs` file holds the AuthKey, which works like a password for the gateway, and the `NVS` file is enough to get past the GUI password.
 
 Make a new backup after bigger changes, such as pairing several devices, and before every update. The Update Center offers this by itself: before it installs a file, it asks `Backup & Update` or `Update without Backup`. Updates started from Supla Cloud can't make a backup first; see [Updates](updates.md#update-center).
 

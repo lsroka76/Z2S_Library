@@ -67,6 +67,7 @@
 #endif
 #include "z2s_link.h"
 #include "z2s_remote_link.h"
+#include "z2s_auth.h"
 
 #include "z2s_devices_database.h"
 #include "z2s_devices_table.h"
@@ -1143,10 +1144,13 @@ void setup() {
   Z2S_diagStartWriter();
 #endif
 
-#ifdef USE_TELNET_CONSOLE
+  Z2S_authBegin();
+  Z2S_authApplyPendingPassword();
 
-  Z2S_telnetApplyPendingPassword();
-#endif
+  // First start ever: no Supla config and no gateway files yet. Port 1234
+  // (unprotected commands of old gateways) then starts switched off.
+  if (!configSupla.filesExisted() && !LittleFS.exists("/z2s_gateway"))
+    Z2S_oldCommandsOffByDefault();
 
 #ifndef USE_WEB_CONFIG_ON_STARTUP
 
@@ -1733,12 +1737,9 @@ void setup() {
       Z2S_STATUS_LED_PIN, "STATUS LED GPIO (-1 = NONE)",
       Z2S_DEFAULT_STATUS_LED_PIN, -1, SOC_GPIO_PIN_COUNT - 1);
 
-#ifdef USE_TELNET_CONSOLE
-
     new Supla::Html::CustomTextParameter(
-      Z2S_TELNET_NEW_PASSWORD_KEY, "NEW TELNET PASSWORD (or clear)",
-      Z2S_TELNET_PASSWORD_MAX_LEN + 1);
-#endif
+      Z2S_NEW_PASSWORD_KEY, "NEW GATEWAY PASSWORD, 6-32 CHARACTERS (or clear)",
+      Z2S_Auth::PASSWORD_MAX + 1);
 
   }
 
@@ -1985,17 +1986,23 @@ void loop() {
   // it for CONFIG-INFO / CONFIG-RESTORE-IDENTITY, so start it as soon as the
   // network is up: at once when locked, otherwise after 60 s of uptime
   static uint32_t _telnet_fallback_ms = 0;
-  if (!is_Telnet_server && Supla::Network::IsReady() &&
+  if (!is_Telnet_server && Z2S_telnetEnabled() &&
+      Supla::Network::IsReady() &&
       ((configSupla.guardState() != Z2S_ConfigGuard::OK) ||
        (SuplaDevice.uptime.getUptime() > 60)) &&
       (millis() - _telnet_fallback_ms > 5000)) {
     _telnet_fallback_ms = millis();
-    log_w("Supla not registered - starting telnet console");
+    log_i("Starting telnet console (switched on, or Supla not registered)");
     setupTelnet();
     onTelnetCmd(Z2S_onTelnetCmd);
   }
 
-  if (is_Telnet_server) telnet.loop();
+  if (is_Telnet_server) {
+    if (Z2S_telnetEnabled())
+      telnet.loop();
+    else
+      stopTelnet();   // "Telnet console" switched off (Gateway tab)
+  }
 
 #endif //USE_TELNET_CONSOLE
 

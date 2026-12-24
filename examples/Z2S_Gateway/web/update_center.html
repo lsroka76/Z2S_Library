@@ -351,7 +351,10 @@ function ghRender(s){
 
 function ghRefresh(){
   clearTimeout(ghTimer);
-  fetch("/ota/status",{cache:"no-store"}).then(r=>r.json()).then(s=>{
+  fetch("/ota/status",{cache:"no-store"}).then(r=>{
+    if(r.status===401)location.reload();  // shows the login page
+    return r.json();
+  }).then(s=>{
     if(ghRender(s))ghTimer=setTimeout(ghRefresh,1000);
   }).catch(()=>{if(!ghRebooting)ghTimer=setTimeout(ghRefresh,3000);});
 }

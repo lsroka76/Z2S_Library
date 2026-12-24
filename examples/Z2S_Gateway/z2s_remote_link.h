@@ -29,3 +29,6 @@ void Z2S_remoteRelayChanged(uint8_t ch);
 // Port 1234 for the unsigned commands of older gateways. Kept in NVS.
 bool Z2S_oldCommandsAllowed();
 bool Z2S_setOldCommandsAllowed(bool on);
+// setup() of a gateway that has never run before: off, unless already chosen.
+// Gateways from before 1.9.54 keep it on, their remote relays may need it.
+void Z2S_oldCommandsOffByDefault();
