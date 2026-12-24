@@ -569,6 +569,31 @@ void cmdResetStateStorage(const Args &) {
   SuplaDevice.scheduleSoftRestart(1000);
 }
 
+#if defined(USE_GEMINI_PROTOCOL_HOST)
+void cmdBotr9vBootTimer(const Args &a) {
+  auto *cfg = Supla::Storage::ConfigInstance();
+  if (a.has(0)) {
+    const bool on = a.is(0, "ON");
+    if (!on && !a.is(0, "OFF")) {
+      TOUT("\n\rUsage: BOTR9V-BOOT-TIMER [ON|OFF]");
+      return;
+    }
+    // ON is the default: no key, the settings are as they were before
+    if (on) {
+      cfg->eraseKey(Z2S_BOTR9V_BOOT_TIMER);
+    } else if (!cfg->setUInt8(Z2S_BOTR9V_BOOT_TIMER, 0)) {
+      TOUT("\n\rSaving the setting FAILED");
+      return;
+    }
+    cfg->commit();
+  }
+  uint8_t enabled = 1;
+  cfg->getUInt8(Z2S_BOTR9V_BOOT_TIMER, &enabled);
+  TOUT("\n\rBOTR9V boot timer: %s%s", enabled ? "ON" : "OFF",
+       a.has(0) ? " (used from the next restart)" : "");
+}
+#endif
+
 void cmdTasks(const Args &a) {
   if (a.is(0, "RESET")) {
     TOUT("\n\rResetting task stats is not implemented");
@@ -1323,6 +1348,10 @@ const TelnetCommand TELNET_COMMANDS[] = {
    "Deprecated"},
   {"UPDATE-DEVICE-RGB-MODE", nullptr, 2, 2, 0, cmdUpdateRgbMode,
    "channel HS|XY|TUYA-HS|TUYA-XY", "Set RGB color mode"},
+#if defined(USE_GEMINI_PROTOCOL_HOST)
+  {"BOTR9V-BOOT-TIMER", nullptr, 0, 1, 0, cmdBotr9vBootTimer, "[ON|OFF]",
+   "BOTR9V: allow commands 60 s after a restart of the S3 alone"},
+#endif
   {"SET-TEMP", nullptr, 2, 2, 0, cmdSetTemp, "channel temperature_x100",
    "Set virtual thermometer value"},
   {"ADD-ACTION", nullptr, 5, 7, 0, cmdAddAction,

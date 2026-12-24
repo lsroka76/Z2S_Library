@@ -25,6 +25,7 @@
 
 #include "hvac_base_ee.h"
 #include "Z2S_common.h"
+#include "Z2S_boot_ready_timer.h"
 
 #include <supla/element.h>
 #include <Z2S_custom_actions_events.h>
@@ -1977,6 +1978,13 @@ public Z2S_Core {
     _ready_to_send_delay_ms = ready_to_send_delay_ms;
   }
 
+  //S3 host, BOTR9V: open sending 60 s after an S3-only restart. Set from the
+  //saved setting before the channels are created (telnet BOTR9V-BOOT-TIMER)
+  static void enableBootReadyTimer(bool enable) {
+
+    _boot_ready_timer_enabled = enable;
+  }
+
   void setFixedTemperatureCalibration(
     int32_t trv_fixed_temperature_calibration);
 
@@ -2122,6 +2130,9 @@ protected:
   uint32_t  _last_cmd_sent_ms = 0;
 
   uint32_t _ready_to_send_delay_ms = 0;
+
+  inline static bool _boot_ready_timer_enabled = true;
+  Z2S_BootReadyTimer _boot_ready_timer;
 
   bool isForcedTemperatureSet();
   void forceTRVTemperature();

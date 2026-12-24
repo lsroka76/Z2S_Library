@@ -91,6 +91,7 @@ Telnet itself is not encrypted – use it only in your own network.
 | `REMOVE-CHANNEL` | `channel CONFIRM` | Remove a channel and restart |
 | `UPDATE-DEVICE-TIMINGS` | `channel KEEPALIVE\|TIMEOUT\|REFRESH seconds` | Channel timings |
 | `UPDATE-DEVICE-RGB-MODE` | `channel HS\|XY\|TUYA-HS\|TUYA-XY` | RGB color mode |
+| `BOTR9V-BOOT-TIMER` | `[ON\|OFF]` | S3 gateways only: after a restart of the S3 alone, allow commands to a BOTR9V wall thermostat once 60 s have passed and it is quiet (on by default). `OFF` keeps them blocked until it sends its weekly schedule or rejoins, as before 1.9.56. Used from the next restart |
 | `SET-TEMP` | `channel temperature_x100` | Set a virtual thermometer (`2150` = 21.50 °C) |
 | `ADD-ACTION` | `name src action dst event` or `name src action dst condition t1 t2` | Add a local action |
 | `UPDATE-CHANNEL-FLAGS` / `UPDATE-DEVICE-FLAGS` | `channel SET\|CLEAR bit\|FLAG_NAME` | Channel flags |

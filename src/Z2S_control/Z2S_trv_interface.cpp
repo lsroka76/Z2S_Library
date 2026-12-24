@@ -63,6 +63,10 @@ Supla::Control::Z2S_TRVInterface::Z2S_TRVInterface(
             //_schedule_trv_temperature_setpoint_magic_number = 550;
             _ready_to_send = false;
             _init_sequence = TRV_INIT_DONE;
+#if defined(USE_GEMINI_PROTOCOL_HOST)
+            if (_boot_ready_timer_enabled)
+              _boot_ready_timer.arm();
+#endif
           break;
 
 
@@ -1934,6 +1938,32 @@ void Supla::Control::Z2S_TRVInterface::iterateAlways() {
     _ready_to_send_delay_ms = 0;
     _ready_to_send = true;
   }
+
+#if defined(USE_GEMINI_PROTOCOL_HOST)
+  if (_boot_ready_timer.state != Z2S_BootReadyTimer::OFF) {
+
+    //opened by its last report, or a rejoin seen by the S3 - its own timer
+    if (_ready_to_send || _ready_to_send_delay_ms) {
+
+      _boot_ready_timer.cancel();
+    } else {
+
+      //the C6 kept running: same C6 session as before this restart, or it
+      //was already up for more than a minute when the S3 started
+      bool link_up = Zigbee.started();
+      bool c6_kept_running = link_up &&
+        (!GeminiBridge::didNcpResetSinceLastHostBoot() ||
+         ((int32_t)(GeminiBridge::getC6Millis() - millis_ms) > 60000));
+
+      if (_boot_ready_timer.update(
+            millis_ms, link_up, c6_kept_running, getZbDeviceLastSeenMs())) {
+
+        log_i("BOTR9V: no rejoin after the S3 restart - sending enabled");
+        _ready_to_send = true;
+      }
+    }
+  }
+#endif
   
   //uint32_t z2s_zb_device_last_seen_ms = getZbDeviceLastSeenMs();
 
