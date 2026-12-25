@@ -55,7 +55,7 @@ constexpr Name TYPES[] = {
   {"chart", TFT_LP_CHART}, {"text", TFT_LP_TEXT}, {"icon", TFT_LP_ICON},
   {"image", TFT_LP_IMAGE}, {"table", TFT_LP_TABLE}, {"calendar", TFT_LP_CALENDAR},
   {"knob", TFT_LP_KNOB}, {"slider", TFT_LP_SLIDER}, {"gauge", TFT_LP_GAUGE}, {"button", TFT_LP_BUTTON},
-  {"blind", TFT_LP_BLIND},
+  {"blind", TFT_LP_BLIND}, {"color", TFT_LP_COLOR},
 };
 
 constexpr Name ANIMS[] = {
@@ -277,13 +277,14 @@ constexpr const char* FIELDS[TFT_LP_TYPE_COUNT] = {
   Z2S_TFT_COMMON "value|min|max|unit|decimals|color|ch|field|sub|mark|zones|title_align",
   Z2S_TFT_COMMON "value|text|options|color|ch|minutes|enabled|font|title_align|confirm",
   Z2S_TFT_COMMON "value|step|unit|color|buttons|ch|enabled|title_align",
+  Z2S_TFT_COMMON "value|white|ch|enabled|title_align",
 #undef Z2S_TFT_COMMON
 };
 constexpr const char* WHAT[TFT_LP_TYPE_COUNT] = {
   "", "a value block", "a list block", "a cards block", "a chart block",
   "a text block", "an icon block", "an image block", "a table block", "a calendar block",
   "a knob block", "a slider block", "a gauge block", "a button block",
-  "a blind block",
+  "a blind block", "a color block",
 };
 
 void readValue(lua_State* L, int t, TftLpValue& v) {
@@ -759,6 +760,16 @@ void readControl(lua_State* L, int t, uint8_t type, TftLpCtl& c) {
       }
     }
     lua_pop(L, 1);
+  } else if (type == TFT_LP_COLOR) {
+    if (lua_getfield(L, t, "value") != LUA_TNIL) {   // as every color; false = none
+      const uint32_t v = popColor(L);
+      c.value_new = true;
+      c.has_value = v != 0;
+      c.value = static_cast<float>(v & 0xFFFFFFUL);  // 24 bits fit a float
+    } else {
+      lua_pop(L, 1);
+    }
+    getBool(L, t, "white", c.white);
   } else {
     c.value_new = getFloat(L, t, "value", c.value, c.has_value);
     getFloat(L, t, "min", c.min, c.has_min);
@@ -808,6 +819,7 @@ void readControl(lua_State* L, int t, uint8_t type, TftLpCtl& c) {
   bool on = !c.disabled;
   getBool(L, t, "enabled", on);
   c.disabled = !on;
+  if (type == TFT_LP_COLOR && c.white && !c.ch) luaL_error(L, "tft: white needs ch");
 }
 
 // Reads the fields present in table t into b (b.type is set)
@@ -866,6 +878,7 @@ void readBlock(lua_State* L, int t, TftLpBlock& b) {
     case TFT_LP_SLIDER:
     case TFT_LP_GAUGE:
     case TFT_LP_BLIND:
+    case TFT_LP_COLOR:
     case TFT_LP_BUTTON:   readControl(L, t, b.type, b.u.ctl); break;
     case TFT_LP_ICON:
       getText(L, t, "sub", b.u.value.sub, sizeof(b.u.value.sub));
@@ -956,7 +969,7 @@ int Z2S_luaTftPage(lua_State* L) {
     lua_getfield(L, t, "type");
     const Name* ty = (lua_type(L, -1) == LUA_TSTRING) ? find(TYPES, lua_tostring(L, -1)) : nullptr;
     if (!ty) return luaL_error(L, "tft: '%s': type must be value, list, cards, chart, text, icon, image, table, calendar, "
-                               "knob, slider, gauge, button or blind", b.id);
+                               "knob, slider, gauge, button, blind or color", b.id);
     b.type = static_cast<uint8_t>(ty->v);
     lua_pop(L, 1);
 

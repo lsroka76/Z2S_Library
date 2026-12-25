@@ -76,6 +76,42 @@ bool Z2S_channelSetValue(uint8_t ch, int32_t value, bool colour) {
   }
 }
 
+// nullptr = not a Zigbee light (every one is a Z2S_RGBCCTInterface)
+static Supla::Control::Z2S_RGBCCTInterface* zigbeeLight(uint8_t ch) {
+  Supla::Element* el   = Z2S_Core::getSuplaElementByChannelNumber(ch);
+  Z2S_Core*       core = Z2S_Core::getZ2SCoreByChannelNumber(ch);
+  if (!el || !el->getChannel() || !core || core->getZ2SLocalChannelType() != 0) return nullptr;
+  switch (el->getChannel()->getChannelType()) {
+    case SUPLA_CHANNELTYPE_DIMMER:
+    case SUPLA_CHANNELTYPE_RGBLEDCONTROLLER:
+    case SUPLA_CHANNELTYPE_DIMMERANDRGBLED:
+      return static_cast<Supla::Control::Z2S_RGBCCTInterface*>(el);
+    default:
+      return nullptr;
+  }
+}
+
+bool Z2S_channelSetColour(uint8_t ch, uint32_t rgb) {
+  auto* light = zigbeeLight(ch);
+  if (!light) return false;
+  light->setRGBColor((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF);   // the same as z2s.set_rgb()
+  return true;
+}
+
+bool Z2S_channelSetWhite(uint8_t ch, int32_t value, int cct) {
+  uint8_t pct = static_cast<uint8_t>(value < 1 ? 1 : (value > 100 ? 100 : value));
+  auto* light = zigbeeLight(ch);
+  if (!light || light->isLegacyCCT()) return Z2S_channelSetValue(ch, pct, false);
+  Supla::Channel* sch = light->getChannel();
+  // only what changes: some lights take one command at a time
+  if (cct >= 0 && light->hasColorTemperature() && light->getColorTemperaturePct() != cct)
+    light->setColorTemperaturePct(cct);
+  // switched on with 100 %, a light goes to its last brightness
+  if (pct == 100 && sch->getValueBrightness() == 0) pct = 99;
+  if (sch->getValueBrightness() != pct) light->setDimmerBrightness(pct);
+  return true;
+}
+
 bool Z2S_channelStop(uint8_t ch) {
   Supla::Element* el = Z2S_Core::getSuplaElementByChannelNumber(ch);
   Supla::ActionHandler* handler = getActionHandlerPtr(ch);

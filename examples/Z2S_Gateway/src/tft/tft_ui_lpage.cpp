@@ -1253,6 +1253,7 @@ struct CtlUi {
   uint32_t  look = 0;                      // hash of all that needs a rebuild
   TftLpCtl  d = {};
   Ctl*      c = nullptr;
+  ColorCtl* cc = nullptr;                  // color block
   ChTarget  t;                             // of the channel
   bool      target = false;                // it has something to set
   bool      controller = false;            // button: AUTO / MANUAL
@@ -1396,6 +1397,22 @@ void buttonCb(lv_event_t* e) {
   userSet(u, t);
 }
 
+// Colour block: the light at once, the script when the finger is lifted
+void colorSetCb(void* ud, const ColorPick& p) {
+  CtlUi& u = *static_cast<CtlUi*>(ud);
+  TftChSnap s;
+  if (u.d.ch && readChannel(0, channelOf(u.d), s)) colorSend(channelOf(u.d), s, p);
+  if (p.what != COLOR_RGB || !p.last) return;
+  TftLpTap t = {};
+  t.value = static_cast<float>(p.rgb);
+  t.value_kind = TFT_LP_V_TEXT;
+  snprintf(t.text, sizeof(t.text), "#%06lX", static_cast<unsigned long>(p.rgb));
+  u.d.value = t.value;
+  u.d.has_value = true;
+  userSet(u, t);
+}
+void colorToggleCb(void* ud) { sendCmd(channelOf(static_cast<CtlUi*>(ud)->d), TFT_ACT_TOGGLE, 0); }
+
 // Unit of a channel's value: % and degrees go right after the number
 void channelUnit(const TftChSnap& s, uint8_t f, char* unit, size_t n, uint8_t* dec = nullptr) {
   char with[40], bare[40];
@@ -1431,6 +1448,18 @@ void showCtl(CtlUi& u, bool channel_only) {
       k = static_cast<int8_t>(u.btn[1] ? v - 1 : (v ? 0 : -1));
     }
     lightButton(u, k);
+    return;
+  }
+  if (u.cc) {
+    TftChSnap s;
+    if (!d.ch) {
+      if (channel_only) return;
+      colorSetRgb(u.cc, static_cast<uint32_t>(d.value), d.has_value);
+      colorEnable(u.cc, !d.disabled);
+    } else if (readChannel(0, channelOf(d), s)) {
+      colorSetLight(u.cc, s);
+      colorEnable(u.cc, s.online && !d.disabled);
+    }
     return;
   }
   if (!u.c) return;
@@ -1498,6 +1527,12 @@ bool ctlTarget(const TftLpBlock& d, ChTarget& t) {
   TftChSnap s;
   if (!readChannel(0, channelOf(c), s)) return false;
   if (d.type == TFT_LP_BLIND) return s.kind == TFT_CK_SHUTTER && channelTarget(channelOf(c), t);
+  if (d.type == TFT_LP_COLOR) {
+    t.action = TFT_ACT_SET_COLOR;
+    t.lo = s.can_color && !c.white;                      // what the block offers: a new look
+    t.hi = (s.can_white ? 1 : 0) + (s.cct <= 100 ? 2 : 0);
+    return c.white ? s.can_white : (s.can_color || s.can_white);
+  }
   if (d.type == TFT_LP_GAUGE) {
     if (!(c.has_min && c.has_max)) {
       if (!s.has(c.field)) return true;
@@ -1580,6 +1615,27 @@ void drawControl(BlockUi& b, const TftLpBlock& d, const ChTarget& t, bool target
   }
   if (d.type == TFT_LP_BUTTON) { drawButtons(b, u, d, y); showCtl(u, false); return; }
 
+  if (d.type == TFT_LP_COLOR) {
+    ColorSpec s;
+    s.x = d.title[0] ? 8 : 6;
+    s.y = d.title[0] ? y : 6;
+    s.w = b.w - 2 * s.x;
+    s.h = b.h - s.y - (d.title[0] ? 8 : 6);
+    if (s.w < 80 || s.h < 24) { tooSmall(b); return; }
+    if (c.ch) {
+      s.color  = t.lo > 0;
+      s.white  = t.hi > 0;
+      s.cct    = t.hi >= 2;
+      s.live   = true;
+      s.toggle = colorToggleCb;
+    }
+    s.set = colorSetCb;
+    s.ud  = &u;
+    u.cc = colorCreate(b.obj, s);
+    showCtl(u, false);
+    return;
+  }
+
   CtlSpec s;
   const bool up = d.type == TFT_LP_BLIND || (d.type == TFT_LP_SLIDER && c.vertical);
   const bool flat = d.type == TFT_LP_SLIDER && !up;
@@ -1638,7 +1694,7 @@ void pollControls() {
     if (!u) continue;
     ctlPoll(u->c);
     disarmLate(*u);
-    if (!u->d.ch || ctlBusy(u->c)) continue;
+    if (!u->d.ch || ctlBusy(u->c) || colorBusy(u->cc)) continue;
     if (!tftLpCopyBlock(s_page, i, *s_data) || s_data->rev != s_b[i].rev) continue;   // drawn soon
     ChTarget t;
     const bool ok = ctlTarget(*s_data, t);
@@ -1857,6 +1913,7 @@ void drawBlock(uint8_t i) {
     case TFT_LP_SLIDER:
     case TFT_LP_GAUGE:
     case TFT_LP_BLIND:
+    case TFT_LP_COLOR:
     case TFT_LP_BUTTON:   if (b.cu) drawControl(b, d, ctl_t, ctl_ok); break;
     default: break;
   }

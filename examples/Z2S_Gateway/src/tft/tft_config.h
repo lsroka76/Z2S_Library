@@ -64,6 +64,7 @@ enum TftTemplate : uint8_t {
   TFT_TPL_PANEL_LEVEL  = 8, // Dimmer, Local PWM, roller shutter: slot 0, tiles 1..3
   TFT_TPL_PANEL_GAUGES = 9, // 3 gauges: slots 0..2 (range in icon_id / param), tiles 3..5
   TFT_TPL_PANEL_BLINDS = 10, // Up to 6 roller shutters and all of them together: slots 0..5
+  TFT_TPL_PANEL_LIGHT  = 11, // Colour, white and brightness of one light: slot 0
   TFT_TPL_COUNT
 };
 
@@ -163,7 +164,7 @@ constexpr float tftGaugeEnd(uint8_t code) {
 }
 
 constexpr bool tftIsPanel(uint8_t tpl) {
-  return tpl >= TFT_TPL_PANEL_CTL && tpl <= TFT_TPL_PANEL_BLINDS;
+  return tpl >= TFT_TPL_PANEL_CTL && tpl <= TFT_TPL_PANEL_LIGHT;
 }
 
 // Exactly 212 bytes per page

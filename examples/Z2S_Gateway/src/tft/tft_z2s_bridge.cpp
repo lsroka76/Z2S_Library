@@ -630,6 +630,8 @@ void tftBridgeExecute(const TftUiCommand& cmd) {
     case TFT_ACT_SET_HVAC_MODE: Z2S_channelSetHvacMode(cmd.channel_id, cmd.value); break;
 
     case TFT_ACT_STOP:          Z2S_channelStop(cmd.channel_id); break;
+    case TFT_ACT_SET_COLOR:     Z2S_channelSetColour(cmd.channel_id, static_cast<uint32_t>(cmd.value)); break;
+    case TFT_ACT_SET_WHITE:     Z2S_channelSetWhite(cmd.channel_id, cmd.value, cmd.param); break;
     case TFT_ACT_CTL_AUTO:      Z2S_controllerAuto(cmd.channel_id); break;
     case TFT_ACT_CTL_MANUAL:    Z2S_controllerManual(cmd.channel_id, static_cast<uint16_t>(cmd.value)); break;
     case TFT_ACT_CTL_SETPOINT:  Z2S_controllerSetpoint(cmd.channel_id, cmd.value); break;

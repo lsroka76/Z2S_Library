@@ -29,6 +29,8 @@ enum TftUiAction : uint8_t {
   TFT_ACT_CTL_MANUAL    = 12, // it lets go of it, value = minutes (0 = for good)
   TFT_ACT_CTL_SETPOINT  = 13, // value = temp * 100
   TFT_ACT_STOP          = 14, // roller shutter
+  TFT_ACT_SET_COLOR     = 15, // light: value = 0xRRGGBB, brightness stays
+  TFT_ACT_SET_WHITE     = 16, // light: value = brightness %, param = temperature 0 (warm)..100, -1 = none
   TFT_ACT_COUNT
 };
 

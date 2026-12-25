@@ -72,6 +72,12 @@ struct TftChSnap {
   uint16_t ctl_left   = 0;         // minutes until MANUAL ends by itself, 0 = never
   float   ctl_set     = 0;         // PI / PID setpoint, unless the source is a thermostat
 
+  // Lights. Not sent to other gateways.
+  bool     can_color  = false;
+  bool     can_white  = false;
+  uint8_t  cct        = 0xFF;      // white temperature 0 = warm..100 = cool, 0xFF = it has none
+  uint32_t rgb        = 0;         // 0xRRGGBB at full brightness, 0 = never set
+
   bool has(uint8_t i) const { return (i < 4) && (v_valid & (1U << i)); }
 };
 
