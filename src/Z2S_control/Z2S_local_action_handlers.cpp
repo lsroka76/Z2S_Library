@@ -3306,6 +3306,22 @@ void Supla::Sensor::CalculatedGPM::handleAction(int event, int action) {
       if (is_linear_map) adjustParam1(-0.5f);
       break;
 
+    case Z2S_SUPLA_ACTION_INC_TMIN_VALUE_50:
+      if (is_linear_map) adjustParam1(5.0f);
+      break;
+
+    case Z2S_SUPLA_ACTION_DEC_TMIN_VALUE_50:
+      if (is_linear_map) adjustParam1(-5.0f);
+      break;
+
+    case Z2S_SUPLA_ACTION_INC_TMIN_VALUE_100:
+      if (is_linear_map) adjustParam1(10.0f);
+      break;
+
+    case Z2S_SUPLA_ACTION_DEC_TMIN_VALUE_100:
+      if (is_linear_map) adjustParam1(-10.0f);
+      break;
+
     case Z2S_SUPLA_ACTION_INC_TMAX_VALUE_1:
       if (is_linear_map) adjustParam2(0.1f);
       break;
@@ -3322,6 +3338,22 @@ void Supla::Sensor::CalculatedGPM::handleAction(int event, int action) {
       if (is_linear_map) adjustParam2(-0.5f);
       break;
 
+    case Z2S_SUPLA_ACTION_INC_TMAX_VALUE_50:
+      if (is_linear_map) adjustParam2(5.0f);
+      break;
+
+    case Z2S_SUPLA_ACTION_DEC_TMAX_VALUE_50:
+      if (is_linear_map) adjustParam2(-5.0f);
+      break;
+
+    case Z2S_SUPLA_ACTION_INC_TMAX_VALUE_100:
+      if (is_linear_map) adjustParam2(10.0f);
+      break;
+
+    case Z2S_SUPLA_ACTION_DEC_TMAX_VALUE_100:
+      if (is_linear_map) adjustParam2(-10.0f);
+      break;
+
     case Z2S_SUPLA_ACTION_INC_SETPOINT_VALUE_1:
       if (is_pi_or_pid && !isHvacSource()) adjustParam1(0.1f);
       break;
@@ -3336,6 +3368,22 @@ void Supla::Sensor::CalculatedGPM::handleAction(int event, int action) {
 
     case Z2S_SUPLA_ACTION_DEC_SETPOINT_VALUE_5:
       if (is_pi_or_pid && !isHvacSource()) adjustParam1(-0.5f);
+      break;
+
+    case Z2S_SUPLA_ACTION_INC_SETPOINT_VALUE_50:
+      if (is_pi_or_pid && !isHvacSource()) adjustParam1(5.0f);
+      break;
+
+    case Z2S_SUPLA_ACTION_DEC_SETPOINT_VALUE_50:
+      if (is_pi_or_pid && !isHvacSource()) adjustParam1(-5.0f);
+      break;
+
+    case Z2S_SUPLA_ACTION_INC_SETPOINT_VALUE_100:
+      if (is_pi_or_pid && !isHvacSource()) adjustParam1(10.0f);
+      break;
+
+    case Z2S_SUPLA_ACTION_DEC_SETPOINT_VALUE_100:
+      if (is_pi_or_pid && !isHvacSource()) adjustParam1(-10.0f);
       break;
 
     case Z2S_SUPLA_ACTION_INC_DUTY_MIN_VALUE_1:

@@ -70,6 +70,20 @@
 #define Z2S_SUPLA_ACTION_INC_DUTY_MAX_VALUE_5                                 0x4712
 #define Z2S_SUPLA_ACTION_DEC_DUTY_MAX_VALUE_5                                 0x4713
 
+// VALUE_n: step in tenths of a degree, 50 = 5.0, 100 = 10.0
+#define Z2S_SUPLA_ACTION_INC_TMIN_VALUE_50                                    0x4714
+#define Z2S_SUPLA_ACTION_DEC_TMIN_VALUE_50                                    0x4715
+#define Z2S_SUPLA_ACTION_INC_TMAX_VALUE_50                                    0x4716
+#define Z2S_SUPLA_ACTION_DEC_TMAX_VALUE_50                                    0x4717
+#define Z2S_SUPLA_ACTION_INC_SETPOINT_VALUE_50                                0x4718
+#define Z2S_SUPLA_ACTION_DEC_SETPOINT_VALUE_50                                0x4719
+#define Z2S_SUPLA_ACTION_INC_TMIN_VALUE_100                                   0x471A
+#define Z2S_SUPLA_ACTION_DEC_TMIN_VALUE_100                                   0x471B
+#define Z2S_SUPLA_ACTION_INC_TMAX_VALUE_100                                   0x471C
+#define Z2S_SUPLA_ACTION_DEC_TMAX_VALUE_100                                   0x471D
+#define Z2S_SUPLA_ACTION_INC_SETPOINT_VALUE_100                               0x471E
+#define Z2S_SUPLA_ACTION_DEC_SETPOINT_VALUE_100                               0x471F
+
 
 
 #define Z2S_SUPLA_ACTION_TURN_ON_MAX_TEMPERATURE                              0x5000

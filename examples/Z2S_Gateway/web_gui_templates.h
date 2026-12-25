@@ -736,6 +736,18 @@ inline constexpr Supla_action_type_t Supla_actions [] PROGMEM = {
   { .Supla_action_id = (Supla::Action)Z2S_SUPLA_ACTION_DEC_TMIN_VALUE_5,
     .Supla_action_name = "CGPM: DECREASE T_MIN (-0.5)" },
 
+  { .Supla_action_id = (Supla::Action)Z2S_SUPLA_ACTION_INC_TMIN_VALUE_50,
+    .Supla_action_name = "CGPM: INCREASE T_MIN (+5)" },
+
+  { .Supla_action_id = (Supla::Action)Z2S_SUPLA_ACTION_DEC_TMIN_VALUE_50,
+    .Supla_action_name = "CGPM: DECREASE T_MIN (-5)" },
+
+  { .Supla_action_id = (Supla::Action)Z2S_SUPLA_ACTION_INC_TMIN_VALUE_100,
+    .Supla_action_name = "CGPM: INCREASE T_MIN (+10)" },
+
+  { .Supla_action_id = (Supla::Action)Z2S_SUPLA_ACTION_DEC_TMIN_VALUE_100,
+    .Supla_action_name = "CGPM: DECREASE T_MIN (-10)" },
+
   { .Supla_action_id = (Supla::Action)Z2S_SUPLA_ACTION_INC_TMAX_VALUE_1,
     .Supla_action_name = "CGPM: INCREASE T_MAX (+0.1)" },
 
@@ -748,6 +760,18 @@ inline constexpr Supla_action_type_t Supla_actions [] PROGMEM = {
   { .Supla_action_id = (Supla::Action)Z2S_SUPLA_ACTION_DEC_TMAX_VALUE_5,
     .Supla_action_name = "CGPM: DECREASE T_MAX (-0.5)" },
 
+  { .Supla_action_id = (Supla::Action)Z2S_SUPLA_ACTION_INC_TMAX_VALUE_50,
+    .Supla_action_name = "CGPM: INCREASE T_MAX (+5)" },
+
+  { .Supla_action_id = (Supla::Action)Z2S_SUPLA_ACTION_DEC_TMAX_VALUE_50,
+    .Supla_action_name = "CGPM: DECREASE T_MAX (-5)" },
+
+  { .Supla_action_id = (Supla::Action)Z2S_SUPLA_ACTION_INC_TMAX_VALUE_100,
+    .Supla_action_name = "CGPM: INCREASE T_MAX (+10)" },
+
+  { .Supla_action_id = (Supla::Action)Z2S_SUPLA_ACTION_DEC_TMAX_VALUE_100,
+    .Supla_action_name = "CGPM: DECREASE T_MAX (-10)" },
+
   { .Supla_action_id = (Supla::Action)Z2S_SUPLA_ACTION_INC_SETPOINT_VALUE_1,
     .Supla_action_name = "CGPM: INCREASE SETPOINT (+0.1)" },
 		
@@ -759,6 +783,18 @@ inline constexpr Supla_action_type_t Supla_actions [] PROGMEM = {
 
   { .Supla_action_id = (Supla::Action)Z2S_SUPLA_ACTION_DEC_SETPOINT_VALUE_5,
     .Supla_action_name = "CGPM: DECREASE SETPOINT (-0.5)" },
+
+  { .Supla_action_id = (Supla::Action)Z2S_SUPLA_ACTION_INC_SETPOINT_VALUE_50,
+    .Supla_action_name = "CGPM: INCREASE SETPOINT (+5)" },
+
+  { .Supla_action_id = (Supla::Action)Z2S_SUPLA_ACTION_DEC_SETPOINT_VALUE_50,
+    .Supla_action_name = "CGPM: DECREASE SETPOINT (-5)" },
+
+  { .Supla_action_id = (Supla::Action)Z2S_SUPLA_ACTION_INC_SETPOINT_VALUE_100,
+    .Supla_action_name = "CGPM: INCREASE SETPOINT (+10)" },
+
+  { .Supla_action_id = (Supla::Action)Z2S_SUPLA_ACTION_DEC_SETPOINT_VALUE_100,
+    .Supla_action_name = "CGPM: DECREASE SETPOINT (-10)" },
 
 	{ .Supla_action_id = (Supla::Action)Z2S_SUPLA_ACTION_INC_DUTY_MIN_VALUE_1,
     .Supla_action_name = "CGPM: INCREASE DUTY_MIN (+1%)" },
