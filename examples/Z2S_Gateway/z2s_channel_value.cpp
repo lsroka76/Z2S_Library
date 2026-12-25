@@ -48,6 +48,23 @@ static bool hvacOutputKnown(Supla::Control::HvacBase* hvac, Z2S_Core* core) {
   return !hvac->isWeeklyScheduleStartupDelay();
 }
 
+// Setpoint of a PI / PID controller; a thermostat as its source decides. Only
+// reads: getEffectiveSetpoint() is for the main loop.
+static Z2S_ValSnapshot controllerSetpoint(Supla::Sensor::CalculatedGPM* c) {
+  if (c->getZ2SLocalChannelFunc() == CALCULATED_GPM_FUNC_LINEAR_MAP) return Z2S_ValSnapshot::makeNil();
+  Supla::Element* src = Z2S_Core::getSuplaElementByChannelNumber(c->getSourceChannel());
+  if (!src || !src->getChannel() || src->getChannel()->getChannelType() != SUPLA_CHANNELTYPE_HVAC) {
+    return Z2S_ValSnapshot::makeNum(c->getCalculatedGpmParam1());
+  }
+  auto* hvac = static_cast<Supla::Control::HvacBase*>(src);
+  const int mode = hvac->getMode();
+  const bool cool = mode == SUPLA_HVAC_MODE_COOL ||
+                    (mode == SUPLA_HVAC_MODE_HEAT_COOL && c->getCalculatedGpmParam2() < 0.0f) ||
+                    (mode != SUPLA_HVAC_MODE_HEAT && mode != SUPLA_HVAC_MODE_HEAT_COOL && hvac->isCoolingSubfunction());
+  const int sp = cool ? hvac->getTemperatureSetpointCool() : hvac->getTemperatureSetpointHeat();
+  return sp == INT16_MIN ? Z2S_ValSnapshot::makeNil() : Z2S_ValSnapshot::makeNum(sp * 0.01);
+}
+
 Z2S_ValSnapshot Z2S_readChannelValue(
     uint8_t ch_num, const char* field, int32_t phase_arg) {
 
@@ -137,6 +154,13 @@ Z2S_ValSnapshot Z2S_readChannelValue(
 
     case SUPLA_CHANNELTYPE_GENERAL_PURPOSE_MEASUREMENT:
     case SUPLA_CHANNELTYPE_GENERAL_PURPOSE_METER: {
+      if (core && core->getZ2SLocalChannelType() == LOCAL_CHANNEL_TYPE_CALC_GPM) {
+        auto* c = static_cast<Supla::Sensor::CalculatedGPM*>(el);
+        if (c->isControlAlgorithmFunc()) {
+          if (fieldEq(field, "enabled"))  return Z2S_ValSnapshot::makeBool(c->isControllerEnabled());
+          if (fieldEq(field, "setpoint")) return controllerSetpoint(c);
+        }
+      }
       auto* gpm = static_cast<Supla::Sensor::GeneralPurposeChannelBase*>(el);
       return Z2S_ValSnapshot::makeNum(gpm->getCalculatedValue());
     }

@@ -64,6 +64,8 @@ static int l_get(lua_State* s) {
   if (!tftBridgeReadChannel(luaL_checkinteger(s, 1), c)) return 0;
   const char* f = luaL_optstring(s, 2, "");
   if (!strcmp(f, "humi"))     lua_pushnumber(s, c.v[1]);
+  else if (!strcmp(f, "setpoint")) lua_pushnumber(s, c.ctl_set);
+  else if (!strcmp(f, "enabled"))  lua_pushboolean(s, c.ctl_on);
   else if (f[0])              return luaL_error(s, "field '%s' is not in the simulator", f);
   else if (c.v_valid & 1U)    lua_pushnumber(s, c.v[0]);
   else                        lua_pushboolean(s, c.on);
@@ -75,6 +77,16 @@ static int l_action(lua_State* s) {
   c.action = TFT_ACT_TOGGLE;                       // the only one the examples use
   tftBridgeExecute(c);
   simLuaEvent("change", c.channel_id);
+  lua_pushboolean(s, 1);
+  return 1;
+}
+
+static int setLevel(lua_State* s) {
+  TftUiCommand c = {};
+  c.channel_id = luaL_checkinteger(s, 1);
+  c.action = TFT_ACT_SET_VALUE;
+  c.value = luaL_checkinteger(s, 2);
+  tftBridgeExecute(c);
   lua_pushboolean(s, 1);
   return 1;
 }
@@ -103,7 +115,7 @@ bool simLuaLoad(const char* path) {
   static const luaL_Reg FN[] = {
     {"tft_page", Z2S_luaTftPage}, {"tft_set", Z2S_luaTftSet}, {"tft_show", Z2S_luaTftShow},
     {"tft_title", Z2S_luaTftTitle}, {"tft_text_width", Z2S_luaTftTextWidth},
-    {"on_double_tap", Z2S_luaOnDoubleTap}, {"on_swipe", Z2S_luaOnSwipe},
+    {"on_double_tap", Z2S_luaOnDoubleTap}, {"on_swipe", Z2S_luaOnSwipe}, {"on_set", Z2S_luaOnSet}, {"set_brightness", setLevel},
     {"after", Z2S_luaAfter}, {"cancel", Z2S_luaCancel},
     {"on_tap", Z2S_luaOnTap}, {"uptime_s", l_uptime}, {"get", l_get}, {"action", l_action},
     {nullptr, nullptr}};

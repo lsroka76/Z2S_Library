@@ -1290,14 +1290,8 @@ static int imageScreens(const char* dir) {
 
 // Online update: "./z2s_tft_sim out ota"
 // Ready-made panels: "./z2s_tft_sim out panel"
-static int panelScreens(const char* dir) {
-  int bad = 0;
-  auto expect = [&](const char* what, bool ok) { printf("%s  %s\n", ok ? "ok  " : "FAIL", what); if (!ok) ++bad; };
-  auto sent = [&](const char* line) {
-    for (const auto& l : g_log) if (l == line) return true;
-    return false;
-  };
-  auto page = [](int p) { tap(48 + 96, 298, 900); tap(80 + (p % 3) * 157, 32 + 34 + (p / 3) * 59); g_log.clear(); };
+// A PI controller with a PWM output, a linear map, a PI with a thermostat and a relay
+static void controllerChannels() {
   addCh(20, TFT_CK_THERMOMETER, "Szklarnia temp.", 0xFF);  setV(20, 0, 21.3f);
   addCh(21, TFT_CK_DIMMER, "Grzałka PWM", 0xFF, true);     setV(21, 0, 43);
   addCh(22, TFT_CK_GPM, "Regulator PI", 0xFF);             setV(22, 0, 43);
@@ -1310,6 +1304,18 @@ static int panelScreens(const char* dir) {
   addCh(24, TFT_CK_GPM, "Regulator TPI", 0xFF);            setV(24, 0, 30);
   TftChSnap& tpi = findCh(24)->s;
   tpi.ctl = TFT_CTL_PID; tpi.ctl_on = true; tpi.ctl_src = 3; tpi.ctl_dst = 0;
+}
+
+static int panelScreens(const char* dir) {
+  int bad = 0;
+  auto expect = [&](const char* what, bool ok) { printf("%s  %s\n", ok ? "ok  " : "FAIL", what); if (!ok) ++bad; };
+  auto sent = [&](const char* line) {
+    for (const auto& l : g_log) if (l == line) return true;
+    return false;
+  };
+  auto page = [](int p) { tap(48 + 96, 298, 900); tap(80 + (p % 3) * 157, 32 + 34 + (p / 3) * 59); g_log.clear(); };
+  controllerChannels();
+  TftChSnap& pi = findCh(22)->s;
 
   TftConfigFile c;
   tftConfigSetDefaults(c);
@@ -1377,6 +1383,61 @@ static int panelScreens(const char* dir) {
   page(7); shot(dir, "panel_wrong_channel");
   printf("%s\n", bad ? "FAILED" : "all ok");
   return bad ? 1 : 0;
+}
+
+// Knob, slider, gauge and button of a Lua page
+static int controlScreens(const char* dir) {
+  int errors = 0;
+  auto expect = [&](const char* what, bool ok) { printf("  %s: %s\n", ok ? "ok" : "FAILED", what); if (!ok) errors++; };
+  auto sent = [&](const char* line) {
+    int n = 0;
+    for (const auto& l : g_log) n += l == line;
+    return n;
+  };
+  auto settle = [](uint32_t ms) { run(ms); simLuaTaps(); run(300); };
+  controllerChannels();
+  TftConfigFile c;
+  tftConfigSetDefaults(c);
+  for (int p = 0; p < 3; ++p) c.pages[p].template_id = TFT_TPL_LUA;
+  tftConfigCommit(c);
+  run(600);
+
+  // the example of the user guide: blocks with channels
+  simLuaLoad("../lua/controls.lua");
+  nav(1); run(600); shot(dir, "controls_channels");
+  g_log.clear();
+  tap(12 + 200, 32 + 8 + 150); settle(1200);
+  for (auto& l : g_log) printf("      %s\n", l.c_str());
+  expect("+ raises the setpoint", sent("cmd ch=22 action=13 param=0 value=2300") == 1);
+  tap(8 + 170, 32 + 210); run(600); shot(dir, "controls_manual");
+  expect("MANUAL for 60 minutes", sent("cmd ch=22 action=12 param=0 value=60") == 1);
+  tap(8 + 60, 32 + 210); run(600);
+  expect("AUTO", sent("cmd ch=22 action=11 param=0 value=0") == 1);
+  g_log.clear();
+  tap(240 + 200, 32 + 210); settle(300);
+  expect("FULL: the script drives the fan", sent("cmd ch=4 action=2 param=0 value=100") == 1);
+  setV(21, 0, 92); setV(20, 0, 27.4f); run(900); shot(dir, "controls_changed");
+
+  simLuaLoad("lua/controls.lua");
+  nav(1); run(600); shot(dir, "controls_plain");
+  g_log.clear();
+  swipe(69, 86, 96, 78); settle(300);                                   // knob: 20 -> 25
+  swipe(355, 32 + 46, 450, 32 + 46); settle(300); shot(dir, "controls_plain_set");
+  tap(60, 32 + 200); settle(300); tap(180, 32 + 200); settle(300); tap(430, 32 + 200); settle(300);
+  shot(dir, "controls_buttons");
+  simLuaEvent("tick5");
+  expect("no command without a channel", g_log.empty());
+  simLuaEvent("tick1"); run(600); shot(dir, "controls_new_text");        // the knob stays where the user left it
+  simLuaEvent("tick2"); run(600); shot(dir, "controls_script_values");
+  // a script that writes all the time doesn't disturb the finger
+  s_tx = 125; s_ty = 160; s_touch = true; run(100);
+  for (int i = 0; i < 5; ++i) { simLuaEvent("tick2"); run(300); }
+  s_touch = false; settle(700); shot(dir, "controls_held");
+  simLuaEvent("tick3"); run(600); shot(dir, "controls_new_scale");
+  nav(1); run(600); shot(dir, "controls_small");
+  nav(0); nav(1); nav(4); nav(1); run(300);
+  printf("\ncontrol errors: %d, Lua errors: %d\n", errors, simLuaErrors());
+  return errors || simLuaErrors() ? 1 : 0;
 }
 
 static int otaScreens(const char* dir) {
@@ -1795,6 +1856,7 @@ int main(int argc, char** argv) {
   if (argc > 2 && strcmp(argv[2], "weather") == 0) return weatherScreens(dir, argc > 3);
   if (argc > 2 && strcmp(argv[2], "image") == 0) return imageScreens(dir);
   if (argc > 2 && strcmp(argv[2], "panel") == 0) return panelScreens(dir);
+  if (argc > 2 && strcmp(argv[2], "controls") == 0) return controlScreens(dir);
   if (argc > 2 && strcmp(argv[2], "ota") == 0) return otaScreens(dir);
   if (argc > 2 && strcmp(argv[2], "config") == 0) return configScreens(dir, disp);
   if (argc > 2 && strcmp(argv[2], "setup") == 0) return setupScreens(dir, disp);

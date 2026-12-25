@@ -1,5 +1,7 @@
 #pragma once
 
+#include <math.h>
+
 // ============================================================================
 // Z2S TFT - shared pieces of the UI files (UI task only, never included by
 // gateway code)
@@ -139,6 +141,7 @@ int8_t  nextEnabledPage(int8_t after);       // -1 = none
 void lpageBuild(lv_obj_t* parent, uint8_t page_index);
 void lpagePoll();               // 250 ms while the page is shown
 void lpageTick1s();
+void lpageLeave();              // before it goes: a - / + tap just before counts
 void lpageGlobalPoll();         // 250 ms on every view: z2s.tft_show()
 
 // Icons (tft_icons.cpp, generated): the largest image not over size px, or
@@ -187,6 +190,7 @@ struct CtlSpec {
   uint8_t  nz = 0;                        // colour zones, in rising order
   float    zone_to[CTL_ZONES] = {};
   uint32_t zone_color[CTL_ZONES] = {};
+  int32_t  title_h = 0;                   // slider: room for a title drawn by the owner
   int32_t  thick = 0;                     // of the ring, set by ctlCreate()
   void   (*set)(void* ud, float v) = nullptr;   // the user's value, once
   void*    ud = nullptr;
@@ -200,6 +204,8 @@ void ctlSetTexts(Ctl* c, const char* top, const char* sub, uint32_t sub_color = 
 void ctlSetMark(Ctl* c, float v, uint32_t color);          // dot on the scale, NaN = none
 void ctlEnable(Ctl* c, bool on);
 bool ctlBusy(const Ctl* c);
+int32_t ctlRadius(const Ctl* c);          // 0 = a slider
+void ctlAccept(Ctl* c);                   // the next ctlSetValue() counts soon after a turn too
 void ctlPoll(Ctl* c);                     // 250 ms: sends after the last - / + tap
 void ctlFlush(Ctl* c);                    // before it is deleted: don't lose a tap
 
@@ -208,6 +214,24 @@ void ctlFlush(Ctl* c);                    // before it is deleted: don't lose a 
 // ---------------------------------------------------------------------------
 void panelBuild(lv_obj_t* parent, uint8_t page_index);
 void panelPoll();
+
+// What a knob or a gauge does with a channel
+struct ChTarget {
+  uint8_t  action = 0;                    // TftUiAction, 0 = only shown
+  float    value = NAN;
+  float    room  = NAN;                   // measured temperature
+  float    lo = 0, hi = 100, step = 5;
+  uint8_t  dec = 0;
+  char     unit[4] = "%";
+  bool     cool = false, enabled = false;
+  int32_t  toCmd(float v) const {         // as the command wants it
+    return lroundf(action == TFT_ACT_SET_VALUE ? v : v * 100);
+  }
+};
+bool channelTarget(uint8_t ch, ChTarget& out);     // false = nothing to turn there
+// Setpoint in charge of a controller, src = its source or nullptr
+float controllerSetpoint(const TftChSnap& s, const TftChSnap* src, bool& cool);
+void gaugeRange(const TftChSnap& s, uint8_t field, float& lo, float& hi);
 // One of its small tiles, at the place of that slot (tft_ui_pages.cpp)
 void pageAddTile(lv_obj_t* parent, uint8_t tpl, uint8_t slot, const TftSlotConfig& sc);
 void panelLeave();                        // the page is about to go

@@ -64,13 +64,13 @@ float part(const Ctl& c, float v) {               // 0..1 on the scale
 }
 int32_t posOf(const Ctl& c, float v) { return static_cast<int32_t>(lroundf(part(c, v) * c.steps)); }
 float   valueAt(const Ctl& c, int32_t pos) {
-  const float v = c.s.min + pos * (c.s.max - c.s.min) / c.steps;
-  return v;
+  // 21.299999 is 21.3 for a script
+  return roundf((c.s.min + pos * (c.s.max - c.s.min) / c.steps) * 1000.0f) / 1000.0f;
 }
 
 const lv_font_t* bigFont(int32_t d, const char* t) {
   if (d >= 160 && isDigitsOnly(t) && lv_text_get_width(t, strlen(t), &z2s_font_48, 0) <= d - 72) return &z2s_font_48;
-  if (d >= 104 && lv_text_get_width(t, strlen(t), &z2s_font_28, 0) <= d - 34) return &z2s_font_28;
+  if (d >= 104 && lv_text_get_width(t, strlen(t), &z2s_font_28, 0) <= d - 46) return &z2s_font_28;
   if (d >= 80  && lv_text_get_width(t, strlen(t), &z2s_font_22, 0) <= d - 26) return &z2s_font_22;
   return &z2s_font_16;
 }
@@ -315,29 +315,31 @@ void buildDial(Ctl& c) {
 }
 
 void buildSlider(Ctl& c) {
-  const int32_t w = c.s.w, h = c.s.h;
+  // a title above: the value goes to the right of it when there is no more room
+  const int32_t w = c.s.w, top = c.s.title_h, h = c.s.h - top;
   const int32_t bw = c.s.buttons ? LV_MIN(h, 44) : 0;
-  const int32_t x = bw ? bw + 18 : 12;
+  const int32_t x = bw ? bw + 18 : 14;
   c.bar = lv_slider_create(c.root);
   // the value is above the bar when there is room, else to the right
   const int32_t vh = lv_font_get_line_height(&z2s_font_22);
   const bool above = h >= vh + 26;
-  const int32_t side = above ? 0 : 62;
+  const int32_t side = above || top ? 0 : 62;
   lv_obj_set_size(c.bar, w - 2 * x - side, 14);
-  lv_obj_set_pos(c.bar, x, above ? vh + (h - vh - 14) / 2 : (h - 14) / 2);
+  lv_obj_set_pos(c.bar, x, top + (above ? vh + (h - vh - 14) / 2 : (h - 14) / 2 + (top ? 2 : 0)));
   lv_slider_set_range(c.bar, 0, c.steps);
   lv_obj_set_style_bg_color(c.bar, lv_color_hex(COL_BORDER), LV_PART_MAIN);
   lv_obj_set_style_bg_opa(c.bar, LV_OPA_COVER, LV_PART_MAIN);
   lv_obj_set_style_bg_color(c.bar, lv_color_hex(COL_TEXT), LV_PART_KNOB);
-  lv_obj_set_style_pad_all(c.bar, 7, LV_PART_KNOB);
+  lv_obj_set_style_pad_all(c.bar, h >= 30 ? 7 : 4, LV_PART_KNOB);
   lv_obj_set_ext_click_area(c.bar, 14);
   barEvents(c);
   c.text = mkLabel(c.root, above ? &z2s_font_22 : &z2s_font_16, COL_TEXT, "--");
-  if (above) lv_obj_align(c.text, LV_ALIGN_TOP_MID, 0, 0);
-  else       lv_obj_align(c.text, LV_ALIGN_RIGHT_MID, bw ? -(bw + 8) : -4, 0);
+  if (above)    lv_obj_align(c.text, LV_ALIGN_TOP_MID, 0, top);
+  else if (top) lv_obj_align(c.text, LV_ALIGN_TOP_RIGHT, -6, 1);
+  else          lv_obj_align(c.text, LV_ALIGN_RIGHT_MID, bw ? -(bw + 8) : -4, 0);
   if (bw) {
-    c.minus = stepButton(c, 0, (h - bw) / 2, bw, bw, false);
-    c.plus  = stepButton(c, w - bw, (h - bw) / 2, bw, bw, true);
+    c.minus = stepButton(c, 0, top + (h - bw) / 2, bw, bw, false);
+    c.plus  = stepButton(c, w - bw, top + (h - bw) / 2, bw, bw, true);
   }
 }
 
@@ -363,6 +365,7 @@ Ctl* ctlCreate(lv_obj_t* parent, const CtlSpec& spec) {
   lv_obj_set_size(c->root, spec.w, spec.h);
   lv_obj_remove_flag(c->root, LV_OBJ_FLAG_SCROLLABLE);
   lv_obj_remove_flag(c->root, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_add_flag(c->root, LV_OBJ_FLAG_OVERFLOW_VISIBLE);   // the thumb sticks out
   lv_obj_add_event_cb(c->root, deletedCb, LV_EVENT_DELETE, c);
   if (c->s.type == CTL_SLIDER) buildSlider(*c);
   else                         buildDial(*c);
@@ -395,6 +398,9 @@ void ctlSetValue(Ctl* c, float v, bool force) {
 void ctlSetTexts(Ctl* c, const char* top, const char* sub, uint32_t sub_color) {
   if (!c || !c->top) return;
   setText(c->top, top);
+  const lv_font_t* f = lv_text_get_width(sub, strlen(sub), &z2s_font_14, 0) > lv_obj_get_style_width(c->sub, 0)
+                         ? &z2s_font_12 : &z2s_font_14;
+  if (lv_obj_get_style_text_font(c->sub, LV_PART_MAIN) != f) lv_obj_set_style_text_font(c->sub, f, 0);
   setText(c->sub, sub);
   setTextColor(c->sub, sub_color);
 }
@@ -421,6 +427,10 @@ void ctlEnable(Ctl* c, bool on) {
   showText(*c, c->value);
   showColor(*c, c->value);
 }
+
+int32_t ctlRadius(const Ctl* c) { return c ? c->r : 0; }
+
+void ctlAccept(Ctl* c) { if (c && !c->touched && !c->send_at) c->hold_until = 0; }
 
 bool ctlBusy(const Ctl* c) { return c && busy(*c); }
 

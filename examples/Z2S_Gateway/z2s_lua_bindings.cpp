@@ -24,6 +24,7 @@
 
 #include "z2s_devices_table.h"
 #include "z2s_channel_value.h"
+#include "z2s_channel_control.h"
 #include "z2s_clock.h"
 #include "z2s_pushover.h"
 #include "z2s_http.h"
@@ -338,6 +339,10 @@ void Z2S_LuaBridge::drainCommands() {
       case Z2S_LuaCmdType::SET_HUMIDITY:
         execSetHumidity(cmd.channel, cmd.arg_u32);
         break;
+      case Z2S_LuaCmdType::SET_MANUAL:
+        if (!Z2S_controllerManual(cmd.channel, static_cast<uint16_t>(cmd.arg_u32)))
+          log_w("[LUA] set_manual ignored: ch %u is not a controller", cmd.channel);
+        break;
     }
   }
 }
@@ -533,8 +538,13 @@ void Z2S_LuaBridge::execSetTemperature(uint8_t ch, int16_t heat, int16_t cool,
   Supla::Element* el = Z2S_Core::getSuplaElementByChannelNumber(ch);
   if (!el || !el->getChannel() ||
       el->getChannel()->getChannelType() != SUPLA_CHANNELTYPE_HVAC) {
+    // a PI / PID controller has one setpoint; it logs why it can't be set
+    if (setpoint_only && heat != INT16_MIN && Z2S_isController(ch)) {
+      Z2S_controllerSetpoint(ch, heat);
+      return;
+    }
     if (setpoint_only)
-      log_w("[LUA] set_setpoint ignored: ch %u is not a thermostat", ch);
+      log_w("[LUA] set_setpoint ignored: ch %u is not a thermostat or controller", ch);
     else
       log_w("[LUA] set_temperature ignored: ch %u is not a virtual "
             "thermhygrometer without a source (thermostat: z2s.set_setpoint)",
@@ -855,6 +865,23 @@ int Z2S_LuaBridge::l_set_position(lua_State* L) {
 
 // z2s.set_value(ch, value) - value of a Local virtual GPM; nil = no value.
 // The value travels as a float (about 7 significant digits).
+// z2s.set_manual(ch [, minutes]): a controller lets go of its output for so
+// long (120 by default, 0 = until z2s.action(ch, "on"))
+int Z2S_LuaBridge::l_set_manual(lua_State* L) {
+  lua_Integer ch = luaL_checkinteger(L, 1);
+  luaL_argcheck(L, ch >= 0 && ch <= 254, 1, "channel out of range");
+  lua_Integer minutes = luaL_optinteger(L, 2, 120);
+  luaL_argcheck(L, minutes >= 0 && minutes <= 3825, 2, "minutes must be 0..3825");
+
+  Z2S_LuaCmd cmd{};
+  cmd.type    = Z2S_LuaCmdType::SET_MANUAL;
+  cmd.channel = static_cast<uint8_t>(ch);
+  cmd.arg_u32 = static_cast<uint32_t>(minutes);
+
+  lua_pushboolean(L, instance().enqueueCmd(cmd) ? 1 : 0);
+  return 1;
+}
+
 int Z2S_LuaBridge::l_set_value(lua_State* L) {
   lua_Integer ch = luaL_checkinteger(L, 1);
   luaL_argcheck(L, ch >= 0 && ch <= 254, 1, "channel out of range");
@@ -1320,6 +1347,7 @@ const luaL_Reg* Z2S_LuaBridge::bindingsTable() {
     {"set_color_brightness", l_set_color_brightness},
     {"set_cct",        l_set_cct},
     {"set_value",      l_set_value},
+    {"set_manual",     l_set_manual},
     {"set_humidity",   l_set_humidity},
     {"watch",         l_watch},
     {"emit",           l_emit},
@@ -1342,6 +1370,7 @@ const luaL_Reg* Z2S_LuaBridge::bindingsTable() {
     {"on_tap",         Z2S_luaOnTap},
     {"on_double_tap",  Z2S_luaOnDoubleTap},
     {"on_swipe",       Z2S_luaOnSwipe},
+    {"on_set",         Z2S_luaOnSet},
     {"after",          Z2S_luaAfter},
     {"cancel",         Z2S_luaCancel},
     {"http",           Z2S_luaHttp},

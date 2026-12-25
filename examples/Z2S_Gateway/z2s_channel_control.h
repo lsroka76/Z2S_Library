@@ -14,6 +14,7 @@ bool Z2S_channelSetHvacTemp(uint8_t ch, int32_t temp);            // heating, 0.
 bool Z2S_channelSetHvacMode(uint8_t ch, int32_t mode);            // SUPLA_HVAC_MODE_*
 
 // Calculated GPM controllers (linear map, PI, PID). Not for other gateways.
+bool Z2S_isController(uint8_t ch);
 bool Z2S_controllerAuto(uint8_t ch);                              // it drives its output
 bool Z2S_controllerManual(uint8_t ch, uint16_t minutes);          // it lets go, 0 = for good
 bool Z2S_controllerSetpoint(uint8_t ch, int32_t temp);            // PI / PID, 0.01 degrees
