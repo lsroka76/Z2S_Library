@@ -10891,6 +10891,17 @@ static const char* const SYMBOLS[TFT_ICON_SYMBOL_COUNT] = {
   "\uF119",
   "\uF593",
   "\uF7D2",
+  "\uE100",
+  "\uE101",
+  "\uE102",
+  "\uE103",
+  "\uE104",
+  "\uE105",
+  "\uE106",
+  "\uE107",
+  "\uE108",
+  "\uE109",
+  "\uE10A",
 };
 
 const TftIconName TFT_ICON_NAMES[TFT_ICON_NAME_COUNT] = {
@@ -11029,6 +11040,17 @@ const TftIconName TFT_ICON_NAMES[TFT_ICON_NAME_COUNT] = {
   {"frown", TFT_ICON_SYMBOL_BASE + 108},
   {"hot-tub", TFT_ICON_SYMBOL_BASE + 109},
   {"snowplow", TFT_ICON_SYMBOL_BASE + 110},
+  {"fan", TFT_ICON_SYMBOL_BASE + 111},
+  {"gate", TFT_ICON_SYMBOL_BASE + 112},
+  {"gate-open", TFT_ICON_SYMBOL_BASE + 113},
+  {"garage-open", TFT_ICON_SYMBOL_BASE + 114},
+  {"blind", TFT_ICON_SYMBOL_BASE + 115},
+  {"blind-open", TFT_ICON_SYMBOL_BASE + 116},
+  {"window", TFT_ICON_SYMBOL_BASE + 117},
+  {"window-open", TFT_ICON_SYMBOL_BASE + 118},
+  {"valve", TFT_ICON_SYMBOL_BASE + 119},
+  {"radiator", TFT_ICON_SYMBOL_BASE + 120},
+  {"lamp", TFT_ICON_SYMBOL_BASE + 121},
 };
 
 namespace tftui {

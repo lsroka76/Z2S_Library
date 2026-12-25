@@ -12,9 +12,15 @@
   git clone -b v9.3.0 --depth 1 https://github.com/lvgl/lvgl.git
   DejaVuSansMono.ttf 2.37 from https://dejavu-fonts.github.io or fonts-dejavu-mono
 
+  pip install fonttools pillow
+
   python3 extras/tft/tools/gen_fonts.py <folder>/node_modules/.bin/lv_font_conv <lvgl> <DejaVuSansMono.ttf>
 
-The names of the icons (ICONS) also go into gen_icons.mjs: run that one too after
+mdi_icons.json: icons Font Awesome 5 Free does not have, from Material Design
+Icons 7.4.47 (https://github.com/Templarian/MaterialDesign, Apache License 2.0):
+our name, our code (private use area), the name there, the outline.
+
+The names of the icons (ICONS, MDI) also go into gen_icons.mjs: run that one too after
 a change (it reads tft_symbols.json, written here).
 """
 import json
@@ -64,6 +70,8 @@ ICONS = [
     ("thumbs-down", 0xF165), ("smile", 0xF118), ("frown", 0xF119), ("hot-tub", 0xF593),
     ("snowplow", 0xF7D2),
 ]
+MDI = json.loads((pathlib.Path(__file__).parent / "mdi_icons.json").read_text(encoding="utf-8"))
+MDI_ICONS = [(n, int(c, 16)) for n, c, _, _ in MDI]      # since 1.9.62
 # names since the first Lua pages; their glyphs are in the fonts themselves
 OLD_ICONS = [
     ("bolt", 0xF0E7), ("bulb", 0xF0EB), ("fire", 0xF06D), ("water", 0xF773), ("plug", 0xF1E6),
@@ -80,7 +88,37 @@ def cmap(path):
     return TTFont(path).getBestCmap()
 
 
+def mdi_font(path):
+    """The outlines of mdi_icons.json as a font: 20 of their 24 units are one em"""
+    from fontTools.fontBuilder import FontBuilder
+    from fontTools.misc.transform import Transform
+    from fontTools.pens.cu2quPen import Cu2QuPen
+    from fontTools.pens.transformPen import TransformPen
+    from fontTools.pens.ttGlyphPen import TTGlyphPen
+    from fontTools.svgLib.path import parse_path
+    k = 1000 / 20
+    glyphs = {".notdef": TTGlyphPen(None).glyph()}
+    for name, _, _, d in MDI:
+        pen = TTGlyphPen(None)
+        # as the Font Awesome glyphs: centred a bit above the baseline
+        parse_path(d, TransformPen(Cu2QuPen(pen, 1.0), Transform(k, 0, 0, -k, -2 * k, 875 + 2 * k)))
+        glyphs[name] = pen.glyph()
+    fb = FontBuilder(1000, isTTF=True)
+    fb.setupGlyphOrder(list(glyphs))
+    fb.setupCharacterMap({c: n for n, c in MDI_ICONS})
+    fb.setupGlyf(glyphs)
+    fb.setupHorizontalMetrics({n: (1000, fb.font["glyf"][n].xMin if n != ".notdef" else 0) for n in glyphs})
+    fb.setupHorizontalHeader(ascent=875, descent=-125)
+    fb.setupNameTable({"familyName": "Z2S TFT icons", "styleName": "Regular"})
+    fb.setupOS2(sTypoAscender=875, sTypoDescender=-125)
+    fb.setupPost()
+    fb.save(path)
+
+
 def main():
+    tmp = tempfile.TemporaryDirectory()
+    mdi = pathlib.Path(tmp.name) / "mdi.ttf"
+    mdi_font(mdi)
     conv, lvgl, mono = sys.argv[1], pathlib.Path(sys.argv[2]), sys.argv[3]
     src = lvgl / "scripts/built_in_font"
     mont, dejavu = src / "Montserrat-Medium.ttf", src / "DejaVuSans.ttf"
@@ -131,18 +169,20 @@ def main():
              "Montserrat Medium and Font Awesome 5 Free (both OFL), as in tft_font_14.cpp")
     for size in SIZES:
         generate(f"z2s_font_sym_{size}", size,
-                 [(mont, lst(from_mont)), (dejavu, lst(from_dejavu)), (fa, lst(c for _, c in ICONS))],
+                 [(mont, lst(from_mont)), (dejavu, lst(from_dejavu)), (fa, lst(c for _, c in ICONS)),
+                  (mdi, lst(c for _, c in MDI_ICONS))],
                  metrics(size), None,
-                 "Montserrat Medium and Font Awesome 5 Free (both OFL), DejaVu Sans (free licence)")
+                 "Montserrat Medium and Font Awesome 5 Free (both OFL), DejaVu Sans (free licence),\n"
+                 "// Material Design Icons (Apache License 2.0)")
         generate(f"z2s_font_mono_{size}", size,
                  [(mono, "0x20-0x7E,0xA0-0x17F,0x2013,0x2022," + lst(c for c in chars if c in have[mono]))],
                  metrics(size), f"z2s_font_{size}", "DejaVu Sans Mono 2.37 (free licence)",
                  ["--no-kerning"])
 
     (pathlib.Path(__file__).parent / "tft_symbols.json").write_text(
-        json.dumps([[n, "\\u%04X" % c] for n, c in ICONS], indent=0) + "\n", encoding="utf-8")
+        json.dumps([[n, "\\u%04X" % c] for n, c in ICONS + MDI_ICONS], indent=0) + "\n", encoding="utf-8")
     docs(ROOT / "docs/user-guide/lua-tft-characters.md")
-    picture(ROOT / "docs/assets/tft-symbols.png", fa, mont)
+    picture(ROOT / "docs/assets/tft-symbols.png", fa, mdi, mont)
 
 
 def docs(path):
@@ -169,26 +209,27 @@ def docs(path):
           "`\"\\u{F073} 24.12\"`.", "",
           "![Symbols with their names](../assets/tft-symbols.png)", "",
           "| Name | In Lua | Name | In Lua | Name | In Lua |", "| --- | --- | --- | --- | --- | --- |"]
-    cells = [f"`{n}` | `\\u{{{c:04X}}}`" for n, c in OLD_ICONS + ICONS]
+    cells = [f"`{n}` | `\\u{{{c:04X}}}`" for n, c in OLD_ICONS + ICONS + MDI_ICONS]
     for i in range(0, len(cells), 3):
         row = cells[i:i + 3]
         t.append("| " + " | ".join(row + [" | "] * (3 - len(row))) + " |")
     n = len(OLD_ICONS)
-    t += ["", f"The first {n} names (up to `{OLD_ICONS[-1][0]}`) work in every version with Lua pages, the others need 1.9.58. "
+    t += ["", f"The first {n} names (up to `{OLD_ICONS[-1][0]}`) work in every version with Lua pages, the last {len(MDI_ICONS)} (from `{MDI_ICONS[0][0]}`) need 1.9.62, the others 1.9.58. "
           "The coloured weather icons are listed in the [Lua API](lua-api.md#blocks).", ""]
     path.write_text("\n".join(t), encoding="utf-8")
 
 
-def picture(path, fa, mont):
+def picture(path, fa, mdi, mont):
     from PIL import Image, ImageDraw, ImageFont  # pip install pillow
-    names, cols, w, h = OLD_ICONS + ICONS, 8, 150, 76
+    names, cols, w, h = OLD_ICONS + ICONS + MDI_ICONS, 8, 150, 76
     img = Image.new("RGB", (cols * w, (len(names) + cols - 1) // cols * h), "#0B0F14")
     d = ImageDraw.Draw(img)
-    big, small = ImageFont.truetype(str(fa), 28), ImageFont.truetype(str(mont), 14)
+    big, own = ImageFont.truetype(str(fa), 28), ImageFont.truetype(str(mdi), 28)
+    small = ImageFont.truetype(str(mont), 14)
     for i, (name, c) in enumerate(names):
         x, y = i % cols * w, i // cols * h
         d.rounded_rectangle((x + 3, y + 3, x + w - 4, y + h - 4), 8, fill="#161D26", outline="#283342")
-        d.text((x + w // 2, y + 28), chr(c), font=big, fill="#E6EDF3", anchor="mm")
+        d.text((x + w // 2, y + 28), chr(c), font=own if c < 0xF000 else big, fill="#E6EDF3", anchor="mm")
         d.text((x + w // 2, y + 58), name, font=small, fill="#8B98A9", anchor="mm")
     path.parent.mkdir(exist_ok=True)
     img.save(path)

@@ -76,6 +76,16 @@ bool Z2S_channelSetValue(uint8_t ch, int32_t value, bool colour) {
   }
 }
 
+bool Z2S_channelStop(uint8_t ch) {
+  Supla::Element* el = Z2S_Core::getSuplaElementByChannelNumber(ch);
+  Supla::ActionHandler* handler = getActionHandlerPtr(ch);
+  if (!el || !el->getChannel() || !handler ||
+      el->getChannel()->getChannelType() != SUPLA_CHANNELTYPE_RELAY ||
+      !el->getChannel()->isRollerShutterRelayType()) return false;
+  handler->handleAction(0, Supla::STOP);       // the same as z2s.action(ch, "stop")
+  return true;
+}
+
 // nullptr = not a thermostat, or it follows a master thermostat
 static Supla::Control::HvacBase* freeHvac(uint8_t ch) {
   Supla::Element* el = Z2S_Core::getSuplaElementByChannelNumber(ch);

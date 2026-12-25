@@ -1385,6 +1385,104 @@ static int panelScreens(const char* dir) {
   return bad ? 1 : 0;
 }
 
+// Roller shutters: the panel, and blind / slider / button blocks: "./z2s_tft_sim out blinds"
+static int blindScreens(const char* dir) {
+  int errors = 0;
+  auto expect = [&](const char* what, bool ok) { printf("  %s: %s\n", ok ? "ok" : "FAILED", what); if (!ok) errors++; };
+  auto sent = [&](const char* line) {
+    int n = 0;
+    for (const auto& l : g_log) n += l == line;
+    return n;
+  };
+  auto page = [](int p) { tap(48 + 96, 298, 900); tap(80 + (p % 3) * 157, 32 + 34 + (p / 3) * 59); g_log.clear(); };
+  auto settle = [](uint32_t ms) { run(ms); simLuaTaps(); run(300); };
+  const char* NAMES[6] = {"Salon", "Taras", "Kuchnia", "Sypialnia", "Pokój dzieci", "Gabinet"};
+  const int POS[6] = {60, 60, 25, 100, 0, 45};
+  for (int i = 0; i < 6; ++i) { addCh(30 + i, TFT_CK_SHUTTER, NAMES[i], 0xFF, true); setV(30 + i, 0, POS[i]); }
+
+  TftConfigFile c;
+  tftConfigSetDefaults(c);
+  auto blinds = [&](int p, const char* title, std::initializer_list<int> ch) {
+    c.pages[p].template_id = TFT_TPL_PANEL_BLINDS;
+    strcpy(c.pages[p].title, title);
+    int s = 0;
+    for (int k : ch) c.pages[p].slots[s++].primary_ch = k;
+  };
+  blinds(0, "Rolety", {30, 31, 32, 33});
+  blinds(1, "Sześć", {30, 31, 32, 33, 34, 35});
+  blinds(2, "Jedna", {255, 30});
+  blinds(3, "Bez kanałów", {});
+  blinds(4, "Zły kanał", {30, 7});
+  strcpy(c.pages[4].slots[0].label, "Duże okno");
+  c.pages[4].slots[0].color_id = 3;
+  c.pages[5].template_id = TFT_TPL_LUA;
+  c.pages[6].template_id = TFT_TPL_LUA;
+  tftConfigCommit(c);
+  run(600);
+
+  page(0); shot(dir, "blinds_four");
+  swipe(50, 157, 50, 100); run(300);                     // the first one, from 60 % up
+  for (auto& l : g_log) printf("      %s\n", l.c_str());
+  expect("a drag sends once, to one blind", g_log.size() == 1 && g_log[0].rfind("cmd ch=30 action=2", 0) == 0);
+  shot(dir, "blinds_dragged");
+  g_log.clear();
+  tap(430, 32 + 34 + 85); run(300);                       // "All"
+  int n = 0;
+  for (auto& l : g_log) if (l.find("action=2 ") != std::string::npos) ++n;
+  expect("All moves every blind", n == 4 && g_log.size() == 4);
+  g_log.clear(); tap(60, 32 + 210);
+  expect("up opens all", g_log.size() == 4 && sent("cmd ch=33 action=2 param=0 value=0") == 1);
+  g_log.clear(); tap(180, 32 + 210);
+  expect("stop goes to all", g_log.size() == 4 && sent("cmd ch=31 action=14 param=0 value=0") == 1);
+  g_log.clear(); tap(300, 32 + 210); expect("50 %", sent("cmd ch=32 action=2 param=0 value=50") == 1);
+  findCh(31)->s.online = false;
+  g_log.clear(); tap(420, 32 + 210); run(600);
+  expect("not to one that is offline", g_log.size() == 3 && sent("cmd ch=31 action=2 param=0 value=100") == 0);
+  shot(dir, "blinds_offline");
+  findCh(31)->s.online = true;
+  findCh(32)->s.v_valid = 0; run(600); shot(dir, "blinds_unknown"); setV(32, 0, 25);
+  for (int i = 0; i < 6; ++i) setV(30 + i, 0, POS[i]);
+  page(1); shot(dir, "blinds_six");
+  page(2); shot(dir, "blinds_one");
+  page(3); shot(dir, "blinds_none");
+  page(4); shot(dir, "blinds_wrong_channel");
+
+  simLuaLoad("lua/blinds.lua");
+  page(5); run(600); shot(dir, "blinds_lua");
+  swipe(60, 32 + 80, 60, 32 + 50); settle(300);
+  for (auto& l : g_log) printf("      %s\n", l.c_str());
+  expect("Lua blind with a channel", g_log.size() == 1 && g_log[0].rfind("cmd ch=30 action=2", 0) == 0);
+  g_log.clear(); tap(60, 32 + 158); settle(300);
+  expect("its stop button", sent("cmd ch=30 action=14 param=0 value=0") == 1);
+  swipe(180, 32 + 50, 180, 32 + 110); settle(300);        // no channel: only the script
+  tap(180, 32 + 158); settle(300);
+  swipe(275, 32 + 110, 275, 32 + 60); settle(300);
+  shot(dir, "blinds_lua_set");
+  // buttons with a confirmation
+  g_log.clear();
+  tap(60, 32 + 205); settle(300); shot(dir, "blinds_confirm");
+  simLuaEvent("tick1");
+  expect("nothing after one tap", g_log.empty());
+  tap(60, 32 + 205); settle(300);
+  simLuaEvent("tick2"); shot(dir, "blinds_confirmed");
+  tap(180, 32 + 205); run(300);
+  expect("a relay waits too", sent("cmd ch=0 action=1 param=0 value=0") == 0);
+  run(4500);
+  tap(180, 32 + 205); run(300);
+  expect("a late second tap asks again", sent("cmd ch=0 action=1 param=0 value=0") == 0);
+  tap(180, 32 + 205); run(600);
+  expect("the second tap switches it", sent("cmd ch=0 action=1 param=0 value=0") == 1);
+  tap(440, 32 + 205); settle(300); tap(320, 32 + 205); settle(300);          // another option / the chosen one
+  shot(dir, "blinds_confirm_option");
+  simLuaEvent("tick3");
+  tap(440, 32 + 205); settle(300); tap(440, 32 + 205); settle(300);
+  simLuaEvent("tick4");
+  page(6); run(600); shot(dir, "blinds_lua_small");
+  nav(0); page(0); nav(4);
+  printf("\nblind errors: %d, Lua errors: %d\n", errors, simLuaErrors());
+  return errors || simLuaErrors() ? 1 : 0;
+}
+
 // Knob, slider, gauge and button of a Lua page
 static int controlScreens(const char* dir) {
   int errors = 0;
@@ -1856,6 +1954,7 @@ int main(int argc, char** argv) {
   if (argc > 2 && strcmp(argv[2], "weather") == 0) return weatherScreens(dir, argc > 3);
   if (argc > 2 && strcmp(argv[2], "image") == 0) return imageScreens(dir);
   if (argc > 2 && strcmp(argv[2], "panel") == 0) return panelScreens(dir);
+  if (argc > 2 && strcmp(argv[2], "blinds") == 0) return blindScreens(dir);
   if (argc > 2 && strcmp(argv[2], "controls") == 0) return controlScreens(dir);
   if (argc > 2 && strcmp(argv[2], "ota") == 0) return otaScreens(dir);
   if (argc > 2 && strcmp(argv[2], "config") == 0) return configScreens(dir, disp);

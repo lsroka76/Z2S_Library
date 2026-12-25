@@ -55,6 +55,7 @@ constexpr Name TYPES[] = {
   {"chart", TFT_LP_CHART}, {"text", TFT_LP_TEXT}, {"icon", TFT_LP_ICON},
   {"image", TFT_LP_IMAGE}, {"table", TFT_LP_TABLE}, {"calendar", TFT_LP_CALENDAR},
   {"knob", TFT_LP_KNOB}, {"slider", TFT_LP_SLIDER}, {"gauge", TFT_LP_GAUGE}, {"button", TFT_LP_BUTTON},
+  {"blind", TFT_LP_BLIND},
 };
 
 constexpr Name ANIMS[] = {
@@ -272,15 +273,17 @@ constexpr const char* FIELDS[TFT_LP_TYPE_COUNT] = {
   Z2S_TFT_COMMON "months|month|lang|week_numbers|nav|holidays|marks|today_color|sunday_color|"
                  "saturday_color|holiday_color|font|title_align|font_family|pad",
   Z2S_TFT_COMMON "value|min|max|step|unit|decimals|color|buttons|ch|sub|mark|zones|enabled|title_align",
-  Z2S_TFT_COMMON "value|min|max|step|unit|decimals|color|buttons|ch|zones|enabled|title_align",
+  Z2S_TFT_COMMON "value|min|max|step|unit|decimals|color|buttons|ch|zones|enabled|title_align|vertical",
   Z2S_TFT_COMMON "value|min|max|unit|decimals|color|ch|field|sub|mark|zones|title_align",
-  Z2S_TFT_COMMON "value|text|options|color|ch|minutes|enabled|font|title_align",
+  Z2S_TFT_COMMON "value|text|options|color|ch|minutes|enabled|font|title_align|confirm",
+  Z2S_TFT_COMMON "value|step|unit|color|buttons|ch|enabled|title_align",
 #undef Z2S_TFT_COMMON
 };
 constexpr const char* WHAT[TFT_LP_TYPE_COUNT] = {
   "", "a value block", "a list block", "a cards block", "a chart block",
   "a text block", "an icon block", "an image block", "a table block", "a calendar block",
   "a knob block", "a slider block", "a gauge block", "a button block",
+  "a blind block",
 };
 
 void readValue(lua_State* L, int t, TftLpValue& v) {
@@ -719,6 +722,13 @@ void readControl(lua_State* L, int t, uint8_t type, TftLpCtl& c) {
   if (type == TFT_LP_BUTTON) {
     getText(L, t, "text", c.sub, sizeof(c.sub));
     getWhole(L, t, "minutes", 0, 3825, c.minutes);
+    if (lua_getfield(L, t, "confirm") == LUA_TBOOLEAN) {
+      snprintf(c.confirm, sizeof(c.confirm), "%s", lua_toboolean(L, -1) ? "Tap again" : "");
+      lua_pop(L, 1);
+    } else {
+      lua_pop(L, 1);
+      getText(L, t, "confirm", c.confirm, sizeof(c.confirm));
+    }
     int n;
     if (pushArray(L, t, "options", TFT_LP_OPTIONS, n)) {
       if (n == 1) luaL_error(L, "tft: options must be 2..%d texts", static_cast<int>(TFT_LP_OPTIONS));
@@ -758,6 +768,7 @@ void readControl(lua_State* L, int t, uint8_t type, TftLpCtl& c) {
     bool has = false;
     if (getFloat(L, t, "step", c.step, has) && has && !(c.step > 0)) luaL_error(L, "tft: step must be above 0");
     getWhole(L, t, "decimals", 0, 3, c.dec);
+    getBool(L, t, "vertical", c.vertical);
     getText(L, t, "sub", c.sub, sizeof(c.sub));
     if (lua_getfield(L, t, "unit") != LUA_TNIL) {
       size_t len = 0;
@@ -854,6 +865,7 @@ void readBlock(lua_State* L, int t, TftLpBlock& b) {
     case TFT_LP_KNOB:
     case TFT_LP_SLIDER:
     case TFT_LP_GAUGE:
+    case TFT_LP_BLIND:
     case TFT_LP_BUTTON:   readControl(L, t, b.type, b.u.ctl); break;
     case TFT_LP_ICON:
       getText(L, t, "sub", b.u.value.sub, sizeof(b.u.value.sub));
@@ -944,7 +956,7 @@ int Z2S_luaTftPage(lua_State* L) {
     lua_getfield(L, t, "type");
     const Name* ty = (lua_type(L, -1) == LUA_TSTRING) ? find(TYPES, lua_tostring(L, -1)) : nullptr;
     if (!ty) return luaL_error(L, "tft: '%s': type must be value, list, cards, chart, text, icon, image, table, calendar, "
-                               "knob, slider, gauge or button", b.id);
+                               "knob, slider, gauge, button or blind", b.id);
     b.type = static_cast<uint8_t>(ty->v);
     lua_pop(L, 1);
 

@@ -133,5 +133,9 @@ One-colour symbols. As an icon use the name: `icon = "calendar"`. Inside any tex
 | `newspaper` | `\u{F1EA}` | `book` | `\u{F02D}` | `comment` | `\u{F075}` |
 | `thumbs-up` | `\u{F164}` | `thumbs-down` | `\u{F165}` | `smile` | `\u{F118}` |
 | `frown` | `\u{F119}` | `hot-tub` | `\u{F593}` | `snowplow` | `\u{F7D2}` |
+| `fan` | `\u{E100}` | `gate` | `\u{E101}` | `gate-open` | `\u{E102}` |
+| `garage-open` | `\u{E103}` | `blind` | `\u{E104}` | `blind-open` | `\u{E105}` |
+| `window` | `\u{E106}` | `window-open` | `\u{E107}` | `valve` | `\u{E108}` |
+| `radiator` | `\u{E109}` | `lamp` | `\u{E10A}` |  |  |
 
-The first 25 names (up to `charge`) work in every version with Lua pages, the others need 1.9.58. The coloured weather icons are listed in the [Lua API](lua-api.md#blocks).
+The first 25 names (up to `charge`) work in every version with Lua pages, the last 11 (from `fan`) need 1.9.62, the others 1.9.58. The coloured weather icons are listed in the [Lua API](lua-api.md#blocks).

@@ -174,9 +174,11 @@ bool lgridHit(lv_obj_t* grid, const lv_point_t& p, LgridHit& out);
 lv_obj_t* pictureCreate(lv_obj_t* parent, const TftImagePtr& img, int32_t max_w, int32_t max_h);
 
 // ---------------------------------------------------------------------------
-// Knob, gauge, slider (tft_ui_controls.cpp)
+// Knob, gauge, slider, blind (tft_ui_controls.cpp)
 // ---------------------------------------------------------------------------
-enum CtlType : uint8_t { CTL_KNOB = 0, CTL_GAUGE, CTL_SLIDER };
+enum CtlType : uint8_t { CTL_KNOB = 0, CTL_GAUGE, CTL_SLIDER,
+                         CTL_VSLIDER,      // upright, the greatest value at the top
+                         CTL_BLIND };      // a window: min = open, at the top
 constexpr uint8_t CTL_ZONES = 4;
 
 struct CtlSpec {
@@ -186,13 +188,14 @@ struct CtlSpec {
   uint8_t  dec = 0;                       // decimals shown
   char     unit[12] = "%";                // right after the number
   uint32_t color = COL_ACCENT;
-  bool     buttons = false;               // - / +
+  bool     buttons = false;               // - / +, blind: up, stop, down
   uint8_t  nz = 0;                        // colour zones, in rising order
   float    zone_to[CTL_ZONES] = {};
   uint32_t zone_color[CTL_ZONES] = {};
-  int32_t  title_h = 0;                   // slider: room for a title drawn by the owner
+  int32_t  title_h = 0;                   // sliders, blind: room for a title drawn by the owner
   int32_t  thick = 0;                     // of the ring, set by ctlCreate()
   void   (*set)(void* ud, float v) = nullptr;   // the user's value, once
+  void   (*stop)(void* ud) = nullptr;     // blind: its stop button
   void*    ud = nullptr;
 };
 struct Ctl;                               // goes with its parent object
@@ -204,7 +207,7 @@ void ctlSetTexts(Ctl* c, const char* top, const char* sub, uint32_t sub_color = 
 void ctlSetMark(Ctl* c, float v, uint32_t color);          // dot on the scale, NaN = none
 void ctlEnable(Ctl* c, bool on);
 bool ctlBusy(const Ctl* c);
-int32_t ctlRadius(const Ctl* c);          // 0 = a slider
+int32_t ctlRadius(const Ctl* c);          // 0 = no dial
 void ctlAccept(Ctl* c);                   // the next ctlSetValue() counts soon after a turn too
 void ctlPoll(Ctl* c);                     // 250 ms: sends after the last - / + tap
 void ctlFlush(Ctl* c);                    // before it is deleted: don't lose a tap
@@ -235,6 +238,9 @@ void gaugeRange(const TftChSnap& s, uint8_t field, float& lo, float& hi);
 // One of its small tiles, at the place of that slot (tft_ui_pages.cpp)
 void pageAddTile(lv_obj_t* parent, uint8_t tpl, uint8_t slot, const TftSlotConfig& sc);
 void panelLeave();                        // the page is about to go
+// The one with blinds (tft_ui_blinds.cpp), used by the panel pages
+void blindsBuild(lv_obj_t* parent, const TftPageConfig& pg);
+void blindsPoll();
 
 // ---------------------------------------------------------------------------
 // Modals (tft_ui_modals.cpp) - one shared thermostat and one slider overlay

@@ -1241,10 +1241,11 @@ void drawCalendar(BlockUi& b, const TftLpBlock& d) {
 void drawBlock(uint8_t i);
 
 // ---------------------------------------------------------------------------
-// knob, slider, gauge, button. An update only moves them: they are built again
+// knob, slider, gauge, button, blind. An update only moves them: they are built again
 // when their look changes, not while a script sends values.
 // ---------------------------------------------------------------------------
 constexpr uint32_t BTN_WAIT_MS = 1500;     // the gateway needs a moment to follow a button
+constexpr uint32_t CONFIRM_MS  = 4000;     // the second tap, as on a tile
 
 struct CtlUi {
   uint8_t   i = 0;                         // block
@@ -1258,6 +1259,10 @@ struct CtlUi {
   int8_t    lit = -1;                      // button shown as chosen
   int8_t    wait = -1;                     // tapped a moment ago
   uint32_t  wait_until = 0;
+  int8_t    armed = -1;                    // button that waits for the second tap
+  uint32_t  armed_ms = 0;                  // lv_tick of the first one
+  const lv_font_t* font = nullptr;         // of the buttons
+  bool      on = false;                    // state of the channel
   lv_obj_t* btn[TFT_LP_OPTIONS] = {};
 };
 
@@ -1282,17 +1287,62 @@ void ctlUserCb(void* ud, float v) {
   userSet(u, t);
 }
 
+// Stop of a blind
+void ctlStopCb(void* ud) {
+  CtlUi& u = *static_cast<CtlUi*>(ud);
+  if (u.d.ch && u.target) sendCmd(channelOf(u.d), TFT_ACT_STOP, 0);
+  if (!(tftLpTouchMask(TFT_LP_SET) & (1U << s_page))) return;
+  TftLpTap t = {};
+  t.kind = TFT_LP_SET;
+  t.page = s_page;
+  memcpy(t.id, s_b[u.i].id, sizeof(t.id));
+  t.value_kind = TFT_LP_V_TEXT;
+  snprintf(t.text, sizeof(t.text), "stop");
+  if (!tftLpPostTap(t)) toast("Script is not ready - try again");
+}
+
+uint8_t buttonCount(const CtlUi& u) { return u.d.no ? u.d.no : (u.controller ? 2 : 1); }
+
+const char* buttonText(const CtlUi& u, int8_t i) {
+  static const char* const AUTO[2] = {"AUTO", "MANUAL"};
+  if (u.d.no) return u.d.opt[i];
+  if (u.controller) return AUTO[i & 1];
+  return u.d.sub[0] || !u.d.ch ? u.d.sub : (u.on ? "ON" : "OFF");
+}
+
+void paintButtons(CtlUi& u) {
+  const uint32_t color = rgb(u.d.color, u.controller && u.lit == 1 ? COL_WARN : COL_ON);
+  for (int8_t i = 0; i < TFT_LP_OPTIONS; ++i) {
+    if (!u.btn[i]) continue;
+    const bool on = i == u.lit, armed = i == u.armed;
+    lv_obj_t* l = lv_obj_get_child(u.btn[i], 0);
+    lv_obj_set_style_bg_color(u.btn[i], lv_color_hex(armed ? COL_ALERT : on ? color : COL_PANEL_HI), 0);
+    setTextColor(l, u.d.disabled || !u.target ? COL_DIM : armed ? COL_TEXT : on ? COL_BG : COL_TEXT);
+    const char* text = armed ? u.d.confirm : buttonText(u, i);
+    const lv_font_t* f = u.font;
+    for (const uint8_t size : {16, 14, 12})
+      if (armed && textW(f, text) > lv_obj_get_style_width(u.btn[i], 0) - 8 && lineH(font(size)) < lineH(f)) f = font(size);
+    if (lv_obj_get_style_text_font(l, LV_PART_MAIN) != f) {
+      lv_obj_set_style_text_font(l, f, 0);
+      lv_obj_set_height(l, lineH(f));
+      lv_obj_center(l);
+    }
+    setText(l, text);
+  }
+}
+
 // Which button is chosen; -1 = none
 void lightButton(CtlUi& u, int8_t k) {
   if (k == u.lit) return;
   u.lit = k;
-  const uint32_t color = rgb(u.d.color, u.controller && k == 1 ? COL_WARN : COL_ON);
-  for (int8_t i = 0; i < TFT_LP_OPTIONS; ++i) {
-    if (!u.btn[i]) continue;
-    const bool on = i == k;
-    lv_obj_set_style_bg_color(u.btn[i], lv_color_hex(on ? color : COL_PANEL_HI), 0);
-    setTextColor(lv_obj_get_child(u.btn[i], 0), u.d.disabled ? COL_DIM : on ? COL_BG : COL_TEXT);
-  }
+  paintButtons(u);
+}
+
+// Every 250 ms: the second tap didn't come
+void disarmLate(CtlUi& u) {
+  if (u.armed < 0 || lv_tick_elaps(u.armed_ms) < CONFIRM_MS) return;
+  u.armed = -1;
+  paintButtons(u);
 }
 
 void buttonCb(lv_event_t* e) {
@@ -1302,12 +1352,23 @@ void buttonCb(lv_event_t* e) {
   int8_t k = 0;
   while (k < TFT_LP_OPTIONS && u.btn[k] != o) ++k;
   if (k >= TFT_LP_OPTIONS) return;
+  if (u.d.confirm[0]) {
+    const bool sure = u.armed == k;
+    // a finger that bounces is no confirmation
+    if (sure && lv_tick_elaps(u.armed_ms) < 300) return;
+    // the chosen one again changes nothing: no question
+    if (!sure && u.btn[1] && k == u.lit) { u.armed = -1; paintButtons(u); return; }
+    u.armed = sure ? -1 : k;
+    u.armed_ms = lv_tick_get();
+    paintButtons(u);
+    if (!sure) return;
+  }
   TftLpTap t = {};
   const bool several = u.btn[1] != nullptr;
   if (several) {
     t.value = k + 1;
     t.value_kind = TFT_LP_V_TEXT;
-    snprintf(t.text, sizeof(t.text), "%s", lv_label_get_text(lv_obj_get_child(o, 0)));
+    snprintf(t.text, sizeof(t.text), "%s", buttonText(u, k));
   } else {
     // without a state it is a push button: true every time
     t.value = (u.d.ch || u.d.has_value) && u.lit == 0 ? 0 : 1;
@@ -1359,7 +1420,7 @@ void showCtl(CtlUi& u, bool channel_only) {
       TftChSnap s;
       if (readChannel(0, channelOf(d), s)) {
         k = u.controller ? (s.ctl_on ? 0 : 1) : u.btn[1] ? (s.on ? 1 : 0) : (s.on ? 0 : -1);
-        if (!u.btn[1] && !d.sub[0]) setText(lv_obj_get_child(u.btn[0], 0), s.on ? "ON" : "OFF");
+        if (u.on != s.on) { u.on = s.on; paintButtons(u); }
       }
       if (u.wait_until) {
         if (k == u.wait || static_cast<int32_t>(u.wait_until - lv_tick_get()) <= 0) u.wait_until = 0;
@@ -1436,6 +1497,7 @@ bool ctlTarget(const TftLpBlock& d, ChTarget& t) {
   if (d.type == TFT_LP_KNOB || d.type == TFT_LP_SLIDER) return channelTarget(channelOf(c), t);
   TftChSnap s;
   if (!readChannel(0, channelOf(c), s)) return false;
+  if (d.type == TFT_LP_BLIND) return s.kind == TFT_CK_SHUTTER && channelTarget(channelOf(c), t);
   if (d.type == TFT_LP_GAUGE) {
     if (!(c.has_min && c.has_max)) {
       if (!s.has(c.field)) return true;
@@ -1467,22 +1529,20 @@ void drawButtons(BlockUi& b, CtlUi& u, const TftLpBlock& d, int32_t y) {
   const TftLpCtl& c = d.u.ctl;
   const int32_t m = d.title[0] ? 8 : 5;
   const int32_t h = b.h - y - m, w = b.w - 2 * m;
-  static const char* const AUTO[2] = {"AUTO", "MANUAL"};
-  const uint8_t n = c.no ? c.no : (u.controller ? 2 : 1);
+  const uint8_t n = buttonCount(u);
   if (h < 24 || w / n < 28) { tooSmall(b); return; }
   const int32_t bw = (w - (n - 1) * 6) / n;
-  const auto textOf = [&](uint8_t i) { return c.no ? c.opt[i] : (n == 2 ? AUTO[i] : c.sub); };
   // the largest font that suits all of them
   const lv_font_t* f = font(d.font ? d.font : 12);
   for (const uint8_t size : {22, 16, 14}) {
     if (d.font || lineH(font(size)) + 4 > h) continue;
     bool fits = true;
-    for (uint8_t i = 0; i < n; ++i) fits = fits && textW(font(size), textOf(i)) <= bw - 8;
+    for (uint8_t i = 0; i < n; ++i) fits = fits && textW(font(size), buttonText(u, i)) <= bw - 8;
     if (fits) { f = font(size); break; }
   }
+  u.font = f;
   for (uint8_t i = 0; i < n; ++i) {
-    const char* text = textOf(i);
-    u.btn[i] = mkButton(b.obj, m + i * (bw + 6), y, bw, h, text, f, COL_PANEL_HI, buttonCb, &u);
+    u.btn[i] = mkButton(b.obj, m + i * (bw + 6), y, bw, h, buttonText(u, i), f, COL_PANEL_HI, buttonCb, &u);
     lv_obj_set_style_bg_color(u.btn[i], lv_color_hex(COL_BORDER), LV_STATE_PRESSED);
     lv_obj_t* l = lv_obj_get_child(u.btn[i], 0);
     setOneLine(l, bw - 6);
@@ -1521,14 +1581,17 @@ void drawControl(BlockUi& b, const TftLpBlock& d, const ChTarget& t, bool target
   if (d.type == TFT_LP_BUTTON) { drawButtons(b, u, d, y); showCtl(u, false); return; }
 
   CtlSpec s;
-  s.type = d.type == TFT_LP_KNOB ? CTL_KNOB : d.type == TFT_LP_SLIDER ? CTL_SLIDER : CTL_GAUGE;
+  const bool up = d.type == TFT_LP_BLIND || (d.type == TFT_LP_SLIDER && c.vertical);
+  const bool flat = d.type == TFT_LP_SLIDER && !up;
+  s.type = d.type == TFT_LP_KNOB ? CTL_KNOB : d.type == TFT_LP_BLIND ? CTL_BLIND
+         : up ? CTL_VSLIDER : flat ? CTL_SLIDER : CTL_GAUGE;
   s.x = 4;
   s.y = d.title[0] ? y - 3 : y;
   s.w = b.w - 8;
   s.h = b.h - s.y - 4;
-  if (s.h < (d.type == TFT_LP_SLIDER ? 18 : 48) ||
-      s.w < (d.type == TFT_LP_SLIDER && !d.title[0] ? 130 : 60)) { tooSmall(b); return; }
-  if (d.type == TFT_LP_SLIDER) {
+  if (s.h < (flat ? 18 : up ? 70 : 48) ||
+      s.w < (flat && !d.title[0] ? 130 : up ? 40 : 60)) { tooSmall(b); return; }
+  if (flat) {
     if (d.title[0]) s.title_h = s.y - 4;
     s.h += s.y - 4 + (d.title[0] ? 0 : 4);
     s.y = d.title[0] ? 4 : 2;
@@ -1536,12 +1599,13 @@ void drawControl(BlockUi& b, const TftLpBlock& d, const ChTarget& t, bool target
   s.min = c.has_min ? c.min : t.lo;
   s.max = c.has_max ? c.max : t.hi;
   const float range = s.max - s.min;
-  s.step = c.step > 0 ? c.step : c.ch ? t.step : (range >= 20 ? 1.0f : range >= 2 ? 0.1f : range / 100);
+  s.step = c.step > 0 ? c.step : (c.ch || d.type == TFT_LP_BLIND) ? t.step : (range >= 20 ? 1.0f : range >= 2 ? 0.1f : range / 100);
   if (c.dec) s.dec = c.dec - 1;
   else if (d.type == TFT_LP_GAUGE) s.dec = range >= 200 ? 0 : 1;
   else for (float k = s.step; s.dec < 3 && fabsf(k - roundf(k)) > 0.01f; k *= 10) s.dec++;
   if (c.has_unit)                                   snprintf(s.unit, sizeof(s.unit), "%s", c.unit);
   else if (c.ch && d.type != TFT_LP_GAUGE)          snprintf(s.unit, sizeof(s.unit), "%s", t.unit);
+  else if (d.type == TFT_LP_BLIND)                  snprintf(s.unit, sizeof(s.unit), "%%");
   else                                              s.unit[0] = '\0';
   if (c.ch && d.type == TFT_LP_GAUGE) {
     TftChSnap v;
@@ -1552,13 +1616,16 @@ void drawControl(BlockUi& b, const TftLpBlock& d, const ChTarget& t, bool target
     if (!c.has_unit && shortUnit(unit)) snprintf(s.unit, sizeof(s.unit), "%s", unit[0] == '%' ? unit : "\xC2\xB0");
   }
   s.color = rgb(c.color, t.room == t.room ? (t.cool ? COL_COOL : COL_HEAT) : COL_ACCENT);
-  s.buttons = d.type != TFT_LP_GAUGE && (c.buttons ? c.buttons == 2 : (s.w >= 150 && (d.type == TFT_LP_SLIDER ? s.h - s.title_h >= 36 : s.h >= 130)));
+  s.buttons = d.type != TFT_LP_GAUGE && (c.buttons ? c.buttons == 2 : up ? (s.w >= 90 && s.h >= (d.type == TFT_LP_BLIND ? 126 : 150))
+                                                           : (s.w >= 150 && (flat ? s.h - s.title_h >= 36 : s.h >= 130)));
   s.nz = c.nz;
   for (uint8_t i = 0; i < c.nz; ++i) {
     s.zone_to[i] = c.zone_to[i];
     s.zone_color[i] = rgb(c.zone_color[i], COL_ACCENT);
   }
+  if (d.type == TFT_LP_BLIND && !c.color) s.color = 0x66758A;
   s.set = ctlUserCb;
+  s.stop = ctlStopCb;
   s.ud = &u;
   u.c = ctlCreate(b.obj, s);
   showCtl(u, false);
@@ -1570,6 +1637,7 @@ void pollControls() {
     CtlUi* u = s_b[i].cu;
     if (!u) continue;
     ctlPoll(u->c);
+    disarmLate(*u);
     if (!u->d.ch || ctlBusy(u->c)) continue;
     if (!tftLpCopyBlock(s_page, i, *s_data) || s_data->rev != s_b[i].rev) continue;   // drawn soon
     ChTarget t;
@@ -1788,6 +1856,7 @@ void drawBlock(uint8_t i) {
     case TFT_LP_KNOB:
     case TFT_LP_SLIDER:
     case TFT_LP_GAUGE:
+    case TFT_LP_BLIND:
     case TFT_LP_BUTTON:   if (b.cu) drawControl(b, d, ctl_t, ctl_ok); break;
     default: break;
   }
