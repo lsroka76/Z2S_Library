@@ -256,6 +256,15 @@ void tftBridgeExecute(const TftUiCommand& cmd) {
         c->s.on = cmd.value > 0 || c->s.kind == TFT_CK_SHUTTER;
       }
       break;
+    case TFT_ACT_SET_COLOR:
+      if (c) { c->s.rgb = cmd.value; c->s.on = true;
+               if (c->s.kind == TFT_CK_DIMMER_RGB) { setV(c->s.ch, 0, 0); if (!c->s.v[1]) setV(c->s.ch, 1, 80); }
+               else if (!c->s.v[0]) setV(c->s.ch, 0, 80); }
+      break;
+    case TFT_ACT_SET_WHITE:
+      if (c) { setV(c->s.ch, 0, cmd.value); c->s.on = true; if (cmd.param >= 0) c->s.cct = cmd.param;
+               if (c->s.kind == TFT_CK_DIMMER_RGB) setV(c->s.ch, 1, 0); }
+      break;
     case TFT_ACT_SET_HVAC_TEMP:
       if (c) setV(c->s.ch, 1, cmd.value / 100.0f);
       break;
@@ -1483,6 +1492,96 @@ static int blindScreens(const char* dir) {
   return errors || simLuaErrors() ? 1 : 0;
 }
 
+// Colour of a light: the panel, and "color" blocks: "./z2s_tft_sim out color"
+static int colorScreens(const char* dir) {
+  int errors = 0;
+  auto expect = [&](const char* what, bool ok) { printf("  %s: %s\n", ok ? "ok" : "FAILED", what); if (!ok) errors++; };
+  auto last = [&](const char* line) { return !g_log.empty() && g_log.back() == line; };
+  auto page = [](int p) { tap(48 + 96, 298, 900); tap(80 + (p % 3) * 157, 32 + 34 + (p / 3) * 59); g_log.clear(); };
+  auto settle = [](uint32_t ms) { run(ms); simLuaTaps(); run(300); };
+  auto light = [](int ch, uint8_t kind, const char* name, bool color, bool white, int cct, float v0, float v1, uint32_t rgb) {
+    addCh(ch, kind, name, 0xFF, v0 > 0 || v1 > 0);
+    TftChSnap& s = findCh(ch)->s;
+    s.can_color = color; s.can_white = white; s.cct = cct; s.rgb = rgb;
+    setV(ch, 0, v0);
+    if (kind == TFT_CK_DIMMER_RGB) setV(ch, 1, v1);
+  };
+  light(40, TFT_CK_DIMMER_RGB, "Pasek LED", true, true, 30, 0, 70, 0xFF6A00);
+  light(41, TFT_CK_RGB, "Kula", true, false, 0xFF, 55, 0, 0x4060FF);
+  light(42, TFT_CK_DIMMER, "Lampa CCT", false, true, 60, 45, 0, 0);
+  light(43, TFT_CK_DIMMER, "Zwykła", false, true, 0xFF, 45, 0, 0);
+  light(44, TFT_CK_DIMMER_RGB, "Nowa", true, true, 0, 0, 0, 0);
+
+  TftConfigFile c;
+  tftConfigSetDefaults(c);
+  const int CH[6] = {40, 41, 42, 43, 44, 7};
+  for (int p = 0; p < 7; ++p) {
+    c.pages[p].template_id = TFT_TPL_PANEL_LIGHT;
+    snprintf(c.pages[p].title, sizeof(c.pages[p].title), "%s", p < 6 ? findCh(CH[p])->name : "Nic");
+    if (p < 6) c.pages[p].slots[0].primary_ch = CH[p];
+  }
+  c.pages[7].template_id = c.pages[8].template_id = TFT_TPL_LUA;
+  tftConfigCommit(c);
+  run(600);
+
+  page(0); shot(dir, "color_panel");
+  s_tx = 8 + 120; s_ty = 32 + 8 + 2; s_touch = true; run(100);
+  for (int i = 0; i <= 40; ++i) { s_tx = 128 + 3 * i; s_ty = 42 + i; run(30); }
+  shot(dir, "color_drag");
+  const size_t live = g_log.size();
+  s_touch = false; run(200);
+  for (auto& l : g_log) printf("      %s\n", l.c_str());
+  expect("a few commands while the finger moves", live >= 2 && live <= 4 && g_log.size() == live + 1);
+  expect("the last colour is where the finger was", last("cmd ch=40 action=15 param=0 value=5197311"));
+  run(3000); shot(dir, "color_dragged");
+  g_log.clear(); tap(8 + 180, 32 + 8 + 140 + 8 + 18); run(300);
+  expect("brightness of the colour", last("cmd ch=40 action=2 param=1 value=50"));
+  g_log.clear(); tap(8 + 20 + 3 * 45, 32 + 8 + 210); run(300);
+  expect("a ready colour", last("cmd ch=40 action=15 param=0 value=65280"));
+  run(3000); shot(dir, "color_ready");
+  g_log.clear(); tap(424, 32 + 215); run(1000);
+  expect("the switch alone sends nothing", g_log.empty());
+  shot(dir, "color_white_look");
+  tap(8 + 270, 32 + 8 + 46); run(300);
+  for (auto& l : g_log) printf("      %s\n", l.c_str());
+  expect("white: temperature and brightness", last("cmd ch=40 action=16 param=75 value=75"));
+  run(3000); shot(dir, "color_white");
+  findCh(40)->s.rgb = 0xFF00FF; setV(40, 0, 0); setV(40, 1, 40); run(600);
+  shot(dir, "color_followed");
+  g_log.clear(); tap(424, 32 + 60); run(300);
+  expect("on / off", last("cmd ch=40 action=1 param=0 value=0"));
+  run(400); shot(dir, "color_off");
+  findCh(40)->s.on = true; findCh(40)->s.online = false; run(600); shot(dir, "color_offline");
+  g_log.clear(); tap(8 + 270, 32 + 8 + 46); tap(8 + 20, 32 + 8 + 210); tap(424, 72); run(300);
+  expect("nothing to a light that is offline", g_log.empty());
+  findCh(40)->s.online = true;
+  page(1); shot(dir, "color_rgb_only");
+  g_log.clear(); tap(8 + 180, 32 + 8 + 140 + 8 + 18); run(300);
+  expect("brightness of an RGB channel", last("cmd ch=41 action=2 param=0 value=50"));
+  page(2); shot(dir, "color_cct_only");
+  page(3); shot(dir, "color_dimmer");
+  g_log.clear(); tap(8 + 270, 32 + 8 + 46); run(300);
+  expect("a dimmer without temperature", last("cmd ch=43 action=16 param=-1 value=75"));
+  page(4); shot(dir, "color_new");
+  page(5); shot(dir, "color_wrong_channel");
+  page(6); shot(dir, "color_none");
+
+  simLuaLoad("lua/color.lua");
+  page(7); run(600); shot(dir, "color_lua");
+  tap(60, 32 + 60); settle(300);
+  for (auto& l : g_log) printf("      %s\n", l.c_str());
+  expect("Lua block with a light", g_log.size() == 1 && g_log[0].rfind("cmd ch=40 action=15", 0) == 0);
+  g_log.clear();
+  tap(120, 32 + 190); settle(300);
+  expect("without a channel only the script", g_log.empty());
+  shot(dir, "color_lua_set");
+  simLuaEvent("tick1");
+  page(8); run(600); shot(dir, "color_lua_small");
+  nav(0); page(0); nav(4);
+  printf("\ncolor errors: %d, Lua errors: %d\n", errors, simLuaErrors());
+  return errors || simLuaErrors() ? 1 : 0;
+}
+
 // Knob, slider, gauge and button of a Lua page
 static int controlScreens(const char* dir) {
   int errors = 0;
@@ -1955,6 +2054,7 @@ int main(int argc, char** argv) {
   if (argc > 2 && strcmp(argv[2], "image") == 0) return imageScreens(dir);
   if (argc > 2 && strcmp(argv[2], "panel") == 0) return panelScreens(dir);
   if (argc > 2 && strcmp(argv[2], "blinds") == 0) return blindScreens(dir);
+  if (argc > 2 && strcmp(argv[2], "color") == 0) return colorScreens(dir);
   if (argc > 2 && strcmp(argv[2], "controls") == 0) return controlScreens(dir);
   if (argc > 2 && strcmp(argv[2], "ota") == 0) return otaScreens(dir);
   if (argc > 2 && strcmp(argv[2], "config") == 0) return configScreens(dir, disp);

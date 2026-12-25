@@ -129,7 +129,7 @@ z2s.tft_page(page 1..12, {title=, title_color=, blocks={{id=, type=, at={col,row
   "left"|"center"|"right" (align = all texts without their own field), valign="top"|"center"|"bottom"
   (content below the title). value: all; text: align, title_align, valign; list: title_align, valign;
   cards: align, title_align; icon, image: align, title_align, sub_align, valign; chart: none;
-  table: align, title_align, valign; calendar, knob, slider, gauge, button, blind: title_align.
+  table: align, title_align, valign; calendar, knob, slider, gauge, button, blind, color: title_align.
   1.9.58+: page fields grid=4|8|12 (at counts in these cells; in 12 a text line needs 2 rows),
   background="uploaded picture", background_color. Block fields bg, opacity=0..100, border=color|false,
   radius=0..30, pad=4..30 (not cards, image), font_family="mono", sub_font (value, icon, image, cards),
@@ -156,7 +156,8 @@ z2s.tft_page(page 1..12, {title=, title_color=, blocks={{id=, type=, at={col,row
   enabled, color, font.
   1.9.62+: button confirm=true|"Sure?" (second tap within 4 s needed); slider vertical=true; blind (window with a
   roller shutter): ch=<shutter> or value= 0 (open)..100 (closed), step, buttons=bool (up/stop/down), enabled, color;
-  z2s.on_set gets a number or "stop". Blind and vertical slider need 2 rows, blind with buttons 3. Dials need 2 rows of the 4x4 grid, a slider with title 1;
+  z2s.on_set gets a number or "stop". 1.9.63+: color (light in ch: colour, brightness, white, on/off; or value="#RRGGBB" without ch; white=true: only the white
+  part, needs ch): z2s.on_set gets "#RRGGBB". Blind and vertical slider need 2 rows, blind with buttons 3. Dials need 2 rows of the 4x4 grid, a slider with title 1;
   icon: icon, anim, sub, color; image: src="name" of a picture uploaded in the TFT editor, sub. anim="pulse"|"blink"|"spin"|"weather" moves the icon (max 10 per page, 4 of them pulse/blink/spin); "weather" = rain falls, sun turns etc., for weather icons incl. WMO codes. Unknown fields, colours or icons raise an error.
   colors: blue green amber red violet pink teal white orange grey "#RRGGBB".
   icons: WMO weather code (+100 = night), "wind:<deg>", sun moon partly partly-night cloudy fog

@@ -229,7 +229,7 @@ Every block has:
 | Field | Meaning |
 | --- | --- |
 | `id` | Your name for the block, up to 15 characters |
-| `type` | `"value"`, `"list"`, `"cards"`, `"chart"`, `"text"`, `"icon"`, `"image"`, `"table"` or `"calendar"`; from 1.9.61 also `"knob"`, `"slider"`, `"gauge"` or `"button"`, from 1.9.62 `"blind"` |
+| `type` | `"value"`, `"list"`, `"cards"`, `"chart"`, `"text"`, `"icon"`, `"image"`, `"table"` or `"calendar"`; from 1.9.61 also `"knob"`, `"slider"`, `"gauge"` or `"button"`, from 1.9.62 `"blind"`, from 1.9.63 `"color"` |
 | `at` | `{column, row, width, height}` on a 4 × 4 grid. `{1, 1, 4, 4}` is the whole page, `{3, 1, 2, 2}` the top right quarter. Blocks can't overlap. For a finer grid see [Grid and colours](#grid-and-colours). |
 | `title` | Optional small heading |
 | `title_color`, `title_font` | Optional: colour of the heading, and its size `12`, `14` (default), `16` or `22` |
@@ -248,7 +248,7 @@ And the fields of its type (all optional):
 | `image` | `src` (name of a picture, see [Images](#images)), `sub` |
 | `table` | `columns`, `rows`, `lines`, see [Tables](#tables) |
 | `calendar` | `months`, `month`, `holidays`, `marks` and more, see [Calendars](#calendars) |
-| `knob`, `slider`, `gauge`, `button`, `blind` | `value`, `min`, `max`, `ch` and more, see [Controls](#controls) |
+| `knob`, `slider`, `gauge`, `button`, `blind`, `color` | `value`, `min`, `max`, `ch` and more, see [Controls](#controls) |
 
 - Texts and numbers are both fine as values. Format numbers yourself: `string.format("%.1f°C", t)`.
 - `font` also works in other blocks: in a `list` it sets the size of the values (`12`, `14`, `16` (default), `22` or `28`; labels are one size smaller), in `cards` a size to use when all values fit (`12` to `28`), in a `value` block the largest size allowed (`12` to `28` or `48`). Size `12` needs 1.9.58.
@@ -447,7 +447,7 @@ See the [weather forecast](lua-examples.md#weather-forecast) and [own channels](
 
 ### Controls
 
-From 1.9.61, a page can have controls: a rotary `knob`, a `slider`, a `gauge` that only shows a value, and a `button`. 1.9.62 adds a `blind`: a window with a roller shutter to pull. They work in two ways.
+From 1.9.61, a page can have controls: a rotary `knob`, a `slider`, a `gauge` that only shows a value, and a `button`. 1.9.62 adds a `blind`: a window with a roller shutter to pull. 1.9.63 adds a `color` field for a light. They work in two ways.
 
 **With `ch`**, the display does everything itself: it shows the state of the channel and sets it. The script only describes the page.
 
@@ -464,6 +464,7 @@ z2s.tft_page(1, {title = "Greenhouse", grid = 8, blocks = {
 | --- | --- |
 | `knob`, `slider` | Dimmer, light, Local PWM and roller shutter: the level. Thermostat, and Calculated GPM with a PI or PID controller: the setpoint. The range, step and unit come from the channel, but you can give your own. |
 | `blind` | Roller shutter: the position, 0 % = open, 100 % = closed, and stop. |
+| `color` | Zigbee light: colour, brightness, white with its temperature, on and off. What the light can't do is left out. |
 | `gauge` | Any channel with a number. `field` picks another value of it: `"humidity"`, `"setpoint"`, `"cool"`, `"current"`, `"voltage"` or `"energy"`. |
 | `button` | Relay, valve, light, thermostat: on and off. Calculated GPM controller: `AUTO` and `MANUAL`, see [Taking over by hand](local-channels.md#taking-over-by-hand-manual); `minutes` is how long MANUAL lasts (120 by default, 0 = until AUTO is tapped). |
 
@@ -497,13 +498,15 @@ The handler runs once, when the finger is lifted, or 0.7 seconds after the last 
 | `text` | button | Text of a single button. Without it, a button with `ch` says `ON` or `OFF`. |
 | `options` | button | 2 to 4 texts side by side, one of them chosen. With `ch`: the first is off (or AUTO), the second on (or MANUAL). |
 | `confirm` | button | `true`: only a second tap within 4 seconds counts; until then the button is red and says `Tap again`. Or your own text, up to 23 bytes: `confirm = "Sure?"`. From 1.9.62. |
-| `enabled` | knob, slider, button, blind | `false`: grey, can't be touched |
+| `white` | color | `true`: only the white of the light in `ch`: left to right from warm to cool, up and down the brightness |
+| `enabled` | knob, slider, button, blind, color | `false`: grey, can't be touched |
 | `color` | all | Colour of the value, or of the chosen button |
 
 What the handler gets as `value`:
 
 - `knob`, `slider`: a number, an integer when it is whole, so `z2s.set_brightness(ch, value)` works.
 - `blind`: a number too, or the text `"stop"` from its stop button. Without `ch` your script has to move and stop the shutter.
+- `color`: the colour picked, as text such as `"#FF8000"`, always at full brightness. It comes once, when the finger is lifted. A change of brightness, of white, and on / off of a light in `ch` don't call the function.
 - `button`: the new state, `true` or `false`; always `true` from a push button; with `options`, the text of the chosen one.
 
 Good to know:
@@ -512,7 +515,7 @@ Good to know:
 - A script can update a control at any time with `z2s.tft_set()`. While a finger is on it, the new value is ignored.
 - A Calculated GPM controller that is on sets its Local PWM again and again. A knob with the channel of that PWM works only in MANUAL.
 - `z2s.on_tap()` doesn't get touches on a knob, slider or button, only those next to it.
-- A dial needs about 48 pixels of height without its title, so at least 2 rows of the 4 × 4 grid. A slider with a title fits in one row. A blind and a vertical slider need 2 rows, a blind with its three buttons 3.
+- A dial needs about 48 pixels of height without its title, so at least 2 rows of the 4 × 4 grid. A slider with a title fits in one row. A blind and a vertical slider need 2 rows, a blind with its three buttons 3. A `color` block shows what fits: from about 200 pixels of width and 80 of height the on / off button and the *Colour* / *White* switch, from 100 pixels of height the brightness, from 180 the ready colours. A low one is a strip with the colours only.
 - A new setpoint is saved in the flash memory of the gateway. Don't change a setpoint from a script every few seconds.
 
 A page for a gate and two roller shutters, without any code for the shutters:
@@ -526,6 +529,18 @@ z2s.tft_page(3, {title = "Entrance", blocks = {
 z2s.on_set(3, "gate", function()            -- a short pulse for the gate drive
   z2s.action(12, "on")
   z2s.after(500, function() z2s.action(12, "off") end)
+end)
+```
+
+A light, and a colour for something the gateway has no channel for:
+
+```lua
+z2s.tft_page(6, {title = "Light", grid = 8, blocks = {
+  {id = "lamp", type = "color", at = {1, 1, 8, 6}, ch = 12},            -- does it all by itself
+  {id = "wled", type = "color", at = {1, 7, 8, 2}, value = "#FF8000"},  -- only the script hears of it
+}})
+z2s.on_set(6, "wled", function(color)
+  print("picked", color)                                                -- "#00FF80"
 end)
 ```
 

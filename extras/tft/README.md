@@ -143,6 +143,7 @@ empty polls), so I2C hiccups do not cut taps.
 | `tft_pages.h/.cpp` | store of the Lua-filled pages (`z2s.tft_page()`), taps on their way to the script, icon names | writes: Lua task, reads: UI |
 | `tft_ui_controls.cpp` | knob, slider, gauge and blind, for panels and Lua pages | UI task |
 | `tft_ui_panel.cpp`, `tft_ui_blinds.cpp` | the ready-made panels | UI task |
+| `tft_ui_color.cpp` | colour of a light: its panel and the `color` block | UI task |
 | `tft_ui_lpage.cpp` | draws the blocks of a Lua page, taps and swipes | UI task |
 | `tft_ui_lgrid.cpp` | table and calendar blocks: one object that draws all its cells | UI task |
 | `tft_images.h/.cpp` | store of the uploaded pictures (LittleFS, loaded into PSRAM on demand) | files: loopTask, reads: any |
@@ -223,7 +224,7 @@ nothing. Simulator: `z2s_tft_sim <dir> nozb`.
 * **Pages**: up to 12 custom pages; the Pages button cycles through the enabled ones,
   holding it opens a list of all of them.
   Templates 2x2, 3x2, hero + 2, 4-row list, and "Lua page" (filled by a script on a
-  4 x 4, 8 x 8 or 12 x 12 grid: value, list, cards, chart, text, icon, image, table and calendar blocks, and controls: knob, slider, gauge, button, blind). Tiles: switch, sensor, thermostat,
+  4 x 4, 8 x 8 or 12 x 12 grid: value, list, cards, chart, text, icon, image, table and calendar blocks, and controls: knob, slider, gauge, button, blind, color). Tiles: switch, sensor, thermostat,
   slider, binary, clock, gateway action (permit join, reboot with double tap).
 * **Panels** (`tft_ui_panel.cpp`): four more templates with a knob or gauges: controller (Calculated
   GPM with PI, PID or linear map), thermostat, level (dimmer, Local PWM, shutter) and gauges.
@@ -235,6 +236,8 @@ nothing. Simulator: `z2s_tft_sim <dir> nozb`.
   and version. A layout with a panel, read by firmware older than 1.9.61, shows that page as disabled.
   Commands: `TFT_ACT_CTL_AUTO`, `_MANUAL`, `_SETPOINT`, carried out by `CalculatedGPM::setManual()`
   and `setSetpoint()`.
+* **Light panel** (1.9.63): `TFT_ACT_SET_COLOR`, `TFT_ACT_SET_WHITE` and `TFT_ACT_SET_VALUE`. The field is a picture made
+  once per kind (360 x 140 and 360 x 184, 230 KB of PSRAM for both) and freed with the page; without PSRAM it stays empty.
 * **Blinds panel** (1.9.62): roller shutters in slots 0..5 as windows, `TFT_ACT_SET_VALUE` and `TFT_ACT_STOP`.
   The window and the vertical slider are no LVGL sliders: one plain object draws itself
   (`uprightDrawCb()`), its touches end in the same code as the others. Firmware before 1.9.62 shows
@@ -333,6 +336,7 @@ make LVGL=/tmp/lvgl
 ./out/z2s_tft_sim out setup  # Wi-Fi and Supla data entered on the display, with checks
 ./out/z2s_tft_sim out ota    # online update: every state and error
 ./out/z2s_tft_sim out remote # tiles with channels of another gateway, with checks
+./out/z2s_tft_sim out color  # colour of a light: panel and Lua blocks, with checks
 ./out/z2s_tft_sim out blinds # roller shutters: panel and Lua blocks, tap to confirm, with checks
 ./out/z2s_tft_sim out controls # knob, slider, gauge, button of a Lua page, with checks
 ./out/z2s_tft_sim out panel  # ready-made panels, with checks
@@ -376,7 +380,7 @@ NODE_PATH=<that folder>/node_modules node extras/tft/tools/gen_icons.mjs
 
 * Online update from the display: checked in the simulator only.
 
-* Panels (also blinds) and the controls of Lua pages: checked in the simulator only (25 Dec 2026).
+* Panels (also blinds and light) and the controls of Lua pages: checked in the simulator only (25 Dec 2026).
 
 * Pictures: display side checked in the simulator, the editor in a desktop browser against a
   fake gateway (23 Dec 2026). Page backgrounds and pictures over HTTP are not included.

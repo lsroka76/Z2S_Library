@@ -82,11 +82,11 @@ button:disabled{opacity:.5;cursor:default}
 <script>
 "use strict";
 const SZ=2568,MAGIC=0x54465431,VER=2,NP=12,NS=6,PG=24,PGS=212,SL=20,SLS=32;
-const TPL=["Disabled","Grid 2x2","Grid 3x2","Hero + 2","List (4 rows)","Lua page","Panel: controller","Panel: thermostat","Panel: level","Panel: gauges","Panel: blinds"],TPLN=[0,4,6,3,4,0,3,4,4,6,6];
+const TPL=["Disabled","Grid 2x2","Grid 3x2","Hero + 2","List (4 rows)","Lua page","Panel: controller","Panel: thermostat","Panel: level","Panel: gauges","Panel: blinds","Panel: light"],TPLN=[0,4,6,3,4,0,3,4,4,6,6,1];
 // panels (tft_ui_panel.cpp): what the big control takes
-const PK={6:c=>c.ctl,7:c=>c.kind==12,8:c=>[8,9,10,11].includes(c.kind),10:c=>c.kind==11};
-const PH={6:"Calculated GPM (PI, PID, linear map)",7:"Thermostat",8:"Local PWM, dimmer or roller shutter",10:"Roller shutter"};
-const isPanel=t=>t>=6&&t<=10;
+const PK={6:c=>c.ctl,7:c=>c.kind==12,8:c=>[8,9,10,11].includes(c.kind),10:c=>c.kind==11,11:c=>[8,9,10].includes(c.kind)};
+const PH={6:"Calculated GPM (PI, PID, linear map)",7:"Thermostat",8:"Local PWM, dimmer or roller shutter",10:"Roller shutter",11:"Light (RGB, white or dimmer)"};
+const isPanel=t=>t>=6&&t<=11;
 const TILE=["Auto","Switch","Sensor","Thermostat","Slider","Binary","Clock","Gateway action"];
 const TAP=["Auto","Toggle","Open control","Ignore","Gateway action"];
 const FLD={0:"Main value",1:"2nd value",2:"3rd value",3:"4th value",4:"Battery",5:"RSSI",15:"Nothing"};
@@ -105,7 +105,8 @@ const GEO={1:[[8,8,228,110],[244,8,228,110],[8,126,228,110],[244,126,228,110]],
 6:[[8,8,252,228],[268,8,98,76],[374,8,98,76]],
 7:[[8,8,252,228],[268,8,98,76],[374,8,98,76],[268,92,204,84]],
 9:[[7,8,149,136],[164,8,149,136],[321,8,149,136],[7,152,149,84],[164,152,149,84],[321,152,149,84]],
-10:[0,1,2,3,4,5].map(i=>[8+i*67,8,62,168])};
+10:[0,1,2,3,4,5].map(i=>[8+i*67,8,62,168]),
+11:[[8,8,464,228]]};
 GEO[8]=GEO[7];
 // ends of a gauge in one byte (tftGaugeEnd): sign, unit 1 / 5 / 50 / 500, count 0..31
 const GU=[1,5,50,500];
@@ -180,7 +181,7 @@ function drawPreview(){const pv=$("prev");if(!pv)return;pv.innerHTML="";const o=
  if(tp==5){pv.append(el("div",{style:"left:80px;top:90px;width:320px;height:64px;text-align:center;cursor:default"},el("b",{textContent:"Filled by the Lua script"}),"z2s.tft_page("+(curPage+1)+", {...})"));return}
  GEO[tp].forEach((g,s)=>{const b=so(curPage,s),ch=u8(b),kind=u8(b+2),lab=rstr(b+12,20),gw=u8(b+10);
   let n=lab||chName(ch,gw);if(kind==6)n=n||"Clock";if(kind==7)n=n||SYS[u8(b+9)]||"Action";
-  if(isPanel(tp)&&ch==255)n=tp==10?(s?"":"Choose a blind"):s==0&&tp!=9?"Choose a channel":tp==6?["","(source temperature)","(setpoint)"][s]:tp==7?["","(room)","","(state)"][s]:"";
+  if(isPanel(tp)&&ch==255)n=tp==11?"Choose a light":tp==10?(s?"":"Choose a blind"):s==0&&tp!=9?"Choose a channel":tp==6?["","(source temperature)","(setpoint)"][s]:tp==7?["","(room)","","(state)"][s]:"";
   const d=el("div",{className:s==curSlot?"sel":"",style:`left:${g[0]}px;top:${g[1]}px;width:${g[2]}px;height:${g[3]}px`,on:{click:()=>{curSlot=s;drawPage()}}},
    el("b",{textContent:n||"(empty)"}),ch!=255?(gw?gwName(gw)+" ":"")+"#"+ch+" "+(KIND[(chGet(ch,gw)||{}).kind]||""):"");
   if(tp==9&&s<3&&ch!=255){const l=gDec(u8(b+5)),h=gDec(u8(b+9));d.append(el("br"),h>l?l+" .. "+h:"automatic scale")}
@@ -200,7 +201,7 @@ function drawPanelSlot(s,tp){const b=so(curPage,s),g=el("div",{className:"grid"}
  else{const o=[[255,tp==10&&s?"(none)":"(choose)"],...chOpts().slice(1).filter(x=>PK[tp](chMap[x[0]]))];
   add(PH[tp],sel(o,u8(b),v=>{w8(b,v);drawPage()}))}
  if(tp==10){const lt=txt(rstr(b+12,20),20,v=>wstr(b+12,20,v));lt.dataset.p=1;add("Label (max 19 bytes)",lt)}
- add("Colour",sel(COL.map((t,i)=>[i,t]),u8(b+6),v=>{w8(b+6,v);drawPreview()}));
+ if(tp!=11)add("Colour",sel(COL.map((t,i)=>[i,t]),u8(b+6),v=>{w8(b+6,v);drawPreview()}));
  let note="";
  if(tp==6){const P=so(curPage,5),q=u8(P+13),i16=o=>dv.getInt16(P+o,true),def=i16(16)<=i16(14);
   add("MANUAL ends after",sel([[1,"15 min"],[2,"30 min"],[4,"1 h"],[0,"2 h"],[16,"4 h"],[32,"8 h"],[48,"12 h"],[96,"24 h"],[255,"Never"]],q,v=>w8(P+13,v)));
@@ -212,6 +213,7 @@ function drawPanelSlot(s,tp){const b=so(curPage,s),g=el("div",{className:"grid"}
   add("Setpoint step (°C)",sel([[1,"0.1"],[2,"0.2"],[0,"0.5"],[10,"1"]],u8(P+18),v=>w8(P+18,v)));
   note="The panel finds the temperature source and the output of the controller by itself. With a thermostat as the source, its own setpoint and range are used. In MANUAL nothing watches the temperature: don't rely on it as the only protection of a heater."}
  if(tp==10)note="Up to 6 roller shutters. Empty places are left out and the others get wider. With two or more, one more window on the right moves all of them."
+ if(tp==11)note="Colour field, brightness, 8 ready colours and on/off over the whole page. For a lamp with white: colour temperature and brightness in one touch. Colours need a Zigbee light."
  return el("div",{className:"slot sel"},el("h3",null,tp==9?"Gauge "+(s+1):tp==10?"Blind "+(s+1):"Main control"),g,note?el("p",{className:"muted",textContent:note}):null)}
 
 // Another layout: what only the old one stored in the slots goes
@@ -221,6 +223,7 @@ function setTpl(o,v){const old=u8(o),clr=b=>{const a=new Uint8Array(buf,b,SLS);a
  if(isPanel(v))for(let s=0;s<NS;s++)if(u8(so(curPage,s)+10))clr(so(curPage,s));
  if(v==9&&old!=9)for(let s=0;s<3;s++)w8(so(curPage,s)+9,0);
  if(v==10)for(let s=1;s<NS;s++){const c=chMap[u8(so(curPage,s))];if(!c||!PK[v](c))clr(so(curPage,s))}
+ if(v==11)for(let s=1;s<NS;s++)clr(so(curPage,s));
  if(PK[v]){const c=chMap[u8(so(curPage,0))];if(!c||!PK[v](c))clr(so(curPage,0))}
  w8(o,v)}
 

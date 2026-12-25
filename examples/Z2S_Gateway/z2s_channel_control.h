@@ -10,6 +10,8 @@
 
 bool Z2S_channelToggle(uint8_t ch);
 bool Z2S_channelSetValue(uint8_t ch, int32_t pct, bool colour);   // lights, roller shutters
+bool Z2S_channelSetColour(uint8_t ch, uint32_t rgb);              // Zigbee lights, 0xRRGGBB
+bool Z2S_channelSetWhite(uint8_t ch, int32_t pct, int cct);      // cct 0 = warm..100, -1 = none
 bool Z2S_channelStop(uint8_t ch);                                 // roller shutters
 bool Z2S_channelSetHvacTemp(uint8_t ch, int32_t temp);            // heating, 0.01 degrees
 bool Z2S_channelSetHvacMode(uint8_t ch, int32_t mode);            // SUPLA_HVAC_MODE_*

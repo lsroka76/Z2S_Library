@@ -14,6 +14,7 @@
 
 #include <Z2S_common.h>
 #include <Z2S_control/Z2S_local_action_handlers.h>
+#include <Z2S_control/Z2S_rgbcct_interface.h>
 
 static constexpr uint8_t NO_CHANNEL = 0xFF;
 
@@ -32,6 +33,29 @@ static inline void setV(TftChSnap& s, uint8_t i, double v) {
   if (std::isnan(v) || std::isinf(v)) return;
   s.v[i] = static_cast<float>(v);
   s.v_valid |= (1U << i);
+}
+
+// What a light can do, and its colour
+static void readLight(TftChSnap& s, Supla::Element* el, uint8_t local_type) {
+  Supla::Channel* ch = el->getChannel();
+  switch (ch->getDefaultFunction()) {
+    case SUPLA_CHANNELFNC_RGBLIGHTING:
+      s.can_color = true;
+      break;
+    case SUPLA_CHANNELFNC_DIMMERANDRGBLIGHTING:
+    case SUPLA_CHANNELFNC_DIMMER_CCT_AND_RGB:
+      s.can_color = s.can_white = true;
+      break;
+    default:
+      s.can_white = true;
+  }
+  if (local_type != 0) return;                  // Local PWM
+  auto* light = static_cast<Supla::Control::Z2S_RGBCCTInterface*>(el);
+  if (light->hasColorTemperature() && !light->isLegacyCCT()) s.cct = light->getColorTemperaturePct();
+  if (s.can_color) {
+    s.rgb = static_cast<uint32_t>(ch->getValueRed()) << 16 | static_cast<uint32_t>(ch->getValueGreen()) << 8 |
+            ch->getValueBlue();
+  }
 }
 
 static uint8_t styleFromFunction(uint32_t fnc) {
@@ -187,12 +211,14 @@ static bool readChannelLocked(uint8_t ch_num, TftChSnap& s) {
         setV(s, 0, ch->getValueBrightness());
       }
       s.on = s.v[0] > 0.0f;
+      readLight(s, el, local_type);
       break;
 
     case SUPLA_CHANNELTYPE_RGBLEDCONTROLLER:
       s.kind = TFT_CK_RGB;
       setV(s, 0, ch->getValueColorBrightness());
       s.on = s.v[0] > 0.0f;
+      readLight(s, el, local_type);
       break;
 
     case SUPLA_CHANNELTYPE_DIMMERANDRGBLED:
@@ -200,6 +226,7 @@ static bool readChannelLocked(uint8_t ch_num, TftChSnap& s) {
       setV(s, 0, ch->getValueBrightness());
       setV(s, 1, ch->getValueColorBrightness());
       s.on = (s.v[0] > 0.0f) || (s.v[1] > 0.0f);
+      readLight(s, el, local_type);
       break;
 
     case SUPLA_CHANNELTYPE_HVAC: {

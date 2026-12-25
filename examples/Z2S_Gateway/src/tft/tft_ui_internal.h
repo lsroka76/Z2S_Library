@@ -213,6 +213,36 @@ void ctlPoll(Ctl* c);                     // 250 ms: sends after the last - / + 
 void ctlFlush(Ctl* c);                    // before it is deleted: don't lose a tap
 
 // ---------------------------------------------------------------------------
+// Colour of a light (tft_ui_color.cpp)
+// ---------------------------------------------------------------------------
+enum ColorWhat : uint8_t { COLOR_RGB = 0, COLOR_LEVEL, COLOR_WHITE };
+struct ColorPick {
+  uint8_t  what = COLOR_RGB;
+  bool     last = true;                   // false: the finger is still on it
+  uint32_t rgb = 0;                       // at full brightness
+  uint8_t  level = 100;                   // 1..100 %, of the colour or of white
+  int8_t   cct = -1;                      // 0 = warm .. 100 = cool, -1 = the light can't
+};
+struct ColorSpec {
+  int32_t  x = 0, y = 0, w = 0, h = 0;
+  bool     color = true, white = false, cct = false;   // what the light can
+  bool     live = false;                  // commands also while the finger moves
+  void   (*set)(void* ud, const ColorPick& p) = nullptr;
+  void   (*toggle)(void* ud) = nullptr;   // nullptr: no light, only the colour is picked
+  void*    ud = nullptr;
+};
+struct ColorCtl;                          // goes with its parent object
+ColorCtl* colorCreate(lv_obj_t* parent, const ColorSpec& spec);   // nullptr = no memory
+// Ignored while the user picks, and shortly after
+void colorSetRgb(ColorCtl* c, uint32_t rgb, bool known);
+void colorSetLight(ColorCtl* c, const TftChSnap& s);
+void colorEnable(ColorCtl* c, bool on);
+bool colorBusy(const ColorCtl* c);
+void colorSend(uint8_t ch, const TftChSnap& s, const ColorPick& p);
+void lightBuild(lv_obj_t* parent, const TftPageConfig& pg);       // the panel page
+void lightPoll();
+
+// ---------------------------------------------------------------------------
 // Panel pages (tft_ui_panel.cpp); used by the custom pages
 // ---------------------------------------------------------------------------
 void panelBuild(lv_obj_t* parent, uint8_t page_index);
