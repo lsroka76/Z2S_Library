@@ -123,13 +123,31 @@ bool tftLpStoreBlock(uint8_t page, const TftLpBlock& in) {
   if (!LP_LOCK()) return false;
   TftLpBlock* b = findBlock(page, in.id);
   if (b) {
+    // the user may have turned the control since the script read the block
+    const float value = b->u.ctl.value;
+    const bool  has   = b->u.ctl.has_value;
     memcpy(b, &in, sizeof(*b));
+    if (in.type >= TFT_LP_KNOB && !in.u.ctl.value_new) {
+      b->u.ctl.value     = value;
+      b->u.ctl.has_value = has;
+    }
+    if (in.type >= TFT_LP_KNOB) b->u.ctl.value_new = false;
     b->rev = ++s_rev;
     b->updated_s = tftLuaUptimeS();
   }
   LP_UNLOCK();
   if (b) changed();
   return b != nullptr;
+}
+
+void tftLpUserValue(uint8_t page, const char* id, float value) {
+  if (!LP_LOCK()) return;
+  TftLpBlock* b = findBlock(page, id);
+  if (b && b->type >= TFT_LP_KNOB) {
+    b->u.ctl.value = value;
+    b->u.ctl.has_value = true;
+  }
+  LP_UNLOCK();
 }
 
 bool tftLpSetTitle(uint8_t page, const char* title, const uint32_t* color) {

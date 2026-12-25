@@ -28,6 +28,8 @@ int Z2S_luaOnTap(lua_State* L);
 int Z2S_luaOnDoubleTap(lua_State* L);
 // z2s.on_swipe([page,] fn | nil) -> bool          fn(page, "left" | "right" | "up" | "down", id)
 int Z2S_luaOnSwipe(lua_State* L);
+// z2s.on_set([page, [id,]] fn | nil) -> bool      fn(value, id, page): knob, slider, button
+int Z2S_luaOnSet(lua_State* L);
 
 // z2s.tft_title(page, title [, color]) -> true | false, err    top bar only
 int Z2S_luaTftTitle(lua_State* L);

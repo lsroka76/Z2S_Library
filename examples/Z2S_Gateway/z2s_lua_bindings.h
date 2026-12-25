@@ -33,7 +33,8 @@ enum class Z2S_LuaCmdType : uint8_t {
   SET_COLOR_BRIGHTNESS,
   SET_CCT,
   SET_VALUE,
-  SET_HUMIDITY
+  SET_HUMIDITY,
+  SET_MANUAL
 };
 
 struct Z2S_LuaCmd {
@@ -50,6 +51,7 @@ struct Z2S_LuaCmd {
                            // cool high half, INT16_MIN = leave unchanged)
                            // SET_VALUE: float bits (NaN = no value)
                            // SET_HUMIDITY: float bits (NaN = not available)
+                           // SET_MANUAL: minutes, 0 = no limit
 };
 
 // SET_TEMPERATURE setpoint packing (keeps Z2S_LuaCmd at 8 bytes)
@@ -151,6 +153,7 @@ class Z2S_LuaBridge {
   static int l_set_color_brightness(lua_State* L);
   static int l_set_cct(lua_State* L);
   static int l_set_value(lua_State* L);
+  static int l_set_manual(lua_State* L);
   static int l_set_humidity(lua_State* L);
   static int l_watch(lua_State* L);
   static int l_emit(lua_State* L);

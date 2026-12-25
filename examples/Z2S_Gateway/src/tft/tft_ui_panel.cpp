@@ -217,14 +217,8 @@ void refreshController(bool first) {
   const bool hvac  = has_src && src.kind == TFT_CK_HVAC;
   const float room = has_src && src.online && src.has(0) ? src.v[0] : NAN;
 
-  // the setpoint in charge, and whether the output cools
-  bool  cool = s.ctl_cool;
-  float set  = s.ctl == TFT_CTL_PID ? s.ctl_set : NAN;
-  if (hvac && s.ctl == TFT_CTL_PID) {
-    if (src.hvac_mode != HVAC_HEAT_COOL) cool = src.hvac_mode == HVAC_COOL;
-    const uint8_t i = cool ? 2 : 1;
-    set = src.has(i) ? src.v[i] : NAN;
-  }
+  bool cool;                                   // whether the output cools
+  const float set = controllerSetpoint(s, has_src ? &src : nullptr, cool);
   const uint32_t col = p.color ? p.color : (cool ? COL_COOL : COL_HEAT);
 
   if (s.ctl_on && s.ctl == TFT_CTL_PID) {
@@ -364,29 +358,6 @@ void refreshLevel(bool first) {
 // ---------------------------------------------------------------------------
 // Gauges
 // ---------------------------------------------------------------------------
-struct Range { float lo, hi; };
-
-Range autoRange(const TftChSnap& s, uint8_t f) {
-  switch (s.kind) {
-    case TFT_CK_THERMOMETER: return {-20, 40};
-    case TFT_CK_TEMP_HUMI:   return f == TFT_FLD_SECONDARY ? Range{0, 100} : Range{-20, 40};
-    case TFT_CK_HVAC:        return {5, 35};
-    case TFT_CK_PRESSURE:    return {950, 1050};
-    case TFT_CK_EM:          return f == TFT_FLD_SECONDARY ? Range{0, 16} : f == TFT_FLD_TERTIARY ? Range{200, 260}
-                                                                                              : Range{0, 3000};
-    case TFT_CK_GPM: {
-      if (strstr(s.unit_after, "ppm")) return {0, 2000};
-      if (strstr(s.unit_after, "%"))   return {0, 100};
-      // the next round number above the reading
-      float hi = 10;
-      const float v = s.has(0) ? fabsf(s.v[0]) : 0;
-      while (hi < v * 1.2f && hi < 1e6f) hi *= (hi == 10 || hi == 100 || hi == 1000 || hi == 1e4f || hi == 1e5f) ? 5 : 2;
-      return {s.has(0) && s.v[0] < 0 ? -hi : 0, hi};
-    }
-    default: return {0, 100};
-  }
-}
-
 void buildGauge(lv_obj_t* parent, uint8_t i, const TftSlotConfig& sc) {
   Panel& p = s_p;
   lv_obj_t* card = mkPanel(parent, 7 + i * 157, 8, 149, 136, sc.primary_ch == TFT_CH_NONE ? COL_BG : COL_PANEL);
@@ -395,8 +366,8 @@ void buildGauge(lv_obj_t* parent, uint8_t i, const TftSlotConfig& sc) {
   if (sc.primary_ch == TFT_CH_NONE) return;
   TftChSnap s;
   readChannel(0, sc.primary_ch, s);
-  Range r = {tftGaugeEnd(sc.icon_id), tftGaugeEnd(sc.param)};
-  if (!(r.hi > r.lo)) r = autoRange(s, p.gauge_fld[i]);
+  float lo = tftGaugeEnd(sc.icon_id), hi = tftGaugeEnd(sc.param);
+  if (!(hi > lo)) gaugeRange(s, p.gauge_fld[i], lo, hi);
 
   char name[TFT_NAME_LEN];
   if (sc.label[0]) snprintf(name, sizeof(name), "%s", sc.label);
@@ -409,7 +380,7 @@ void buildGauge(lv_obj_t* parent, uint8_t i, const TftSlotConfig& sc) {
   CtlSpec c;
   c.type = CTL_GAUGE;
   c.x = 1; c.y = 22; c.w = 147; c.h = 112;
-  c.min = r.lo; c.max = r.hi;
+  c.min = lo; c.max = hi;
   c.unit[0] = '\0';
   const bool warm = (s.kind == TFT_CK_THERMOMETER || s.kind == TFT_CK_TEMP_HUMI) && p.gauge_fld[i] == TFT_FLD_DEFAULT;
   c.color = accentColor(sc.color_id, warm ? COL_HEAT : COL_ACCENT);
@@ -421,7 +392,7 @@ void buildGauge(lv_obj_t* parent, uint8_t i, const TftSlotConfig& sc) {
 
   // the ends of the scale
   for (uint8_t k = 0; k < 2; ++k) {
-    snprintf(v, sizeof(v), "%g", static_cast<double>(k ? r.hi : r.lo));
+    snprintf(v, sizeof(v), "%g", static_cast<double>(k ? hi : lo));
     lv_obj_align(mkLabel(card, &z2s_font_12, COL_DIM, v), k ? LV_ALIGN_BOTTOM_RIGHT : LV_ALIGN_BOTTOM_LEFT,
                  k ? -8 : 8, -2);
   }
@@ -480,6 +451,76 @@ TftSlotConfig reading(uint8_t ch, const char* label) {
 // ============================================================================
 // Public (tft_ui_internal.h)
 // ============================================================================
+float controllerSetpoint(const TftChSnap& s, const TftChSnap* src, bool& cool) {
+  cool = s.ctl_cool;
+  if (s.ctl != TFT_CTL_PID) return NAN;
+  if (!src || src->kind != TFT_CK_HVAC) return s.ctl_set;
+  if (src->hvac_mode != HVAC_HEAT_COOL) cool = src->hvac_mode == HVAC_COOL;
+  const uint8_t i = cool ? 2 : 1;
+  return src->has(i) ? src->v[i] : NAN;
+}
+
+bool channelTarget(uint8_t ch, ChTarget& t) {
+  t = ChTarget();
+  TftChSnap s;
+  if (!readChannel(0, ch, s)) return false;
+  t.enabled = s.online && !s.readonly;
+  if (s.kind == TFT_CK_DIMMER || s.kind == TFT_CK_RGB || s.kind == TFT_CK_DIMMER_RGB || s.kind == TFT_CK_SHUTTER) {
+    t.action = TFT_ACT_SET_VALUE;
+    t.value  = s.has(0) ? s.v[0] : NAN;
+    return true;
+  }
+  TftChSnap src;
+  const TftChSnap* h = nullptr;                // the thermostat in charge
+  if (s.kind == TFT_CK_HVAC) {
+    h = &s;
+    t.action = TFT_ACT_SET_HVAC_TEMP;
+    t.value  = s.has(1) ? s.v[1] : NAN;
+    t.room   = s.has(0) ? s.v[0] : NAN;
+  } else if (s.ctl == TFT_CTL_PID) {
+    const bool has_src = s.ctl_src != TFT_CH_NONE && readChannel(0, s.ctl_src, src);
+    t.action  = TFT_ACT_CTL_SETPOINT;
+    t.value   = controllerSetpoint(s, has_src ? &src : nullptr, t.cool);
+    t.room    = has_src && src.online && src.has(0) ? src.v[0] : NAN;
+    t.enabled = true;
+    if (has_src && src.kind == TFT_CK_HVAC) { h = &src; t.enabled = !src.readonly; }
+  } else {
+    return false;
+  }
+  t.lo = h ? h->hvac_min / 100.0f : 5;
+  t.hi = h ? h->hvac_max / 100.0f : 35;
+  t.step = 0.5f;
+  t.dec = 1;
+  snprintf(t.unit, sizeof(t.unit), DEG);
+  return true;
+}
+
+void gaugeRange(const TftChSnap& s, uint8_t f, float& lo, float& hi) {
+  const auto set = [&](float l, float h) { lo = l; hi = h; };
+  set(0, 100);
+  switch (s.kind) {
+    case TFT_CK_THERMOMETER: set(-20, 40); break;
+    case TFT_CK_TEMP_HUMI:   if (f != TFT_FLD_SECONDARY) set(-20, 40); break;
+    case TFT_CK_HVAC:        set(5, 35); break;
+    case TFT_CK_PRESSURE:    set(950, 1050); break;
+    case TFT_CK_EM:
+      if (f == TFT_FLD_SECONDARY)     set(0, 16);
+      else if (f == TFT_FLD_TERTIARY) set(200, 260);
+      else                            set(0, 3000);
+      break;
+    case TFT_CK_GPM: {
+      if (strstr(s.unit_after, "ppm")) { set(0, 2000); break; }
+      if (strstr(s.unit_after, "%")) break;
+      // the next round number above the reading
+      const float v = s.has(0) ? fabsf(s.v[0]) : 0;
+      float h = 10;
+      for (bool five = true; h < v * 1.2f && h < 1e6f; five = !five) h *= five ? 5 : 2;
+      set(s.has(0) && s.v[0] < 0 ? -h : 0, h);
+    } break;
+    default: break;
+  }
+}
+
 void panelBuild(lv_obj_t* parent, uint8_t page_index) {
   s_pg = &layout().pages[page_index];
   s_p = Panel();

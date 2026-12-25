@@ -15,6 +15,7 @@ Everything the gateway adds to Lua lives in the `z2s` table. Channel numbers (`c
 | [`z2s.set_cct(ch, pct)`](#lights) | `true` if queued |
 | [`z2s.set_position(ch, pct)`](#setting-values) | `true` if queued |
 | [`z2s.set_setpoint(ch, heat_c [, cool_c [, keep_off]])`](#setting-values) | `true` if queued |
+| [`z2s.set_manual(ch [, minutes])`](#setting-values) | `true` if queued |
 | [`z2s.set_temperature(ch, temp_c)`](#setting-values) | `true` if queued |
 | [`z2s.set_value(ch, value)`](#setting-values) | `true` if queued |
 | [`z2s.set_humidity(ch, pct)`](#setting-values) | `true` if queued |
@@ -32,6 +33,7 @@ Everything the gateway adds to Lua lives in the `z2s` table. Channel numbers (`c
 | [`z2s.tft_title(page, title [, color])`](#pages-on-the-tft-display) | `true`, or `false, error` |
 | [`z2s.tft_text_width(text [, size [, "mono"]])`](#text-styles) | pixels |
 | [`z2s.on_tap([page,] fn)`, `z2s.on_double_tap([page,] fn)`, `z2s.on_swipe([page,] fn)`](#taps-and-swipes) | `true`, or `false, error` |
+| [`z2s.on_set([page, [id,]] fn)`](#controls) | `true`, or `false, error` |
 | [`z2s.after(ms, fn)`, `z2s.cancel(id)`](#timers) | timer id, or `nil, error`; `boolean` |
 | [`z2s.http(request [, callback])`](#http-requests) | request id, or `nil, error` |
 | [`z2s.urlencode(text)`](#http-requests) | string |
@@ -88,7 +90,7 @@ The `Download channels list (CSV)` link on the `Supla channels` tab lists every 
 | Thermometer | Temperature, °C | |
 | Temperature and humidity | Temperature, °C | `"humidity"` (or `"humi"`), % |
 | Pressure | Pressure | |
-| General-purpose measurement or meter (incl. Calculated GPM) | Value | |
+| General-purpose measurement or meter (incl. Calculated GPM) | Value | Calculated GPM controllers (since 1.9.61): `"enabled"` (`false` = switched off or MANUAL), `"setpoint"` (PI and PID, °C) |
 | Dimmer, Local PWM | Brightness 0–100 | `"cct"`: colour temperature (dimmers) |
 | RGB | Colour brightness | `"r"`, `"g"`, `"b"`, `"hue"` (0–359), `"sat"` (0–100), `"mode"` |
 | Dimmer + RGB (RGBCCT) | Brightness | `"color"`, `"cct"`, `"r"`, `"g"`, `"b"`, `"hue"` (0–359), `"sat"` (0–100), `"mode"` |
@@ -227,7 +229,7 @@ Every block has:
 | Field | Meaning |
 | --- | --- |
 | `id` | Your name for the block, up to 15 characters |
-| `type` | `"value"`, `"list"`, `"cards"`, `"chart"`, `"text"`, `"icon"`, `"image"`, `"table"` or `"calendar"` |
+| `type` | `"value"`, `"list"`, `"cards"`, `"chart"`, `"text"`, `"icon"`, `"image"`, `"table"` or `"calendar"`; from 1.9.61 also `"knob"`, `"slider"`, `"gauge"` or `"button"` |
 | `at` | `{column, row, width, height}` on a 4 × 4 grid. `{1, 1, 4, 4}` is the whole page, `{3, 1, 2, 2}` the top right quarter. Blocks can't overlap. For a finer grid see [Grid and colours](#grid-and-colours). |
 | `title` | Optional small heading |
 | `title_color`, `title_font` | Optional: colour of the heading, and its size `12`, `14` (default), `16` or `22` |
@@ -246,6 +248,7 @@ And the fields of its type (all optional):
 | `image` | `src` (name of a picture, see [Images](#images)), `sub` |
 | `table` | `columns`, `rows`, `lines`, see [Tables](#tables) |
 | `calendar` | `months`, `month`, `holidays`, `marks` and more, see [Calendars](#calendars) |
+| `knob`, `slider`, `gauge`, `button` | `value`, `min`, `max`, `ch` and more, see [Controls](#controls) |
 
 - Texts and numbers are both fine as values. Format numbers yourself: `string.format("%.1f°C", t)`.
 - `font` also works in other blocks: in a `list` it sets the size of the values (`12`, `14`, `16` (default), `22` or `28`; labels are one size smaller), in `cards` a size to use when all values fit (`12` to `28`), in a `value` block the largest size allowed (`12` to `28` or `48`). Size `12` needs 1.9.58.
@@ -394,7 +397,7 @@ z2s.tft_page(1, {title = "Calendar", blocks = {
 | `cards` | `align` (inside every card), `title_align` |
 | `icon`, `image` | `align` (also moves the icon or picture), `title_align`, `sub_align`, `valign` |
 | `table` | `align` (all cells), `title_align`, `valign` |
-| `calendar` | `title_align` |
+| `calendar`, `knob`, `slider`, `gauge`, `button` | `title_align` |
 | `chart` | none |
 
 - In a `value` block with an icon, the texts are aligned in the space beside it. When the value and its lines go to the same side, the icon goes with them.
@@ -441,6 +444,74 @@ end)
 ```
 
 See the [weather forecast](lua-examples.md#weather-forecast) and [own channels](lua-examples.md#power-chart-and-a-switch-by-touch) examples.
+
+### Controls
+
+From 1.9.61, a page can have controls: a rotary `knob`, a `slider`, a `gauge` that only shows a value, and a `button`. They work in two ways.
+
+**With `ch`**, the display does everything itself: it shows the state of the channel and sets it. The script only describes the page.
+
+```lua
+z2s.tft_page(1, {title = "Greenhouse", grid = 8, blocks = {
+  {id = "set",  type = "knob",   at = {1, 1, 4, 6}, title = "Temperature", ch = 22, min = 10, max = 30},
+  {id = "mode", type = "button", at = {1, 7, 4, 2}, ch = 22},
+  {id = "out",  type = "gauge",  at = {5, 1, 4, 4}, title = "Heater", ch = 21,
+   zones = {{60, "green"}, {85, "amber"}, {100, "red"}}},
+}})
+```
+
+| Block | Channels it works with |
+| --- | --- |
+| `knob`, `slider` | Dimmer, light, Local PWM and roller shutter: the level. Thermostat, and Calculated GPM with a PI or PID controller: the setpoint. The range, step and unit come from the channel, but you can give your own. |
+| `gauge` | Any channel with a number. `field` picks another value of it: `"humidity"`, `"setpoint"`, `"cool"`, `"current"`, `"voltage"` or `"energy"`. |
+| `button` | Relay, valve, light, thermostat: on and off. Calculated GPM controller: `AUTO` and `MANUAL`, see [Taking over by hand](local-channels.md#taking-over-by-hand-manual); `minutes` is how long MANUAL lasts (120 by default, 0 = until AUTO is tapped). |
+
+**Without `ch`**, the script gives the `value`, and `z2s.on_set()` tells it about a new one:
+
+```lua
+z2s.tft_page(2, {title = "Fan", blocks = {
+  {id = "limit", type = "slider", at = {1, 1, 4, 1}, title = "Fan above", min = 20, max = 35, step = 0.5, unit = "°", value = 26},
+  {id = "mode",  type = "button", at = {1, 2, 4, 1}, options = {"OFF", "AUTO", "FULL"}, value = "AUTO"},
+}})
+
+z2s.on_set(2, "limit", function(value) limit = value end)     -- one block
+z2s.on_set(2, function(value, id, page) ... end)              -- the other blocks of page 2
+z2s.on_set(function(value, id, page) ... end)                 -- all other pages
+```
+
+The handler runs once, when the finger is lifted, or 0.7 seconds after the last tap on `-` or `+`. Only one handler runs: the one for the block, else the one for the page, else the general one. With `ch` it runs too, after the channel was told. `z2s.on_set(2, "limit", nil)` removes a handler.
+
+| Field | Blocks | Meaning |
+| --- | --- | --- |
+| `value` | all | Number; `false` = unknown. `button`: `true` or `false`, or one of `options`. A `button` without `value` is a push button. |
+| `min`, `max` | knob, slider, gauge | Ends of the scale, 0 and 100 by default |
+| `step` | knob, slider | Smallest change. The range should be a multiple of it; it has at most 1000 steps. |
+| `decimals` | knob, slider, gauge | 0–3, automatic by default |
+| `unit` | knob, slider, gauge | Text right after the number, such as `"°"` or `" kW"`, up to 11 bytes |
+| `buttons` | knob, slider | `true` or `false`: the `-` and `+` buttons. By default they are there when there is room. |
+| `zones` | knob, slider, gauge | Up to 4 colour ranges: `{{up to, colour}, ...}`, rising. The value takes the colour of its range. |
+| `mark` | knob, gauge | A dot on the scale, for example the measured temperature |
+| `sub` | knob, gauge | Small text under the number |
+| `text` | button | Text of a single button. Without it, a button with `ch` says `ON` or `OFF`. |
+| `options` | button | 2 to 4 texts side by side, one of them chosen. With `ch`: the first is off (or AUTO), the second on (or MANUAL). |
+| `enabled` | knob, slider, button | `false`: grey, can't be touched |
+| `color` | all | Colour of the value, or of the chosen button |
+
+What the handler gets as `value`:
+
+- `knob`, `slider`: a number, an integer when it is whole, so `z2s.set_brightness(ch, value)` works.
+- `button`: the new state, `true` or `false`; always `true` from a push button; with `options`, the text of the chosen one.
+
+Good to know:
+
+- The display shows the new value at once and keeps it. The script doesn't have to send it back. To correct it, send another `value` from the handler.
+- A script can update a control at any time with `z2s.tft_set()`. While a finger is on it, the new value is ignored.
+- A Calculated GPM controller that is on sets its Local PWM again and again. A knob with the channel of that PWM works only in MANUAL.
+- `z2s.on_tap()` doesn't get touches on a knob, slider or button, only those next to it.
+- A dial needs about 48 pixels of height without its title, so at least 2 rows of the 4 × 4 grid. A slider with a title fits in one row.
+- A new setpoint is saved in the flash memory of the gateway. Don't change a setpoint from a script every few seconds.
+
+The complete [control page](lua-examples.md#control-page-with-a-knob-and-a-slider) is among the examples. If you don't need a script, the TFT editor has [ready-made panels](local-channels.md#control-panels-on-the-tft-display).
 
 ## HTTP requests
 
@@ -580,7 +651,8 @@ Good to know:
 | --- | --- |
 | `z2s.set_brightness(ch, pct)` | Sets the brightness or PWM level, 0–100 %, of a dimmer, an RGBCCT light or a [Local PWM](local-channels.md#local-pwm) |
 | `z2s.set_position(ch, pct)` | Moves a roller shutter to a position, 0–100 % (100 = closed) |
-| `z2s.set_setpoint(ch, heat_c [, cool_c [, keep_off]])` | Sets a thermostat's setpoint in °C |
+| `z2s.set_setpoint(ch, heat_c [, cool_c [, keep_off]])` | Sets a thermostat's setpoint in °C. From 1.9.61 also the setpoint of a Calculated GPM with a PI or PID controller: `z2s.set_setpoint(ch, 21.5)` |
+| `z2s.set_manual(ch [, minutes])` | From 1.9.61: a [Calculated GPM controller](local-channels.md#taking-over-by-hand-manual) lets go of its output for so many minutes (120 by default, 0 = no limit). `z2s.action(ch, "on")` gives control back at once, `z2s.action(ch, "off")` switches the controller and its output off. |
 | `z2s.set_temperature(ch, temp_c)` | Sets the temperature, °C, of a virtual thermhygrometer without a source |
 | `z2s.set_value(ch, value)` | Sets the value of a [Local virtual GPM](local-channels.md); `nil` clears it (no value) |
 | `z2s.set_humidity(ch, pct)` | Sets the humidity, 0–100 %, of a virtual thermhygrometer without a source; `nil` = not available |

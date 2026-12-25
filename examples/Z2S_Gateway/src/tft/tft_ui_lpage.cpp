@@ -1,6 +1,6 @@
 // ============================================================================
 // Z2S TFT - pages filled by the Lua script (z2s.tft_page): value, list,
-// cards, chart, text, icon, image, table and calendar blocks on a grid of 4, 8 or 12
+// cards, chart, text, icon, image, table, calendar and control blocks on a grid of 4, 8 or 12
 // columns and rows. UI task only; the data comes from tft_pages.h. Tables and calendars are drawn in
 // tft_ui_lgrid.cpp.
 //
@@ -13,6 +13,8 @@
 #if defined(USE_TFT_DISPLAY)
 
 #include <math.h>
+#include <new>
+#include <stddef.h>
 #include <stdio.h>
 #include <string.h>
 #include <initializer_list>
@@ -31,6 +33,8 @@ constexpr int32_t PAD = 10;
 constexpr int32_t LOW = 44;          // a lower block has room for one line
 constexpr uint32_t DOUBLE_TAP_MS = 350;
 
+struct CtlUi;
+
 struct BlockUi {
   lv_obj_t* obj    = nullptr;
   uint32_t  rev    = 0;
@@ -47,6 +51,7 @@ struct BlockUi {
   uint32_t  shift_ms  = 0;           // lv_tick of the last change
   uint32_t  base      = 0;           // year << 8 | month set by the script
   uint8_t   today     = 0;           // day drawn as today
+  CtlUi*    cu        = nullptr;     // knob, slider, gauge, button; goes with obj
   // tappable parts (rows, cards, headlines), relative to the block
   uint8_t   items  = 0;
   bool      items_x = false;         // side by side (cards), else stacked
@@ -1235,6 +1240,354 @@ void drawCalendar(BlockUi& b, const TftLpBlock& d) {
 // ---------------------------------------------------------------------------
 void drawBlock(uint8_t i);
 
+// ---------------------------------------------------------------------------
+// knob, slider, gauge, button. An update only moves them: they are built again
+// when their look changes, not while a script sends values.
+// ---------------------------------------------------------------------------
+constexpr uint32_t BTN_WAIT_MS = 1500;     // the gateway needs a moment to follow a button
+
+struct CtlUi {
+  uint8_t   i = 0;                         // block
+  uint8_t   type = 0;
+  uint32_t  look = 0;                      // hash of all that needs a rebuild
+  TftLpCtl  d = {};
+  Ctl*      c = nullptr;
+  ChTarget  t;                             // of the channel
+  bool      target = false;                // it has something to set
+  bool      controller = false;            // button: AUTO / MANUAL
+  int8_t    lit = -1;                      // button shown as chosen
+  int8_t    wait = -1;                     // tapped a moment ago
+  uint32_t  wait_until = 0;
+  lv_obj_t* btn[TFT_LP_OPTIONS] = {};
+};
+
+uint8_t channelOf(const TftLpCtl& d) { return static_cast<uint8_t>(d.ch - 1); }
+
+// The user's value: the channel, the store, and the script's handler
+void userSet(CtlUi& u, TftLpTap t) {
+  t.kind = TFT_LP_SET;
+  t.page = s_page;
+  memcpy(t.id, s_b[u.i].id, sizeof(t.id));
+  tftLpUserValue(t.page, t.id, t.value);
+  if (!(tftLpTouchMask(TFT_LP_SET) & (1U << t.page))) return;
+  if (!tftLpPostTap(t)) toast("Script is not ready - try again");
+}
+
+void ctlUserCb(void* ud, float v) {
+  CtlUi& u = *static_cast<CtlUi*>(ud);
+  if (u.d.ch && u.target) sendCmd(channelOf(u.d), u.t.action, u.t.toCmd(v));
+  TftLpTap t = {};
+  t.value = v;
+  t.value_kind = v == roundf(v) ? TFT_LP_V_WHOLE : TFT_LP_V_NUMBER;
+  userSet(u, t);
+}
+
+// Which button is chosen; -1 = none
+void lightButton(CtlUi& u, int8_t k) {
+  if (k == u.lit) return;
+  u.lit = k;
+  const uint32_t color = rgb(u.d.color, u.controller && k == 1 ? COL_WARN : COL_ON);
+  for (int8_t i = 0; i < TFT_LP_OPTIONS; ++i) {
+    if (!u.btn[i]) continue;
+    const bool on = i == k;
+    lv_obj_set_style_bg_color(u.btn[i], lv_color_hex(on ? color : COL_PANEL_HI), 0);
+    setTextColor(lv_obj_get_child(u.btn[i], 0), u.d.disabled ? COL_DIM : on ? COL_BG : COL_TEXT);
+  }
+}
+
+void buttonCb(lv_event_t* e) {
+  lv_obj_t* o = static_cast<lv_obj_t*>(lv_event_get_target(e));
+  CtlUi& u = *static_cast<CtlUi*>(lv_event_get_user_data(e));
+  if (u.d.disabled) return;
+  int8_t k = 0;
+  while (k < TFT_LP_OPTIONS && u.btn[k] != o) ++k;
+  if (k >= TFT_LP_OPTIONS) return;
+  TftLpTap t = {};
+  const bool several = u.btn[1] != nullptr;
+  if (several) {
+    t.value = k + 1;
+    t.value_kind = TFT_LP_V_TEXT;
+    snprintf(t.text, sizeof(t.text), "%s", lv_label_get_text(lv_obj_get_child(o, 0)));
+  } else {
+    // without a state it is a push button: true every time
+    t.value = (u.d.ch || u.d.has_value) && u.lit == 0 ? 0 : 1;
+    t.value_kind = TFT_LP_V_BOOL;
+  }
+  if (u.d.ch) {
+    if (!u.target) return;
+    const uint8_t ch = channelOf(u.d);
+    if (u.controller) {
+      if (k == 0) sendCmd(ch, TFT_ACT_CTL_AUTO, 0);
+      else        sendCmd(ch, TFT_ACT_CTL_MANUAL, u.d.minutes ? u.d.minutes - 1 : 120);
+    } else if (!several || k != u.lit) {
+      sendCmd(ch, TFT_ACT_TOGGLE, 0);
+    }
+    u.wait = several ? k : (t.value != 0 ? 0 : -1);
+    u.wait_until = lv_tick_get() + BTN_WAIT_MS;
+    if (!u.wait_until) u.wait_until = 1;
+    lightButton(u, u.wait);
+  } else if (several) {
+    lightButton(u, k);
+  } else if (u.d.has_value) {
+    lightButton(u, t.value != 0 ? 0 : -1);
+  }
+  u.d.value = t.value;
+  userSet(u, t);
+}
+
+// Unit of a channel's value: % and degrees go right after the number
+void channelUnit(const TftChSnap& s, uint8_t f, char* unit, size_t n, uint8_t* dec = nullptr) {
+  char with[40], bare[40];
+  fmtField(with, sizeof(with), s, f, true);
+  fmtField(bare, sizeof(bare), s, f, false);
+  const char* u = strncmp(with, bare, strlen(bare)) == 0 ? with + strlen(bare) : "";
+  while (*u == ' ') ++u;
+  snprintf(unit, n, "%s", u);
+  if (!dec) return;
+  const char* dot = strchr(bare, '.');
+  *dec = dot ? static_cast<uint8_t>(LV_MIN(strlen(dot + 1), 2U)) : 0;
+}
+
+bool shortUnit(const char* u) { return strcmp(u, "%") == 0 || strncmp(u, "\xC2\xB0", 2) == 0; }
+
+// Values of a channel, or the script's. channel_only: the script sent nothing
+void showCtl(CtlUi& u, bool channel_only) {
+  const TftLpCtl& d = u.d;
+  if (u.type == TFT_LP_BUTTON) {
+    int8_t k = -1;
+    if (d.ch) {
+      TftChSnap s;
+      if (readChannel(0, channelOf(d), s)) {
+        k = u.controller ? (s.ctl_on ? 0 : 1) : u.btn[1] ? (s.on ? 1 : 0) : (s.on ? 0 : -1);
+        if (!u.btn[1] && !d.sub[0]) setText(lv_obj_get_child(u.btn[0], 0), s.on ? "ON" : "OFF");
+      }
+      if (u.wait_until) {
+        if (k == u.wait || static_cast<int32_t>(u.wait_until - lv_tick_get()) <= 0) u.wait_until = 0;
+        else k = u.wait;
+      }
+    } else if (d.has_value) {
+      const int32_t v = lroundf(d.value);
+      k = static_cast<int8_t>(u.btn[1] ? v - 1 : (v ? 0 : -1));
+    }
+    lightButton(u, k);
+    return;
+  }
+  if (!u.c) return;
+  if (!d.ch) {
+    if (channel_only) return;
+    ctlEnable(u.c, !d.disabled);
+    ctlAccept(u.c);
+    ctlSetValue(u.c, d.has_value ? d.value : NAN);
+    ctlSetTexts(u.c, "", d.sub);
+    ctlSetMark(u.c, d.has_mark ? d.mark : NAN, COL_COOL);
+    return;
+  }
+  char sub[32];
+  snprintf(sub, sizeof(sub), "%s", d.sub);
+  float mark = d.has_mark ? d.mark : NAN;
+  if (u.type == TFT_LP_GAUGE) {
+    TftChSnap s;
+    const uint8_t f = d.field;
+    const bool known = readChannel(0, channelOf(d), s) && s.has(f);
+    ctlEnable(u.c, known && s.online);
+    ctlSetValue(u.c, known ? s.v[f] : NAN);
+    if (!sub[0] && known && !d.has_unit) {
+      channelUnit(s, f, sub, sizeof(sub));
+      if (shortUnit(sub)) sub[0] = '\0';
+    }
+  } else {
+    ctlEnable(u.c, u.t.enabled && !d.disabled);
+    ctlSetValue(u.c, u.t.value);
+    if (!sub[0] && !isnan(u.t.room))
+      snprintf(sub, sizeof(sub), "%s%.1f\xC2\xB0", ctlRadius(u.c) >= 70 ? "now " : "", static_cast<double>(u.t.room));
+    if (!d.has_mark) mark = u.t.room;
+  }
+  ctlSetTexts(u.c, "", sub, u.t.cool ? COL_HEAT : isnan(u.t.room) ? COL_MUTED : COL_COOL);
+  ctlSetMark(u.c, mark, u.t.cool ? COL_HEAT : COL_COOL);
+}
+
+uint32_t hash(uint32_t h, const void* p, size_t n) {
+  const uint8_t* b = static_cast<const uint8_t*>(p);
+  while (n--) h = (h ^ *b++) * 16777619UL;
+  return h;
+}
+
+// All that can't change without a rebuild
+uint32_t ctlLook(const TftLpBlock& d, const ChTarget& t, bool target) {
+  TftLpCtl k = d.u.ctl;
+  k.value = k.mark = 0;
+  k.has_value = d.type == TFT_LP_BUTTON && k.has_value;
+  k.has_mark = false;
+  if (d.type != TFT_LP_BUTTON) { k.disabled = false; memset(k.sub, 0, sizeof(k.sub)); }
+  const size_t from = offsetof(TftLpBlock, title), to = offsetof(TftLpBlock, stale_s);
+  uint32_t h = hash(2166136261UL, reinterpret_cast<const uint8_t*>(&d) + from, to - from);
+  h = hash(h, &k, sizeof(k));
+  h = hash(h, &t.lo, sizeof(t.lo));
+  h = hash(h, &t.hi, sizeof(t.hi));
+  h = hash(h, &t.action, 1);
+  return hash(h, &target, 1);
+}
+
+// What the channel of the block offers now
+bool ctlTarget(const TftLpBlock& d, ChTarget& t) {
+  t = ChTarget();
+  const TftLpCtl& c = d.u.ctl;
+  if (!c.ch) return true;
+  if (d.type == TFT_LP_KNOB || d.type == TFT_LP_SLIDER) return channelTarget(channelOf(c), t);
+  TftChSnap s;
+  if (!readChannel(0, channelOf(c), s)) return false;
+  if (d.type == TFT_LP_GAUGE) {
+    if (!(c.has_min && c.has_max)) {
+      if (!s.has(c.field)) return true;
+      gaugeRange(s, c.field, t.lo, t.hi);
+      t.action = 1;                          // found
+    }
+    return true;
+  }
+  t.action = s.ctl != TFT_CTL_NONE ? TFT_ACT_CTL_AUTO : TFT_ACT_TOGGLE;
+  return s.ctl != TFT_CTL_NONE || (!s.readonly &&
+         (s.kind == TFT_CK_RELAY || s.kind == TFT_CK_VALVE || s.kind == TFT_CK_DIMMER || s.kind == TFT_CK_RGB ||
+          s.kind == TFT_CK_DIMMER_RGB || s.kind == TFT_CK_HVAC));
+}
+
+void tooSmall(BlockUi& b) {
+  lv_obj_clean(b.obj);
+  noRoom(b, "too small");
+}
+
+// A gauge keeps the scale it found, although that depends on the reading
+void keepScale(const CtlUi& u, ChTarget& t, bool ok) {
+  if (u.type != TFT_LP_GAUGE || !u.target || !ok || !u.t.action) return;
+  t.lo = u.t.lo;
+  t.hi = u.t.hi;
+  t.action = u.t.action;
+}
+
+void drawButtons(BlockUi& b, CtlUi& u, const TftLpBlock& d, int32_t y) {
+  const TftLpCtl& c = d.u.ctl;
+  const int32_t m = d.title[0] ? 8 : 5;
+  const int32_t h = b.h - y - m, w = b.w - 2 * m;
+  static const char* const AUTO[2] = {"AUTO", "MANUAL"};
+  const uint8_t n = c.no ? c.no : (u.controller ? 2 : 1);
+  if (h < 24 || w / n < 28) { tooSmall(b); return; }
+  const int32_t bw = (w - (n - 1) * 6) / n;
+  const auto textOf = [&](uint8_t i) { return c.no ? c.opt[i] : (n == 2 ? AUTO[i] : c.sub); };
+  // the largest font that suits all of them
+  const lv_font_t* f = font(d.font ? d.font : 12);
+  for (const uint8_t size : {22, 16, 14}) {
+    if (d.font || lineH(font(size)) + 4 > h) continue;
+    bool fits = true;
+    for (uint8_t i = 0; i < n; ++i) fits = fits && textW(font(size), textOf(i)) <= bw - 8;
+    if (fits) { f = font(size); break; }
+  }
+  for (uint8_t i = 0; i < n; ++i) {
+    const char* text = textOf(i);
+    u.btn[i] = mkButton(b.obj, m + i * (bw + 6), y, bw, h, text, f, COL_PANEL_HI, buttonCb, &u);
+    lv_obj_set_style_bg_color(u.btn[i], lv_color_hex(COL_BORDER), LV_STATE_PRESSED);
+    lv_obj_t* l = lv_obj_get_child(u.btn[i], 0);
+    setOneLine(l, bw - 6);
+    lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_center(l);
+    if (c.disabled || !u.target) {
+      setTextColor(l, COL_DIM);
+      lv_obj_add_state(u.btn[i], LV_STATE_DISABLED);
+    }
+  }
+}
+
+void drawControl(BlockUi& b, const TftLpBlock& d, const ChTarget& t, bool target) {
+  CtlUi& u = *b.cu;
+  const uint8_t at = u.i;
+  u = CtlUi();
+  u.i = at;
+  u.type = d.type;
+  u.d = d.u.ctl;
+  u.t = t;
+  u.target = target;
+  u.look = ctlLook(d, t, target);
+  u.controller = d.type == TFT_LP_BUTTON && u.d.ch && t.action == TFT_ACT_CTL_AUTO;
+  const TftLpCtl& c = u.d;
+
+  int32_t y = titleLine(b, d);
+  if (!d.title[0]) y = 5;
+  if (!target && d.type != TFT_LP_BUTTON) {
+    char msg[40];
+    TftChSnap s;
+    snprintf(msg, sizeof(msg), readChannel(0, channelOf(c), s) ? "channel %u: nothing to set" : "no channel %u",
+             channelOf(c));
+    noRoom(b, msg);
+    return;
+  }
+  if (d.type == TFT_LP_BUTTON) { drawButtons(b, u, d, y); showCtl(u, false); return; }
+
+  CtlSpec s;
+  s.type = d.type == TFT_LP_KNOB ? CTL_KNOB : d.type == TFT_LP_SLIDER ? CTL_SLIDER : CTL_GAUGE;
+  s.x = 4;
+  s.y = d.title[0] ? y - 3 : y;
+  s.w = b.w - 8;
+  s.h = b.h - s.y - 4;
+  if (s.h < (d.type == TFT_LP_SLIDER ? 18 : 48) ||
+      s.w < (d.type == TFT_LP_SLIDER && !d.title[0] ? 130 : 60)) { tooSmall(b); return; }
+  if (d.type == TFT_LP_SLIDER) {
+    if (d.title[0]) s.title_h = s.y - 4;
+    s.h += s.y - 4 + (d.title[0] ? 0 : 4);
+    s.y = d.title[0] ? 4 : 2;
+  }
+  s.min = c.has_min ? c.min : t.lo;
+  s.max = c.has_max ? c.max : t.hi;
+  const float range = s.max - s.min;
+  s.step = c.step > 0 ? c.step : c.ch ? t.step : (range >= 20 ? 1.0f : range >= 2 ? 0.1f : range / 100);
+  if (c.dec) s.dec = c.dec - 1;
+  else if (d.type == TFT_LP_GAUGE) s.dec = range >= 200 ? 0 : 1;
+  else for (float k = s.step; s.dec < 3 && fabsf(k - roundf(k)) > 0.01f; k *= 10) s.dec++;
+  if (c.has_unit)                                   snprintf(s.unit, sizeof(s.unit), "%s", c.unit);
+  else if (c.ch && d.type != TFT_LP_GAUGE)          snprintf(s.unit, sizeof(s.unit), "%s", t.unit);
+  else                                              s.unit[0] = '\0';
+  if (c.ch && d.type == TFT_LP_GAUGE) {
+    TftChSnap v;
+    char unit[12] = "";
+    uint8_t dec = 0;
+    if (readChannel(0, channelOf(c), v) && v.has(c.field)) channelUnit(v, c.field, unit, sizeof(unit), &dec);
+    if (!c.dec) s.dec = dec;
+    if (!c.has_unit && shortUnit(unit)) snprintf(s.unit, sizeof(s.unit), "%s", unit[0] == '%' ? unit : "\xC2\xB0");
+  }
+  s.color = rgb(c.color, t.room == t.room ? (t.cool ? COL_COOL : COL_HEAT) : COL_ACCENT);
+  s.buttons = d.type != TFT_LP_GAUGE && (c.buttons ? c.buttons == 2 : (s.w >= 150 && (d.type == TFT_LP_SLIDER ? s.h - s.title_h >= 36 : s.h >= 130)));
+  s.nz = c.nz;
+  for (uint8_t i = 0; i < c.nz; ++i) {
+    s.zone_to[i] = c.zone_to[i];
+    s.zone_color[i] = rgb(c.zone_color[i], COL_ACCENT);
+  }
+  s.set = ctlUserCb;
+  s.ud = &u;
+  u.c = ctlCreate(b.obj, s);
+  showCtl(u, false);
+}
+
+// Every 250 ms: channels, and the - / + taps
+void pollControls() {
+  for (uint8_t i = 0; i < s_n; ++i) {
+    CtlUi* u = s_b[i].cu;
+    if (!u) continue;
+    ctlPoll(u->c);
+    if (!u->d.ch || ctlBusy(u->c)) continue;
+    if (!tftLpCopyBlock(s_page, i, *s_data) || s_data->rev != s_b[i].rev) continue;   // drawn soon
+    ChTarget t;
+    const bool ok = ctlTarget(*s_data, t);
+    keepScale(*u, t, ok);
+    if (ctlLook(*s_data, t, ok) != u->look) { drawBlock(i); continue; }
+    u->t = t;
+    showCtl(*u, true);
+  }
+}
+
+void ctlDeletedCb(lv_event_t* e) {
+  const uint8_t i = static_cast<uint8_t>(reinterpret_cast<uintptr_t>(lv_event_get_user_data(e)));
+  CtlUi* u = s_b[i].cu;
+  s_b[i].cu = nullptr;
+  if (u) lv_free(u);
+}
+
 // Only the children of the block are replaced, so this is safe in its event
 void calendarStep(uint8_t i, int8_t step) {
   BlockUi& b = s_b[i];
@@ -1362,7 +1715,10 @@ void drawBlock(uint8_t i) {
   BlockUi& b = s_b[i];
   if (!tftLpCopyBlock(s_page, i, *s_data)) return;
   const TftLpBlock& d = *s_data;
+  ChTarget ctl_t;
+  bool ctl_ok = false;
   if (!b.obj) {
+    ctl_ok = d.type >= TFT_LP_KNOB && ctlTarget(d, ctl_t);
     b.type = d.type;
     memcpy(b.id, d.id, sizeof(b.id));
     // cell borders of a grid of 472 x 236 px, GAP included
@@ -1376,6 +1732,24 @@ void drawBlock(uint8_t i) {
     void* ud = reinterpret_cast<void*>(static_cast<uintptr_t>(i));
     lv_obj_add_event_cb(b.obj, blockEventCb, LV_EVENT_SHORT_CLICKED, ud);
     lv_obj_add_event_cb(b.obj, blockEventCb, LV_EVENT_LONG_PRESSED, ud);
+    if (d.type >= TFT_LP_KNOB) {
+      if (void* mem = lv_malloc(sizeof(CtlUi))) {
+        b.cu = new (mem) CtlUi();
+        b.cu->i = i;
+        lv_obj_add_event_cb(b.obj, ctlDeletedCb, LV_EVENT_DELETE, ud);
+      }
+    }
+  } else if (b.cu) {
+    ctl_ok = ctlTarget(d, ctl_t);
+    keepScale(*b.cu, ctl_t, ctl_ok);
+    if (ctlLook(d, ctl_t, ctl_ok) == b.cu->look) {
+      b.rev = d.rev;
+      b.cu->d = d.u.ctl;
+      b.cu->t = ctl_t;
+      showCtl(*b.cu, false);
+      return;
+    }
+    lv_obj_clean(b.obj);
   } else {
     lv_obj_clean(b.obj);
   }
@@ -1411,6 +1785,10 @@ void drawBlock(uint8_t i) {
     case TFT_LP_IMAGE:    drawImage(b, d); break;
     case TFT_LP_TABLE:    drawTable(b, d); break;
     case TFT_LP_CALENDAR: drawCalendar(b, d); break;
+    case TFT_LP_KNOB:
+    case TFT_LP_SLIDER:
+    case TFT_LP_GAUGE:
+    case TFT_LP_BUTTON:   if (b.cu) drawControl(b, d, ctl_t, ctl_ok); break;
     default: break;
   }
 }
@@ -1526,6 +1904,7 @@ void lpageBuild(lv_obj_t* parent, uint8_t page_index) {
 void lpagePoll() {
   if (tapMask() != s_tap_mask) applyTapMask();
   pollImages();
+  pollControls();
   const uint32_t c = tftLpChangeCount();
   if (c == s_changes) return;
   s_changes = c;
@@ -1551,6 +1930,11 @@ void lpageTick1s() {
     if (back) b.shift = 0;
     if (back || today().day != b.today) drawBlock(i);
   }
+}
+
+void lpageLeave() {
+  // cu is gone together with a page left earlier
+  for (uint8_t i = 0; i < s_n; ++i) if (s_b[i].cu) ctlFlush(s_b[i].cu->c);
 }
 
 void lpageGlobalPoll() {

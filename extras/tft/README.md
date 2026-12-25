@@ -141,7 +141,7 @@ empty polls), so I2C hiccups do not cut taps.
 | `tft_ui*.cpp`, `tft_power.cpp` | LVGL screens, modals, animations, backlight, night clock | UI task |
 | `tft_lua.h/.cpp` | Lua page data: `z2s.tft_msg()` ring (PSRAM), script status, print() console | writes: Lua task, reads: UI |
 | `tft_pages.h/.cpp` | store of the Lua-filled pages (`z2s.tft_page()`), taps on their way to the script, icon names | writes: Lua task, reads: UI |
-| `tft_ui_controls.cpp` | knob, slider and gauge with a scale | UI task |
+| `tft_ui_controls.cpp` | knob, slider and gauge with a scale, for panels and Lua pages | UI task |
 | `tft_ui_panel.cpp` | the ready-made panels | UI task |
 | `tft_ui_lpage.cpp` | draws the blocks of a Lua page, taps and swipes | UI task |
 | `tft_ui_lgrid.cpp` | table and calendar blocks: one object that draws all its cells | UI task |
@@ -169,6 +169,9 @@ Rules the code follows:
   copies them into `tft_pages.cpp` (34 KB PSRAM per page in use, plus 37 KB of work
   buffers, under a mutex); the UI polls a change counter and redraws only the block that
   changed. A tap is stored in an 8-slot ring and reaches the script as a gateway event.
+  Controls are not redrawn for a new value, only moved, so a script that writes all the time doesn't
+  take them out of the user's hand. A value the user sets goes into the store too
+  (`tftLpUserValue()`): a later `tft_set` of another field doesn't bring the old one back.
 * `tftGatewayLoop()` runs the commands on loopTask, next to `SuplaDevice.iterate()`
   and the Lua commands, with the same element calls as the Lua bridge
   (toggle, `setDimmerBrightness`, `setTargetPosition`, `applyNewRuntimeSettings`, ...).
@@ -220,7 +223,7 @@ nothing. Simulator: `z2s_tft_sim <dir> nozb`.
 * **Pages**: up to 12 custom pages; the Pages button cycles through the enabled ones,
   holding it opens a list of all of them.
   Templates 2x2, 3x2, hero + 2, 4-row list, and "Lua page" (filled by a script on a
-  4 x 4, 8 x 8 or 12 x 12 grid: value, list, cards, chart, text, icon, image, table and calendar blocks). Tiles: switch, sensor, thermostat,
+  4 x 4, 8 x 8 or 12 x 12 grid: value, list, cards, chart, text, icon, image, table and calendar blocks, and controls: knob, slider, gauge, button). Tiles: switch, sensor, thermostat,
   slider, binary, clock, gateway action (permit join, reboot with double tap).
 * **Panels** (`tft_ui_panel.cpp`): four more templates with a knob or gauges: controller (Calculated
   GPM with PI, PID or linear map), thermostat, level (dimmer, Local PWM, shutter) and gauges.
@@ -326,6 +329,7 @@ make LVGL=/tmp/lvgl
 ./out/z2s_tft_sim out setup  # Wi-Fi and Supla data entered on the display, with checks
 ./out/z2s_tft_sim out ota    # online update: every state and error
 ./out/z2s_tft_sim out remote # tiles with channels of another gateway, with checks
+./out/z2s_tft_sim out controls # knob, slider, gauge, button of a Lua page, with checks
 ./out/z2s_tft_sim out panel  # ready-made panels, with checks
 ./out/z2s_tft_sim out noota  # System view of a board that can't update itself
 ```
@@ -365,7 +369,7 @@ NODE_PATH=<that folder>/node_modules node extras/tft/tools/gen_icons.mjs
 
 * Online update from the display: checked in the simulator only.
 
-* Panels: checked in the simulator only (25 Dec 2026).
+* Panels and the controls of Lua pages: checked in the simulator only (25 Dec 2026).
 
 * Pictures: display side checked in the simulator, the editor in a desktop browser against a
   fake gateway (23 Dec 2026). Page backgrounds and pictures over HTTP are not included.

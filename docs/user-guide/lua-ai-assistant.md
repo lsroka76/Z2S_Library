@@ -129,7 +129,7 @@ z2s.tft_page(page 1..12, {title=, title_color=, blocks={{id=, type=, at={col,row
   "left"|"center"|"right" (align = all texts without their own field), valign="top"|"center"|"bottom"
   (content below the title). value: all; text: align, title_align, valign; list: title_align, valign;
   cards: align, title_align; icon, image: align, title_align, sub_align, valign; chart: none;
-  table: align, title_align, valign; calendar: title_align.
+  table: align, title_align, valign; calendar, knob, slider, gauge, button: title_align.
   1.9.58+: page fields grid=4|8|12 (at counts in these cells; in 12 a text line needs 2 rows),
   background="uploaded picture", background_color. Block fields bg, opacity=0..100, border=color|false,
   radius=0..30, pad=4..30 (not cards, image), font_family="mono", sub_font (value, icon, image, cards),
@@ -146,6 +146,14 @@ z2s.tft_page(page 1..12, {title=, title_color=, blocks={{id=, type=, at={col,row
   calendar (1.9.58+, draws itself, marks today): months=1..4, month="YYYY-MM", lang="en"|"pl",
   week_numbers=true, nav=false (no arrows), holidays={"MM-DD"|"YYYY-MM-DD"} (32), marks={date|{date,color=}} (32),
   today_color, sunday_color, saturday_color, holiday_color, font;
+  controls (1.9.61+): knob, slider (user sets a number), gauge (shows one), button. Either ch=<channel>: the
+  display shows AND sets the channel itself, no code needed (knob/slider: dimmer, Local PWM, shutter level,
+  thermostat or PI/PID Calculated GPM setpoint; gauge: any number, field="humidity"|"setpoint"|"cool"|"current"|
+  "voltage"|"energy"; button: on/off, or AUTO/MANUAL of a Calculated GPM controller, minutes=120), or value= and
+  z2s.on_set. knob: value, min=0, max=100, step, unit="°", decimals, buttons=bool (-/+), zones={{upto,"green"},..}
+  (4, rising), mark, sub, enabled, color; slider: same without mark, sub; gauge: same without step, buttons,
+  enabled; button: text, value=true|false (none = push button) or options={"A","B"} (2..4) with value="A",
+  enabled, color, font. Dials need 2 rows of the 4x4 grid, a slider with title 1;
   icon: icon, anim, sub, color; image: src="name" of a picture uploaded in the TFT editor, sub. anim="pulse"|"blink"|"spin"|"weather" moves the icon (max 10 per page, 4 of them pulse/blink/spin); "weather" = rain falls, sun turns etc., for weather icons incl. WMO codes. Unknown fields, colours or icons raise an error.
   colors: blue green amber red violet pink teal white orange grey "#RRGGBB".
   icons: WMO weather code (+100 = night), "wind:<deg>", sun moon partly partly-night cloudy fog
@@ -160,6 +168,8 @@ z2s.on_tap([page,] fn(page, id, item, hold, extra))   taps on Lua pages; item = 
   extra = column of a table, "YYYY-MM-DD" of a calendar
 z2s.on_double_tap([page,] fn(page, id, item, extra))  (1.9.58+; delays single taps by 0.35 s)
 z2s.on_swipe([page,] fn(page, "left"|"right"|"up"|"down", id))  (1.9.58+)
+z2s.on_set([page, [id,]] fn(value, id, page))   (1.9.61+) knob, slider, button changed by the user, once per
+  change; value = number, button: true|false or the text of the option. The display keeps the value itself
 z2s.after(ms, fn) -> id | nil, err   one-shot timer, 50 ms..24 h, max 16 (C6 8); z2s.cancel(id) (1.9.58+)
 z2s.http(url | {url=, method=, headers={}, body=, json={paths}, keep_body=, timeout=}, [cb])
   -> id | nil, err. Async: cb(r) runs later as an event. r.ok (2xx, no error), r.status
@@ -185,7 +195,9 @@ z2s.set_position(ch, pct)     roller shutter, 0..100 (100 = closed)
 z2s.set_setpoint(ch, heat_c [, cool_c [, keep_off]])
   thermostat, like a setpoint change in the Supla app (overrides the schedule program,
   switches an OFF thermostat on). heat_c may be nil. keep_off = true leaves an OFF
-  thermostat untouched.
+  thermostat untouched. 1.9.61+: also a Calculated GPM with PI/PID controller (heat_c only).
+z2s.set_manual(ch [, minutes=120])   (1.9.61+) Calculated GPM controller lets go of its output (Local PWM keeps
+  its level), 0 = no limit; z2s.action(ch,"on") = AUTO, "off" = output 0. z2s.get(ch,"enabled"|"setpoint")
 z2s.set_value(ch, value)      Local virtual GPM only: publish a number (float, |v| <= 1e9);
   nil = no value. Unit/decimals are set in Supla Cloud.
 z2s.set_temperature(ch, temp_c) / z2s.set_humidity(ch, pct|nil)

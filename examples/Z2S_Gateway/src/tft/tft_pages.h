@@ -46,6 +46,10 @@ enum TftLpType : uint8_t {
   TFT_LP_IMAGE,
   TFT_LP_TABLE,
   TFT_LP_CALENDAR,
+  TFT_LP_KNOB,
+  TFT_LP_SLIDER,
+  TFT_LP_GAUGE,
+  TFT_LP_BUTTON,
   TFT_LP_TYPE_COUNT
 };
 
@@ -199,6 +203,34 @@ struct TftLpCalendar {
   uint32_t  mark_colors[TFT_LP_DATES];
 };
 
+// Knob, slider, gauge and button. With a channel the display reads and sets it
+// itself, otherwise the script gives the value and hears of a new one (on_set).
+static constexpr uint8_t TFT_LP_ZONES   = 4;
+static constexpr uint8_t TFT_LP_OPTIONS = 4;
+struct TftLpCtl {
+  float    value;
+  float    min, max, step;           // step 0 = automatic
+  float    mark;                     // dot on the scale
+  bool     has_value;                // button: value = 0 / 1, it has a state
+  bool     has_min, has_max, has_mark;
+  bool     value_new;                // the script gave the value (work buffer only)
+  bool     disabled;
+  uint8_t  ch;                       // channel + 1, 0 = none
+  uint8_t  field;                    // gauge: second, third... value of the channel
+  uint8_t  dec;                      // decimals + 1, 0 = automatic
+  uint8_t  buttons;                  // - / +: 0 = when there is room, 1 = no, 2 = yes
+  bool     has_unit;
+  char     unit[12];                 // right after the number
+  char     sub[32];                  // under the number; button: its text
+  uint32_t color;
+  uint8_t  nz;                       // colour zones, rising
+  float    zone_to[TFT_LP_ZONES];
+  uint32_t zone_color[TFT_LP_ZONES];
+  uint8_t  no;                       // button: one of several, value = 1..no
+  char     opt[TFT_LP_OPTIONS][16];
+  uint16_t minutes;                  // button of a controller: MANUAL ends after, + 1; 0 = 120
+};
+
 struct TftLpBlock {
   char     id[TFT_LP_ID_LEN];
   char     title[TFT_LP_TITLE_LEN];
@@ -231,6 +263,7 @@ struct TftLpBlock {
     TftLpText  text;
     TftLpTable table;
     TftLpCalendar cal;
+    TftLpCtl   ctl;                  // knob, slider, gauge, button
   } u;
 };
 
@@ -245,7 +278,8 @@ struct TftLpPage {
   TftLpBlock b[TFT_LP_BLOCKS];
 };
 
-enum TftLpTouch : uint8_t { TFT_LP_TAP = 0, TFT_LP_DOUBLE, TFT_LP_SWIPE, TFT_LP_TOUCH_COUNT };
+enum TftLpTouch : uint8_t { TFT_LP_TAP = 0, TFT_LP_DOUBLE, TFT_LP_SWIPE, TFT_LP_SET, TFT_LP_TOUCH_COUNT };
+enum TftLpValueKind : uint8_t { TFT_LP_V_NUMBER = 0, TFT_LP_V_WHOLE, TFT_LP_V_BOOL, TFT_LP_V_TEXT };
 enum TftLpDir : uint8_t { TFT_LP_LEFT = 0, TFT_LP_RIGHT, TFT_LP_UP, TFT_LP_DOWN };
 
 struct TftLpTap {
@@ -258,6 +292,9 @@ struct TftLpTap {
   TftLpDate date;                    // calendar, month 0 = none
   bool    hold;
   char    id[TFT_LP_ID_LEN];
+  uint8_t value_kind;                // TFT_LP_SET: TftLpValueKind
+  float   value;
+  char    text[16];                  // the option chosen
 };
 
 // ---------------------------------------------------------------------------
@@ -314,5 +351,7 @@ bool     tftLpCopyBlock(uint8_t page, uint8_t index, TftLpBlock& out);
 uint16_t tftLpTouchMask(uint8_t kind);
 uint8_t  tftLpTakeShow();            // page to open, 0 = none
 bool     tftLpPostTap(const TftLpTap& t);   // queues the event to the script
+// The user turned a control: the store keeps the value (no new revision)
+void     tftLpUserValue(uint8_t page, const char* id, float value);
 
 #endif  // USE_TFT_DISPLAY

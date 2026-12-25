@@ -119,6 +119,8 @@ static Supla::Sensor::CalculatedGPM* controller(uint8_t ch) {
   return cgpm->isControlAlgorithmFunc() ? cgpm : nullptr;
 }
 
+bool Z2S_isController(uint8_t ch) { return controller(ch) != nullptr; }
+
 bool Z2S_controllerAuto(uint8_t ch) {
   auto* c = controller(ch);
   if (c) c->setControllerEnabled(true);

@@ -668,6 +668,7 @@ static void applyView(View v, uint8_t page) {
     }
   }
   panelLeave();
+  lpageLeave();
   s_view = v;
   if (v == VIEW_PAGE) s_page = page;
 

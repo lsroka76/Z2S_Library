@@ -19,6 +19,7 @@ int  Z2S_luaTftShow(lua_State* L) { return noDisplay(L); }
 int  Z2S_luaOnTap(lua_State* L)   { return noDisplay(L); }
 int  Z2S_luaOnDoubleTap(lua_State* L) { return noDisplay(L); }
 int  Z2S_luaOnSwipe(lua_State* L)     { return noDisplay(L); }
+int  Z2S_luaOnSet(lua_State* L)       { return noDisplay(L); }
 int  Z2S_luaTftTitle(lua_State* L)    { return noDisplay(L); }
 int  Z2S_luaTftTextWidth(lua_State* L) { lua_pushinteger(L, 0); return 1; }
 bool Z2S_luaTftTapDispatch(lua_State*, uint8_t) { return false; }
@@ -44,6 +45,7 @@ void Z2S_luaTftClearPages() {}
 namespace {
 
 // registry keys, one per TftLpTouch: table page -> handler, 0 = every page
+// (z2s.on_set also "page:id" -> handler)
 char s_touch_key[TFT_LP_TOUCH_COUNT];
 
 struct Name { const char* name; uint32_t v; };
@@ -52,6 +54,7 @@ constexpr Name TYPES[] = {
   {"value", TFT_LP_VALUE}, {"list", TFT_LP_LIST}, {"cards", TFT_LP_CARD_ROW},
   {"chart", TFT_LP_CHART}, {"text", TFT_LP_TEXT}, {"icon", TFT_LP_ICON},
   {"image", TFT_LP_IMAGE}, {"table", TFT_LP_TABLE}, {"calendar", TFT_LP_CALENDAR},
+  {"knob", TFT_LP_KNOB}, {"slider", TFT_LP_SLIDER}, {"gauge", TFT_LP_GAUGE}, {"button", TFT_LP_BUTTON},
 };
 
 constexpr Name ANIMS[] = {
@@ -64,6 +67,11 @@ constexpr Name ALIGNS[] = {
 };
 constexpr Name VALIGNS[] = {
   {"top", TFT_LP_ALIGN_START}, {"center", TFT_LP_ALIGN_CENTER}, {"bottom", TFT_LP_ALIGN_END},
+};
+
+// gauge: values of a channel besides the main one, named as in z2s.get()
+constexpr Name CH_FIELDS[] = {
+  {"humidity", 1}, {"humi", 1}, {"setpoint", 1}, {"current", 1}, {"cool", 2}, {"voltage", 2}, {"energy", 3},
 };
 
 constexpr Name LINES[] = {
@@ -263,11 +271,16 @@ constexpr const char* FIELDS[TFT_LP_TYPE_COUNT] = {
   Z2S_TFT_COMMON "columns|rows|lines|font|align|title_align|valign|font_family|pad",
   Z2S_TFT_COMMON "months|month|lang|week_numbers|nav|holidays|marks|today_color|sunday_color|"
                  "saturday_color|holiday_color|font|title_align|font_family|pad",
+  Z2S_TFT_COMMON "value|min|max|step|unit|decimals|color|buttons|ch|sub|mark|zones|enabled|title_align",
+  Z2S_TFT_COMMON "value|min|max|step|unit|decimals|color|buttons|ch|zones|enabled|title_align",
+  Z2S_TFT_COMMON "value|min|max|unit|decimals|color|ch|field|sub|mark|zones|title_align",
+  Z2S_TFT_COMMON "value|text|options|color|ch|minutes|enabled|font|title_align",
 #undef Z2S_TFT_COMMON
 };
 constexpr const char* WHAT[TFT_LP_TYPE_COUNT] = {
   "", "a value block", "a list block", "a cards block", "a chart block",
   "a text block", "an icon block", "an image block", "a table block", "a calendar block",
+  "a knob block", "a slider block", "a gauge block", "a button block",
 };
 
 void readValue(lua_State* L, int t, TftLpValue& v) {
@@ -674,6 +687,118 @@ void readCalendar(lua_State* L, int t, TftLpCalendar& c) {
   }
 }
 
+// Any number; false = not given. True when the field is there.
+bool getFloat(lua_State* L, int t, const char* key, float& dst, bool& has) {
+  const int ty = lua_getfield(L, t, key);
+  if (ty != LUA_TNIL) {
+    has = lua_toboolean(L, -1) != 0;
+    dst = 0;
+    if (has) {
+      if (!lua_isnumber(L, -1)) luaL_error(L, "tft: %s must be a number or false", key);
+      const float v = static_cast<float>(lua_tonumber(L, -1));
+      has = std::isfinite(v);                          // nan: no reading
+      if (has) dst = v;
+    }
+  }
+  lua_pop(L, 1);
+  return ty != LUA_TNIL;
+}
+
+// Whole number lo..hi, stored + 1; false = 0
+template <typename T>
+void getWhole(lua_State* L, int t, const char* key, int lo, int hi, T& dst) {
+  float v = 0;
+  bool has = false;
+  if (!getFloat(L, t, key, v, has)) return;
+  if (has && !(v >= lo && v <= hi)) luaL_error(L, "tft: %s must be %d..%d", key, lo, hi);
+  dst = has ? static_cast<T>(static_cast<int>(v) + 1) : 0;
+}
+
+void readControl(lua_State* L, int t, uint8_t type, TftLpCtl& c) {
+  c.value_new = false;
+  if (type == TFT_LP_BUTTON) {
+    getText(L, t, "text", c.sub, sizeof(c.sub));
+    getWhole(L, t, "minutes", 0, 3825, c.minutes);
+    int n;
+    if (pushArray(L, t, "options", TFT_LP_OPTIONS, n)) {
+      if (n == 1) luaL_error(L, "tft: options must be 2..%d texts", static_cast<int>(TFT_LP_OPTIONS));
+      memset(c.opt, 0, sizeof(c.opt));
+      for (int i = 1; i <= n; ++i) {
+        lua_rawgeti(L, -1, i);
+        popText(L, "options", c.opt[i - 1], sizeof(c.opt[0]));
+      }
+      c.no = static_cast<uint8_t>(n);
+      lua_pop(L, 1);
+    }
+    if (lua_getfield(L, t, "value") != LUA_TNIL) {
+      c.value_new = c.has_value = true;
+      c.value = 0;
+      if (!c.no) {
+        c.value = lua_toboolean(L, -1);
+      } else if (lua_toboolean(L, -1)) {               // the text of an option, or its number
+        char text[sizeof(c.opt[0])] = "";
+        if (lua_type(L, -1) == LUA_TSTRING) {
+          size_t len;
+          const char* s = lua_tolstring(L, -1, &len);
+          tftLpCopyText(text, sizeof(text), s, len);
+          for (uint8_t i = 0; i < c.no; ++i) if (strcmp(c.opt[i], text) == 0) c.value = i + 1;
+        } else if (lua_type(L, -1) == LUA_TNUMBER) {
+          c.value = static_cast<float>(lua_tonumber(L, -1));
+        }
+        if (!(c.value >= 1 && c.value <= c.no)) luaL_error(L, "tft: value must be one of the options");
+      }
+    }
+    lua_pop(L, 1);
+  } else {
+    c.value_new = getFloat(L, t, "value", c.value, c.has_value);
+    getFloat(L, t, "min", c.min, c.has_min);
+    getFloat(L, t, "max", c.max, c.has_max);
+    if (c.has_min && c.has_max && !(c.max > c.min)) luaL_error(L, "tft: max must be greater than min");
+    getFloat(L, t, "mark", c.mark, c.has_mark);
+    bool has = false;
+    if (getFloat(L, t, "step", c.step, has) && has && !(c.step > 0)) luaL_error(L, "tft: step must be above 0");
+    getWhole(L, t, "decimals", 0, 3, c.dec);
+    getText(L, t, "sub", c.sub, sizeof(c.sub));
+    if (lua_getfield(L, t, "unit") != LUA_TNIL) {
+      size_t len = 0;
+      const char* s = lua_type(L, -1) == LUA_TSTRING ? lua_tolstring(L, -1, &len) : "";
+      tftLpCopyText(c.unit, sizeof(c.unit), s, len, true);
+      c.has_unit = lua_toboolean(L, -1) != 0;
+    }
+    lua_pop(L, 1);
+    if (lua_getfield(L, t, "buttons") != LUA_TNIL) c.buttons = lua_toboolean(L, -1) ? 2 : 1;
+    lua_pop(L, 1);
+    if (lua_getfield(L, t, "field") != LUA_TNIL) {
+      const Name* f = (lua_type(L, -1) == LUA_TSTRING) ? find(CH_FIELDS, lua_tostring(L, -1)) : nullptr;
+      if (!f && lua_toboolean(L, -1))
+        luaL_error(L, "tft: field must be humidity, setpoint, cool, current, voltage or energy");
+      c.field = f ? static_cast<uint8_t>(f->v) : 0;
+    }
+    lua_pop(L, 1);
+    int n;
+    if (pushArray(L, t, "zones", TFT_LP_ZONES, n)) {   // {{upto, colour}, ...}
+      for (int i = 1; i <= n; ++i) {
+        const int e = pushRow(L, i, "zones");
+        lua_rawgeti(L, e, 1);
+        if (!lua_isnumber(L, -1)) luaL_error(L, "tft: zones[%d] must be {number, color}", i);
+        c.zone_to[i - 1] = static_cast<float>(lua_tonumber(L, -1));
+        if (i > 1 && !(c.zone_to[i - 1] > c.zone_to[i - 2])) luaL_error(L, "tft: zones must go up");
+        lua_pop(L, 1);
+        lua_rawgeti(L, e, 2);
+        c.zone_color[i - 1] = popColor(L);
+        lua_pop(L, 1);
+      }
+      c.nz = static_cast<uint8_t>(n);
+      lua_pop(L, 1);
+    }
+  }
+  getWhole(L, t, "ch", 0, 254, c.ch);
+  getColor(L, t, c.color);
+  bool on = !c.disabled;
+  getBool(L, t, "enabled", on);
+  c.disabled = !on;
+}
+
 // Reads the fields present in table t into b (b.type is set)
 void readBlock(lua_State* L, int t, TftLpBlock& b) {
   luaL_checkstack(L, 12, "tft");
@@ -726,6 +851,10 @@ void readBlock(lua_State* L, int t, TftLpBlock& b) {
     case TFT_LP_TEXT:     readText(L, t, b.u.text);   break;
     case TFT_LP_TABLE:    readTable(L, t, b.u.table); break;
     case TFT_LP_CALENDAR: readCalendar(L, t, b.u.cal); break;
+    case TFT_LP_KNOB:
+    case TFT_LP_SLIDER:
+    case TFT_LP_GAUGE:
+    case TFT_LP_BUTTON:   readControl(L, t, b.type, b.u.ctl); break;
     case TFT_LP_ICON:
       getText(L, t, "sub", b.u.value.sub, sizeof(b.u.value.sub));
       getIcon(L, t, b.u.value.icon);
@@ -814,7 +943,8 @@ int Z2S_luaTftPage(lua_State* L) {
 
     lua_getfield(L, t, "type");
     const Name* ty = (lua_type(L, -1) == LUA_TSTRING) ? find(TYPES, lua_tostring(L, -1)) : nullptr;
-    if (!ty) return luaL_error(L, "tft: '%s': type must be value, list, cards, chart, text, icon, image, table or calendar", b.id);
+    if (!ty) return luaL_error(L, "tft: '%s': type must be value, list, cards, chart, text, icon, image, table, calendar, "
+                               "knob, slider, gauge or button", b.id);
     b.type = static_cast<uint8_t>(ty->v);
     lua_pop(L, 1);
 
@@ -934,9 +1064,67 @@ int Z2S_luaOnTap(lua_State* L)       { return setTouchHandler(L, TFT_LP_TAP); }
 int Z2S_luaOnDoubleTap(lua_State* L) { return setTouchHandler(L, TFT_LP_DOUBLE); }
 int Z2S_luaOnSwipe(lua_State* L)     { return setTouchHandler(L, TFT_LP_SWIPE); }
 
+// z2s.on_set([page, [id,]] fn | nil): a control was turned or tapped
+int Z2S_luaOnSet(lua_State* L) {
+  int page = 0;                                     // 0 = every page
+  int fn = 1;
+  if (lua_type(L, 1) == LUA_TNUMBER) { page = checkPage(L, 1); fn = 2; }
+  const bool one = page && lua_type(L, 2) == LUA_TSTRING;
+  if (one) fn = 3;
+  if (!lua_isnoneornil(L, fn)) luaL_checktype(L, fn, LUA_TFUNCTION);
+  lua_settop(L, fn);
+  if (lua_rawgetp(L, LUA_REGISTRYINDEX, &s_touch_key[TFT_LP_SET]) != LUA_TTABLE) {
+    lua_pop(L, 1);
+    lua_newtable(L);
+    lua_pushvalue(L, -1);
+    lua_rawsetp(L, LUA_REGISTRYINDEX, &s_touch_key[TFT_LP_SET]);
+  }
+  if (one) lua_pushfstring(L, "%d:%s", page, lua_tostring(L, 2));
+  else     lua_pushinteger(L, page);
+  lua_pushvalue(L, fn);
+  lua_rawset(L, -3);
+
+  uint16_t mask = 0;
+  lua_pushnil(L);
+  while (lua_next(L, -2) != 0) {
+    lua_pop(L, 1);
+    const int p = lua_type(L, -1) == LUA_TSTRING ? atoi(lua_tostring(L, -1))
+                                                 : static_cast<int>(lua_tointeger(L, -1));
+    mask |= p ? (1U << p) : (1U << (TFT_MAX_PAGES + 1)) - 2U;
+  }
+  tftLpSetTouchMask(TFT_LP_SET, mask);
+  lua_pushboolean(L, 1);
+  return 1;
+}
+
+// fn(value, id, page)
+static bool setDispatch(lua_State* L, const TftLpTap& t) {
+  const int top = lua_gettop(L);
+  if (lua_rawgetp(L, LUA_REGISTRYINDEX, &s_touch_key[TFT_LP_SET]) != LUA_TTABLE) { lua_settop(L, top); return false; }
+  const int tab = top + 1;
+  lua_pushfstring(L, "%d:%s", static_cast<int>(t.page), t.id);
+  bool found = lua_rawget(L, tab) == LUA_TFUNCTION;
+  if (!found) found = lua_rawgeti(L, tab, t.page) == LUA_TFUNCTION;
+  if (!found) found = lua_rawgeti(L, tab, 0) == LUA_TFUNCTION;
+  if (found) {
+    switch (t.value_kind) {
+      case TFT_LP_V_WHOLE: lua_pushinteger(L, lroundf(t.value)); break;
+      case TFT_LP_V_BOOL:  lua_pushboolean(L, t.value != 0); break;
+      case TFT_LP_V_TEXT:  lua_pushstring(L, t.text); break;
+      default:             lua_pushnumber(L, static_cast<lua_Number>(t.value)); break;
+    }
+    lua_pushstring(L, t.id);
+    lua_pushinteger(L, t.page);
+    lua_call(L, 3, 0);
+  }
+  lua_settop(L, top);
+  return found;
+}
+
 bool Z2S_luaTftTapDispatch(lua_State* L, uint8_t slot) {
   TftLpTap t;
   if (!tftLpTakeTap(slot, t)) return false;
+  if (t.kind == TFT_LP_SET) return setDispatch(L, t);
   if (lua_rawgetp(L, LUA_REGISTRYINDEX, &s_touch_key[t.kind]) != LUA_TTABLE) { lua_pop(L, 1); return false; }
   if (lua_rawgeti(L, -1, t.page) != LUA_TFUNCTION) {
     lua_pop(L, 1);
