@@ -29,7 +29,9 @@
 #include "z2s_http.h"
 #include "z2s_lua_http.h"
 #include "z2s_lua_link.h"
+#include "z2s_lua_engine.h"
 #include "z2s_lua_tft.h"
+#include "z2s_lua_timers.h"
 
 #if defined(USE_TFT_DISPLAY)
 #include "src/tft/tft_lua.h"
@@ -1032,7 +1034,7 @@ int Z2S_LuaBridge::l_emit(lua_State* L) {
 // Plain reads only - safe from the Lua task.
 int Z2S_LuaBridge::l_status(lua_State* L) {
   const int8_t supla = SuplaDevice.getCurrentStatus();
-  lua_createtable(L, 0, 11);
+  lua_createtable(L, 0, 13);
   luaSetIntField(L, "supla", supla);
   lua_pushboolean(L, WiFi.status() == WL_CONNECTED);
   lua_setfield(L, -2, "network");
@@ -1054,6 +1056,10 @@ int Z2S_LuaBridge::l_status(lua_State* L) {
       heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)));
   luaSetIntField(L, "block", static_cast<lua_Integer>(
       heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)));
+  uint32_t max_instr = 0, max_ms = 0;
+  Z2S_LuaEngine::instance().getRunMax(max_instr, max_ms);
+  luaSetIntField(L, "max_instr", static_cast<lua_Integer>(max_instr));
+  luaSetIntField(L, "max_ms", static_cast<lua_Integer>(max_ms));
   if (lua_type(L, 1) == LUA_TSTRING) {
     lua_getfield(L, -1, lua_tostring(L, 1));   // z2s.status("ready")
   }
@@ -1331,7 +1337,13 @@ const luaL_Reg* Z2S_LuaBridge::bindingsTable() {
     {"tft_page",       Z2S_luaTftPage},
     {"tft_set",        Z2S_luaTftSet},
     {"tft_show",       Z2S_luaTftShow},
+    {"tft_title",      Z2S_luaTftTitle},
+    {"tft_text_width", Z2S_luaTftTextWidth},
     {"on_tap",         Z2S_luaOnTap},
+    {"on_double_tap",  Z2S_luaOnDoubleTap},
+    {"on_swipe",       Z2S_luaOnSwipe},
+    {"after",          Z2S_luaAfter},
+    {"cancel",         Z2S_luaCancel},
     {"http",           Z2S_luaHttp},
     {"urlencode",      Z2S_luaUrlencode},
     {"send",           Z2S_luaSend},

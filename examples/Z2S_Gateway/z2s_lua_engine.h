@@ -40,6 +40,11 @@ struct Z2S_LuaStatus {
   uint32_t     events_processed;
   uint32_t     events_dropped;
   uint32_t     watchdog_trips;
+  // instructions are counted in steps of HOOK_STEP_INSTR
+  uint32_t     load_instr, load_ms;     // top level of the script
+  uint32_t     max_instr, max_ms;       // the largest and the longest since the start
+  char         max_instr_what[24];      // and which events those were
+  char         max_ms_what[24];
   char         last_error[128];
   char         auto_note[72];      // lean: heap-guard auto-restart status ("" = none)
 };
@@ -84,12 +89,14 @@ class Z2S_LuaEngine {
   static constexpr uint8_t  MAX_BOOT_CRASHES  = 2;
   static constexpr uint32_t STABILITY_HEAL_MS = 60000;
   static constexpr int      HOOK_STEP_INSTR   = 512;
-  static constexpr uint32_t INIT_MAX_INSTR    = 40000;
+  static constexpr uint32_t INIT_MAX_INSTR    = LEAN ? 40000 : 200000;
   // S3: was 30 ms, a 31 KB script that builds 10 TFT pages did not fit (z2s.tft_page()
   // copies up to ~30 KB of PSRAM per page). INIT_MAX_INSTR still stops Lua loops.
   // C6 keeps 30 ms: no TFT, scripts up to 12 KB, one core shared with everything.
   static constexpr int64_t  INIT_MAX_WALL_US  = LEAN ? 30000 : 500000;
-  static constexpr uint32_t EVENT_MAX_INSTR   = 25000;
+  // S3: was 25,000; a script that lays out several TFT pages needs 50,000. The
+  // clock below still stops an endless loop.
+  static constexpr uint32_t EVENT_MAX_INSTR   = LEAN ? 25000 : 100000;
   // S3: the clock also runs while the TFT task (same core, higher priority)
   // redraws; sending one page takes ~47 ms. C6 has no TFT and keeps 20 ms.
   static constexpr int64_t  EVENT_MAX_WALL_US = LEAN ? 20000 : 200000;
@@ -171,6 +178,7 @@ class Z2S_LuaEngine {
 
   // Thread-safe snapshots for Web GUI diagnostics (zero heap, zero multi_heap races)
   void   getStatus(Z2S_LuaStatus& out);
+  void getRunMax(uint32_t& instr, uint32_t& ms);   // of one event, since the script started
   size_t copyConsoleLog(char* dst, size_t dst_cap, bool* out_wrapped = nullptr);
   void   clearConsoleLog();
 
@@ -224,6 +232,12 @@ class Z2S_LuaEngine {
 
   // Queue a control message with force_abort, rolled back on failure
   bool sendControlMsg(const WorkerMsg& msg, bool to_front);
+
+  // Runs fn(light userdata arg) under the watchdog of an event; false = it failed
+  // (reported). what: name for the statistics
+  bool runProtected(lua_CFunction fn, void* arg, const char* what);
+  void noteRun(const char* what, int64_t max_wall_us);   // what = nullptr: top level
+  void runTimer();                                       // z2s.after(), at most one
 
   // Boot-loop crash guard helpers (RTC_NOINIT_ATTR)
   void evaluateRtcGuardOnBoot();
@@ -336,6 +350,10 @@ class Z2S_LuaEngine {
   uint32_t      _events_processed   = 0;
   uint32_t      _events_dropped     = 0;
   uint32_t      _watchdog_trips     = 0;
+  struct RunStats {
+    uint32_t load_instr = 0, load_ms = 0, max_instr = 0, max_ms = 0;
+    char     max_instr_what[24] = {}, max_ms_what[24] = {};
+  }             _runs               = {};
   char          _last_error[128]    = {};
   char          _auto_note[72]      = {};
 

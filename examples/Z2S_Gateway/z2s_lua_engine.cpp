@@ -23,6 +23,7 @@
 #include "z2s_lua_http.h"
 #include "z2s_lua_link.h"
 #include "z2s_lua_tft.h"
+#include "z2s_lua_timers.h"
 
 /*****************************************************************************/
 // RTC_NOINIT_ATTR Boot-Loop Guard, Syntax Validator & Dispatch Trampoline
@@ -1306,8 +1307,21 @@ void Z2S_LuaEngine::getStatus(Z2S_LuaStatus& out) {
   out.events_processed   = _events_processed;
   out.events_dropped     = _events_dropped;
   out.watchdog_trips     = _watchdog_trips;
+  out.load_instr         = _runs.load_instr;
+  out.load_ms            = _runs.load_ms;
+  out.max_instr          = _runs.max_instr;
+  out.max_ms             = _runs.max_ms;
+  memcpy(out.max_instr_what, _runs.max_instr_what, sizeof(out.max_instr_what));
+  memcpy(out.max_ms_what, _runs.max_ms_what, sizeof(out.max_ms_what));
   memcpy(out.last_error, _last_error, sizeof(out.last_error));
   memcpy(out.auto_note, _auto_note, sizeof(out.auto_note));
+  taskEXIT_CRITICAL(&_stats_mux);
+}
+
+void Z2S_LuaEngine::getRunMax(uint32_t& instr, uint32_t& ms) {
+  taskENTER_CRITICAL(&_stats_mux);
+  instr = _runs.max_instr;
+  ms    = _runs.max_ms;
   taskEXIT_CRITICAL(&_stats_mux);
 }
 
@@ -1544,7 +1558,10 @@ void Z2S_LuaEngine::workerLoop() {
   WorkerMsg msg{};
 
   for (;;) {
-    if (xQueueReceive(_msg_queue, &msg, pdMS_TO_TICKS(1000)) != pdTRUE) {
+    runTimer();
+    const bool running = _lua && _state == Z2S_LuaState::RUNNING;
+    const uint32_t wait = running ? Z2S_luaTimerWait(1000) : 1000;
+    if (xQueueReceive(_msg_queue, &msg, pdMS_TO_TICKS(wait)) != pdTRUE) {
       Z2S_LuaBridge::instance().flushPendingWatches(0);
       maybeHealCrashCounter();
       checkHeapGuard();
@@ -1628,6 +1645,7 @@ void Z2S_LuaEngine::closeVM(bool keep_arena) {
     _lua = nullptr;
     Z2S_httpNewGeneration();   // results of this VM's z2s.http requests are dropped
     Z2S_luaLinkVmClosed();     // so are its gateway link messages and callbacks
+    Z2S_luaTimersVmClosed();
     Z2S_luaTftVmClosed();      // the TFT keeps the pages but takes no more taps
   }
   _ctx.heap       = nullptr;
@@ -2267,6 +2285,7 @@ bool Z2S_LuaEngine::loadScriptChunk(const char* name) {
   status = lua_pcall(_lua, 0, 0, 0);
   markExecExit();
   lua_sethook(_lua, nullptr, 0, 0);
+  noteRun(nullptr, INIT_MAX_WALL_US);
 
   if (status != LUA_OK) {
     if (_ctx.watchdog_tripped && !_ctx.force_abort) {
@@ -2356,15 +2375,69 @@ void Z2S_LuaEngine::handleEvent(const Z2S_LuaEvent& ev) {
   DispatchArgs args{&ev, false, http, link.item};
   http = nullptr;   // owned by args now
 
-  lua_pushcfunction(_lua, dispatchEventTrampoline);
-  lua_pushlightuserdata(_lua, &args);
+  // name for the statistics: "tick1", "12 change", "TFT tap"
+  char what[24];
+  const bool own = ev.channel == GATEWAY_EVENTS_CHANNEL_NUMBER;
+  const char* name = own && ev.event_id == Z2S_SUPLA_EVENT_ON_HTTP_DONE ? "z2s.http" :
+                     own && ev.event_id == Z2S_SUPLA_EVENT_ON_LINK      ? "gateway link" :
+                     own && ev.event_id == Z2S_SUPLA_EVENT_ON_TFT_TAP   ? "TFT touch" :
+                     Z2S_LuaBridge::eventAlias(ev.event_id);
+  if (own) snprintf(what, sizeof(what), "%s", name ? name : "event");
+  else     snprintf(what, sizeof(what), "%d %s", static_cast<int>(ev.channel), name ? name : "event");
+
+  const bool ok = runProtected(dispatchEventTrampoline, &args, what);
+  http = args.http;   // set if the dispatch failed before taking it over
+
+  if (ok && args.invoked) {
+    taskENTER_CRITICAL(&_stats_mux);
+    _events_processed++;
+    taskEXIT_CRITICAL(&_stats_mux);
+  }
+}
+
+void Z2S_LuaEngine::runTimer() {
+  if (!_lua || _state != Z2S_LuaState::RUNNING || _ctx.force_abort) return;
+  int ref;
+  if (!Z2S_luaTimerTake(ref)) return;
+  Z2S_LuaBridge::instance().flushPendingWatches(0);
+  if (runProtected(Z2S_luaTimerCall, &ref, "z2s.after")) {
+    taskENTER_CRITICAL(&_stats_mux);
+    _events_processed++;
+    taskEXIT_CRITICAL(&_stats_mux);
+  }
+}
+
+void Z2S_LuaEngine::noteRun(const char* what, int64_t max_wall_us) {
+  const uint32_t instr = _ctx.instr_executed;
+  const uint32_t ms = static_cast<uint32_t>((esp_timer_get_time() - (_ctx.deadline_us - max_wall_us)) / 1000);
+  taskENTER_CRITICAL(&_stats_mux);
+  if (!what) {
+    _runs = RunStats();          // a new script
+    _runs.load_instr = instr;
+    _runs.load_ms    = ms;
+  } else {
+    if (instr > _runs.max_instr) {
+      _runs.max_instr = instr;
+      strlcpy(_runs.max_instr_what, what, sizeof(_runs.max_instr_what));
+    }
+    if (ms > _runs.max_ms) {
+      _runs.max_ms = ms;
+      strlcpy(_runs.max_ms_what, what, sizeof(_runs.max_ms_what));
+    }
+  }
+  taskEXIT_CRITICAL(&_stats_mux);
+}
+
+bool Z2S_LuaEngine::runProtected(lua_CFunction fn, void* arg, const char* what) {
+  lua_pushcfunction(_lua, fn);
+  lua_pushlightuserdata(_lua, arg);
 
   armWatchdog(_lua, _ctx, EVENT_MAX_INSTR, EVENT_MAX_WALL_US);
   markExecEnter();
   int status = lua_pcall(_lua, 1, 0, 0);
-  http = args.http;   // set if the dispatch failed before taking it over
   markExecExit();
   lua_sethook(_lua, nullptr, 0, 0);
+  noteRun(what, EVENT_MAX_WALL_US);
 
   // Watches a handler just added (z2s.on inside a callback) - push them now,
   // also when the handler failed afterwards, instead of waiting for the next
@@ -2402,14 +2475,9 @@ void Z2S_LuaEngine::handleEvent(const Z2S_LuaEvent& ev) {
                static_cast<unsigned>(_ctx.last_fail_bytes));
       taskEXIT_CRITICAL(&_stats_mux);
     }
-    return;
+    return false;
   }
-
-  if (args.invoked) {
-    taskENTER_CRITICAL(&_stats_mux);
-    _events_processed++;
-    taskEXIT_CRITICAL(&_stats_mux);
-  }
+  return true;
 }
 
 void Z2S_LuaEngine::captureLuaError(const char* stage) {

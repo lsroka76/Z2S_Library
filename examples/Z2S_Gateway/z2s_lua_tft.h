@@ -22,10 +22,20 @@ int Z2S_luaTftSet(lua_State* L);
 // z2s.tft_show(page [, wake]) -> true | false, err
 int Z2S_luaTftShow(lua_State* L);
 
-// z2s.on_tap([page,] fn | nil) -> bool     fn(page, id, item, hold)
+// z2s.on_tap([page,] fn | nil) -> bool     fn(page, id, item, hold, column | date)
 int Z2S_luaOnTap(lua_State* L);
+// z2s.on_double_tap([page,] fn | nil) -> bool     fn(page, id, item, column | date)
+int Z2S_luaOnDoubleTap(lua_State* L);
+// z2s.on_swipe([page,] fn | nil) -> bool          fn(page, "left" | "right" | "up" | "down", id)
+int Z2S_luaOnSwipe(lua_State* L);
 
-// Lua worker task, inside the event pcall: runs the tap handler for the tap
+// z2s.tft_title(page, title [, color]) -> true | false, err    top bar only
+int Z2S_luaTftTitle(lua_State* L);
+
+// z2s.tft_text_width(text [, size [, "mono"]]) -> pixels       0 without a display
+int Z2S_luaTftTextWidth(lua_State* L);
+
+// Lua worker task, inside the event pcall: runs the handler for the touch
 // waiting in <slot>. True if a handler ran.
 bool Z2S_luaTftTapDispatch(lua_State* L, uint8_t slot);
 

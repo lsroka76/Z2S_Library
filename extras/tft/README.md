@@ -141,7 +141,8 @@ empty polls), so I2C hiccups do not cut taps.
 | `tft_ui*.cpp`, `tft_power.cpp` | LVGL screens, modals, animations, backlight, night clock | UI task |
 | `tft_lua.h/.cpp` | Lua page data: `z2s.tft_msg()` ring (PSRAM), script status, print() console | writes: Lua task, reads: UI |
 | `tft_pages.h/.cpp` | store of the Lua-filled pages (`z2s.tft_page()`), taps on their way to the script, icon names | writes: Lua task, reads: UI |
-| `tft_ui_lpage.cpp` | draws the blocks of a Lua page | UI task |
+| `tft_ui_lpage.cpp` | draws the blocks of a Lua page, taps and swipes | UI task |
+| `tft_ui_lgrid.cpp` | table and calendar blocks: one object that draws all its cells | UI task |
 | `tft_images.h/.cpp` | store of the uploaded pictures (LittleFS, loaded into PSRAM on demand) | files: loopTask, reads: any |
 | `tft_ui_image.cpp` | draws a picture, scaled down to fit | UI task |
 | `tft_icons.h/.cpp` | weather icons 24 / 40 / 64 px (generated, 455 KB of flash) | - |
@@ -157,7 +158,7 @@ Rules the code follows:
   counter the UI reads every 250 ms. The Lua task never touches LVGL, and a script
   that posts in a loop only overwrites the oldest entries.
 * Lua pages work the same way: `../../z2s_lua_tft.cpp` checks the script's tables and
-  copies them into `tft_pages.cpp` (30 KB PSRAM per page in use, plus 32 KB of work
+  copies them into `tft_pages.cpp` (34 KB PSRAM per page in use, plus 37 KB of work
   buffers, under a mutex); the UI polls a change counter and redraws only the block that
   changed. A tap is stored in an 8-slot ring and reaches the script as a gateway event.
 * `tftGatewayLoop()` runs the commands on loopTask, next to `SuplaDevice.iterate()`
@@ -211,7 +212,7 @@ nothing. Simulator: `z2s_tft_sim <dir> nozb`.
 * **Pages**: up to 12 custom pages; the Pages button cycles through the enabled ones,
   holding it opens a list of all of them.
   Templates 2x2, 3x2, hero + 2, 4-row list, and "Lua page" (filled by a script on a
-  4 x 4 grid: value, list, cards, chart, text, icon and image blocks). Tiles: switch, sensor, thermostat,
+  4 x 4, 8 x 8 or 12 x 12 grid: value, list, cards, chart, text, icon, image, table and calendar blocks). Tiles: switch, sensor, thermostat,
   slider, binary, clock, gateway action (permit join, reboot with double tap).
 * **Devices**: paged device list (battery, RSSI), channels of a device, all channels.
   Tapping a channel row controls it like a tile.
@@ -298,6 +299,8 @@ cd extras/tft/sim
 make LVGL=/tmp/lvgl
 ./out/z2s_tft_sim out        # out/NN_name.ppm, 480x320
 ./out/z2s_tft_sim out lua    # pages filled by Lua scripts
+./out/z2s_tft_sim out grid   # tables and calendars, with checks
+./out/z2s_tft_sim out look   # grid of 12, colours, fonts, texts, touch, z2s.after, with checks
 ./out/z2s_tft_sim out anim   # small animations, with checks
 ./out/z2s_tft_sim out weather  # moving weather images, with checks; "weather frames" saves them at 20 fps
 ./out/z2s_tft_sim out image  # uploaded pictures: screensaver, image blocks, with checks
@@ -310,7 +313,7 @@ make LVGL=/tmp/lvgl
 The `lua` run uses the real Lua 5.5, the real `z2s_lua_tft.cpp` and the example scripts
 in `extras/tft/lua/`; only the web answers, the clock and the channels are made up
 (`sim/lua/host.lua`). `sim/lua/blocks.lua` holds more pages and wrong calls, `sim/lua/fonts.lua` the text sizes, `sim/lua/axes.lua` the chart axes, `sim/lua/style.lua` titles, fonts and gaps, `sim/lua/align.lua` alignment. It prints
-the instructions every event used (limit on the gateway: 25,000).
+the instructions every event used (limit on the S3: 100,000).
 
 It compiles the real UI files with `-DTFT_HOST_SIM=1`, a fake gateway with a
 dozen channels, scripted taps and a fake clock, and prints the commands the UI
@@ -320,8 +323,13 @@ sent. Use it to check layout changes without flashing.
 
 Generated with lv_font_conv 1.5.3 from LVGL's Montserrat-Medium and Font Awesome 5:
 ASCII, Latin-1, Latin Extended-A (Polish), en dash, bullet, LVGL symbols and the
-extra icons in `tft_fonts.h`. Sizes 14 / 16 / 22 / 28 full set, 48 digits and
+extra icons of the first Lua pages. Sizes 14 / 16 / 22 / 28 full set, 48 digits and
 units, 72 clock digits only. The 48 px one also has the comma (prices). Each file is wrapped in `#if defined(USE_TFT_DISPLAY)`.
+
+`tools/gen_fonts.py` makes the others: 12 px, the mono fonts (DejaVu Sans Mono) and the `sym` fonts
+with arrows, stars, mathematical signs and 86 more icons. LVGL looks into the `sym` font of the same
+size for what a font doesn't have (`.fallback`), so all work in any text. The script also writes the
+table of characters in the user guide and `tft_symbols.json`, the icon names for `gen_icons.mjs`.
 
 ## Weather icons
 

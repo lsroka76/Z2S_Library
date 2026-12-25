@@ -5,6 +5,8 @@
 // Extended-A (Polish ąćęłńóśźż and the rest of Central Europe), the LVGL
 // LV_SYMBOL_* glyphs and the extra icons below. 48 / 72 px hold digits only
 // (clocks). Generated with lv_font_conv 1.5.3 - see extras/tft/README.md.
+// The sym fonts hold arrows, stars, maths and more icons; LVGL looks there for
+// what the other fonts of the size don't have (their .fallback).
 // ============================================================================
 
 #include "tft_config.h"
@@ -13,12 +15,20 @@
 
 #include <lvgl.h>
 
+extern const lv_font_t z2s_font_12;
 extern const lv_font_t z2s_font_14;
 extern const lv_font_t z2s_font_16;
 extern const lv_font_t z2s_font_22;
 extern const lv_font_t z2s_font_28;
 extern const lv_font_t z2s_font_48;  // "0123456789:.-+%° CF,"
 extern const lv_font_t z2s_font_72;  // "0123456789:"
+
+extern const lv_font_t z2s_font_sym_12, z2s_font_sym_14, z2s_font_sym_16, z2s_font_sym_22,
+                       z2s_font_sym_28;
+// every character equally wide (DejaVu Sans Mono), lines as high as above; the
+// icons come from the fonts above
+extern const lv_font_t z2s_font_mono_12, z2s_font_mono_14, z2s_font_mono_16, z2s_font_mono_22,
+                       z2s_font_mono_28;
 
 // Extra FontAwesome 5 glyphs (UTF-8) present in z2s_font_14..28
 #define TFT_SYMBOL_THERMO       "\xEF\x8B\x89"  // U+F2C9 thermometer-half

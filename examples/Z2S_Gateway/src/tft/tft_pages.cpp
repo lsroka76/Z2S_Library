@@ -86,6 +86,9 @@ bool tftLpStorePage(uint8_t page, const TftLpPage& p) {
   const uint8_t n = (p.n > TFT_LP_BLOCKS) ? TFT_LP_BLOCKS : p.n;
   memcpy(d.title, p.title, sizeof(d.title));
   d.title_color = p.title_color;
+  d.bg = p.bg;
+  memcpy(d.background, p.background, sizeof(d.background));
+  d.grid = p.grid;
   memcpy(d.b, p.b, sizeof(TftLpBlock) * n);
   d.n = n;
   const uint32_t now = tftLuaUptimeS();
@@ -129,6 +132,35 @@ bool tftLpStoreBlock(uint8_t page, const TftLpBlock& in) {
   return b != nullptr;
 }
 
+bool tftLpSetTitle(uint8_t page, const char* title, const uint32_t* color) {
+  if (!pageOk(page) || !LP_LOCK()) return false;
+  TftLpPage* p = s_pages[page - 1];
+  const bool ok = p && p->layout_rev;
+  if (ok) {
+    strncpy(p->title, title, sizeof(p->title) - 1);
+    p->title[sizeof(p->title) - 1] = '\0';
+    if (color) p->title_color = *color;
+  }
+  LP_UNLOCK();
+  if (ok) changed();
+  return ok;
+}
+
+TftLpLook tftLpPageLook(uint8_t page) {
+  TftLpLook l = {};
+  if (pageOk(page) && LP_LOCK()) {
+    const TftLpPage* p = s_pages[page - 1];
+    if (p && p->layout_rev) {
+      l.bg = p->bg;
+      l.grid = p->grid;
+      memcpy(l.background, p->background, sizeof(l.background));
+    }
+    LP_UNLOCK();
+  }
+  if (!l.grid) l.grid = TFT_LP_GRID;
+  return l;
+}
+
 void tftLpClearPage(uint8_t page) {
   if (!pageOk(page) || !s_pages[page - 1] || !LP_LOCK()) return;
   s_pages[page - 1]->layout_rev = 0;
@@ -138,7 +170,7 @@ void tftLpClearPage(uint8_t page) {
 }
 
 void tftLpClearAll() {
-  tftLpSetTapMask(0);
+  tftLpClearTouchMasks();
   for (uint8_t p = 1; p <= TFT_MAX_PAGES; ++p) tftLpClearPage(p);
 }
 
@@ -221,14 +253,20 @@ static constexpr uint8_t TAP_SLOTS = 8;
 static TftLpTap             s_taps[TAP_SLOTS] = {};         // under the lock
 static bool                 s_tap_used[TAP_SLOTS] = {};
 static uint8_t              s_tap_next = 0;
-static std::atomic<uint16_t> s_tap_mask{0};
+static std::atomic<uint16_t> s_touch_mask[TFT_LP_TOUCH_COUNT] = {};
 static_assert(TFT_MAX_PAGES < 16, "the tap mask has 16 bits, bit n = page n");
 
-void     tftLpSetTapMask(uint16_t mask) { s_tap_mask.store(mask, std::memory_order_release); }
-uint16_t tftLpTapMask()                 { return s_tap_mask.load(std::memory_order_acquire); }
+void tftLpSetTouchMask(uint8_t kind, uint16_t mask) {
+  s_touch_mask[kind].store(mask, std::memory_order_release);
+}
+void tftLpClearTouchMasks() {
+  for (uint8_t k = 0; k < TFT_LP_TOUCH_COUNT; ++k) tftLpSetTouchMask(k, 0);
+}
+uint16_t tftLpTouchMask(uint8_t kind) { return s_touch_mask[kind].load(std::memory_order_acquire); }
 
 bool tftLpPostTap(const TftLpTap& t) {
-  if (!pageOk(t.page) || !(tftLpTapMask() & (1U << t.page))) return false;
+  if (!pageOk(t.page) || t.kind >= TFT_LP_TOUCH_COUNT ||
+      !(tftLpTouchMask(t.kind) & (1U << t.page))) return false;
   if (!LP_LOCK()) return false;
   const uint8_t slot = s_tap_next;
   s_tap_next = static_cast<uint8_t>((s_tap_next + 1U) % TAP_SLOTS);
@@ -259,7 +297,7 @@ bool tftLpTakeTap(uint8_t slot, TftLpTap& out) {
 // ---------------------------------------------------------------------------
 // Text
 // ---------------------------------------------------------------------------
-void tftLpCopyText(char* dst, size_t cap, const char* src, size_t len) {
+void tftLpCopyText(char* dst, size_t cap, const char* src, size_t len, bool keep_lf) {
   size_t o = 0;
   size_t i = 0;
   while (i < len) {
@@ -274,7 +312,7 @@ void tftLpCopyText(char* dst, size_t cap, const char* src, size_t len) {
     char one[2] = {static_cast<char>(c), '\0'};
     const char* rep = nullptr;
     if (n == 1) {
-      if (c < 0x20 || c == 0x7F) { one[0] = ' '; rep = one; }
+      if ((c < 0x20 && !(keep_lf && c == '\n')) || c == 0x7F) { one[0] = ' '; rep = one; }
     } else if (n == 3 && c == 0xE2) {
       const uint32_t cp = 0x2000U |
           ((static_cast<uint32_t>(src[i + 1]) & 0x3FU) << 6) |
@@ -287,7 +325,6 @@ void tftLpCopyText(char* dst, size_t cap, const char* src, size_t len) {
       else if (cp >= 0x201C && cp <= 0x201F) rep = "\"";
       else if (cp == 0x2026)                 rep = "...";
       else if (cp == 0x2028 || cp == 0x2029 || cp == 0x202F) rep = " ";
-      else if (cp == 0x20AC)                 rep = "EUR";
     }
     const char*  from = rep ? rep : src + i;
     const size_t add  = rep ? strlen(rep) : n;
@@ -296,7 +333,7 @@ void tftLpCopyText(char* dst, size_t cap, const char* src, size_t len) {
     o += add;
     i += n;
   }
-  while (o > 0 && dst[o - 1] == ' ') --o;
+  while (!keep_lf && o > 0 && dst[o - 1] == ' ') --o;
   dst[o] = '\0';
 }
 

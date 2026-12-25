@@ -32,8 +32,10 @@ invent them.
   default, shared with the parser while loading. Avoid creating tables or long strings in
   handlers that run every few seconds; prefer z2s.time("hour") / z2s.sun("is_day") over the
   table forms there. On a C6 keep tables small and few.
-- Watchdog (cannot be caught, even by pcall): script top level 500 ms (C6: 30 ms) / 40,000 instructions;
-  each event callback 200 ms (C6: 20 ms) / 25,000 instructions. Never loop waiting for something.
+- Watchdog (cannot be caught, even by pcall): script top level 500 ms (C6: 30 ms) / 200,000 instructions
+  (C6 and before 1.9.58: 40,000);
+  each event callback 200 ms (C6: 20 ms) / 100,000 instructions (C6 and
+  before 1.9.58: 25,000). Never loop waiting for something.
 - Deep recursion fails ("C stack overflow"). Keep call depth small.
 - Max 32 distinct (channel, event) subscriptions. z2s.window/z2s.at share one ("minute").
 
@@ -121,18 +123,29 @@ z2s.tft_clear()               removes all TFT messages
 z2s.tft_page(page 1..12, {title=, title_color=, blocks={{id=, type=, at={col,row,w,h}, title=, stale=s, ...}}})
   -> true | false, err. Fills a TFT page set to "Lua page" in the TFT editor. Max 12 blocks
   on a 4x4 grid, no overlap. Call once at top level. z2s.tft_page(page) clears it.
-  Any block: title_color, title_font=14|16|22 (default 14). value, list, cards, text: font=14|16|22|28
+  Any block: title_color, title_font=12|14|16|22 (default 14). value, list, cards, text: font=12|14|16|22|28
   (value also 48 = upper limit; list: size of the values; bigger = fewer rows; default automatic).
   Alignment (1.9.58+, false = default): align, title_align, value_align, sub_align, sub2_align =
   "left"|"center"|"right" (align = all texts without their own field), valign="top"|"center"|"bottom"
   (content below the title). value: all; text: align, title_align, valign; list: title_align, valign;
-  cards: align, title_align; icon, image: align, title_align, sub_align, valign; chart: none.
+  cards: align, title_align; icon, image: align, title_align, sub_align, valign; chart: none;
+  table: align, title_align, valign; calendar: title_align.
+  1.9.58+: page fields grid=4|8|12 (at counts in these cells; in 12 a text line needs 2 rows),
+  background="uploaded picture", background_color. Block fields bg, opacity=0..100, border=color|false,
+  radius=0..30, pad=4..30 (not cards, image), font_family="mono", sub_font (value, icon, image, cards),
+  label_font (list), fit=true (text, list: largest font that fits, font = upper limit).
   type fields: value: value, change ("+1%"/"-1%"), sub, sub2, icon, anim, color;
   list: rows={{label,value,color=}} (8); cards: cards={{title=,value=,value2=,sub=,icon=,anim=,color=}} (8);
   chart: series={{data={},kind="line"|"bar",name=,color=,colors={},min=,max=,axis_step=,
   axis_decimals=0..4,axis_labels=false}} (2 series, own scales left/right, 96 points, false = gap),
   x={}, icons={} (48), mark=index, note=; text: items={"..",{text=,time=,color=,time_color=}}
   (6), font (default 16), gap=0..20 px between items (6);
+  text items (1.9.58+): "\n" breaks a line; text={"plain ",{"red",color="red"}} = several colours;
+  table (1.9.58+): columns={{title=,width=share 1..100,align=,color=}}, rows={{"a",1,{"b",color=,bg=,align=},
+  color=,bg=}} (12 columns, 14 rows, 112 cells), lines="rows"|"all"|"none", font;
+  calendar (1.9.58+, draws itself, marks today): months=1..4, month="YYYY-MM", lang="en"|"pl",
+  week_numbers=true, nav=false (no arrows), holidays={"MM-DD"|"YYYY-MM-DD"} (32), marks={date|{date,color=}} (32),
+  today_color, sunday_color, saturday_color, holiday_color, font;
   icon: icon, anim, sub, color; image: src="name" of a picture uploaded in the TFT editor, sub. anim="pulse"|"blink"|"spin"|"weather" moves the icon (max 10 per page, 4 of them pulse/blink/spin); "weather" = rain falls, sun turns etc., for weather icons incl. WMO codes. Unknown fields, colours or icons raise an error.
   colors: blue green amber red violet pink teal white orange grey "#RRGGBB".
   icons: WMO weather code (+100 = night), "wind:<deg>", sun moon partly partly-night cloudy fog
@@ -141,7 +154,13 @@ z2s.tft_page(page 1..12, {title=, title_color=, blocks={{id=, type=, at={col,row
   ok close wifi battery up down refresh envelope trash list power charge.
 z2s.tft_set(page, id, {field=value}) -> true | false, err   changes given fields only, false clears
 z2s.tft_show(page [, wake]) -> true | false, err            opens the page on the display
-z2s.on_tap([page,] fn(page, id, item, hold))   taps on Lua pages; item = row/card number or nil
+z2s.tft_title(page, title [, color])                        top bar only (1.9.58+)
+z2s.tft_text_width(text [, size=16 [, "mono"]]) -> pixels   (1.9.58+)
+z2s.on_tap([page,] fn(page, id, item, hold, extra))   taps on Lua pages; item = row/card number or nil;
+  extra = column of a table, "YYYY-MM-DD" of a calendar
+z2s.on_double_tap([page,] fn(page, id, item, extra))  (1.9.58+; delays single taps by 0.35 s)
+z2s.on_swipe([page,] fn(page, "left"|"right"|"up"|"down", id))  (1.9.58+)
+z2s.after(ms, fn) -> id | nil, err   one-shot timer, 50 ms..24 h, max 16 (C6 8); z2s.cancel(id) (1.9.58+)
 z2s.http(url | {url=, method=, headers={}, body=, json={paths}, keep_body=, timeout=}, [cb])
   -> id | nil, err. Async: cb(r) runs later as an event. r.ok (2xx, no error), r.status
   (0 = no answer), r.err, r.values (json paths -> number/string/bool, nil if missing;
@@ -193,7 +212,8 @@ z2s.location(["gateway"]) -> lat, lon, tz_h, eu_dst | nil   (script override, el
   "gateway" = always the gateway's). Use it instead of hard-coded coordinates.
 z2s.uptime_s(), z2s.tick_ms() (wraps; only use with elapsed_ms), z2s.elapsed_ms(ref)
 z2s.status([field]) -> {supla (17 = ready), ready, network, http (requests
-  pending), http_free, zigbee, pairing, time, uptime, heap, block}
+  pending), http_free, zigbee, pairing, time, uptime, heap, block,
+  max_instr, max_ms (largest event so far, 1.9.58+)}
 z2s.emit(n) -> bool   raise gateway user event 1..8 (also seen by local actions)
 z2s.GATEWAY = 254;  print(...) writes to the Lua console.
 ```

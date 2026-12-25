@@ -11719,7 +11719,7 @@ lv_font_t z2s_font_28 = {
 #endif
     .dsc = &font_dsc,          /*The custom font data. Will be accessed by `get_glyph_bitmap/dsc` */
 #if LV_VERSION_CHECK(8, 2, 0) || LVGL_VERSION_MAJOR >= 9
-    .fallback = NULL,
+    .fallback = &z2s_font_sym_28,
 #endif
     .user_data = NULL,
 };

@@ -752,13 +752,13 @@ void Z2S_loopLuaWebGUI(bool force) {
     ESPUI.updateSwitcher(s_sw_autostart, st.autostart_enabled);
   }
 
-  // 3. Telemetry (scoped stack buffers: 640 B, never overlaps console buffers)
+  // 3. Telemetry (scoped stack buffers: 1 KB, never overlaps console buffers)
   {
     char err_esc[192];
     escapeHtml(st.last_error[0] ? st.last_error : "none",
                err_esc, sizeof(err_esc));
 
-    char tel_buf[576];
+    char tel_buf[768];
     int tel_len = snprintf(
         tel_buf, sizeof(tel_buf),
         "State:   %s | Autostart: %s\n"
@@ -769,6 +769,8 @@ void Z2S_loopLuaWebGUI(bool force) {
         "PSRAM:   %u B used | %u B peak | %u B arena (largest free: %u B)\n"
 #endif
         "Events:  %lu processed | %lu dropped | %lu watchdog trips\n"
+        "Load:    %lu of %lu instructions | %lu ms\n"
+        "Most:    %lu of %lu instructions (%s) | %lu ms (%s)\n"
         "Stack:   %u B min free\n"
         "Error:   %s",
         luaStateName(st.state),
@@ -782,6 +784,14 @@ void Z2S_loopLuaWebGUI(bool force) {
         static_cast<unsigned long>(st.events_processed),
         static_cast<unsigned long>(st.events_dropped),
         static_cast<unsigned long>(st.watchdog_trips),
+        static_cast<unsigned long>(st.load_instr),
+        static_cast<unsigned long>(Z2S_LuaEngine::INIT_MAX_INSTR),
+        static_cast<unsigned long>(st.load_ms),
+        static_cast<unsigned long>(st.max_instr),
+        static_cast<unsigned long>(Z2S_LuaEngine::EVENT_MAX_INSTR),
+        st.max_instr_what[0] ? st.max_instr_what : "-",
+        static_cast<unsigned long>(st.max_ms),
+        st.max_ms_what[0] ? st.max_ms_what : "-",
         static_cast<unsigned>(st.stack_free_min),
         err_esc);
 #if Z2S_LUA_LEAN
