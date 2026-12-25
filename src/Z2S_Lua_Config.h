@@ -32,14 +32,14 @@
       #define Z2S_LUA_LEAN 1
     #endif
   #endif
-  /* VM arena size in KB (S3 512, or 384 with less than 4 MB of PSRAM - the
+  /* VM arena size in KB (S3 1024 with 8 MB of PSRAM, 384 with 2 MB - the
    * parser needs up to 4.5 x the script size in it; lean default 32 with the precompiled
    * prelude, changeable in the Lua tab, stored in NVS) */
   #ifndef Z2S_LUA_ARENA_KB
     #if Z2S_LUA_LEAN
       #define Z2S_LUA_ARENA_KB 32   /* default; Lua tab setting 24..48 */
     #else
-      #define Z2S_LUA_ARENA_KB 512
+      #define Z2S_LUA_ARENA_KB 1024
     #endif
   #endif
   #ifndef Z2S_LUA_ARENA_SMALL_KB

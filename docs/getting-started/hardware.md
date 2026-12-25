@@ -27,7 +27,7 @@ The S3 runs the gateway, and the C6 runs a small coprocessor firmware (NCP) that
 What you gain:
 
 - Much more memory: the S3's PSRAM holds devices, channels, the web GUI and encrypted connections, which leaves room for large installations.
-- Room for bigger Lua scripts: 64 KB of script and 512 KB of PSRAM for the engine (384 KB on boards with 2 MB of PSRAM). A C6 runs Lua too, with smaller scripts; see [Limits on a C6](../user-guide/lua.md#limits-on-a-c6).
+- Room for bigger Lua scripts: 128 KB of script and 1 MB of PSRAM for the engine (64 KB and 384 KB on boards with 2 MB of PSRAM). A C6 runs Lua too, with smaller scripts; see [Limits on a C6](../user-guide/lua.md#limits-on-a-c6).
 - Online updates for both boards from one place.
 
 The PSRAM type decides which S3 file you install:

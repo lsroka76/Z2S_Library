@@ -21,7 +21,8 @@ static constexpr uint32_t IMG_MAGIC   = 0x31474D49UL;   // "IMG1"
 static constexpr size_t   WRITE_STEP  = 8 * 1024;       // two flash sectors
 static constexpr size_t   READ_STEP   = 32 * 1024;
 static constexpr size_t   FS_RESERVE  = 256 * 1024;     // left for everything else
-// left free in PSRAM: saving a 64 KB Lua script takes 448 KB for a moment
+// left free in PSRAM: saving a 64 KB Lua script takes 448 KB for a moment (128 KB scripts:
+// 896 KB, but only with 8 MB of PSRAM, where RAM_ROOMY is far away)
 static constexpr size_t   RAM_RESERVE = 450 * 1024;
 static constexpr size_t   RAM_ROOMY   = 2048 * 1024;    // with so much free, loaded pictures stay
 static constexpr uint32_t KEEP_MS     = 10000;          // otherwise until somebody took them
