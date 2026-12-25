@@ -12,6 +12,7 @@
 
 #include <stdio.h>
 #include <string.h>
+#include "tft_remote.h"
 #include "tft_ui_internal.h"
 
 namespace tftui {
@@ -29,6 +30,7 @@ constexpr uint32_t STEP_SEND_MS  = 700;   // -/+ taps are sent after this pause
 enum ModalKind : uint8_t { MODAL_NONE = 0, MODAL_HVAC, MODAL_SLIDER };
 
 ModalKind s_kind      = MODAL_NONE;
+uint8_t   s_gw        = 0;              // 0 = our own channel, 1..4 = another gateway's
 uint8_t   s_ch        = TFT_CH_NONE;
 uint8_t   s_ch_kind   = TFT_CK_NONE;
 uint32_t  s_user_until = 0;
@@ -114,7 +116,7 @@ void hvacShowPending(bool glide = true) {
 
 void hvacSendSetpoint() {
   s_h_send_at = 0;
-  sendCmd(s_ch, TFT_ACT_SET_HVAC_TEMP, s_h_pending * 50);   // 0.5 °C -> 0.01 °C
+  sendChannelCmd(s_gw, s_ch, TFT_ACT_SET_HVAC_TEMP, s_h_pending * 50);   // 0.5 °C -> 0.01 °C
 }
 
 void hvacArcCb(lv_event_t* e) {
@@ -142,7 +144,7 @@ void hvacStepCb(lv_event_t* e) {
 void hvacModeCb(lv_event_t* e) {
   const int32_t mode = static_cast<int32_t>(reinterpret_cast<intptr_t>(lv_event_get_user_data(e)));
   touchUser();
-  sendCmd(s_ch, TFT_ACT_SET_HVAC_MODE, mode);
+  sendChannelCmd(s_gw, s_ch, TFT_ACT_SET_HVAC_MODE, mode);
 }
 
 void hvacMarkMode(const TftChSnap& s) {
@@ -159,7 +161,7 @@ void hvacMarkMode(const TftChSnap& s) {
 
 void hvacRefresh(bool force) {
   TftChSnap s;
-  if (!tftBridgeReadChannel(s_ch, s) || s.kind != TFT_CK_HVAC) {
+  if (!readChannel(s_gw, s_ch, s) || s.kind != TFT_CK_HVAC) {
     setText(s_h_state, "channel missing");
     return;
   }
@@ -170,7 +172,9 @@ void hvacRefresh(bool force) {
   setText(s_h_room, buf);
 
   fmtState(buf, sizeof(buf), s, false);
-  if (!s.online) snprintf(buf, sizeof(buf), LV_SYMBOL_WARNING " offline");
+  const char* trouble = s_gw ? tftRemoteTrouble(s_gw) : nullptr;
+  if (trouble) snprintf(buf, sizeof(buf), LV_SYMBOL_WARNING " %s", trouble);
+  else if (!s.online) snprintf(buf, sizeof(buf), LV_SYMBOL_WARNING " offline");
   else if (s.readonly) snprintf(buf, sizeof(buf), "follows master thermostat");
   setText(s_h_state, buf);
   setTextColor(s_h_state, s.hvac_heating ? COL_HEAT : (s.hvac_cooling ? COL_COOL : COL_MUTED));
@@ -193,7 +197,7 @@ void hvacRefresh(bool force) {
     hvacShowPending(!force);
   }
 
-  const bool enabled = s.online && !s.readonly;
+  const bool enabled = s.online && !s.readonly && !trouble;
   lv_obj_t* ctl[] = { s_h_arc, s_h_minus, s_h_plus, s_h_mode[0], s_h_mode[1], s_h_mode[2] };
   for (lv_obj_t* o : ctl) {
     if (lv_obj_has_state(o, LV_STATE_DISABLED) == enabled) {
@@ -258,7 +262,7 @@ void sliderShow(int32_t v) {
 }
 
 void sliderSend(int32_t v) {
-  sendCmd(s_ch, TFT_ACT_SET_VALUE, v, s_s_part);
+  sendChannelCmd(s_gw, s_ch, TFT_ACT_SET_VALUE, v, s_s_part);
 }
 
 void sliderCb(lv_event_t* e) {
@@ -275,7 +279,7 @@ void sliderBtnCb(lv_event_t* e) {
   const int32_t idx = static_cast<int32_t>(reinterpret_cast<intptr_t>(lv_event_get_user_data(e)));
   touchUser();
   if (!isShutter() && idx == 0) {           // lights: first button toggles
-    sendCmd(s_ch, TFT_ACT_TOGGLE, 0);
+    sendChannelCmd(s_gw, s_ch, TFT_ACT_TOGGLE, 0);
     return;
   }
   const int32_t v = (idx == 0) ? 0 : (idx == 1 ? 50 : 100);
@@ -293,7 +297,7 @@ void sliderPartCb(lv_event_t*) {
 
 void sliderRefresh(bool force) {
   TftChSnap s;
-  if (!tftBridgeReadChannel(s_ch, s) || s.kind == TFT_CK_NONE) return;
+  if (!readChannel(s_gw, s_ch, s) || s.kind == TFT_CK_NONE) return;
   if (force || (!userBusy() && !lv_obj_has_state(s_s_slider, LV_STATE_PRESSED))) {
     const uint8_t i = (s.kind == TFT_CK_DIMMER_RGB && s_s_part) ? 1 : 0;
     int32_t v = s.has(i) ? static_cast<int32_t>(s.v[i] + 0.5f) : 0;
@@ -303,7 +307,7 @@ void sliderRefresh(bool force) {
     barGlide(s_s_slider, v, !force);
     sliderShow(v);
   }
-  setTextColor(s_s_value, s.online ? COL_TEXT : COL_DIM);
+  setTextColor(s_s_value, s.online && !(s_gw && tftRemoteTrouble(s_gw)) ? COL_TEXT : COL_DIM);
 }
 
 void buildSlider() {
@@ -356,8 +360,9 @@ void modalsInit() {
   buildSlider();
 }
 
-void modalOpenHvac(uint8_t ch, const char* title) {
+void modalOpenHvac(uint8_t gw, uint8_t ch, const char* title) {
   s_kind = MODAL_HVAC;
+  s_gw = gw;
   s_ch = ch;
   s_ch_kind = TFT_CK_HVAC;
   s_h_send_at = 0;
@@ -367,10 +372,11 @@ void modalOpenHvac(uint8_t ch, const char* title) {
   hvacRefresh(true);
 }
 
-void modalOpenSlider(uint8_t ch, const char* title) {
+void modalOpenSlider(uint8_t gw, uint8_t ch, const char* title) {
   TftChSnap s;
-  tftBridgeReadChannel(ch, s);
+  readChannel(gw, ch, s);
   s_kind = MODAL_SLIDER;
+  s_gw = gw;
   s_ch = ch;
   s_ch_kind = s.kind;
   s_s_part = (s.kind == TFT_CK_RGB) ? 1 : 0;
@@ -409,11 +415,11 @@ void modalPoll() {
   }
 }
 
-void channelTap(uint8_t ch, const char* title, uint8_t tap_action) {
+void channelTap(uint8_t gw, uint8_t ch, const char* title, uint8_t tap_action) {
   if (ch == TFT_CH_NONE) return;
   TftChSnap s;
-  if (!tftBridgeReadChannel(ch, s) || s.kind == TFT_CK_NONE) {
-    toast("Channel not found");
+  if (!readChannel(gw, ch, s) || s.kind == TFT_CK_NONE) {
+    toast(gw ? "No data from the other gateway yet" : "Channel not found");
     return;
   }
 
@@ -434,24 +440,24 @@ void channelTap(uint8_t ch, const char* title, uint8_t tap_action) {
   if (action == TFT_TAP_TOGGLE) {
     if (s.kind == TFT_CK_SHUTTER) {
       // a shutter has no on/off: closed -> open, anything else -> close
-      sendCmd(ch, TFT_ACT_SET_VALUE, (s.has(0) && s.v[0] > 50.0f) ? 0 : 100);
+      sendChannelCmd(gw, ch, TFT_ACT_SET_VALUE, (s.has(0) && s.v[0] > 50.0f) ? 0 : 100);
     } else if (s.readonly && s.kind == TFT_CK_HVAC) {
       toast("Follows a master thermostat");
     } else {
-      sendCmd(ch, TFT_ACT_TOGGLE, 0);
+      sendChannelCmd(gw, ch, TFT_ACT_TOGGLE, 0);
     }
     return;
   }
 
   if (action == TFT_TAP_MODAL) {
     switch (s.kind) {
-      case TFT_CK_HVAC:       modalOpenHvac(ch, title);   return;
+      case TFT_CK_HVAC:       modalOpenHvac(gw, ch, title);   return;
       case TFT_CK_DIMMER:
       case TFT_CK_RGB:
       case TFT_CK_DIMMER_RGB:
-      case TFT_CK_SHUTTER:    modalOpenSlider(ch, title); return;
+      case TFT_CK_SHUTTER:    modalOpenSlider(gw, ch, title); return;
       case TFT_CK_RELAY:
-      case TFT_CK_VALVE:      sendCmd(ch, TFT_ACT_TOGGLE, 0); return;
+      case TFT_CK_VALVE:      sendChannelCmd(gw, ch, TFT_ACT_TOGGLE, 0); return;
       default: break;
     }
   }

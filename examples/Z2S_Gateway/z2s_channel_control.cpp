@@ -1,0 +1,111 @@
+#include "z2s_channel_control.h"
+
+#include <Arduino.h>
+
+#include <ZigbeeGateway.h>
+#include <SuplaDevice.h>
+#include <supla/control/hvac_base.h>
+#include <supla/control/roller_shutter_interface.h>
+
+#include <Z2S_common.h>
+#include <Z2S_control/Z2S_local_action_handlers.h>
+#include <Z2S_control/Z2S_rgbcct_interface.h>
+
+#include "z2s_devices_table.h"
+
+bool Z2S_channelToggle(uint8_t ch) {
+  Supla::Element* el = Z2S_Core::getSuplaElementByChannelNumber(ch);
+  Supla::ActionHandler* handler = getActionHandlerPtr(ch);
+  if (!el || !handler) {
+    log_w("toggle ignored: ch %u has no action handler", ch);
+    return false;
+  }
+  Supla::Channel* sch = el->getChannel();
+  if (sch && sch->getChannelType() == SUPLA_CHANNELTYPE_VALVE_OPENCLOSE) {
+    const bool open = !sch->getValueBool();
+    handler->handleAction(0, open ? Supla::CLOSE : Supla::OPEN);
+    return true;
+  }
+  if (sch && sch->getChannelType() == SUPLA_CHANNELTYPE_HVAC) {
+    auto* hvac = static_cast<Supla::Control::HvacBase*>(el);
+    if (hvac->isMasterThermostatSet()) return false;
+    return hvac->applyNewRuntimeSettings(hvac->getMode() == SUPLA_HVAC_MODE_OFF
+                                           ? SUPLA_HVAC_MODE_CMD_TURN_ON
+                                           : SUPLA_HVAC_MODE_OFF);
+  }
+  handler->handleAction(0, Supla::TOGGLE);
+  return true;
+}
+
+bool Z2S_channelSetValue(uint8_t ch, int32_t value, bool colour) {
+  const uint8_t pct = static_cast<uint8_t>(value < 0 ? 0 : (value > 100 ? 100 : value));
+
+  Supla::Element* el   = Z2S_Core::getSuplaElementByChannelNumber(ch);
+  Z2S_Core*       core = Z2S_Core::getZ2SCoreByChannelNumber(ch);
+  if (!el || !el->getChannel()) return false;
+  Supla::Channel* sch = el->getChannel();
+
+  if (sch->getChannelType() == SUPLA_CHANNELTYPE_RELAY &&
+      sch->isRollerShutterRelayType()) {
+    static_cast<Supla::Control::RollerShutterInterface*>(el)->setTargetPosition(pct);
+    return true;
+  }
+
+  if (core && core->getZ2SLocalChannelType() == LOCAL_CHANNEL_TYPE_GPIO_PWM) {
+    static_cast<Supla::Control::LocalPWM*>(el)->setBrightness(pct);
+    return true;
+  }
+
+  // Zigbee lights are Z2S_RGBCCTInterface (local channel type 0 only)
+  if (!core || core->getZ2SLocalChannelType() != 0) return false;
+  auto* light = static_cast<Supla::Control::Z2S_RGBCCTInterface*>(el);
+
+  switch (sch->getChannelType()) {
+    case SUPLA_CHANNELTYPE_DIMMER:
+      light->setDimmerBrightness(pct);
+      return true;
+    case SUPLA_CHANNELTYPE_RGBLEDCONTROLLER:
+      light->setColorBrightness(pct);
+      return true;
+    case SUPLA_CHANNELTYPE_DIMMERANDRGBLED:
+      if (colour) light->setColorBrightness(pct);
+      else        light->setDimmerBrightness(pct);
+      return true;
+    default:
+      return false;
+  }
+}
+
+// nullptr = not a thermostat, or it follows a master thermostat
+static Supla::Control::HvacBase* freeHvac(uint8_t ch) {
+  Supla::Element* el = Z2S_Core::getSuplaElementByChannelNumber(ch);
+  if (!el || !el->getChannel() ||
+      el->getChannel()->getChannelType() != SUPLA_CHANNELTYPE_HVAC) return nullptr;
+  auto* hvac = static_cast<Supla::Control::HvacBase*>(el);
+  return hvac->isMasterThermostatSet() ? nullptr : hvac;
+}
+
+bool Z2S_channelSetHvacTemp(uint8_t ch, int32_t temp) {
+  auto* hvac = freeHvac(ch);
+  if (!hvac || temp <= INT16_MIN || temp > INT16_MAX) return false;
+  const int16_t heat = static_cast<int16_t>(temp);
+  // Same path as the Supla app and z2s.set_setpoint()
+  if (hvac->applyNewRuntimeSettings(SUPLA_HVAC_MODE_NOT_SET, heat, INT16_MIN, 0)) return true;
+  log_w("setpoint %d rejected by ch %u", heat, ch);
+  return false;
+}
+
+bool Z2S_channelSetHvacMode(uint8_t ch, int32_t mode) {
+  auto* hvac = freeHvac(ch);
+  if (!hvac) return false;
+  switch (mode) {
+    case SUPLA_HVAC_MODE_OFF:
+    case SUPLA_HVAC_MODE_CMD_TURN_ON:
+    case SUPLA_HVAC_MODE_CMD_WEEKLY_SCHEDULE:
+    case SUPLA_HVAC_MODE_CMD_SWITCH_TO_MANUAL:
+      return hvac->applyNewRuntimeSettings(mode);
+    default:
+      log_w("HVAC mode %ld not allowed from a display", (long)mode);
+      return false;
+  }
+}

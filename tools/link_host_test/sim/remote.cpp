@@ -71,6 +71,7 @@ int main(int, char **v) {
 // Channels on displays: test_share_core.cpp
 bool Z2S_isShareCommand(const uint8_t *, size_t) { return false; }
 bool Z2S_isShareId(uint16_t) { return false; }
-z2s_link::Status Z2S_shareReceived(uint32_t, const uint8_t *, size_t) { return z2s_link::Status::BAD; }
-void Z2S_shareFinished(uint16_t, z2s_link::Result) {}
+z2s_link::Status Z2S_shareReceived(uint32_t, const uint8_t *, size_t, uint32_t *) { return z2s_link::Status::BAD; }
+void Z2S_shareFinished(uint16_t, z2s_link::Result, uint32_t) {}
+void Z2S_shareBegin() {}
 void Z2S_shareLoop() {}

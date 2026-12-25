@@ -7,6 +7,7 @@
 #include "Z2S_ESPUI.h"
 #include "z2s_link.h"
 #include "z2s_remote_link.h"
+#include "z2s_share.h"
 
 namespace {
 
@@ -20,6 +21,7 @@ constexpr const char* STYLE_STATUS =
 uint16_t    s_panel    = Control::noParent;
 uint16_t    s_key_text = Control::noParent;
 uint16_t    s_old_tcp  = Control::noParent;
+uint16_t    s_control  = Control::noParent;
 uint32_t    s_refresh_ms = 0;
 const char* s_note     = nullptr;    // answer to the last button
 
@@ -57,6 +59,15 @@ void onOldTcp(BasicControl* /*sender*/, int type, void* /*param*/) {
   Z2S_loopLinkWebGUI(true);
 }
 
+void onControl(BasicControl* /*sender*/, int type, void* /*param*/) {
+  if (type != S_ACTIVE && type != S_INACTIVE) return;
+  if (!Z2S_setShareControlAllowed(type == S_ACTIVE)) {
+    s_note = "NOT SAVED: flash write failed";
+    ESPUI.updateSwitcher(s_control, Z2S_shareControlAllowed());
+  }
+  Z2S_loopLinkWebGUI(true);
+}
+
 }  // namespace
 
 void Z2S_buildLinkWebGUI(uint16_t tab) {
@@ -77,6 +88,10 @@ void Z2S_buildLinkWebGUI(uint16_t tab) {
       Control::Type::Switcher, "Accept old TCP commands",
       static_cast<long int>(Z2S_oldCommandsAllowed() ? 1 : 0),
       Control::Color::Dark, s_panel, onOldTcp);
+  s_control = ESPUI.addControl(
+      Control::Type::Switcher, "Allow control from the display of other gateways",
+      static_cast<long int>(Z2S_shareControlAllowed() ? 1 : 0),
+      Control::Color::Dark, s_panel, onControl);
   Z2S_loopLinkWebGUI(true);
 }
 
@@ -88,17 +103,20 @@ void Z2S_loopLinkWebGUI(bool force) {
 
   Z2S_LinkStatus ls{};
   Z2S_linkGetStatus(ls);
-  char buf[320];
+  char buf[400];
   snprintf(buf, sizeof(buf),
            "Remote relays, temperature/humidity and Lua messages between gateways\n"
            "Key:      %s\n"
            "Link:     %s\n"
            "Old TCP:  %s\n"
+           "Control:  %s\n"
            "Sent:     %lu ok | %lu failed | %u waiting\n"
            "Received: %lu | %lu with a wrong key%s%s",
            ls.has_key ? "set" : "not set (only the old TCP commands are sent)",
            ls.open ? "listening on UDP port 1235" : "off",
            Z2S_oldCommandsAllowed() ? "commands accepted on port 1234" : "off",
+           Z2S_shareControlAllowed() ? "other gateways' displays may switch channels here"
+                                     : "not allowed from other gateways' displays",
            static_cast<unsigned long>(ls.stats.sent),
            static_cast<unsigned long>(ls.stats.failed),
            static_cast<unsigned>(ls.pending),

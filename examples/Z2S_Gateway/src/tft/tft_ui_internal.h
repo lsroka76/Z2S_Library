@@ -109,6 +109,9 @@ void fmtUptime(char* buf, size_t n, uint32_t s);
 
 // Commands (queued to loopTask) ----------------------------------------------
 bool sendCmd(uint8_t ch, uint8_t action, int32_t value, int16_t param = 0);
+// A channel of this gateway (gw = 0) or of another one (1..4)
+bool readChannel(uint8_t gw, uint8_t ch, TftChSnap& s);
+bool sendChannelCmd(uint8_t gw, uint8_t ch, uint8_t action, int32_t value, int16_t param = 0);
 
 // "Rotate screen" button: turns the picture by 180 degrees on the first tap
 lv_obj_t* mkRotateButton(lv_obj_t* parent, int32_t x, int32_t y, int32_t w, int32_t h);
@@ -171,14 +174,14 @@ lv_obj_t* pictureCreate(lv_obj_t* parent, const TftImagePtr& img, int32_t max_w,
 // Modals (tft_ui_modals.cpp) - one shared thermostat and one slider overlay
 // ---------------------------------------------------------------------------
 void modalsInit();
-void modalOpenHvac(uint8_t ch, const char* title);
-void modalOpenSlider(uint8_t ch, const char* title);
+void modalOpenHvac(uint8_t gw, uint8_t ch, const char* title);
+void modalOpenSlider(uint8_t gw, uint8_t ch, const char* title);
 void modalClose();
 bool modalIsOpen();
 void modalPoll();
 
 // Opens the right modal or toggles, by channel kind (browser rows, tiles)
-void channelTap(uint8_t ch, const char* title, uint8_t tap_action);
+void channelTap(uint8_t gw, uint8_t ch, const char* title, uint8_t tap_action);
 
 // ---------------------------------------------------------------------------
 // Built-in views (tft_ui_views.cpp)

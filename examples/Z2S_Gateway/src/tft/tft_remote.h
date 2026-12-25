@@ -1,12 +1,13 @@
 #pragma once
 
 // ============================================================================
-// Z2S TFT - channels of other gateways, states only
+// Z2S TFT - channels of other gateways
 //
 // Up to 4 gateways, by name or address, kept in NVS. A tile says which one it
 // belongs to (TftSlotConfig::gateway). loopTask asks them for the channels in
 // the layout over the gateway link (../../z2s_share_core.h) and keeps the
-// last states in PSRAM, where the UI task reads them.
+// last states in PSRAM, where the UI task reads them. Taps go back the same way;
+// the other gateway decides whether it allows them.
 //
 // Also builds on the host simulator (TFT_HOST_SIM).
 // ============================================================================
@@ -35,7 +36,7 @@ void tftRemoteBegin();                              // after tftConfigLoad()
 void tftRemoteLoop();
 void tftRemoteLayoutChanged();
 z2s_link::Status tftRemoteReceived(const uint8_t* data, size_t len);
-void tftRemoteFinished(uint16_t id, z2s_link::Result r);
+void tftRemoteFinished(uint16_t id, z2s_link::Result r, uint32_t extra);
 
 // --- any task; gw = 1..4 ----------------------------------------------------
 // false = nothing received yet; kind TFT_CK_NONE = no such channel there
@@ -44,6 +45,13 @@ bool tftRemoteName(uint8_t gw, uint8_t ch, char* buf, size_t cap);
 const char* tftRemoteTrouble(uint8_t gw);           // nullptr = connected
 bool tftRemoteHasKey();
 bool tftRemoteInUse(uint8_t gw);                    // the layout shows its channels
+
+// --- UI task ----------------------------------------------------------------
+// action: TFT_ACT_TOGGLE (value = the state shown: 0 / 1), _SET_VALUE,
+// _SET_HVAC_TEMP or _SET_HVAC_MODE. false = too many waiting.
+bool tftRemoteControl(uint8_t gw, uint8_t ch, uint8_t action, uint8_t part, int32_t value);
+bool tftRemoteWaiting(uint8_t gw, uint8_t ch);      // a tap, and no new state yet
+const char* tftRemoteMessage();                     // why a tap failed, once; or nullptr
 
 // --- web editor -------------------------------------------------------------
 void tftRemoteHost(uint8_t gw, char* buf, size_t cap);
@@ -59,6 +67,6 @@ bool tftRemoteListItem(uint8_t gw, uint16_t index, TftRemoteItem& out);
 inline z2s_link::Status tftRemoteReceived(const uint8_t*, size_t) {
   return z2s_link::Status::NO_CHANNEL;
 }
-inline void tftRemoteFinished(uint16_t, z2s_link::Result) {}
+inline void tftRemoteFinished(uint16_t, z2s_link::Result, uint32_t) {}
 
 #endif  // USE_TFT_DISPLAY

@@ -214,13 +214,13 @@ Channels *channels() {
 
 z2s_link::Status onCommand(uint32_t ip, const uint8_t sender[6], const uint8_t *data,
                            size_t len, uint32_t *extra) {
-  if (Z2S_isShareCommand(data, len)) return Z2S_shareReceived(ip, data, len);
+  if (Z2S_isShareCommand(data, len)) return Z2S_shareReceived(ip, data, len, extra);
   Channels *c = channels();
   return c ? c->received(ip, sender, data, len, extra) : z2s_link::Status::BUSY;
 }
 
 void onFinished(uint16_t id, z2s_link::Result r, uint32_t extra) {
-  if (Z2S_isShareId(id)) { Z2S_shareFinished(id, r); return; }
+  if (Z2S_isShareId(id)) { Z2S_shareFinished(id, r, extra); return; }
   if (s_run) s_run->channels.finished(id, r, extra, millis());
 }
 
@@ -248,6 +248,7 @@ void Z2S_remoteLinkBegin(const Z2S_RemoteHost &host) {
     s_old_commands = prefs.getBool(NVS_TCP, true);
     prefs.end();
   }
+  Z2S_shareBegin();
   Z2S_linkBegin({onCommand, onFinished});
   Z2S_remoteLink = &LINK;
 }
