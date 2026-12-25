@@ -230,10 +230,10 @@ As the destination of a local action, a controller channel accepts:
 
 - `TURN ON`, `TURN OFF` and `TOGGLE`. Off sets the output and the destination to 0 %. On resumes control.
 - The `CGPM: ...` actions, which raise or lower one setting and save it:
-    - `T_MIN` and `T_MAX` (by 0.1 or 0.5 °C), and `DUTY_MIN` and `DUTY_MAX` (by 1 or 5 %), for the linear map;
-    - `SETPOINT` (by 0.1 or 0.5 °C), for PI and PID without a thermostat as the source.
+    - `T_MIN` and `T_MAX` (by 0.1, 0.5, 5 or 10 °C), and `DUTY_MIN` and `DUTY_MAX` (by 1 or 5 %), for the linear map;
+    - `SETPOINT` (by 0.1, 0.5, 5 or 10 °C), for PI and PID without a thermostat as the source.
 
-    For example, `CGPM: INCREASE SETPOINT (+0.5)`. Two buttons can then work as "warmer" and "cooler".
+    For example, `CGPM: INCREASE SETPOINT (+0.5)`. Two buttons can then work as "warmer" and "cooler". The 5 and 10 °C steps need firmware 1.9.64 or newer.
 
 The on/off state is saved. After a restart, a switched-off controller stays off and leaves its destination as it is, so you can keep controlling a fan or heater by hand meanwhile.
 
