@@ -51,6 +51,15 @@ enum TftLpAnim : uint8_t {
   TFT_LP_ANIM_COUNT
 };
 
+// Where a text (left / center / right) or the content (top / center / bottom)
+// stands; 0 = as the block lays it out itself
+enum TftLpAlign : uint8_t {
+  TFT_LP_ALIGN_AUTO = 0,
+  TFT_LP_ALIGN_START,                // left, top
+  TFT_LP_ALIGN_CENTER,
+  TFT_LP_ALIGN_END                   // right, bottom
+};
+
 // All strings are '\0'-terminated UTF-8. Colours: 0 = default, otherwise
 // 0x01RRGGBB. Icons: 0 = none, otherwise an id from tftIconByName().
 // Zeroed memory is a valid empty block of every type.
@@ -136,6 +145,9 @@ struct TftLpBlock {
   uint8_t  font;                     // 14, 16, 22, 28 (value: 48), 0 = default
   uint8_t  title_font;               // 14, 16 or 22, 0 = default (14)
   uint32_t title_color;
+  uint8_t  align;                    // TftLpAlign, of every text without its own
+  uint8_t  title_align, value_align, sub_align, sub2_align;
+  uint8_t  valign;                   // TftLpAlign, of the content below the title
   uint16_t stale_s;                  // greyed when not updated for so long, 0 = never
   uint32_t rev;                      // set by the store, unique per update
   uint32_t updated_s;                // uptime of the last update, set by the store

@@ -26,6 +26,7 @@ void Z2S_luaTftClearPages() {}
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <utility>
 
 #include "src/tft/tft_pages.h"
 
@@ -50,6 +51,13 @@ constexpr Name TYPES[] = {
 constexpr Name ANIMS[] = {
   {"pulse", TFT_LP_ANIM_PULSE}, {"blink", TFT_LP_ANIM_BLINK}, {"spin", TFT_LP_ANIM_SPIN},
   {"weather", TFT_LP_ANIM_WEATHER},
+};
+
+constexpr Name ALIGNS[] = {
+  {"left", TFT_LP_ALIGN_START}, {"center", TFT_LP_ALIGN_CENTER}, {"right", TFT_LP_ALIGN_END},
+};
+constexpr Name VALIGNS[] = {
+  {"top", TFT_LP_ALIGN_START}, {"center", TFT_LP_ALIGN_CENTER}, {"bottom", TFT_LP_ALIGN_END},
 };
 
 // the accent palette of the display
@@ -184,6 +192,18 @@ void getAnim(lua_State* L, int t, uint8_t& dst) {
   lua_pop(L, 1);
 }
 
+// Alignment: a name from the table, false = default
+template <size_t N>
+void getAlign(lua_State* L, int t, const char* key, uint8_t& dst, const Name (&names)[N],
+              const char* allowed) {
+  if (lua_getfield(L, t, key) != LUA_TNIL) {
+    const Name* n = (lua_type(L, -1) == LUA_TSTRING) ? find(names, lua_tostring(L, -1)) : nullptr;
+    if (!n && lua_toboolean(L, -1)) luaL_error(L, "tft: %s must be %s", key, allowed);
+    dst = n ? static_cast<uint8_t>(n->v) : static_cast<uint8_t>(TFT_LP_ALIGN_AUTO);
+  }
+  lua_pop(L, 1);
+}
+
 // Pushes the array t[key]; false (nothing pushed) when the field is absent.
 // n = its length, at most max; false in the script = empty array.
 bool pushArray(lua_State* L, int t, const char* key, int max, int& n) {
@@ -209,13 +229,13 @@ int pushRow(lua_State* L, int i, const char* key) {
 constexpr const char* FIELDS[TFT_LP_TYPE_COUNT] = {
   "",
 #define Z2S_TFT_COMMON "id|type|at|title|title_color|title_font|stale|"
-  Z2S_TFT_COMMON "value|change|sub|sub2|icon|anim|color|font",
-  Z2S_TFT_COMMON "rows|font",
-  Z2S_TFT_COMMON "cards|font",
+  Z2S_TFT_COMMON "value|change|sub|sub2|icon|anim|color|font|align|title_align|value_align|sub_align|sub2_align|valign",
+  Z2S_TFT_COMMON "rows|font|title_align|valign",
+  Z2S_TFT_COMMON "cards|font|align|title_align",
   Z2S_TFT_COMMON "series|x|icons|mark|note",
-  Z2S_TFT_COMMON "items|font|gap",
-  Z2S_TFT_COMMON "sub|icon|anim|color",
-  Z2S_TFT_COMMON "src|sub",
+  Z2S_TFT_COMMON "items|font|gap|align|title_align|valign",
+  Z2S_TFT_COMMON "sub|icon|anim|color|align|title_align|sub_align|valign",
+  Z2S_TFT_COMMON "src|sub|align|title_align|sub_align|valign",
 #undef Z2S_TFT_COMMON
 };
 constexpr const char* WHAT[TFT_LP_TYPE_COUNT] = {
@@ -403,6 +423,12 @@ void readBlock(lua_State* L, int t, TftLpBlock& b) {
   getFont(L, t, "title_font", b.title_font, TITLE, "14, 16 or 22");
   if (b.type == TFT_LP_VALUE) getFont(L, t, "font", b.font, SIZES, "14, 16, 22, 28 or 48");
   else                        getFont(L, t, "font", b.font, TEXT, "14, 16, 22 or 28");
+  // checkKeys() let through only those this type has
+  for (const auto& a : {std::pair<const char*, uint8_t*>{"align", &b.align},
+                        {"title_align", &b.title_align}, {"value_align", &b.value_align},
+                        {"sub_align", &b.sub_align}, {"sub2_align", &b.sub2_align}})
+    getAlign(L, t, a.first, *a.second, ALIGNS, "left, center or right");
+  getAlign(L, t, "valign", b.valign, VALIGNS, "top, center or bottom");
   if (lua_getfield(L, t, "stale") != LUA_TNIL) {
     const lua_Number s = (lua_type(L, -1) == LUA_TNUMBER) ? lua_tonumber(L, -1) : 0;
     b.stale_s = (s < 0) ? 0 : (s > 65535) ? 65535 : static_cast<uint16_t>(s);

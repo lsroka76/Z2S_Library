@@ -531,6 +531,15 @@ static int luaPages(const char* dir) {
     page(6); shot(dir, n);
   }
 
+  // align, title_align, value_align, sub_align, sub2_align, valign
+  simLuaLoad("lua/align.lua");
+  for (int i = 1; i <= 12; ++i) {
+    char n[16];
+    snprintf(n, sizeof(n), "align%02d", i);
+    simLuaEvent("tick1");
+    page(6); shot(dir, n);
+  }
+
   // twelve pages: hold Pages for the list, open the last one, tap its block
   simLuaLoad("lua/pages12.lua");
   run(300);

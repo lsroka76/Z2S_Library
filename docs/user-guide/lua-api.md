@@ -252,6 +252,38 @@ And the fields of its type (all optional):
 - **Wind direction:** `"wind:230"`, the direction in degrees the wind comes from. The arrow points where it blows.
 - **Symbols, drawn in `color`:** `"bolt"`, `"bulb"`, `"fire"`, `"water"`, `"plug"`, `"clock"`, `"walk"`, `"door-open"`, `"door-closed"`, `"chip"`, `"home"`, `"bell"`, `"warning"`, `"ok"`, `"close"`, `"wifi"`, `"battery"`, `"up"`, `"down"`, `"refresh"`, `"envelope"`, `"trash"`, `"list"`, `"power"`, `"charge"`.
 
+### Alignment
+
+From 1.9.58 a script can say where the texts of a block stand. All fields are optional; without them a block looks as before, and `false` goes back to that.
+
+```lua
+z2s.tft_page(1, {title = "Calendar", blocks = {
+  {id = "day",  type = "value", at = {1, 1, 4, 2}, align = "center", title = "Friday", value = "25.12", sub = "Christmas Day"},
+  {id = "note", type = "text",  at = {1, 3, 4, 2}, align = "center", valign = "center", items = {"Shops are closed today"}},
+}})
+```
+
+| Field | Values | What it moves |
+| --- | --- | --- |
+| `align` | `"left"`, `"center"`, `"right"` | Every text of the block that has no field of its own below |
+| `title_align` | `"left"`, `"center"`, `"right"` | The heading |
+| `value_align` | `"left"`, `"center"`, `"right"` | The value |
+| `sub_align`, `sub2_align` | `"left"`, `"center"`, `"right"` | The small lines |
+| `valign` | `"top"`, `"center"`, `"bottom"` | Everything below the heading, up or down together |
+
+| Block | Fields it takes |
+| --- | --- |
+| `value` | all of them |
+| `text` | `align` (the texts; `time` stays on the left), `title_align`, `valign` |
+| `list` | `title_align`, `valign` |
+| `cards` | `align` (inside every card), `title_align` |
+| `icon`, `image` | `align` (also moves the icon or picture), `title_align`, `sub_align`, `valign` |
+| `chart` | none |
+
+- In a `value` block with an icon, the texts are aligned in the space beside it. When the value and its lines go to the same side, the icon goes with them.
+- A `value` block one row high and at least two columns wide keeps its value on the right of the texts. A value on its own there, without title and lines, can stand anywhere.
+- `align` in a `text` block also applies to every line of a wrapped text.
+
 ### Images
 
 Upload pictures (a logo, a photo, a floor plan) in the TFT editor: open `TFT Display` in the web GUI, then **Images** > **Add image...**. Give the picture a name and a size; the browser scales it. A script shows it by that name:
