@@ -123,6 +123,10 @@ z2s.tft_page(page 1..12, {title=, title_color=, blocks={{id=, type=, at={col,row
   on a 4x4 grid, no overlap. Call once at top level. z2s.tft_page(page) clears it.
   Any block: title_color, title_font=14|16|22 (default 14). value, list, cards, text: font=14|16|22|28
   (value also 48 = upper limit; list: size of the values; bigger = fewer rows; default automatic).
+  Alignment (1.9.58+, false = default): align, title_align, value_align, sub_align, sub2_align =
+  "left"|"center"|"right" (align = all texts without their own field), valign="top"|"center"|"bottom"
+  (content below the title). value: all; text: align, title_align, valign; list: title_align, valign;
+  cards: align, title_align; icon, image: align, title_align, sub_align, valign; chart: none.
   type fields: value: value, change ("+1%"/"-1%"), sub, sub2, icon, anim, color;
   list: rows={{label,value,color=}} (8); cards: cards={{title=,value=,value2=,sub=,icon=,anim=,color=}} (8);
   chart: series={{data={},kind="line"|"bar",name=,color=,colors={},min=,max=,axis_step=,

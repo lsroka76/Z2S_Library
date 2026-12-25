@@ -13,7 +13,7 @@ z2s.tft_page(2, {title = "Zdjęcie", blocks = {
 
 z2s.on(z2s.GATEWAY, "tick1", function()
   z2s.tft_set(1, "big", {title = "Logo", sub = "z podpisem"})
-  z2s.tft_set(1, "photo", {title = false, sub = false})
+  z2s.tft_set(1, "photo", {title = false, sub = false, align = "right", valign = "bottom"})
   z2s.tft_set(1, "small", {src = false})
 end)
 
