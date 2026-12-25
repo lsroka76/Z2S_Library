@@ -68,7 +68,17 @@ class Z2S_LuaEngine {
   // S3 (PSRAM, freed after): the parser needs 4-4.5 x the script size, so it
   // gets 6 x the size of the script, but at least SYNTAX_CHECK_ARENA_BYTES
   static constexpr size_t   SYNTAX_CHECK_ARENA_BYTES = (LEAN ? 24 : 192) * 1024;
-  static constexpr size_t   MAX_SCRIPT_BYTES         = (LEAN ? 12 : 64) * 1024;
+  // The largest script: C6 12 KB, S3 with 2 MB of PSRAM 64 KB, with 8 MB 128 KB.
+  // The arena goes with it (Z2S_LUA_ARENA_KB / Z2S_LUA_ARENA_SMALL_KB).
+  static constexpr size_t   MAX_SCRIPT_BYTES         = (LEAN ? 12 : 128) * 1024;
+  static constexpr size_t   MAX_SCRIPT_BYTES_SMALL   = (LEAN ? 12 : 64) * 1024;
+  static bool   smallPsram();      // S3 with less than 4 MB of PSRAM
+  static size_t maxScriptBytes() { // the limit of this board; use this one
+    return smallPsram() ? MAX_SCRIPT_BYTES_SMALL : MAX_SCRIPT_BYTES;
+  }
+  // how long a save waits for the syntax check
+  static constexpr uint32_t SYNTAX_WAIT_MS           = 2000;
+  static constexpr uint32_t SYNTAX_WAIT_BIG_MS       = 4000;  // over 64 KB
   static constexpr size_t   MSG_QUEUE_DEPTH          = LEAN ? 16 : 32;
   static constexpr size_t   CONSOLE_BUF_SIZE         = LEAN ? 768 : 1024;
   // S3 scripts used 2.4-4 KB of 12 KB; LUAI_MAXCCALLS 32 bounds C recursion
@@ -333,7 +343,7 @@ class Z2S_LuaEngine {
   uint32_t   _auto_ok_since_ms = 0;      // heap good since (0 = not good)
   uint32_t   _auto_window_ms   = 0;      // start of the 24 h window (0 = none)
   uint32_t   _auto_last_ms     = 0;      // last sample      // consecutive low samples  // lean: syntax check closed the VM   // VM heap right after the last full collect
-  char*      _script_buf = nullptr;  // S3: 64 KB + 1 in PSRAM, allocated once; lean: script size + 1, only while compiling
+  char*      _script_buf = nullptr;  // S3: 64 or 128 KB + 1 in PSRAM, allocated once; lean: script size + 1, only while compiling
 
   // Synchronized status & console telemetry
   portMUX_TYPE  _stats_mux          = portMUX_INITIALIZER_UNLOCKED;

@@ -60,32 +60,37 @@ static constexpr const char* STYLE_CONSOLE =
 
 // Single-quoted HTML (0 double quotes / 0 newlines => 0 JSON escape expansion).
 // Size: ~1,064 B -> ~1,210 B with /api/ui JSON envelope (< 1,360 B s_batch_buf).
+#define Z2S_LUA_EDITOR_HTML(MAX_STR) \
+    "<textarea id='le' rows='24' maxlength='" MAX_STR "' spellcheck='false' " \
+    "placeholder='Lua script...' " \
+    "onfocus='if(!this.dataset.l){this.dataset.l=1;if(!this.value)document.getElementById(`ll`).click()}' " \
+    "oninput='document.getElementById(`ls`).textContent=this.value.length+`/" MAX_STR " B`'>" \
+    "</textarea>" \
+    "<div style='display:flex;gap:8px;align-items:center;margin-top:8px'>" \
+    "<button type='button' class='z2s-btn emerald' style='width:auto' " \
+    "onclick='let g=i=>document.getElementById(i),s=g(`ls`);s.textContent=`Saving...`;" \
+    "fetch(`/api/lua/script`,{method:`POST`,headers:{[`Content-Type`]:`text/x-lua`},body:g(`le`).value})" \
+    ".then(r=>r.text()).then(t=>s.textContent=t).catch(()=>s.textContent=`Err`)'>" \
+    "Save &" "amp; Reload</button>" \
+    "<button id='ll' type='button' class='z2s-btn' style='width:auto' " \
+    "onclick='let g=i=>document.getElementById(i),s=g(`ls`);s.textContent=`Loading...`;" \
+    "fetch(`/api/lua/script`).then(r=>r.text()).then(t=>{let e=g(`le`);" \
+    "e.value=t;e.dataset.l=1;s.textContent=t.length+` B`}).catch(()=>s.textContent=`Err`)'>" \
+    "Load</button>" \
+    "<span id='ls' style='font:12px monospace'>Ready</span></div>"
+
 #if Z2S_LUA_LEAN
-  #define Z2S_LUA_MAX_SCRIPT_STR "12288"
+static const char LUA_EDITOR_HTML[]       PROGMEM = Z2S_LUA_EDITOR_HTML("12288");
 #else
-  #define Z2S_LUA_MAX_SCRIPT_STR "65536"
+static const char LUA_EDITOR_HTML[]       PROGMEM = Z2S_LUA_EDITOR_HTML("131072");
+static const char LUA_EDITOR_HTML_SMALL[] PROGMEM = Z2S_LUA_EDITOR_HTML("65536");  // 2 MB of PSRAM
 #endif
-static const char LUA_EDITOR_HTML[] PROGMEM =
-    "<textarea id='le' rows='24' maxlength='" Z2S_LUA_MAX_SCRIPT_STR "' spellcheck='false' "
-    "placeholder='Lua script...' "
-    "onfocus='if(!this.dataset.l){this.dataset.l=1;if(!this.value)document.getElementById(`ll`).click()}' "
-    "oninput='document.getElementById(`ls`).textContent=this.value.length+`/" Z2S_LUA_MAX_SCRIPT_STR " B`'>"
-    "</textarea>"
-    "<div style='display:flex;gap:8px;align-items:center;margin-top:8px'>"
-    "<button type='button' class='z2s-btn emerald' style='width:auto' "
-    "onclick='let g=i=>document.getElementById(i),s=g(`ls`);s.textContent=`Saving...`;"
-    "fetch(`/api/lua/script`,{method:`POST`,headers:{[`Content-Type`]:`text/x-lua`},body:g(`le`).value})"
-    ".then(r=>r.text()).then(t=>s.textContent=t).catch(()=>s.textContent=`Err`)'>"
-    "Save &" "amp; Reload</button>"
-    "<button id='ll' type='button' class='z2s-btn' style='width:auto' "
-    "onclick='let g=i=>document.getElementById(i),s=g(`ls`);s.textContent=`Loading...`;"
-    "fetch(`/api/lua/script`).then(r=>r.text()).then(t=>{let e=g(`le`);"
-    "e.value=t;e.dataset.l=1;s.textContent=t.length+` B`}).catch(()=>s.textContent=`Err`)'>"
-    "Load</button>"
-    "<span id='ls' style='font:12px monospace'>Ready</span></div>";
 
 static_assert(sizeof(LUA_EDITOR_HTML) < 1120,
               "LUA_EDITOR_HTML must fit inside Z2S_ESPUI s_batch_buf[1360] with JSON envelope");
+static_assert(Z2S_LuaEngine::MAX_SCRIPT_BYTES == (Z2S_LUA_LEAN ? 12288 : 131072) &&
+              Z2S_LuaEngine::MAX_SCRIPT_BYTES_SMALL == (Z2S_LUA_LEAN ? 12288 : 65536),
+              "the editor's limits must match the engine's");
 
 uint16_t s_tab_lua            = Control::noParent;
 uint16_t s_lbl_safemode       = Control::noParent;
@@ -360,11 +365,11 @@ void Z2S_buildLuaWebGUI() {
 
   if (!s_http_get_buf) {
     s_http_get_buf = static_cast<char*>(
-        z2s_gui_malloc(Z2S_LuaEngine::MAX_SCRIPT_BYTES + 1));
+        z2s_gui_malloc(Z2S_LuaEngine::maxScriptBytes() + 1));
   }
   if (!s_http_post_buf) {
     s_http_post_buf = static_cast<char*>(
-        z2s_gui_malloc(Z2S_LuaEngine::MAX_SCRIPT_BYTES + 1));
+        z2s_gui_malloc(Z2S_LuaEngine::maxScriptBytes() + 1));
   }
 #endif
 
@@ -425,8 +430,14 @@ void Z2S_buildLuaWebGUI() {
 #endif
 
   // 3. Script Editor Card (static Flash DROM pointer -> 0 RAM copy)
+#if Z2S_LUA_LEAN
+  const char* editor_html = LUA_EDITOR_HTML;
+#else
+  const char* editor_html =
+      Z2S_LuaEngine::smallPsram() ? LUA_EDITOR_HTML_SMALL : LUA_EDITOR_HTML;
+#endif
   s_lbl_editor = ESPUI.addControl(
-      Control::Type::Label, "Lua Script Editor", LUA_EDITOR_HTML,
+      Control::Type::Label, "Lua Script Editor", editor_html,
       Control::Color::Dark, s_tab_lua);
   ESPUI.setPanelWide(s_lbl_editor, true);
   ESPUI.setElementStyle(s_lbl_editor, STYLE_EDITOR_WRAP);
@@ -512,7 +523,7 @@ void Z2S_registerLuaHttpEndpoints() {
 
         size_t len = 0;
         Z2S_LuaEngine::instance().readStoredScript(
-            s_http_get_buf, Z2S_LuaEngine::MAX_SCRIPT_BYTES + 1, len);
+            s_http_get_buf, Z2S_LuaEngine::maxScriptBytes() + 1, len);
         s_http_get_len = len;
         xSemaphoreGive(s_get_mtx);
 
@@ -576,7 +587,10 @@ void Z2S_registerLuaHttpEndpoints() {
 #endif
         if (overflow) {
           xSemaphoreGive(s_post_mtx);
-          request->send(413, "text/plain", "Error: script exceeds " Z2S_LUA_MAX_SCRIPT_STR " B");
+          char msg[48];
+          snprintf(msg, sizeof(msg), "Error: script exceeds %u B",
+                   static_cast<unsigned>(Z2S_LuaEngine::maxScriptBytes()));
+          request->send(413, "text/plain", msg);
           return;
         }
 
@@ -653,7 +667,7 @@ void Z2S_registerLuaHttpEndpoints() {
           request->onDisconnect([request]() {
             if (s_post_owner == request) releasePostBuf();  // aborted upload
           });
-          if (total > Z2S_LuaEngine::MAX_SCRIPT_BYTES) {
+          if (total > Z2S_LuaEngine::maxScriptBytes()) {
             s_post_overflow = true;  // answered with 413
           } else {
             s_http_post_buf = static_cast<char*>(malloc(total + 1));
@@ -677,11 +691,11 @@ void Z2S_registerLuaHttpEndpoints() {
 
         if (index == 0) {
           s_http_post_len = 0;
-          s_post_overflow = (total > Z2S_LuaEngine::MAX_SCRIPT_BYTES);
+          s_post_overflow = (total > Z2S_LuaEngine::maxScriptBytes());
         }
 
         if (s_post_overflow ||
-            (index + len) > Z2S_LuaEngine::MAX_SCRIPT_BYTES) {
+            (index + len) > Z2S_LuaEngine::maxScriptBytes()) {
           s_post_overflow = true;
           xSemaphoreGive(s_post_mtx);
           return;
@@ -776,7 +790,7 @@ void Z2S_loopLuaWebGUI(bool force) {
         luaStateName(st.state),
         st.autostart_enabled ? "ON" : "OFF",
         static_cast<unsigned>(st.script_size),
-        static_cast<unsigned>(Z2S_LuaEngine::MAX_SCRIPT_BYTES),
+        static_cast<unsigned>(Z2S_LuaEngine::maxScriptBytes()),
         static_cast<unsigned>(st.used_bytes),
         static_cast<unsigned>(st.peak_bytes),
         static_cast<unsigned>(st.arena_bytes),

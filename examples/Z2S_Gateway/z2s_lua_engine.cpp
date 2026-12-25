@@ -639,6 +639,16 @@ void Z2S_LuaEngine::reserveEarly() {
 #endif
 }
 
+bool Z2S_LuaEngine::smallPsram() {
+#if Z2S_LUA_LEAN
+  return true;
+#else
+  static const bool small =
+      heap_caps_get_total_size(MALLOC_CAP_SPIRAM) < 4U * 1024U * 1024U;
+  return small;
+#endif
+}
+
 bool Z2S_LuaEngine::begin() {
   if (_started) return true;
 
@@ -666,7 +676,7 @@ bool Z2S_LuaEngine::begin() {
   }
 #else
   // a board with 2 MB of PSRAM shares it with the TFT: smaller arena
-  if (heap_caps_get_total_size(MALLOC_CAP_SPIRAM) < 4U * 1024U * 1024U) {
+  if (smallPsram()) {
     _arena_bytes = Z2S_LUA_ARENA_SMALL_KB * 1024U;
   }
   _ctx.slab_bytes       = _arena_bytes;
@@ -674,7 +684,7 @@ bool Z2S_LuaEngine::begin() {
   _ctx.slab_ptr = heap_caps_aligned_alloc(
       8, _arena_bytes, Z2S_LUA_MALLOC_CAPS);
   _script_buf = static_cast<char*>(heap_caps_malloc(
-      MAX_SCRIPT_BYTES + 1, Z2S_LUA_MALLOC_CAPS));
+      maxScriptBytes() + 1, Z2S_LUA_MALLOC_CAPS));
 
   if (!_ctx.slab_ptr || !_script_buf) {
     log_e("[LUA] PSRAM allocation failed (arena=%p, buf=%p)",
@@ -754,11 +764,11 @@ bool Z2S_LuaEngine::validateSyntax(
     if (err_out && err_cap > 0) snprintf(err_out, err_cap, "Empty script");
     return false;
   }
-  if (len > MAX_SCRIPT_BYTES) {
+  if (len > maxScriptBytes()) {
     if (err_out && err_cap > 0) {
       snprintf(err_out, err_cap, "Script too large (%u / %u B)",
                static_cast<unsigned>(len),
-               static_cast<unsigned>(MAX_SCRIPT_BYTES));
+               static_cast<unsigned>(maxScriptBytes()));
     }
     return false;
   }
@@ -833,11 +843,13 @@ bool Z2S_LuaEngine::validateSyntax(
   }
 
   bool finished = false;
+  const uint32_t wait_ms =
+      (len > MAX_SCRIPT_BYTES_SMALL) ? SYNTAX_WAIT_BIG_MS : SYNTAX_WAIT_MS;
   const uint32_t wait_start = millis();
   for (;;) {
     const uint32_t waited = millis() - wait_start;
-    if (waited >= 2000 ||
-        xSemaphoreTake(_syntax_done_sem, pdMS_TO_TICKS(2000 - waited)) != pdTRUE) {
+    if (waited >= wait_ms ||
+        xSemaphoreTake(_syntax_done_sem, pdMS_TO_TICKS(wait_ms - waited)) != pdTRUE) {
       break;
     }
     taskENTER_CRITICAL(&_stats_mux);
@@ -1037,9 +1049,11 @@ bool Z2S_LuaEngine::saveAndReload(const char* src, size_t len) {
 bool Z2S_LuaEngine::saveScript(const char* src, size_t len) {
   if (!_started || !_msg_queue) return false;
   if (!src || len == 0) return false;
-  if (len > MAX_SCRIPT_BYTES) {
+  if (len > maxScriptBytes()) {
     setErrorStatus(Z2S_LuaState::ERROR,
-                   LEAN ? "script exceeds 12 KB limit" : "script exceeds 64 KB limit");
+                   LEAN           ? "script exceeds 12 KB limit"
+                   : smallPsram() ? "script exceeds 64 KB limit"
+                                  : "script exceeds 128 KB limit");
     return false;
   }
 
@@ -1198,7 +1212,7 @@ bool Z2S_LuaEngine::readStoredScript(
   size_t sz = Z2S_getFileSizeWithCRC(SCRIPT_FILE, &primary_st);
 
   if (primary_st == Z2S_FsLoadResult::OK && sz > 0 && sz < dst_cap &&
-      sz <= MAX_SCRIPT_BYTES) {
+      sz <= maxScriptBytes()) {
     primary_st = Z2S_loadFileWithCRCEx(
         SCRIPT_FILE, reinterpret_cast<uint8_t*>(dst), sz);
     if (primary_st == Z2S_FsLoadResult::OK) {
@@ -1212,7 +1226,7 @@ bool Z2S_LuaEngine::readStoredScript(
     Z2S_FsLoadResult bak_st = Z2S_FsLoadResult::NOT_FOUND;
     size_t bak_sz = Z2S_getFileSizeWithCRC(SCRIPT_BAK_FILE, &bak_st);
     if (bak_st == Z2S_FsLoadResult::OK && bak_sz > 0 && bak_sz < dst_cap &&
-        bak_sz <= MAX_SCRIPT_BYTES) {
+        bak_sz <= maxScriptBytes()) {
       bak_st = Z2S_loadFileWithCRCEx(
           SCRIPT_BAK_FILE, reinterpret_cast<uint8_t*>(dst), bak_sz);
       if (bak_st == Z2S_FsLoadResult::OK) {
@@ -1236,8 +1250,8 @@ char* Z2S_LuaEngine::readStoredScriptAlloc(size_t& out_len, bool* oom) {
   // room for the backup too: readStoredScript() falls back to it
   size_t cap = Z2S_getFileSizeWithCRC(SCRIPT_FILE);
   size_t bak = Z2S_getFileSizeWithCRC(SCRIPT_BAK_FILE);
-  if (cap == 0 || cap > MAX_SCRIPT_BYTES) cap = 0;
-  if (bak > MAX_SCRIPT_BYTES) bak = 0;
+  if (cap > maxScriptBytes()) cap = 0;
+  if (bak > maxScriptBytes()) bak = 0;
   for (size_t want : {cap, bak}) {
     if (want == 0) continue;
     char* buf = static_cast<char*>(heap_caps_malloc(want + 1, Z2S_LUA_MALLOC_CAPS));
@@ -2116,7 +2130,7 @@ bool Z2S_LuaEngine::identifyStoredScript() {
   HashCtx h{0, 0};
   if (Z2S_loadFileWithCRCStream(SCRIPT_FILE, hashConsumer, &h) ==
           Z2S_FsLoadResult::OK &&
-      h.len > 0 && h.len <= MAX_SCRIPT_BYTES) {
+      h.len > 0 && h.len <= maxScriptBytes()) {
     _src_len = h.len;
     _src_fnv = h.fnv;
     return true;
@@ -2125,7 +2139,7 @@ bool Z2S_LuaEngine::identifyStoredScript() {
 #if Z2S_LUA_LEAN
   return scriptSource() != nullptr;
 #else
-  if (!readStoredScript(_script_buf, MAX_SCRIPT_BYTES + 1, _src_len) ||
+  if (!readStoredScript(_script_buf, maxScriptBytes() + 1, _src_len) ||
       _src_len == 0) {
     return false;
   }
