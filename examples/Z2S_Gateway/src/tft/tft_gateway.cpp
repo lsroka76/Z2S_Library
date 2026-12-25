@@ -12,6 +12,7 @@
 #include "tft_gateway.h"
 #include "tft_driver.h"
 #include "tft_images.h"
+#include "tft_remote.h"
 #include "tft_z2s_bridge.h"
 
 // A layout uploaded by the web editor waits here (PSRAM) until loopTask
@@ -30,7 +31,10 @@ void tftGatewaySetup(bool config_mode) {
   }
 
   if (config_mode) tftBridgeSetConfigMode();
-  else             tftImagesBegin();
+  else {
+    tftImagesBegin();
+    tftRemoteBegin();
+  }
 
   TftDisplaySettings d;
   tftConfigCopyDisplayOut(d);
@@ -50,11 +54,13 @@ void tftGatewayLoop() {
   }
   tftBridgeConfigModeLoop();
   tftImagesLoop();
+  tftRemoteLoop();
 
   if (s_pending.load(std::memory_order_relaxed)) {
     TftConfigFile* cfg = s_pending.exchange(nullptr, std::memory_order_acquire);
     if (tftConfigCommit(*cfg)) {
       log_i("[TFT] new layout stored");
+      tftRemoteLayoutChanged();
     } else {
       log_e("[TFT] storing the new layout failed");
     }

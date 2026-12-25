@@ -60,6 +60,22 @@ Without a key, gateways use the older commands on TCP port 1234, as before. They
 
 A new gateway, set up for the first time with firmware 1.9.54 or newer, starts with `Accept old TCP commands` off. Turn it on if an older gateway, or one without a key, has to send commands to it.
 
+### Channels of another gateway on the TFT display
+
+From firmware 1.9.59, a gateway with the 3.5" TFT display can show channels of up to 4 other Z2S gateways as normal tiles. It shows states only: a tap on such a tile doesn't switch anything yet.
+
+1. Enter the same link key on every gateway (see [Gateway link](#gateway-link)). All of them need firmware 1.9.59 or newer; the other gateways need no display and no other settings.
+2. On the gateway with the display, open `TFT Display` (or `http://<gateway>/tft`). Under `Other gateways`, enter the mDNS name or IP address of each gateway and click `Save gateways`.
+3. In a slot of a custom page, choose the `Gateway`, then the `Channel`. The editor asks the other gateway for its channels, which takes a few seconds. Click `Save to gateway`.
+
+Good to know:
+
+- A change arrives within a second or two. A single channel is sent at most once a second.
+- When a gateway doesn't answer for about a minute, its tiles turn grey and say why: `no connection`, `gateway not found`, `old firmware there` or `no link key`. They come back by themselves.
+- One display shows at most 64 different channels of each gateway. A gateway sends its channels to at most 2 displays.
+- The Home view, the night clock and the Devices view show only the gateway's own channels.
+- The states are signed, not encrypted: someone in your network can read them.
+
 ## DS18B20 thermometers
 
 DS18B20 sensors share one data wire, the **1-Wire bus**. Each sensor has its own fixed 64-bit address, so many of them can hang on one GPIO pin. The gateway gives each sensor its own Supla thermometer channel.

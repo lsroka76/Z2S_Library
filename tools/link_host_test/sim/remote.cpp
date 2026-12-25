@@ -67,3 +67,10 @@ int main(int, char **v) {
   printf("%s: %s (longest loop %u ms)\n", v[1], failed ? "FAILED" : "ok", longest);
   return failed != 0;
 }
+
+// Channels on displays: test_share_core.cpp
+bool Z2S_isShareCommand(const uint8_t *, size_t) { return false; }
+bool Z2S_isShareId(uint16_t) { return false; }
+z2s_link::Status Z2S_shareReceived(uint32_t, const uint8_t *, size_t) { return z2s_link::Status::BAD; }
+void Z2S_shareFinished(uint16_t, z2s_link::Result) {}
+void Z2S_shareLoop() {}

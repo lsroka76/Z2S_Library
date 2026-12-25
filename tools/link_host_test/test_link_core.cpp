@@ -137,8 +137,8 @@ static void basics() {
   size_t had = b.got.size();
   for (int k = 0; k < MAX_OUT; k++) CHECK(a.post(20 + k, k % 2 ? "b" : "dead", k));
   CHECK(!a.post(40, "b", 1));
-  run(net, {&a, &b}, 400); CHECK(b.got.size() == had + 6);
-  run(net, {&a, &b}, 32000); CHECK(a.e->pending() == 0 && a.results[20] == Result::TIMEOUT);
+  run(net, {&a, &b}, 400); CHECK(b.got.size() == had + MAX_OUT / 2);
+  run(net, {&a, &b}, 6000 * MAX_OUT / 2); CHECK(a.e->pending() == 0 && a.results[20] == Result::TIMEOUT);
   // two names of one gateway keep the order
   had = b.got.size(); a.post(50, "b", 1); a.post(51, "b2", 2); a.post(52, "b", 3); run(net, {&a, &b}, 500);
   CHECK(b.got.size() == had + 3 && b.got[had].v.i == 1 && b.got[had + 2].v.i == 3);

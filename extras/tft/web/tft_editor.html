@@ -67,6 +67,12 @@ button:disabled{opacity:.5;cursor:default}
 <p class="muted">For the screensaver (choose it under Display; a logo usually needs 10-20 % brightness) and for Lua pages: {type = "image", src = "name"}. The browser scales the picture, the gateway stores it at once, without "Save to gateway".</p>
 </section>
 <section>
+<h2>Other gateways</h2>
+<div class="grid" id="gws"></div>
+<p><button id="bGw">Save gateways</button> <span id="gst" class="muted"></span></p>
+<p class="muted">Tiles can show channels of up to 4 other Z2S gateways in your network (states only, no control yet). Enter the mDNS name or IP address of each. All gateways need this firmware version or newer and the same key in the Gateway Link panel (Gateway tab).</p>
+</section>
+<section>
 <h2>Custom pages</h2>
 <div class="tabs" id="tabs"></div>
 <div id="page"></div>
@@ -111,8 +117,33 @@ function num(v,min,max,cb){const i=el("input",{type:"number",min:min,max:max,val
 function txt(v,n,cb){const i=el("input",{type:"text",value:v,placeholder:"(channel name)"});i.oninput=()=>{cb(i.value);mark();if(i.dataset.p)drawPreview()};
  i.onchange=()=>{let b=te.encode(i.value);if(b.length>n-1){st("Text cut to "+(n-1)+" bytes","#f59e0b")}};return i}
 function ck(t,on,cb){const c=el("input",{type:"checkbox",checked:on});c.onchange=()=>{cb(c.checked);mark()};return el("label",{className:"ck"},c,t)}
-function chOpts(none){const o=[[255,none||"(none)"]];for(const c of chans)o.push([c.ch,"#"+c.ch+" "+c.name+(c.dev?" - "+c.dev:"")+" ["+(KIND[c.kind]||"?")+"]"]);return o}
-function chName(ch){if(ch==255)return"";const c=chMap[ch];return c?c.name:"#"+ch+" missing"}
+function chOpts(none,gw){const o=[[255,none||"(none)"]];for(const c of gw?rch[gw]||[]:chans)o.push([c.ch,"#"+c.ch+" "+c.name+(c.dev?" - "+c.dev:"")+" ["+(KIND[c.kind]||"?")+"]"]);return o}
+function chGet(ch,gw){return gw?(rch[gw]||[]).find(c=>c.ch==ch):chMap[ch]}
+function chName(ch,gw){if(ch==255)return"";const c=chGet(ch,gw);return c&&c.name?c.name:gw?"channel "+ch:"#"+ch+" missing"}
+
+// ---- other gateways --------------------------------------------------------
+// rch[n]: channels of gateway n, once they were asked for
+let gws={key:0,gateways:[]},rch={},rst={};
+function gwName(n){const g=gws.gateways[n-1];return g&&g.host||"gateway "+n}
+function gst(t,c){const s=$("gst");s.textContent=t;s.style.color=c||""}
+async function loadGws(){const r=await fetch("/api/tft/gateways",{cache:"no-store"});if(!r.ok)throw"HTTP "+r.status;gws=await r.json()}
+function drawGws(){const d=$("gws");d.innerHTML="";
+ gws.gateways.forEach((g,k)=>{const i=el("input",{type:"text",value:g.host,placeholder:"name or address",maxLength:40});i.dataset.g=1;
+  d.append(el("label",null,"Gateway "+(k+1)+(g.used?" - "+(g.trouble||"connected"):""),i))});
+ if(!gws.key&&gws.gateways.some(g=>g.host))gst("No link key on this gateway yet (Gateway tab, Gateway Link)","#f59e0b")}
+async function saveGws(){const q=new URLSearchParams();document.querySelectorAll("#gws input").forEach((i,k)=>q.set("g"+(k+1),i.value.trim()));
+ $("bGw").disabled=true;gst("Saving...");try{
+ const r=await fetch("/api/tft/gateways?"+q,{method:"POST"}),t=await r.text();if(!r.ok)throw t||("HTTP "+r.status);
+ await wait(500);await loadGws();rch={};rst={};gst("Saved","#22c55e");drawGws();drawPage()}
+ catch(e){gst("Save failed: "+e,"#ef4444")}$("bGw").disabled=false}
+let rbusy=Promise.resolve();
+// the gateway asks one other gateway at a time
+function loadRemote(n){if(rst[n]=="loading")return;rst[n]="loading";
+ rbusy=rbusy.then(async()=>{let ok=false;try{
+  for(let k=0;k<50&&!ok;k++){const r=await fetch("/api/tft/remote?gw="+n+(k?"":"&start=1"),{cache:"no-store"});if(!r.ok)break;
+   const j=await r.json();if(j.state==2){rch[n]=j.channels;ok=true}else if(j.state!=1)break;else await wait(400)}}catch(e){}
+  rst[n]=ok?"ok":"failed";if(buf)drawPage()})}
+$("bGw").onclick=saveGws;
 
 function drawDisplay(){const D=8,d=$("disp");d.innerHTML="";
  const f=[["Dim after (s, 0 = never)",num(u16(D),0,3600,v=>w16(D,v))],
@@ -134,31 +165,35 @@ function drawTabs(){const t=$("tabs");t.innerHTML="";for(let p=0;p<NP;p++){const
 function drawPreview(){const pv=$("prev");if(!pv)return;pv.innerHTML="";const o=PG+curPage*PGS,tp=u8(o);
  if(!tp){pv.append(el("div",{style:"left:120px;top:100px;width:240px;height:40px;text-align:center",textContent:"Page disabled"}));return}
  if(tp==5){pv.append(el("div",{style:"left:80px;top:90px;width:320px;height:64px;text-align:center;cursor:default"},el("b",{textContent:"Filled by the Lua script"}),"z2s.tft_page("+(curPage+1)+", {...})"));return}
- GEO[tp].forEach((g,s)=>{const b=so(curPage,s),ch=u8(b),kind=u8(b+2),lab=rstr(b+12,20);
-  let n=lab||chName(ch);if(kind==6)n=n||"Clock";if(kind==7)n=n||SYS[u8(b+9)]||"Action";
+ GEO[tp].forEach((g,s)=>{const b=so(curPage,s),ch=u8(b),kind=u8(b+2),lab=rstr(b+12,20),gw=u8(b+10);
+  let n=lab||chName(ch,gw);if(kind==6)n=n||"Clock";if(kind==7)n=n||SYS[u8(b+9)]||"Action";
   const d=el("div",{className:s==curSlot?"sel":"",style:`left:${g[0]}px;top:${g[1]}px;width:${g[2]}px;height:${g[3]}px`,on:{click:()=>{curSlot=s;drawPage()}}},
-   el("b",{textContent:n||"(empty)"}),ch!=255?"#"+ch+" "+(KIND[(chMap[ch]||{}).kind]||""):"");
+   el("b",{textContent:n||"(empty)"}),ch!=255?(gw?gwName(gw)+" ":"")+"#"+ch+" "+(KIND[(chGet(ch,gw)||{}).kind]||""):"");
   const c=u8(b+6);if(c)d.style.borderColor=["","#38bdf8","#22c55e","#f59e0b","#ef4444","#a78bfa","#f472b6","#2dd4bf","#e2e8f0"][c];
   pv.append(d)})}
 
-function drawSlot(s){const b=so(curPage,s),kind=u8(b+2),fs=u8(b+7);
+function drawSlot(s){const b=so(curPage,s),kind=u8(b+2),fs=u8(b+7),gw=u8(b+10);
  const g=el("div",{className:"grid"});
  const add=(t,i)=>g.append(el("label",null,t,i));
- add("Channel",sel(chOpts("(empty)"),u8(b),v=>{w8(b,v);drawPreview()}));
+ if(gw&&!rst[gw])loadRemote(gw);
+ if(kind<6&&(gw||gws.gateways.some(g=>g.host)))add("Gateway",sel([[0,"This gateway"],...gws.gateways.map((g,k)=>[k+1,g.host]).filter(o=>o[1]||o[0]==gw).map(o=>[o[0],o[1]||"(not set)"])],gw,
+  v=>{w8(b+10,v);w8(b,255);w8(b+1,255);drawPage()}));
+ add(gw&&rst[gw]!="ok"?(rst[gw]=="failed"?"Channel (no answer from "+gwName(gw)+")":"Channel (loading...)"):"Channel",sel(chOpts("(empty)",gw),u8(b),v=>{w8(b,v);drawPreview()}));
  add("Tile",sel(TILE.map((t,i)=>[i,t]),kind,v=>{w8(b+2,v);drawPage()}));
  if(kind==7){add("Action",sel(Object.entries(SYS).map(([k,v])=>[+k,v]),u8(b+9),v=>{w8(b+9,v);w8(b+3,4);drawPreview()}))}
  else if(kind!=6){
   add("Value",sel(Object.entries(FLD).filter(e=>e[0]!=15).map(([k,v])=>[+k,v]),fs&15,v=>w8(b+7,(u8(b+7)&0xF0)|v)));
   add("2nd line value",sel(Object.entries(FLD).map(([k,v])=>[+k,v]),fs>>4,v=>w8(b+7,(u8(b+7)&15)|(v<<4))));
-  add("2nd line channel",sel(chOpts("(same channel)"),u8(b+1),v=>w8(b+1,v)));
-  add("Tap",sel(TAP.slice(0,4).map((t,i)=>[i,t]),u8(b+3),v=>w8(b+3,v)));
-  add("Long press",sel(TAP.slice(0,4).map((t,i)=>[i,t]),u8(b+4),v=>w8(b+4,v)));
+  add("2nd line channel",sel(chOpts("(same channel)",gw),u8(b+1),v=>w8(b+1,v)));
+  if(!gw)add("Tap",sel(TAP.slice(0,4).map((t,i)=>[i,t]),u8(b+3),v=>w8(b+3,v)));
+  if(!gw)add("Long press",sel(TAP.slice(0,4).map((t,i)=>[i,t]),u8(b+4),v=>w8(b+4,v)));
  }
  add("Colour",sel(COL.map((t,i)=>[i,t]),u8(b+6),v=>{w8(b+6,v);drawPreview()}));
  const lt=txt(rstr(b+12,20),20,v=>wstr(b+12,20,v));lt.dataset.p=1;add("Label (max 19 bytes)",lt);
  for(const [m,t] of SF)g.append(ck(t,!!(u8(b+8)&m),on=>w8(b+8,on?u8(b+8)|m:u8(b+8)&~m)));
+ const again=gw&&rst[gw]=="failed"?el("button",{textContent:"Ask again",on:{click:()=>{rst[gw]="";drawPage()}}}):null;
  const clr=el("button",{textContent:"Clear slot",on:{click:()=>{const a=new Uint8Array(buf,b,SLS);a.fill(0);a[0]=255;a[1]=255;a[7]=0x10;a[8]=3;mark();drawPage()}}});
- return el("div",{className:"slot sel"},el("h3",null,"Slot "+(s+1)+" ",clr),g)}
+ return el("div",{className:"slot sel"},el("h3",null,"Slot "+(s+1)+" ",clr," ",again),g)}
 
 function drawPage(){const o=PG+curPage*PGS,tp=u8(o),p=$("page");p.innerHTML="";
  const top=el("div",{className:"page-top"});
@@ -240,6 +275,7 @@ async function load(){st("Loading...");try{
  if(!c.ok||!l.ok)throw"HTTP "+(c.ok?l.status:c.status);
  chans=(await c.json()).channels||[];chMap={};for(const x of chans)chMap[x.ch]=x;
  try{await loadImgs()}catch(e){imgs={images:[]};ist("Images: "+e,"#ef4444")}
+ rch={};rst={};try{await loadGws();drawGws();gst("")}catch(e){gst("Gateways: "+e,"#ef4444")}
  setBuf(await l.arrayBuffer());dirty=false;$("bSave").disabled=true;drawAll();if(imgs.max)drawImgs();st("Loaded ("+chans.length+" channels)","#22c55e")}
  catch(e){st("Load failed: "+e,"#ef4444")}}
 async function save(){$("bSave").disabled=true;st("Saving...");try{

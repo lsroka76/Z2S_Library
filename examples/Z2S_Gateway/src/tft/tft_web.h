@@ -11,6 +11,10 @@
 //   POST /api/tft/image     ?name=&w=&h=&alpha=0|1, body = the pixels
 //   POST /api/tft/image_delete  ?slot=N
 //   GET  /api/tft/channels  {"channels":[{"ch","name","kind","dev"}...]}
+//   GET  /api/tft/gateways  {"key","gateways":[{"host","trouble","used"} x 4]}
+//   POST /api/tft/gateways  ?g1=name&g2=...&g3=...&g4=...
+//   GET  /api/tft/remote    ?gw=1..4[&start=1]: channels of that gateway
+//                           {"state":1 loading, 2 ready, 3 failed,"channels":[...]}
 //
 // plus a "TFT Display" tab in the ESPUI control panel that embeds /tft.
 // Like the Lua endpoints, these routes have no authentication.

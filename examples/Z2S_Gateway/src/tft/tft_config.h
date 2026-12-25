@@ -41,6 +41,7 @@ static constexpr uint16_t TFT_CFG_VERSION     = 2;   // 2 = 12 pages
 static constexpr uint8_t  TFT_MAX_PAGES       = 12;
 static constexpr uint8_t  TFT_MAX_SLOTS       = 6;   // Max slots (3x2 grid)
 static constexpr uint8_t  TFT_IMAGES_MAX      = 8;   // uploaded pictures (tft_images.h)
+static constexpr uint8_t  TFT_REMOTE_MAX      = 4;   // other gateways (tft_remote.h)
 static constexpr uint8_t  TFT_CH_NONE         = 0xFF;
 static constexpr size_t   TFT_SLOT_LABEL_LEN  = 20;  // 19 UTF-8 bytes + '\0'
 static constexpr size_t   TFT_PAGE_TITLE_LEN  = 16;  // 15 UTF-8 bytes + '\0'
@@ -131,7 +132,8 @@ struct TftSlotConfig {
   uint8_t field_sel;                   // 7:  low nibble = primary, high = secondary
   uint8_t flags;                       // 8:  TFT_SLOT_FLAG_* bitmask
   uint8_t param;                       // 9:  Kind-specific (HVAC step*10, sys cmd ID)
-  uint8_t reserved[2];                 // 10..11
+  uint8_t gateway;                     // 10: 0 = own channels, 1..4 = another gateway (tft_remote.h)
+  uint8_t reserved;                    // 11
   char    label[TFT_SLOT_LABEL_LEN];   // 12..31: Empty = fallback to Z2S channel name
 };
 

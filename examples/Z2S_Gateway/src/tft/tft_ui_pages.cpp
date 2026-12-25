@@ -11,6 +11,7 @@
 #include <string.h>
 #include "tft_ui_internal.h"
 #include "tft_pages.h"
+#include "tft_remote.h"
 
 namespace tftui {
 
@@ -29,6 +30,8 @@ struct Tile {
   uint8_t   hold   = TFT_TAP_READONLY;
   uint8_t   ch     = TFT_CH_NONE;
   uint8_t   ch2    = TFT_CH_NONE;
+  uint8_t   gw     = 0;                // 1..4: channels of another gateway
+  uint8_t   seen   = TFT_CK_NONE;      // kind of the channel when the tile was built
   uint8_t   f1     = TFT_FLD_DEFAULT;
   uint8_t   f2     = TFT_FLD_NONE;
   uint8_t   flags  = 0;
@@ -117,6 +120,10 @@ bool isArmed(const Tile& t) {
   return t.armed_until && static_cast<int32_t>(t.armed_until - lv_tick_get()) > 0;
 }
 
+bool readTile(const Tile& t, uint8_t ch, TftChSnap& s) {
+  return t.gw ? tftRemoteRead(t.gw, ch, s) : tftBridgeReadChannel(ch, s);
+}
+
 // ---------------------------------------------------------------------------
 // Tile refresh
 // ---------------------------------------------------------------------------
@@ -165,9 +172,12 @@ void refreshTile(Tile& t) {
   if (t.ch == TFT_CH_NONE)           return;
 
   TftChSnap s;
-  if (!tftBridgeReadChannel(t.ch, s) || s.kind == TFT_CK_NONE) {
+  const bool known = readTile(t, t.ch, s);
+  const char* trouble = t.gw ? tftRemoteTrouble(t.gw) : nullptr;
+  if (!known || s.kind == TFT_CK_NONE) {
     setValue(t, "--", COL_DIM);
-    setText(t.sub, "channel missing");
+    // another gateway: "missing" only when it has said so
+    setText(t.sub, trouble ? trouble : (t.gw && !known) ? "waiting for data" : "channel missing");
     setBorder(t, false);
     return;
   }
@@ -234,7 +244,7 @@ void refreshTile(Tile& t) {
   if (sub[0] == '\0' && (t.flags & TFT_SLOT_FLAG_SHOW_SECONDARY)) {
     if (t.ch2 != TFT_CH_NONE) {
       TftChSnap s2;
-      if (tftBridgeReadChannel(t.ch2, s2) && s2.kind != TFT_CK_NONE) {
+      if (readTile(t, t.ch2, s2) && s2.kind != TFT_CK_NONE) {
         const uint8_t f = (t.f2 == TFT_FLD_NONE) ? static_cast<uint8_t>(TFT_FLD_DEFAULT) : t.f2;
         fmtField(sub, sizeof(sub), s2, f, true);
       }
@@ -251,6 +261,11 @@ void refreshTile(Tile& t) {
   if (!s.online) {
     color = COL_DIM;
     snprintf(sub, sizeof(sub), LV_SYMBOL_WARNING " offline");
+    active = false;
+  }
+  if (trouble) {                       // the values are old
+    color = COL_DIM;
+    snprintf(sub, sizeof(sub), LV_SYMBOL_WARNING " %s", trouble);
     active = false;
   }
   if (isArmed(t)) {
@@ -272,6 +287,10 @@ void refreshTile(Tile& t) {
 // ---------------------------------------------------------------------------
 void runAction(Tile& t, uint8_t action) {
   if (action == TFT_TAP_READONLY || action == TFT_TAP_AUTO) return;
+  if (t.gw && action != TFT_TAP_SYS_CMD) {
+    toast("Other gateway: display only");
+    return;
+  }
 
   const bool needs_confirm = (t.flags & TFT_SLOT_FLAG_CONFIRM_TAP) ||
                              (action == TFT_TAP_SYS_CMD && t.param == TFT_ACT_REBOOT);
@@ -320,6 +339,7 @@ void buildTile(lv_obj_t* parent, uint8_t tpl, uint8_t index, const TftSlotConfig
   t.slot  = index;
   t.ch    = sc.primary_ch;
   t.ch2   = (sc.secondary_ch == sc.primary_ch) ? TFT_CH_NONE : sc.secondary_ch;
+  t.gw    = sc.gateway;
   t.flags = sc.flags;
   t.param = sc.param;
   t.f1    = tftPrimaryField(sc.field_sel);
@@ -330,8 +350,9 @@ void buildTile(lv_obj_t* parent, uint8_t tpl, uint8_t index, const TftSlotConfig
 
   // effective kind from the channel, unless the slot says otherwise
   TftChSnap s;
-  const bool have_ch = (t.ch != TFT_CH_NONE) && tftBridgeReadChannel(t.ch, s) &&
+  const bool have_ch = (t.ch != TFT_CH_NONE) && readTile(t, t.ch, s) &&
                        s.kind != TFT_CK_NONE;
+  t.seen = have_ch ? s.kind : static_cast<uint8_t>(TFT_CK_NONE);
   t.kind = sc.tile_kind;
   if (t.kind == TFT_TILE_AUTO) {
     t.kind = have_ch ? defaultTileKind(s) : static_cast<uint8_t>(TFT_TILE_SENSOR);
@@ -358,7 +379,8 @@ void buildTile(lv_obj_t* parent, uint8_t tpl, uint8_t index, const TftSlotConfig
   } else if (t.kind == TFT_TILE_SYS_ACTION) {
     snprintf(t.title, sizeof(t.title), "%s",
              t.param == TFT_ACT_REBOOT ? "Gateway" : "Zigbee");
-  } else if (!tftBridgeChannelName(t.ch, t.title, sizeof(t.title)) || !t.title[0]) {
+  } else if (!(t.gw ? tftRemoteName(t.gw, t.ch, t.title, sizeof(t.title))
+                    : tftBridgeChannelName(t.ch, t.title, sizeof(t.title))) || !t.title[0]) {
     snprintf(t.title, sizeof(t.title), "Channel %u", t.ch);
   }
 
@@ -506,6 +528,14 @@ void pagePoll() {
     if (!t.card) continue;
     if (t.kind == TFT_TILE_CLOCK) continue;   // 1 s tick
     if (t.armed_until && !isArmed(t)) t.armed_until = 0;
+    if (t.gw && t.ch != TFT_CH_NONE) {
+      // the first state of another gateway's channel: now its kind and name are known
+      TftChSnap s;
+      if (readTile(t, t.ch, s) && s.kind != TFT_CK_NONE && s.kind != t.seen) {
+        showView(VIEW_PAGE, s_page_idx);
+        return;
+      }
+    }
     refreshTile(t);
   }
 }
