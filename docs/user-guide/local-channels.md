@@ -259,10 +259,12 @@ From firmware 1.9.61, a page of the 3.5" TFT display can be a ready-made panel. 
 | `Panel: thermostat` | A knob for the setpoint of a thermostat | Two tiles of your choice, the state, `OFF` / `ON` / `AUTO` |
 | `Panel: level` | A knob for a dimmer, a Local PWM or a roller shutter | Three tiles of your choice, quick buttons |
 | `Panel: gauges` | Three gauges with a scale you set | Three normal tiles |
+| `Panel: blinds` (from 1.9.62) | Up to six roller shutters, each as a window you pull the blind of | With two or more: one more window that moves all of them. Below: up, stop, 50 % and down for all |
 
 - For the controller panel you choose only the Calculated GPM channel. The panel finds the temperature source and the destination by itself. You can set the range and the step of the setpoint, and how long MANUAL lasts.
 - The knob sends its value once, when you lift your finger. The `-` and `+` buttons send it 0.7 seconds after the last tap.
 - Each new setpoint is saved in the flash memory of the gateway.
+- On the blinds panel 0 % is open and 100 % closed. `All` shows the average position. A shutter that is offline is left out of commands for all.
 - The main control of a panel must be a channel of this gateway, not of another one.
 
 To show the setpoint or `T_min`/`T_max` in the Supla app, add a **calculated thermometer** with the function `READ CGPM SETPOINT (PI/PID)`, `READ CGPM T_MIN (LINEAR MAP)` or `READ CGPM T_MAX (LINEAR MAP)`, and the Calculated GPM's channel number as its source. It updates whenever the value changes.

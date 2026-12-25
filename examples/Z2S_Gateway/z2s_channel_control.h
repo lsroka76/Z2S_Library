@@ -10,6 +10,7 @@
 
 bool Z2S_channelToggle(uint8_t ch);
 bool Z2S_channelSetValue(uint8_t ch, int32_t pct, bool colour);   // lights, roller shutters
+bool Z2S_channelStop(uint8_t ch);                                 // roller shutters
 bool Z2S_channelSetHvacTemp(uint8_t ch, int32_t temp);            // heating, 0.01 degrees
 bool Z2S_channelSetHvacMode(uint8_t ch, int32_t mode);            // SUPLA_HVAC_MODE_*
 

@@ -65,6 +65,7 @@ static int l_get(lua_State* s) {
   const char* f = luaL_optstring(s, 2, "");
   if (!strcmp(f, "humi"))     lua_pushnumber(s, c.v[1]);
   else if (!strcmp(f, "setpoint")) lua_pushnumber(s, c.ctl_set);
+  else if (!strcmp(f, "temperature")) lua_pushnumber(s, c.v[0]);
   else if (!strcmp(f, "enabled"))  lua_pushboolean(s, c.ctl_on);
   else if (f[0])              return luaL_error(s, "field '%s' is not in the simulator", f);
   else if (c.v_valid & 1U)    lua_pushnumber(s, c.v[0]);

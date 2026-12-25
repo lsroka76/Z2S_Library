@@ -529,6 +529,7 @@ void panelBuild(lv_obj_t* parent, uint8_t page_index) {
   p.ch  = s_pg->slots[0].primary_ch;
   p.color = accentColor(s_pg->slots[0].color_id, 0);
 
+  if (p.tpl == TFT_TPL_PANEL_BLINDS) { blindsBuild(parent, *s_pg); return; }
   if (p.tpl == TFT_TPL_PANEL_GAUGES) {
     for (uint8_t i = 0; i < 3; ++i) buildGauge(parent, i, s_pg->slots[i]);
     for (uint8_t i = 3; i < 6; ++i) pageAddTile(parent, p.tpl, i, s_pg->slots[i]);
@@ -568,6 +569,7 @@ void panelBuild(lv_obj_t* parent, uint8_t page_index) {
 }
 
 void panelPoll() {
+  if (s_p.tpl == TFT_TPL_PANEL_BLINDS) { blindsPoll(); return; }
   ctlPoll(s_p.ctl);
   refresh(false);
 }

@@ -235,6 +235,12 @@ Z2S_ValSnapshot Z2S_readChannelValue(
         return (sp == INT16_MIN) ? Z2S_ValSnapshot::makeNil()
                                  : Z2S_ValSnapshot::makeNum(sp * 0.01);
       }
+      // what it measures, or gets from its thermometer
+      if (fieldEq(field, "temperature") || fieldEq(field, "temp")) {
+        const int16_t room = hvac->getPrimaryTemp();
+        return (room <= -27300) ? Z2S_ValSnapshot::makeNil()   // INT16_MIN too
+                                : Z2S_ValSnapshot::makeNum(room * 0.01);
+      }
       int sp = hvac->getTemperatureSetpointHeat();
       return (sp == INT16_MIN) ? Z2S_ValSnapshot::makeNil()
                                : Z2S_ValSnapshot::makeNum(sp * 0.01);

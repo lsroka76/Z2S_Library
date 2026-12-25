@@ -50,6 +50,7 @@ enum TftLpType : uint8_t {
   TFT_LP_SLIDER,
   TFT_LP_GAUGE,
   TFT_LP_BUTTON,
+  TFT_LP_BLIND,
   TFT_LP_TYPE_COUNT
 };
 
@@ -203,7 +204,7 @@ struct TftLpCalendar {
   uint32_t  mark_colors[TFT_LP_DATES];
 };
 
-// Knob, slider, gauge and button. With a channel the display reads and sets it
+// Knob, slider, gauge, button and blind. With a channel the display reads and sets it
 // itself, otherwise the script gives the value and hears of a new one (on_set).
 static constexpr uint8_t TFT_LP_ZONES   = 4;
 static constexpr uint8_t TFT_LP_OPTIONS = 4;
@@ -228,6 +229,8 @@ struct TftLpCtl {
   uint32_t zone_color[TFT_LP_ZONES];
   uint8_t  no;                       // button: one of several, value = 1..no
   char     opt[TFT_LP_OPTIONS][16];
+  bool     vertical;                 // slider: upright
+  char     confirm[24];              // button: text before the second tap, empty = one tap
   uint16_t minutes;                  // button of a controller: MANUAL ends after, + 1; 0 = 120
 };
 
@@ -263,7 +266,7 @@ struct TftLpBlock {
     TftLpText  text;
     TftLpTable table;
     TftLpCalendar cal;
-    TftLpCtl   ctl;                  // knob, slider, gauge, button
+    TftLpCtl   ctl;                  // knob, slider, gauge, button, blind
   } u;
 };
 
@@ -294,7 +297,7 @@ struct TftLpTap {
   char    id[TFT_LP_ID_LEN];
   uint8_t value_kind;                // TFT_LP_SET: TftLpValueKind
   float   value;
-  char    text[16];                  // the option chosen
+  char    text[16];                  // the option chosen; "stop" of a blind
 };
 
 // ---------------------------------------------------------------------------

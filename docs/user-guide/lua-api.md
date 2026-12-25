@@ -94,7 +94,7 @@ The `Download channels list (CSV)` link on the `Supla channels` tab lists every 
 | Dimmer, Local PWM | Brightness 0–100 | `"cct"`: colour temperature (dimmers) |
 | RGB | Colour brightness | `"r"`, `"g"`, `"b"`, `"hue"` (0–359), `"sat"` (0–100), `"mode"` |
 | Dimmer + RGB (RGBCCT) | Brightness | `"color"`, `"cct"`, `"r"`, `"g"`, `"b"`, `"hue"` (0–359), `"sat"` (0–100), `"mode"` |
-| Thermostat | Heating setpoint, °C | `"cool"`: cooling setpoint; `"mode"`: mode number; `"heating"`, `"cooling"`: `true` while it heats or cools (since 1.9.55); `"valve"`: valve opening 0–100 % (since 1.9.56) |
+| Thermostat | Heating setpoint, °C | `"temperature"` (or `"temp"`): measured room temperature (since 1.9.62; older versions return the setpoint); `"cool"`: cooling setpoint; `"mode"`: mode number; `"heating"`, `"cooling"`: `true` while it heats or cools (since 1.9.55); `"valve"`: valve opening 0–100 % (since 1.9.56) |
 | Electricity meter | Power, W | `"voltage"` (V), `"current"` (A), `"freq"` (Hz), `"energy"` or `"fwd_energy"` (kWh), `"rvr_energy"` (kWh, returned) |
 | Logic gate | Output, boolean | `"mask"` or `"value"`: input bits; `"pins"`: number of inputs |
 
@@ -229,7 +229,7 @@ Every block has:
 | Field | Meaning |
 | --- | --- |
 | `id` | Your name for the block, up to 15 characters |
-| `type` | `"value"`, `"list"`, `"cards"`, `"chart"`, `"text"`, `"icon"`, `"image"`, `"table"` or `"calendar"`; from 1.9.61 also `"knob"`, `"slider"`, `"gauge"` or `"button"` |
+| `type` | `"value"`, `"list"`, `"cards"`, `"chart"`, `"text"`, `"icon"`, `"image"`, `"table"` or `"calendar"`; from 1.9.61 also `"knob"`, `"slider"`, `"gauge"` or `"button"`, from 1.9.62 `"blind"` |
 | `at` | `{column, row, width, height}` on a 4 × 4 grid. `{1, 1, 4, 4}` is the whole page, `{3, 1, 2, 2}` the top right quarter. Blocks can't overlap. For a finer grid see [Grid and colours](#grid-and-colours). |
 | `title` | Optional small heading |
 | `title_color`, `title_font` | Optional: colour of the heading, and its size `12`, `14` (default), `16` or `22` |
@@ -248,7 +248,7 @@ And the fields of its type (all optional):
 | `image` | `src` (name of a picture, see [Images](#images)), `sub` |
 | `table` | `columns`, `rows`, `lines`, see [Tables](#tables) |
 | `calendar` | `months`, `month`, `holidays`, `marks` and more, see [Calendars](#calendars) |
-| `knob`, `slider`, `gauge`, `button` | `value`, `min`, `max`, `ch` and more, see [Controls](#controls) |
+| `knob`, `slider`, `gauge`, `button`, `blind` | `value`, `min`, `max`, `ch` and more, see [Controls](#controls) |
 
 - Texts and numbers are both fine as values. Format numbers yourself: `string.format("%.1f°C", t)`.
 - `font` also works in other blocks: in a `list` it sets the size of the values (`12`, `14`, `16` (default), `22` or `28`; labels are one size smaller), in `cards` a size to use when all values fit (`12` to `28`), in a `value` block the largest size allowed (`12` to `28` or `48`). Size `12` needs 1.9.58.
@@ -260,7 +260,7 @@ And the fields of its type (all optional):
 - **Weather icons:** `"sun"`, `"moon"`, `"partly"`, `"partly-night"`, `"cloudy"`, `"fog"`, `"drizzle"`, `"rain"`, `"sleet"`, `"snow"`, `"showers"`, `"showers-night"`, `"snow-showers"`, `"snow-showers-night"`, `"thunder"`, `"hail"`, `"wind"`, `"sunrise"`, `"sunset"`, `"humidity"`, `"thermometer"`, `"umbrella"`. Instead of a name you can give a WMO weather code (what Open-Meteo sends in `weather_code`); add 100 for the night version.
 - **Moving icons:** `anim = "pulse"` (fades out and in), `"blink"` or `"spin"`, for example `icon = "bell", anim = "pulse"`; `false` stops it. `anim = "weather"` (from 1.9.48) lets a weather icon show its weather: rain and snow fall, the bolt flashes, the sun turns slowly, clouds, fog and wind drift. It works with any weather icon, also WMO codes, so a script can set it once; `sunrise`, `sunset`, `humidity`, `thermometer`, `umbrella`, wind arrows and symbols stay still. On one page up to 10 icons move, at most 4 of them with `pulse`, `blink` or `spin` (up to 1.9.49: 4 in all); any others stay still. Icons also rest while the display is dimmed or asleep, and when **Animations** is off in the TFT settings.
 - **Wind direction:** `"wind:230"`, the direction in degrees the wind comes from. The arrow points where it blows.
-- **Symbols, drawn in `color`:** `"bolt"`, `"bulb"`, `"fire"`, `"water"`, `"plug"`, `"clock"`, `"walk"`, `"door-open"`, `"door-closed"`, `"chip"`, `"home"`, `"bell"`, `"warning"`, `"ok"`, `"close"`, `"wifi"`, `"battery"`, `"up"`, `"down"`, `"refresh"`, `"envelope"`, `"trash"`, `"list"`, `"power"`, `"charge"`. From 1.9.58 there are 86 more, such as `"calendar"`, `"lock"`, `"car"` or `"solar-panel"`: see [Characters and symbols](lua-tft-characters.md).
+- **Symbols, drawn in `color`:** `"bolt"`, `"bulb"`, `"fire"`, `"water"`, `"plug"`, `"clock"`, `"walk"`, `"door-open"`, `"door-closed"`, `"chip"`, `"home"`, `"bell"`, `"warning"`, `"ok"`, `"close"`, `"wifi"`, `"battery"`, `"up"`, `"down"`, `"refresh"`, `"envelope"`, `"trash"`, `"list"`, `"power"`, `"charge"`. From 1.9.58 there are 86 more, such as `"calendar"`, `"lock"`, `"car"` or `"solar-panel"`, and from 1.9.62 11 more for the house: `"fan"`, `"gate"`, `"blind"`, `"window-open"`, `"valve"`...: see [Characters and symbols](lua-tft-characters.md).
 
 ### Tables
 
@@ -447,7 +447,7 @@ See the [weather forecast](lua-examples.md#weather-forecast) and [own channels](
 
 ### Controls
 
-From 1.9.61, a page can have controls: a rotary `knob`, a `slider`, a `gauge` that only shows a value, and a `button`. They work in two ways.
+From 1.9.61, a page can have controls: a rotary `knob`, a `slider`, a `gauge` that only shows a value, and a `button`. 1.9.62 adds a `blind`: a window with a roller shutter to pull. They work in two ways.
 
 **With `ch`**, the display does everything itself: it shows the state of the channel and sets it. The script only describes the page.
 
@@ -463,6 +463,7 @@ z2s.tft_page(1, {title = "Greenhouse", grid = 8, blocks = {
 | Block | Channels it works with |
 | --- | --- |
 | `knob`, `slider` | Dimmer, light, Local PWM and roller shutter: the level. Thermostat, and Calculated GPM with a PI or PID controller: the setpoint. The range, step and unit come from the channel, but you can give your own. |
+| `blind` | Roller shutter: the position, 0 % = open, 100 % = closed, and stop. |
 | `gauge` | Any channel with a number. `field` picks another value of it: `"humidity"`, `"setpoint"`, `"cool"`, `"current"`, `"voltage"` or `"energy"`. |
 | `button` | Relay, valve, light, thermostat: on and off. Calculated GPM controller: `AUTO` and `MANUAL`, see [Taking over by hand](local-channels.md#taking-over-by-hand-manual); `minutes` is how long MANUAL lasts (120 by default, 0 = until AUTO is tapped). |
 
@@ -485,21 +486,24 @@ The handler runs once, when the finger is lifted, or 0.7 seconds after the last 
 | --- | --- | --- |
 | `value` | all | Number; `false` = unknown. `button`: `true` or `false`, or one of `options`. A `button` without `value` is a push button. |
 | `min`, `max` | knob, slider, gauge | Ends of the scale, 0 and 100 by default |
-| `step` | knob, slider | Smallest change. The range should be a multiple of it; it has at most 1000 steps. |
+| `step` | knob, slider, blind | Smallest change. The range should be a multiple of it; it has at most 1000 steps. |
 | `decimals` | knob, slider, gauge | 0–3, automatic by default |
-| `unit` | knob, slider, gauge | Text right after the number, such as `"°"` or `" kW"`, up to 11 bytes |
-| `buttons` | knob, slider | `true` or `false`: the `-` and `+` buttons. By default they are there when there is room. |
+| `vertical` | slider | `true`: upright, the greatest value at the top (from 1.9.62) |
+| `unit` | knob, slider, gauge, blind | Text right after the number, such as `"°"` or `" kW"`, up to 11 bytes |
+| `buttons` | knob, slider, blind | `true` or `false`: the `-` and `+` buttons, or up, stop and down below a blind. By default they are there when there is room. |
 | `zones` | knob, slider, gauge | Up to 4 colour ranges: `{{up to, colour}, ...}`, rising. The value takes the colour of its range. |
 | `mark` | knob, gauge | A dot on the scale, for example the measured temperature |
 | `sub` | knob, gauge | Small text under the number |
 | `text` | button | Text of a single button. Without it, a button with `ch` says `ON` or `OFF`. |
 | `options` | button | 2 to 4 texts side by side, one of them chosen. With `ch`: the first is off (or AUTO), the second on (or MANUAL). |
-| `enabled` | knob, slider, button | `false`: grey, can't be touched |
+| `confirm` | button | `true`: only a second tap within 4 seconds counts; until then the button is red and says `Tap again`. Or your own text, up to 23 bytes: `confirm = "Sure?"`. From 1.9.62. |
+| `enabled` | knob, slider, button, blind | `false`: grey, can't be touched |
 | `color` | all | Colour of the value, or of the chosen button |
 
 What the handler gets as `value`:
 
 - `knob`, `slider`: a number, an integer when it is whole, so `z2s.set_brightness(ch, value)` works.
+- `blind`: a number too, or the text `"stop"` from its stop button. Without `ch` your script has to move and stop the shutter.
 - `button`: the new state, `true` or `false`; always `true` from a push button; with `options`, the text of the chosen one.
 
 Good to know:
@@ -508,8 +512,22 @@ Good to know:
 - A script can update a control at any time with `z2s.tft_set()`. While a finger is on it, the new value is ignored.
 - A Calculated GPM controller that is on sets its Local PWM again and again. A knob with the channel of that PWM works only in MANUAL.
 - `z2s.on_tap()` doesn't get touches on a knob, slider or button, only those next to it.
-- A dial needs about 48 pixels of height without its title, so at least 2 rows of the 4 × 4 grid. A slider with a title fits in one row.
+- A dial needs about 48 pixels of height without its title, so at least 2 rows of the 4 × 4 grid. A slider with a title fits in one row. A blind and a vertical slider need 2 rows, a blind with its three buttons 3.
 - A new setpoint is saved in the flash memory of the gateway. Don't change a setpoint from a script every few seconds.
+
+A page for a gate and two roller shutters, without any code for the shutters:
+
+```lua
+z2s.tft_page(3, {title = "Entrance", blocks = {
+  {id = "left",  type = "blind", at = {1, 1, 1, 3}, title = "Left", ch = 30},
+  {id = "right", type = "blind", at = {2, 1, 1, 3}, title = "Right", ch = 31},
+  {id = "gate",  type = "button", at = {1, 4, 2, 1}, text = "\u{E101} Gate", confirm = "Sure?"},
+}})
+z2s.on_set(3, "gate", function()            -- a short pulse for the gate drive
+  z2s.action(12, "on")
+  z2s.after(500, function() z2s.action(12, "off") end)
+end)
+```
 
 The complete [control page](lua-examples.md#control-page-with-a-knob-and-a-slider) is among the examples. If you don't need a script, the TFT editor has [ready-made panels](local-channels.md#control-panels-on-the-tft-display).
 
