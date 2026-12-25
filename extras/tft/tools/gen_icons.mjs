@@ -63,6 +63,8 @@ const SYMBOLS = [
   ['battery', 'LV_SYMBOL_BATTERY_FULL'], ['up', 'LV_SYMBOL_UP'], ['down', 'LV_SYMBOL_DOWN'],
   ['refresh', 'LV_SYMBOL_REFRESH'], ['envelope', 'LV_SYMBOL_ENVELOPE'], ['trash', 'LV_SYMBOL_TRASH'],
   ['list', 'LV_SYMBOL_LIST'], ['power', 'LV_SYMBOL_POWER'], ['charge', 'LV_SYMBOL_CHARGE'],
+  // the icons of gen_fonts.py
+  ...JSON.parse(fs.readFileSync(new URL('tft_symbols.json', import.meta.url))).map(([n, c]) => [n, `"${c}"`]),
 ];
 
 // Moving parts: enum suffix, svg, element. A part with a centre turns around it.

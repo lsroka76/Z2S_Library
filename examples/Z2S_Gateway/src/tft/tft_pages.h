@@ -18,7 +18,7 @@
 
 #if defined(USE_TFT_DISPLAY)
 
-static constexpr uint8_t TFT_LP_GRID       = 4;    // columns and rows
+static constexpr uint8_t TFT_LP_GRID       = 4;    // columns and rows, unless the page says 8 or 12
 static constexpr uint8_t TFT_LP_BLOCKS     = 12;   // per page
 static constexpr size_t  TFT_LP_ID_LEN     = 16;
 static constexpr size_t  TFT_LP_TITLE_LEN  = 48;
@@ -28,6 +28,12 @@ static constexpr uint8_t TFT_LP_ITEMS      = 6;    // text
 static constexpr uint8_t TFT_LP_POINTS     = 96;   // chart
 static constexpr uint8_t TFT_LP_SERIES     = 2;
 static constexpr uint8_t TFT_LP_CICONS     = 48;   // icons above a chart
+static constexpr uint8_t TFT_LP_TCOLS      = 12;   // table
+static constexpr uint8_t TFT_LP_TROWS      = 14;
+static constexpr uint8_t TFT_LP_TCELLS     = 112;  // rows x columns
+static constexpr size_t  TFT_LP_TTEXT      = 1536; // bytes of all cell texts
+static constexpr uint8_t TFT_LP_MONTHS     = 4;    // calendar
+static constexpr uint8_t TFT_LP_DATES      = 32;   // holidays, and marked days
 
 enum TftLpType : uint8_t {
   TFT_LP_NONE = 0,
@@ -38,6 +44,8 @@ enum TftLpType : uint8_t {
   TFT_LP_TEXT,
   TFT_LP_ICON,
   TFT_LP_IMAGE,
+  TFT_LP_TABLE,
+  TFT_LP_CALENDAR,
   TFT_LP_TYPE_COUNT
 };
 
@@ -126,10 +134,14 @@ struct TftLpChart {
 
 struct TftLpItem {
   char     time[12];
-  char     text[196];
+  char     text[196];                // may hold line feeds and colour marks
   uint32_t color;
   uint32_t time_color;
 };
+
+// A text of several colours: this mark, then the colour as 6 hex digits; "------"
+// = back to the item's colour. tftLpCopyText() lets no such character through.
+static constexpr char TFT_LP_COLOR_MARK = '\x01';
 
 struct TftLpText {
   uint8_t   n;
@@ -137,17 +149,76 @@ struct TftLpText {
   TftLpItem items[TFT_LP_ITEMS];
 };
 
+// Colours of cells are RGB565 to keep a table as small as a chart
+enum TftLpCellFlag : uint8_t {
+  TFT_LP_CELL_ALIGN = 0x03,          // TftLpAlign
+  TFT_LP_CELL_COLOR = 0x04,          // color is set
+  TFT_LP_CELL_BG    = 0x08           // bg is set
+};
+
+struct TftLpCell {
+  uint16_t text;                     // offset in TftLpTable::text, 0 = empty
+  uint16_t color, bg;
+  uint8_t  flags;
+};
+
+struct TftLpCol {
+  char     title[20];
+  uint32_t color;
+  uint8_t  width;                    // share of the table's width, 0 = not given
+  uint8_t  align;                    // TftLpAlign
+};
+
+enum TftLpLines : uint8_t { TFT_LP_LINES_ROWS = 0, TFT_LP_LINES_ALL, TFT_LP_LINES_NONE };
+
+struct TftLpTable {
+  uint8_t   ncol;                    // columns described
+  uint8_t   nr, nc;                  // rows, and cells per row
+  uint8_t   lines;                   // TftLpLines
+  TftLpCol  cols[TFT_LP_TCOLS];
+  TftLpCell cells[TFT_LP_TCELLS];    // row by row, nc per row
+  char      text[TFT_LP_TTEXT];      // text[0] = '\0', then the texts
+};
+
+struct TftLpDate {
+  uint16_t year;                     // 0 = every year
+  uint8_t  month, day;               // 1-based
+};
+
+struct TftLpCalendar {
+  uint16_t  year;                    // first month shown, 0 = the current one
+  uint8_t   month;
+  uint8_t   months;                  // 0 = 1
+  uint8_t   lang;                    // 0 = English, 1 = Polish
+  bool      weeks;                   // ISO week numbers
+  bool      no_nav;                  // no arrows, months not changed by touch
+  uint8_t   nh, nm;
+  uint32_t  today_color, sunday_color, saturday_color, holiday_color;
+  TftLpDate holidays[TFT_LP_DATES];
+  TftLpDate marks[TFT_LP_DATES];
+  uint32_t  mark_colors[TFT_LP_DATES];
+};
+
 struct TftLpBlock {
   char     id[TFT_LP_ID_LEN];
   char     title[TFT_LP_TITLE_LEN];
   uint8_t  type;                     // TftLpType
   uint8_t  col, row, w, h;           // grid cells, col / row 0-based
-  uint8_t  font;                     // 14, 16, 22, 28 (value: 48), 0 = default
-  uint8_t  title_font;               // 14, 16 or 22, 0 = default (14)
+  uint8_t  font;                     // 12, 14, 16, 22, 28 (value: 48), 0 = default
+  uint8_t  title_font;               // 12, 14, 16 or 22, 0 = default (14)
+  uint8_t  sub_font;                 // small lines, labels of a list; 0 = default
+  bool     mono;                     // font_family = "mono"
+  bool     fit;                      // text, list: a smaller font when needed
   uint32_t title_color;
   uint8_t  align;                    // TftLpAlign, of every text without its own
   uint8_t  title_align, value_align, sub_align, sub2_align;
   uint8_t  valign;                   // TftLpAlign, of the content below the title
+  uint32_t bg;                       // panel colour
+  uint32_t border_color;
+  bool     no_border;
+  uint8_t  opacity;                  // of the panel in % + 1, 0 = default (100 %)
+  uint8_t  radius;                   // of its corners in px + 1, 0 = default (10)
+  uint8_t  pad;                      // px left and right of the content + 1, 0 = default (10)
   uint16_t stale_s;                  // greyed when not updated for so long, 0 = never
   uint32_t rev;                      // set by the store, unique per update
   uint32_t updated_s;                // uptime of the last update, set by the store
@@ -158,6 +229,8 @@ struct TftLpBlock {
     TftLpCards cards;
     TftLpChart chart;
     TftLpText  text;
+    TftLpTable table;
+    TftLpCalendar cal;
   } u;
 };
 
@@ -165,13 +238,24 @@ struct TftLpPage {
   uint32_t   layout_rev;             // changes with every z2s.tft_page(), 0 = empty
   char       title[TFT_LP_TITLE_LEN];
   uint32_t   title_color;            // in the top bar
+  uint32_t   bg;                     // behind the blocks
+  char       background[24];         // name of an uploaded picture there
+  uint8_t    grid;                   // 0 = TFT_LP_GRID
   uint8_t    n;
   TftLpBlock b[TFT_LP_BLOCKS];
 };
 
+enum TftLpTouch : uint8_t { TFT_LP_TAP = 0, TFT_LP_DOUBLE, TFT_LP_SWIPE, TFT_LP_TOUCH_COUNT };
+enum TftLpDir : uint8_t { TFT_LP_LEFT = 0, TFT_LP_RIGHT, TFT_LP_UP, TFT_LP_DOWN };
+
 struct TftLpTap {
+  uint8_t kind;                      // TftLpTouch
+  uint8_t dir;                       // swipe: TftLpDir
   uint8_t page;                      // 1..12
-  uint8_t item;                      // row / card / headline tapped, 1-based, 0 = none
+  uint8_t item;                      // row / card / headline tapped, 1-based, 0 = none;
+                                     // calendar: day of the month
+  uint8_t col;                       // table: column, 0 = none
+  TftLpDate date;                    // calendar, month 0 = none
   bool    hold;
   char    id[TFT_LP_ID_LEN];
 };
@@ -187,6 +271,8 @@ TftLpBlock* tftLpScratchBlock();
 bool tftLpStorePage(uint8_t page, const TftLpPage& p);           // whole page
 bool tftLpGetBlock(uint8_t page, const char* id, TftLpBlock& out);
 bool tftLpStoreBlock(uint8_t page, const TftLpBlock& b);         // same id
+// title and colour in the top bar only; false = the page is empty
+bool tftLpSetTitle(uint8_t page, const char* title, const uint32_t* color);
 void tftLpClearPage(uint8_t page);
 void tftLpClearAll();                // a new script starts, or the script is deleted
 
@@ -194,14 +280,19 @@ void tftLpClearAll();                // a new script starts, or the script is de
 bool tftLpPageEnabled(uint8_t page);
 void tftLpRequestShow(uint8_t page, bool wake);
 
-// Pages with a tap handler, bit n = page n (0 = script takes no taps)
-void tftLpSetTapMask(uint16_t mask);
+// Pages with a handler for that kind of touch (TftLpTouch), bit n = page n
+void tftLpSetTouchMask(uint8_t kind, uint16_t mask);
+void tftLpClearTouchMasks();
 bool tftLpTakeTap(uint8_t slot, TftLpTap& out);
 
 // Copies at most cap-1 bytes and never cuts a UTF-8 sequence. Control
 // characters become spaces; typographic characters the fonts lack are
-// replaced (quotes, dashes, "...", EUR).
-void tftLpCopyText(char* dst, size_t cap, const char* src, size_t len);
+// replaced (quotes, dashes, "..."). keep_lf: line feeds and spaces
+// at the end stay.
+void tftLpCopyText(char* dst, size_t cap, const char* src, size_t len, bool keep_lf = false);
+
+// Width of a (cleaned) line in pixels. Any task: only reads the font tables.
+int32_t tftLpTextWidth(const char* s, uint8_t size, bool mono);
 
 // Icon id by name ("rain", "wind:230", "bolt" ...), 0 = unknown
 uint16_t tftIconByName(const char* name);
@@ -216,9 +307,11 @@ uint32_t tftLpLayoutRev(uint8_t page);
 // title and block count; false when the page is empty
 bool     tftLpPageInfo(uint8_t page, char* title, size_t cap, uint8_t& n,
                        uint32_t* title_color = nullptr);
+struct TftLpLook { uint32_t bg; char background[24]; uint8_t grid; };
+TftLpLook tftLpPageLook(uint8_t page);
 uint32_t tftLpBlockRev(uint8_t page, uint8_t index, uint32_t* age_s, uint16_t* stale_s);
 bool     tftLpCopyBlock(uint8_t page, uint8_t index, TftLpBlock& out);
-uint16_t tftLpTapMask();
+uint16_t tftLpTouchMask(uint8_t kind);
 uint8_t  tftLpTakeShow();            // page to open, 0 = none
 bool     tftLpPostTap(const TftLpTap& t);   // queues the event to the script
 

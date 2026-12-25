@@ -10,6 +10,8 @@
 #   ./out/z2s_tft_sim out setup (Wi-Fi and Supla data entered on the display, with checks)
 #   ./out/z2s_tft_sim out anim   (small animations, with checks)
 #   ./out/z2s_tft_sim out image (uploaded pictures: screensaver, image blocks, with checks)
+#   ./out/z2s_tft_sim out grid   (tables and calendars, with checks)
+#   ./out/z2s_tft_sim out look  (grid of 12, colours, fonts, touch, z2s.after, with checks)
 #   ./out/z2s_tft_sim out lua    (pages filled by Lua scripts, see lua/ and ../lua/)
 #
 # Needs g++ / gcc (C++17). python3 + Pillow only for the PNG conversion.
@@ -25,7 +27,7 @@ CFLAGS_COMMON := -O1 -g -Wall -Wno-unused-function -DUSE_TFT_DISPLAY=1 -DTFT_HOS
                  -DLV_CONF_INCLUDE_SIMPLE -I$(BUILD) -I$(LVGL) -I$(LVGL)/.. -I$(TFT)
 CFLAGS   := $(CFLAGS_COMMON) -std=c11
 CXXFLAGS := $(CFLAGS_COMMON) -std=gnu++17 -Wextra -Wno-unused-parameter -Wno-missing-field-initializers \
-            -I$(GW) -I$(ROOT)/src -DZ2S_ENABLE_LUA=1
+            -I$(GW) -I$(ROOT)/src -DZ2S_ENABLE_LUA=1 -DZ2S_LUA_LEAN=0
 
 LV_SRC  := $(shell find $(LVGL)/src -name '*.c')
 LV_OBJ  := $(patsubst $(LVGL)/%.c,$(BUILD)/lv/%.o,$(LV_SRC))
@@ -35,7 +37,7 @@ UI_OBJ  := $(patsubst $(TFT)/%.cpp,$(BUILD)/ui/%.o,$(UI_SRC))
 # Lua 5.5 as in the firmware (32-bit numbers), the real z2s.tft_page() code
 LUA_OBJ := $(patsubst %,$(BUILD)/lua/%.o,lapi lcode lctype ldebug ldo ldump lfunc lgc llex lmem lobject \
            lopcodes lparser lstate lstring ltable ltm lundump lvm lzio lauxlib lbaselib lstrlib ltablib lmathlib)
-SIM_OBJ := $(BUILD)/sim_main.o $(BUILD)/sim_lua.o $(BUILD)/z2s_lua_tft.o
+SIM_OBJ := $(BUILD)/sim_main.o $(BUILD)/sim_lua.o $(BUILD)/z2s_lua_tft.o $(BUILD)/z2s_lua_timers.o
 
 all: $(BUILD)/z2s_tft_sim
 
@@ -56,7 +58,7 @@ $(BUILD)/lua/%.o: $(LUA)/%.c
 	@mkdir -p $(dir $@)
 	@$(CC) -O1 -g -w -c $< -o $@
 
-$(BUILD)/z2s_lua_tft.o: $(GW)/z2s_lua_tft.cpp $(BUILD)/lv_conf.h $(wildcard $(TFT)/*.h)
+$(BUILD)/z2s_lua_%.o: $(GW)/z2s_lua_%.cpp $(BUILD)/lv_conf.h $(wildcard $(TFT)/*.h)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
 $(BUILD)/sim_%.o: sim_%.cpp sim_lua.h $(BUILD)/lv_conf.h $(wildcard $(TFT)/*.h)

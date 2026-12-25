@@ -1,6 +1,6 @@
 // Lua host for the TFT simulator, see sim_lua.h. Prints the VM instructions
-// of every event: the gateway stops an event after 25,000 and the top level
-// after 40,000.
+// of every event: the gateway (S3) stops an event after 100,000 and the top level
+// after 200,000.
 #include "sim_lua.h"
 
 #include <cstdio>
@@ -10,6 +10,7 @@
 #include <string>
 
 #include "z2s_lua_tft.h"
+#include "z2s_lua_timers.h"
 #include "z2s_lua_prelude.h"
 #include "tft_pages.h"
 #include "tft_z2s_bridge.h"
@@ -90,7 +91,7 @@ static bool runFile(const char* path, long limit) {
 
 bool simLuaLoad(const char* path) {
   printf("\n%s\n", path);
-  if (L) { Z2S_luaTftVmClosed(); lua_close(L); }
+  if (L) { Z2S_luaTftVmClosed(); Z2S_luaTimersVmClosed(); lua_close(L); }
   Z2S_luaTftClearPages();
   s_taps.clear();
   L = luaL_newstate();
@@ -101,6 +102,9 @@ bool simLuaLoad(const char* path) {
   lua_settop(L, 0);
   static const luaL_Reg FN[] = {
     {"tft_page", Z2S_luaTftPage}, {"tft_set", Z2S_luaTftSet}, {"tft_show", Z2S_luaTftShow},
+    {"tft_title", Z2S_luaTftTitle}, {"tft_text_width", Z2S_luaTftTextWidth},
+    {"on_double_tap", Z2S_luaOnDoubleTap}, {"on_swipe", Z2S_luaOnSwipe},
+    {"after", Z2S_luaAfter}, {"cancel", Z2S_luaCancel},
     {"on_tap", Z2S_luaOnTap}, {"uptime_s", l_uptime}, {"get", l_get}, {"action", l_action},
     {nullptr, nullptr}};
   luaL_newlib(L, FN);
@@ -110,7 +114,7 @@ bool simLuaLoad(const char* path) {
   const char* host = getenv("SIM_LUA_HOST") ? getenv("SIM_LUA_HOST") : "lua/host.lua";
   if (luaL_dofile(L, host) != LUA_OK) { printf("%s\n", lua_tostring(L, -1)); exit(1); }
   if (luaL_dostring(L, Z2S_LUA_PRELUDE) != LUA_OK) { printf("%s\n", lua_tostring(L, -1)); exit(1); }
-  if (!runFile(path, 40000)) return false;
+  if (!runFile(path, 200000)) return false;
   simLuaEvent("script_started");
   return true;
 }
@@ -122,7 +126,7 @@ void simLuaEvent(const char* evt, int ch) {
   lua_remove(L, -2);
   lua_pushinteger(L, ch);
   lua_pushstring(L, evt);
-  call(2, evt, 25000);
+  call(2, evt, 100000);
 }
 
 void simLuaSet(const char* global, const char* value) {
@@ -134,7 +138,7 @@ void simLuaRunHttp() {
   for (;;) {
     lua_getglobal(L, "sim_http_next");
     if (lua_pcall(L, 0, 2, 0) != LUA_OK || !lua_isfunction(L, -2)) { lua_pop(L, lua_gettop(L)); return; }
-    call(1, "http callback", 25000);
+    call(1, "http callback", 100000);
   }
 }
 
@@ -148,7 +152,13 @@ void simLuaTaps() {
     s_taps.pop_front();
     lua_pushcfunction(L, tapCall);
     lua_pushinteger(L, slot);
-    call(1, "tap", 25000);
+    call(1, "touch", 100000);
+  }
+  int ref;
+  while (L && Z2S_luaTimerTake(ref)) {
+    lua_pushcfunction(L, Z2S_luaTimerCall);
+    lua_pushlightuserdata(L, &ref);
+    call(1, "z2s.after", 100000);
   }
 }
 

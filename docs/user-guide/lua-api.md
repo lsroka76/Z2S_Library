@@ -29,7 +29,10 @@ Everything the gateway adds to Lua lives in the `z2s` table. Channel numbers (`c
 | [`z2s.emit(n)`](#user-events) | `true` if queued |
 | [`z2s.tft_page(page, {...})`, `z2s.tft_set(page, id, {...})`](#pages-on-the-tft-display) | `true`, or `false, error` |
 | [`z2s.tft_show(page [, wake])`](#pages-on-the-tft-display) | `true`, or `false, error` |
-| [`z2s.on_tap([page,] fn)`](#pages-on-the-tft-display) | `true`, or `false, error` |
+| [`z2s.tft_title(page, title [, color])`](#pages-on-the-tft-display) | `true`, or `false, error` |
+| [`z2s.tft_text_width(text [, size [, "mono"]])`](#text-styles) | pixels |
+| [`z2s.on_tap([page,] fn)`, `z2s.on_double_tap([page,] fn)`, `z2s.on_swipe([page,] fn)`](#taps-and-swipes) | `true`, or `false, error` |
+| [`z2s.after(ms, fn)`, `z2s.cancel(id)`](#timers) | timer id, or `nil, error`; `boolean` |
 | [`z2s.http(request [, callback])`](#http-requests) | request id, or `nil, error` |
 | [`z2s.urlencode(text)`](#http-requests) | string |
 | [`z2s.send(to, name, value [, callback])`](#messages-between-gateways) | `true`, or `nil, error` |
@@ -193,12 +196,14 @@ First give the page to the script: open `TFT Display` in the web GUI (or `http:/
 z2s.tft_page(page, {title = "...", title_color = "blue", blocks = {block, ...}}) -> true | false, error
 z2s.tft_page(page)                          -- clears the page
 z2s.tft_set(page, id, {field = value, ...}) -> true | false, error
+z2s.tft_title(page, title [, color])        -> true | false, error
 z2s.tft_show(page [, wake])                 -> true | false, error
 z2s.on_tap([page,] fn)                      -> true | false, error
 ```
 
 - `z2s.tft_page()` describes the page: a title (`title_color` is optional: its colour in the top bar) and up to 12 blocks. Call it once, at the top of the script.
-- `z2s.tft_set()` changes one block. Only the fields you give change; `false` clears a field. Lists (`rows`, `cards`, `items`, `series`, `x`, `icons`) are always replaced as a whole.
+- `z2s.tft_set()` changes one block. Only the fields you give change; `false` clears a field. Lists (`rows`, `cards`, `items`, `series`, `x`, `icons`, `columns`, `holidays`, `marks`) are always replaced as a whole.
+- `z2s.tft_title()` (from 1.9.58) changes only the title in the top bar; the blocks are not drawn again. Without `color` the colour stays.
 - `z2s.tft_show()` opens a page on the display. With `wake = true` it also wakes a dimmed or sleeping display, if "wake on alert" is set in the TFT settings.
 - Without a display, all of them return `false, "no display"`, so one script runs on every gateway. For a page that isn't set to **Lua page** they return `false` and a hint; the data is kept and shows up when you change the layout.
 - A wrong field, colour or icon name stops with an error that names it.
@@ -222,10 +227,10 @@ Every block has:
 | Field | Meaning |
 | --- | --- |
 | `id` | Your name for the block, up to 15 characters |
-| `type` | `"value"`, `"list"`, `"cards"`, `"chart"`, `"text"`, `"icon"` or `"image"` |
-| `at` | `{column, row, width, height}` on a 4 × 4 grid. `{1, 1, 4, 4}` is the whole page, `{3, 1, 2, 2}` the top right quarter. Blocks can't overlap. |
+| `type` | `"value"`, `"list"`, `"cards"`, `"chart"`, `"text"`, `"icon"`, `"image"`, `"table"` or `"calendar"` |
+| `at` | `{column, row, width, height}` on a 4 × 4 grid. `{1, 1, 4, 4}` is the whole page, `{3, 1, 2, 2}` the top right quarter. Blocks can't overlap. For a finer grid see [Grid and colours](#grid-and-colours). |
 | `title` | Optional small heading |
-| `title_color`, `title_font` | Optional: colour of the heading, and its size `14` (default), `16` or `22` |
+| `title_color`, `title_font` | Optional: colour of the heading, and its size `12`, `14` (default), `16` or `22` |
 | `stale` | Optional: the block turns grey when it wasn't updated for this many seconds |
 
 And the fields of its type (all optional):
@@ -236,12 +241,14 @@ And the fields of its type (all optional):
 | `list` | `rows = {{"label", "value", color = "green"}, ...}`, up to 8 |
 | `cards` | `cards = {{title=, value=, value2=, sub=, icon=, anim=, color=}, ...}`, up to 8 side by side |
 | `chart` | `series = {{data = {...}, kind = "line" or "bar", name=, color=, colors = {...}, min=, max=, axis_step=, axis_decimals=, axis_labels=}, ...}` (1 or 2 series, 96 points each), `x = {"00", "01", ...}`, `icons = {...}` (up to 48, drawn above the chart), `mark` (point to highlight), `note` (text on the right) |
-| `text` | `items = {"text", {text=, time=, color=}, ...}`, up to 6; long texts wrap. `time_color`: colour of `time` (grey by default). `font`: text size `14`, `16` (default), `22` or `28`. `gap`: pixels between items, 0–20 (default 6) |
+| `text` | `items = {"text", {text=, time=, color=}, ...}`, up to 6; long texts wrap. `time_color`: colour of `time` (grey by default). `font`: text size `12`, `14`, `16` (default), `22` or `28`. `gap`: pixels between items, 0–20 (default 6) |
 | `icon` | `icon`, `anim`, `sub`, `color` |
 | `image` | `src` (name of a picture, see [Images](#images)), `sub` |
+| `table` | `columns`, `rows`, `lines`, see [Tables](#tables) |
+| `calendar` | `months`, `month`, `holidays`, `marks` and more, see [Calendars](#calendars) |
 
 - Texts and numbers are both fine as values. Format numbers yourself: `string.format("%.1f°C", t)`.
-- `font` also works in other blocks: in a `list` it sets the size of the values (`14`, `16` (default), `22` or `28`; labels are one size smaller), in `cards` a size to use when all values fit (`14` to `28`), in a `value` block the largest size allowed (`14` to `28` or `48`).
+- `font` also works in other blocks: in a `list` it sets the size of the values (`12`, `14`, `16` (default), `22` or `28`; labels are one size smaller), in `cards` a size to use when all values fit (`12` to `28`), in a `value` block the largest size allowed (`12` to `28` or `48`). Size `12` needs 1.9.58.
 - Without `font`, a `value` block uses the largest font that fits. Rows that don't fit are left out. A list in a 2 × 2 block shows 4 rows (3 with a title).
 - In a chart, each series has its own scale: the first one on the left, the second on the right (in blocks at least 3 columns wide), in the colour of the series. The right labels stand on the same grid lines. Bars on the right show only their highest value, unless you set `axis_step`.
 - The axis labels are automatic. `axis_step` sets the distance between them (labels that don't fit are left out), `axis_decimals` the decimals (0–4), `axis_labels = false` hides them. The lines keep scaling themselves; use `min` and `max` only for a fixed scale.
@@ -250,7 +257,115 @@ And the fields of its type (all optional):
 - **Weather icons:** `"sun"`, `"moon"`, `"partly"`, `"partly-night"`, `"cloudy"`, `"fog"`, `"drizzle"`, `"rain"`, `"sleet"`, `"snow"`, `"showers"`, `"showers-night"`, `"snow-showers"`, `"snow-showers-night"`, `"thunder"`, `"hail"`, `"wind"`, `"sunrise"`, `"sunset"`, `"humidity"`, `"thermometer"`, `"umbrella"`. Instead of a name you can give a WMO weather code (what Open-Meteo sends in `weather_code`); add 100 for the night version.
 - **Moving icons:** `anim = "pulse"` (fades out and in), `"blink"` or `"spin"`, for example `icon = "bell", anim = "pulse"`; `false` stops it. `anim = "weather"` (from 1.9.48) lets a weather icon show its weather: rain and snow fall, the bolt flashes, the sun turns slowly, clouds, fog and wind drift. It works with any weather icon, also WMO codes, so a script can set it once; `sunrise`, `sunset`, `humidity`, `thermometer`, `umbrella`, wind arrows and symbols stay still. On one page up to 10 icons move, at most 4 of them with `pulse`, `blink` or `spin` (up to 1.9.49: 4 in all); any others stay still. Icons also rest while the display is dimmed or asleep, and when **Animations** is off in the TFT settings.
 - **Wind direction:** `"wind:230"`, the direction in degrees the wind comes from. The arrow points where it blows.
-- **Symbols, drawn in `color`:** `"bolt"`, `"bulb"`, `"fire"`, `"water"`, `"plug"`, `"clock"`, `"walk"`, `"door-open"`, `"door-closed"`, `"chip"`, `"home"`, `"bell"`, `"warning"`, `"ok"`, `"close"`, `"wifi"`, `"battery"`, `"up"`, `"down"`, `"refresh"`, `"envelope"`, `"trash"`, `"list"`, `"power"`, `"charge"`.
+- **Symbols, drawn in `color`:** `"bolt"`, `"bulb"`, `"fire"`, `"water"`, `"plug"`, `"clock"`, `"walk"`, `"door-open"`, `"door-closed"`, `"chip"`, `"home"`, `"bell"`, `"warning"`, `"ok"`, `"close"`, `"wifi"`, `"battery"`, `"up"`, `"down"`, `"refresh"`, `"envelope"`, `"trash"`, `"list"`, `"power"`, `"charge"`. From 1.9.58 there are 86 more, such as `"calendar"`, `"lock"`, `"car"` or `"solar-panel"`: see [Characters and symbols](lua-tft-characters.md).
+
+### Tables
+
+From 1.9.58. Up to 12 columns and 14 rows, but at most 112 cells, and 1,500 bytes of text together.
+
+```lua
+z2s.tft_page(1, {title = "Rates", blocks = {
+  {id = "fx", type = "table", at = {1, 1, 4, 4},
+   columns = {{title = "Currency"}, {title = "Rate", align = "right"}, {title = "Change", align = "right"}},
+   rows = {
+     {"EUR", 4.2731, {"+0.4%", color = "green"}},
+     {"USD", 3.6420, {"-0.2%", color = "red"}},
+     {"Total", "", "", bg = "#1E3A5F"},
+   }},
+}})
+```
+
+| Field | Meaning |
+| --- | --- |
+| `columns` | Optional: `{title=, width=, align=, color=}` for each column. `width` is a share (1–100): widths 3 and 1 give three quarters and one quarter. Without `width`, columns are as wide as their texts need. Without any `title` there is no heading row. |
+| `rows` | One list per row. A cell is a text, a number, or `{text, color=, bg=, align=}`; `false` or `""` leaves it empty. `color` and `bg` next to the cells apply to the whole row. |
+| `lines` | `"rows"` (default), `"all"` or `"none"` |
+| `font`, `align`, `valign` | Size of the cells; alignment of all cells without their own, and of the rows in the block |
+
+- Without `font` the table takes 16, 14 or 12, the largest size at which everything fits. A text that is still too long ends in `...`; rows that don't fit are left out.
+- A tap gives the handler the row as `item` and the column as the fifth argument. The heading row has no `item`.
+
+### Calendars
+
+From 1.9.58. The gateway draws the month by itself, marks today and moves on at midnight. The script only adds the special days.
+
+```lua
+z2s.tft_page(2, {title = "Calendar", blocks = {
+  {id = "cal", type = "calendar", at = {1, 1, 4, 4}, week_numbers = true,
+   holidays = {"01-01", "12-25", "12-26", "2027-03-28"},
+   marks = {"2026-12-31", {"02-14", color = "pink"}}},
+}})
+```
+
+| Field | Meaning |
+| --- | --- |
+| `months` | How many months to show, 1 (default) to 4. They are arranged so that the numbers get the most room. |
+| `month` | First month, `"2026-12"`. Default: the current one. |
+| `lang` | `"en"` (default) or `"pl"` |
+| `week_numbers` | `true` shows ISO week numbers, if there is room |
+| `nav` | `false` removes the arrows. By default the arrows and a swipe to the left or right change the month, without any code; a tap on the month's name goes back, and so does the calendar itself after 2 minutes. |
+| `holidays` | Up to 32 dates, `"MM-DD"` (every year) or `"YYYY-MM-DD"`, drawn in the holiday colour |
+| `marks` | Up to 32 dates with a ring around them: a date or `{date, color=}` |
+| `today_color`, `sunday_color`, `saturday_color`, `holiday_color` | Colours |
+| `font` | Largest size of the numbers, `12` to `28` |
+
+- Weeks start on Monday. One month fits in a 2 × 2 block (without its name), or with everything in 2 × 3; four months need the whole page.
+- A tap on a day gives the handler the day as `item` and the date (`"2026-12-25"`) as the fifth argument.
+- A [calendar with the Polish holidays](lua-examples.md#calendar-with-holidays) is among the examples.
+
+### Grid and colours
+
+From 1.9.58 a page can have a finer grid and its own background:
+
+```lua
+z2s.tft_page(1, {title = "Home", grid = 12, background = "photo", background_color = "#101830", blocks = {
+  {id = "t1", type = "value", at = {1, 1, 4, 2}, title = "Kitchen", value = "21.5°C"},
+  {id = "t2", type = "value", at = {5, 1, 4, 2}, title = "Bedroom", value = "19.0°C", opacity = 40, border = false},
+}})
+```
+
+| Field of the page | Meaning |
+| --- | --- |
+| `grid` | `4` (default), `8` or `12` columns and rows. In a grid of 12, `{1, 1, 12, 12}` is the whole page and one cell is 31 × 11 pixels, so a line of text needs two rows. |
+| `background_color` | Colour behind the blocks |
+| `background` | Name of an uploaded [picture](#images) behind the blocks. It isn't scaled; 480 × 244 pixels fill the page. Changing it means calling `z2s.tft_page()` again. |
+
+| Field of a block | Meaning |
+| --- | --- |
+| `bg` | Colour of the panel |
+| `opacity` | Of the panel, 0–100 %. With `0` the text stands right on the background. |
+| `border` | A colour, or `false` for none |
+| `radius` | Of the corners, 0–30 pixels (default 10) |
+| `pad` | Margin at the left and right, 4–30 pixels (default 10); above and below it is about half of that. Not for `cards` and `image`. |
+
+- For `cards` these fields change every card.
+- A block lower than 44 pixels (two rows of 12) shows one line: icon, heading and value side by side, without `sub` and `change`.
+- A picture behind the page makes every redraw slower. It is fine for pages that change every few seconds.
+
+### Text styles
+
+All from 1.9.58:
+
+| Field | Blocks | Meaning |
+| --- | --- | --- |
+| `font_family = "mono"` | all but `image` pictures | A font with equally wide characters, for columns of numbers. `48` stays as it is. |
+| `sub_font` | `value`, `icon`, `image`, `cards` | Size of the small lines: `12`, `14`, `16` or `22` |
+| `label_font` | `list` | Size of the labels: `12`, `14`, `16` or `22` |
+| `fit = true` | `text`, `list` | Takes the largest font at which everything fits, down to 12; `font` is then the upper limit |
+
+- **Line breaks:** `\n` in a `text` block starts a new line.
+- **Several colours** in a `text` block: give a list of pieces instead of the text.
+
+```lua
+z2s.tft_set(1, "news", {items = {
+  {time = "8:00", text = {"Tomorrow ", {"rain", color = "blue"}, ", then ", {"sun", color = "amber"}}},
+  "First line\nsecond line",
+}})
+```
+
+- One text holds up to 195 bytes; every coloured piece takes 14 of them.
+- `z2s.tft_text_width(text [, size [, "mono"]])` returns the width of a text in pixels, for size `12`, `14`, `16` (default), `22`, `28` or `48`. For several lines it is the longest one. Without a display it returns 0.
+- Arrows, stars, mathematical signs, `€` and more: see [Characters and symbols](lua-tft-characters.md).
 
 ### Alignment
 
@@ -278,6 +393,8 @@ z2s.tft_page(1, {title = "Calendar", blocks = {
 | `list` | `title_align`, `valign` |
 | `cards` | `align` (inside every card), `title_align` |
 | `icon`, `image` | `align` (also moves the icon or picture), `title_align`, `sub_align`, `valign` |
+| `table` | `align` (all cells), `title_align`, `valign` |
+| `calendar` | `title_align` |
 | `chart` | none |
 
 - In a `value` block with an icon, the texts are aligned in the space beside it. When the value and its lines go to the same side, the icon goes with them.
@@ -304,14 +421,24 @@ z2s.tft_set(1, "logo", {src = "photo"})   -- another picture, false = none
 
 The same pictures work as a **screensaver**: choose one under **Display** > **Screensaver** in the TFT editor. It wanders slowly over the black screen instead of the night clock. The night clock brightness (3 % by default) applies to it too; 10–20 % suits most logos.
 
-### Taps
+### Taps and swipes
 
 ```lua
-z2s.on_tap(function(page, id, item, hold) ... end)      -- every Lua page
-z2s.on_tap(2, function(page, id, item, hold) ... end)   -- only page 2, wins over the general one
+z2s.on_tap(function(page, id, item, hold, extra) ... end)   -- every Lua page
+z2s.on_tap(2, function(page, id, item, hold) ... end)       -- only page 2, wins over the general one
+z2s.on_double_tap([page,] function(page, id, item, extra) ... end)
+z2s.on_swipe([page,] function(page, dir, id) ... end)       -- dir: "left", "right", "up", "down"
 ```
 
-The handler gets the page, the `id` of the block, `item` (number of the row, card or news item under the finger, or `nil`) and `hold` (`true` for a long press). What happens next is up to the script: refresh, open another page, switch a channel. `z2s.on_tap(nil)` removes the handler.
+The handler gets the page, the `id` of the block, `item` (number of the row, card or news item under the finger, or `nil`), `hold` (`true` for a long press) and, from 1.9.58, `extra` (the column of a table, the date of a calendar). What happens next is up to the script: refresh, open another page, switch a channel. `z2s.on_tap(nil)` removes the handler.
+
+`z2s.on_double_tap()` and `z2s.on_swipe()` came with 1.9.58. On a page with a double tap handler a single tap arrives about a third of a second later, because the gateway waits for the second one. A swipe is a move of at least 50 pixels; `id` is the block under the finger, or `nil`. On a calendar with arrows, swipes to the left and right change the month and don't reach the script.
+
+```lua
+z2s.on_swipe(function(page, dir)
+  if dir == "left" then z2s.tft_show(page % 3 + 1) end      -- pages 1, 2, 3, 1...
+end)
+```
 
 See the [weather forecast](lua-examples.md#weather-forecast) and [own channels](lua-examples.md#power-chart-and-a-switch-by-touch) examples.
 
@@ -565,6 +692,21 @@ end
 | `z2s.uptime_s()` | Seconds since the gateway started |
 | `z2s.tick_ms()` | A millisecond counter. It wraps around, so only use it with `z2s.elapsed_ms()`. |
 | `z2s.elapsed_ms(ref)` | Milliseconds since `ref` (a value of `z2s.tick_ms()`), correct across wrap-around |
+| `z2s.after(ms, fn)` | Runs `fn()` once, after `ms` milliseconds. Returns the id of the timer, or `nil, "too many timers"`. From 1.9.58. |
+| `z2s.cancel(id)` | Stops a timer. `true`, or `false` when it has already run; `nil` as the id does no harm. |
+
+```lua
+local off
+z2s.on(5, "on", function()                 -- motion: light on, off after 90 s without motion
+  z2s.action(6, "on")
+  z2s.cancel(off)
+  off = z2s.after(90000, function() z2s.action(6, "off") end)
+end)
+```
+
+- Up to 16 timers can wait (8 on a C6), each from 50 ms to 24 hours. They end when the script is stopped or reloaded.
+- `fn` has the limits of an event handler. It runs between two events, so it can be some milliseconds late.
+- For something that repeats, use the `tick` events or start the timer again inside `fn`.
 
 ## Gateway state
 
@@ -585,6 +727,8 @@ z2s.status([field]) -> table | value
 | `uptime` | Seconds since the gateway started |
 | `heap` | Free internal RAM, bytes |
 | `block` | Largest free internal RAM block, bytes |
+| `max_instr` | Most Lua instructions one event has used since the script started (from 1.9.58) |
+| `max_ms` | Longest time an event has taken, in milliseconds (from 1.9.58) |
 
 ```lua
 z2s.on(z2s.GATEWAY, "script_started", function()

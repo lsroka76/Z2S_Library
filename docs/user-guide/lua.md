@@ -71,8 +71,9 @@ The editor's buttons:
     - C6: 32 KB of internal RAM by default (24–48 KB), taken only while a script is loaded. A guard stops the script when the gateway itself runs short of memory; see [Limits on a C6](#limits-on-a-c6).
 - **Own task:** scripts run in their own low-priority task, on the S3's second core (the C6 has only one core). Together with the time limits below, a script can't hold up the gateway for long.
 - **Time limits:**
-    - Running the script's top level (on load or reload) may take at most **500 ms on an S3 (30 ms on a C6 and before firmware 1.9.37) or 40,000 Lua instructions**.
-    - Each event callback, and the window check after loading, may take at most **200 ms on an S3 (20 ms on a C6 and before firmware 1.9.42) or 25,000 instructions**.
+    - Running the script's top level (on load or reload) may take at most **500 ms on an S3 (30 ms on a C6 and before firmware 1.9.37) or 200,000 Lua instructions (40,000 on a C6 and before firmware 1.9.58)**.
+    - Each event callback, and the window check after loading, may take at most **200 ms on an S3 (20 ms on a C6 and before firmware 1.9.42) or 100,000 instructions (25,000 on a C6 and before firmware 1.9.58)**.
+    - `Lua VM Telemetry` shows how close the script comes (from 1.9.58): `Load` is the last start, `Most` the event that used the most instructions and the one that took the longest, with their names.
     - When a limit is exceeded, the code is stopped with an error, even inside `pcall()`, so an endless loop can't hang the gateway. `Lua VM Telemetry` counts these as watchdog trips.
 - **Crash guard (safe mode):**
     - If the gateway crashes twice while running Lua code, the script is blocked at the next start and the engine shows `SAFE MODE`. Fix the script, then click `Clear Safe Mode & Reload`. Since 1.9.56 the **Lua** page of the TFT display has the same button, `Clear safe mode & start script`.

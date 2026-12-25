@@ -13,6 +13,7 @@
 #include "tft_driver.h"
 #include "tft_fonts.h"
 #include "tft_images.h"
+#include "tft_pages.h"
 #include "tft_z2s_bridge.h"
 
 namespace tftui {
@@ -143,6 +144,24 @@ const lv_image_dsc_t* iconImage(uint16_t id, int32_t size);
 struct IconPart { const lv_image_dsc_t* img; int8_t x, y; };   // and its place in the icon
 const IconPart& iconPart(uint8_t part, int32_t size);          // TftIconPartId; 24, 40 or 64 px
 const char* iconSymbol(uint16_t id);
+
+// Font of a Lua page by its size (12, 14, 16, 22, 28, 48; the 48 px one is never mono)
+const lv_font_t* lpFont(uint8_t size, bool mono);
+
+// Table and calendar blocks (tft_ui_lgrid.cpp): one object that draws all its
+// cells itself. nullptr when there is no memory or no room for it.
+struct LgridHit {
+  uint8_t   row = 0, col = 0;            // table: 1-based; the heading is row 0
+  TftLpDate date = {};                   // calendar: the day, month 0 = none
+  bool      nav = false;                 // calendar: arrow or month name
+  int8_t    step = 0;                    // -1, +1; 0 = back to the start
+};
+struct LgridArea { int32_t x, y, w, h; };
+lv_obj_t* lgridTable(lv_obj_t* parent, const TftLpBlock& d, const LgridArea& a);
+// today: month 0 = clock not set; shift: months the user moved away
+lv_obj_t* lgridCalendar(lv_obj_t* parent, const TftLpBlock& d, const LgridArea& a,
+                        const TftLpDate& today, int16_t shift);
+bool lgridHit(lv_obj_t* grid, const lv_point_t& p, LgridHit& out);
 
 // Uploaded picture (tft_ui_image.cpp) as an lv_image that holds on to its
 // pixels; scaled down to fit max_w x max_h. nullptr when PSRAM is short.

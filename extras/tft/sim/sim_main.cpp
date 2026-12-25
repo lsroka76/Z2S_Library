@@ -43,6 +43,7 @@ struct FakeDev {
 
 static std::vector<FakeCh>  g_ch;
 static std::vector<FakeDev> g_dev;
+static time_t   g_now = 0;             // 0 = the PC's clock
 static bool     g_zb_open = false;
 static bool     g_zb_disabled = false;   // "nozb": no-Zigbee mode (coprocessor mode none)
 static uint32_t g_zb_open_until = 0;
@@ -174,7 +175,7 @@ void tftBridgeReadSys(TftSysSnap& s, bool) {
   s.uptime_s = 93784 + simMs() / 1000;
   s.sram_free = 112340; s.sram_min = 80112; s.sram_largest = 61428;
   s.psram_free = 6123456;
-  s.now = time(nullptr);   // the night clock reads time() too
+  s.now = g_now ? g_now : time(nullptr);   // the night clock reads time() too
   strcpy(s.fw, "Z2S-1.8.13-10/12/26");
   strcpy(s.last_joined, "Drzwi wejściowe");
 }
@@ -301,6 +302,7 @@ static std::string g_console =
     "pump cycle 3/12 done\n";
 uint32_t tftSimMs() { return simMs(); }
 uint32_t tftSimUptimeS() { return simMs() / 1000U + 3600U; }
+uint32_t tftSimMillis() { return simMs(); }
 static bool g_lua_safe = false;
 bool tftLuaClearSafeMode() { g_lua_safe = false; return true; }
 void tftLuaReadStatus(TftLuaStatus& st) {
@@ -379,6 +381,19 @@ static void run(uint32_t ms) {
     lv_timer_handler();
     simLuaTaps();
   }
+}
+
+// A finger that moves from one point to the other in 200 ms
+static void swipe(int x0, int y0, int x1, int y1) {
+  s_tx = x0; s_ty = y0; s_touch = true;
+  run(60);
+  for (int k = 1; k <= 10; ++k) {
+    s_tx = x0 + (x1 - x0) * k / 10;
+    s_ty = y0 + (y1 - y0) * k / 10;
+    run(20);
+  }
+  s_touch = false;
+  run(400);
 }
 
 static void tap(int x, int y, uint32_t hold_ms = 80) {
@@ -549,6 +564,56 @@ static int luaPages(const char* dir) {
 
   printf("\nLua errors: %d\n", simLuaErrors());
   return simLuaErrors() ? 1 : 0;
+}
+
+// Table and calendar blocks: "./z2s_tft_sim out grid"
+static int gridScreens(const char* dir) {
+  int errors = 0;
+  auto expect = [&](const char* what, bool ok) {
+    printf("  %s: %s\n", ok ? "ok" : "FAILED", what);
+    if (!ok) errors++;
+  };
+  auto pixel = [](int x, int y) { lv_refr_now(nullptr); return s_fb[y * W + x]; };
+  setenv("TZ", "UTC", 1);
+  g_now = 1798243140;                                  // 2026-12-25 23:59:00 UTC
+  TftConfigFile c;
+  tftConfigSetDefaults(c);
+  for (auto& p : c.pages) p.template_id = TFT_TPL_LUA;
+  tftConfigCommit(c);
+  simLuaLoad("lua/grid.lua");
+  tftLpRequestShow(6, true); run(600);
+  auto next = [&]() { simLuaEvent("tick1"); run(600); };
+  next(); shot(dir, "table_columns"); tap(300, 160);   // row and column in the log
+  next(); shot(dir, "table_hours");
+  next(); shot(dir, "table_widths");
+  next(); shot(dir, "table_tight");
+
+  next(); shot(dir, "calendar");
+  tap(304, 192);                                       // a day
+  const auto day25 = pixel(295, 187);
+  g_now += 120; run(1500); shot(dir, "calendar_next_day");
+  expect("today moves on at midnight", pixel(295, 187) != day25);
+  tap(450, 50); shot(dir, "calendar_next_month");
+  tap(450, 50); tap(30, 50); tap(30, 50); tap(30, 50); shot(dir, "calendar_prev_month");
+  tap(240, 50); shot(dir, "calendar_back");
+  tap(450, 50); run(125000); tap(10, 5); shot(dir, "calendar_timeout");
+  swipe(300, 150, 180, 150); shot(dir, "calendar_swiped"); swipe(180, 150, 300, 150);
+  for (const char* n : {"calendar3", "calendar_two", "calendar4", "calendar_small"}) { next(); shot(dir, n); }
+
+  tftLpRequestShow(7, true); run(600); shot(dir, "table_long");
+  lv_mem_monitor_t m0, m1;
+  lv_mem_monitor(&m0);
+  printf("  LVGL memory: %u of %u B used\n", (unsigned)(m0.total_size - m0.free_size), (unsigned)m0.total_size);
+  for (int i = 0; i < 40; ++i) { tftLpRequestShow(6 + i % 2, true); run(400); }
+  tftLpRequestShow(7, true); run(600);
+  lv_mem_monitor(&m1);
+  expect("40 page changes leave no memory behind", m1.free_size + 512 >= m0.free_size);
+  simLuaLoad("../lua/calendar.lua");                   // the example of the user guide
+  tftLpRequestShow(4, true); run(600);
+  tap(230, 194); shot(dir, "calendar_example");
+  g_now = 0;
+  printf("\ngrid errors: %d, Lua errors: %d\n", errors, simLuaErrors());
+  return errors || simLuaErrors() ? 1 : 0;
 }
 
 // Small animations: "./z2s_tft_sim out anim"
@@ -826,6 +891,49 @@ static const char* upload(const char* name, int w, int h, bool alpha) {
   const char* e = tftImageSubmit(i, px);
   if (e) tftImageFree(px);
   return e;
+}
+
+// Fine grid, colours, backgrounds, fonts, texts, touch and z2s.after: "./z2s_tft_sim out look"
+static int lookScreens(const char* dir) {
+  int errors = 0;
+  auto expect = [&](const char* what, bool ok) {
+    printf("  %s: %s\n", ok ? "ok" : "FAILED", what);
+    if (!ok) errors++;
+  };
+  tftImagesBegin();
+  TftConfigFile c;
+  tftConfigSetDefaults(c);
+  for (auto& p : c.pages) p.template_id = TFT_TPL_LUA;
+  tftConfigCommit(c);
+  expect("a background picture", !upload("back", 480, 244, false)); run(1500);
+  expect("a logo", !upload("logo", 120, 120, true)); run(1500);
+  simLuaLoad("lua/look.lua");
+  tftLpRequestShow(6, true); run(600);
+  auto next = [&]() { simLuaEvent("tick1"); run(900); };
+  for (const char* n : {"look_grid12", "look_grid8", "look_background", "look_panels", "look_text",
+                        "look_fit", "look_mono", "look_fonts", "look_symbols", "look_symbols2"}) {
+    next(); shot(dir, n);
+  }
+  printf("  -- touch --\n");
+  tftLpRequestShow(8, true); run(600);
+  tap(100, 100); run(400);
+    s_tx = 100; s_ty = 100;
+  for (int k = 0; k < 2; ++k) { s_touch = true; run(60); s_touch = false; run(80); }   // double tap
+  run(600);
+  s_touch = true; run(900); s_touch = false; run(400);                                 // hold
+  swipe(300, 100, 100, 100); swipe(100, 100, 300, 100); swipe(200, 200, 200, 90); swipe(200, 90, 200, 220);
+  shot(dir, "look_touch");
+  simLuaEvent("check_touch");
+  run(1500);
+  simLuaEvent("check_timers");
+  lv_mem_monitor_t m0, m1;
+  lv_mem_monitor(&m0);
+  for (int i = 0; i < 40; ++i) { tftLpRequestShow(6 + i % 3, true); run(400); }
+  tftLpRequestShow(8, true); run(600);
+  lv_mem_monitor(&m1);
+  expect("40 page changes leave no memory behind", m1.free_size + 512 >= m0.free_size);
+  printf("\nlook errors: %d, Lua errors: %d\n", errors, simLuaErrors());
+  return errors || simLuaErrors() ? 1 : 0;
 }
 
 static int imageScreens(const char* dir) {
@@ -1381,6 +1489,8 @@ int main(int argc, char** argv) {
   if (argc > 2 && strcmp(argv[2], "lua") == 0) return luaPages(dir);
 
   if (argc > 2 && strcmp(argv[2], "anim") == 0) return animScreens(dir);
+  if (argc > 2 && strcmp(argv[2], "grid") == 0) return gridScreens(dir);
+  if (argc > 2 && strcmp(argv[2], "look") == 0) return lookScreens(dir);
   if (argc > 2 && strcmp(argv[2], "weather") == 0) return weatherScreens(dir, argc > 3);
   if (argc > 2 && strcmp(argv[2], "image") == 0) return imageScreens(dir);
   if (argc > 2 && strcmp(argv[2], "ota") == 0) return otaScreens(dir);

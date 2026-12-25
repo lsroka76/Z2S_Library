@@ -17,6 +17,10 @@ int  Z2S_luaTftPage(lua_State* L) { return noDisplay(L); }
 int  Z2S_luaTftSet(lua_State* L)  { return noDisplay(L); }
 int  Z2S_luaTftShow(lua_State* L) { return noDisplay(L); }
 int  Z2S_luaOnTap(lua_State* L)   { return noDisplay(L); }
+int  Z2S_luaOnDoubleTap(lua_State* L) { return noDisplay(L); }
+int  Z2S_luaOnSwipe(lua_State* L)     { return noDisplay(L); }
+int  Z2S_luaTftTitle(lua_State* L)    { return noDisplay(L); }
+int  Z2S_luaTftTextWidth(lua_State* L) { lua_pushinteger(L, 0); return 1; }
 bool Z2S_luaTftTapDispatch(lua_State*, uint8_t) { return false; }
 void Z2S_luaTftVmClosed() {}
 void Z2S_luaTftClearPages() {}
@@ -24,6 +28,7 @@ void Z2S_luaTftClearPages() {}
 #else
 
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <utility>
@@ -38,14 +43,15 @@ void Z2S_luaTftClearPages() {}
 
 namespace {
 
-char s_tap_key;    // registry key: table page -> handler, 0 = every page
+// registry keys, one per TftLpTouch: table page -> handler, 0 = every page
+char s_touch_key[TFT_LP_TOUCH_COUNT];
 
 struct Name { const char* name; uint32_t v; };
 
 constexpr Name TYPES[] = {
   {"value", TFT_LP_VALUE}, {"list", TFT_LP_LIST}, {"cards", TFT_LP_CARD_ROW},
   {"chart", TFT_LP_CHART}, {"text", TFT_LP_TEXT}, {"icon", TFT_LP_ICON},
-  {"image", TFT_LP_IMAGE},
+  {"image", TFT_LP_IMAGE}, {"table", TFT_LP_TABLE}, {"calendar", TFT_LP_CALENDAR},
 };
 
 constexpr Name ANIMS[] = {
@@ -58,6 +64,10 @@ constexpr Name ALIGNS[] = {
 };
 constexpr Name VALIGNS[] = {
   {"top", TFT_LP_ALIGN_START}, {"center", TFT_LP_ALIGN_CENTER}, {"bottom", TFT_LP_ALIGN_END},
+};
+
+constexpr Name LINES[] = {
+  {"rows", TFT_LP_LINES_ROWS}, {"all", TFT_LP_LINES_ALL}, {"none", TFT_LP_LINES_NONE},
 };
 
 // the accent palette of the display
@@ -182,6 +192,19 @@ void getIcon(lua_State* L, int t, uint16_t& dst) {
   dst = popIcon(L);
 }
 
+// Whole number lo..hi, stored + 1 (0 = default); false = default
+void getNumber(lua_State* L, int t, const char* key, int lo, int hi, uint8_t& dst) {
+  if (lua_getfield(L, t, key) != LUA_TNIL) {
+    dst = 0;
+    if (lua_toboolean(L, -1)) {
+      const lua_Number v = (lua_type(L, -1) == LUA_TNUMBER) ? lua_tonumber(L, -1) : -1;
+      if (!(v >= lo && v <= hi)) luaL_error(L, "tft: %s must be %d..%d", key, lo, hi);
+      dst = static_cast<uint8_t>(static_cast<int>(v) + 1);
+    }
+  }
+  lua_pop(L, 1);
+}
+
 // How the icon moves: a name, false = still
 void getAnim(lua_State* L, int t, uint8_t& dst) {
   if (lua_getfield(L, t, "anim") != LUA_TNIL) {
@@ -228,19 +251,23 @@ int pushRow(lua_State* L, int i, const char* key) {
 
 constexpr const char* FIELDS[TFT_LP_TYPE_COUNT] = {
   "",
-#define Z2S_TFT_COMMON "id|type|at|title|title_color|title_font|stale|"
-  Z2S_TFT_COMMON "value|change|sub|sub2|icon|anim|color|font|align|title_align|value_align|sub_align|sub2_align|valign",
-  Z2S_TFT_COMMON "rows|font|title_align|valign",
-  Z2S_TFT_COMMON "cards|font|align|title_align",
-  Z2S_TFT_COMMON "series|x|icons|mark|note",
-  Z2S_TFT_COMMON "items|font|gap|align|title_align|valign",
-  Z2S_TFT_COMMON "sub|icon|anim|color|align|title_align|sub_align|valign",
-  Z2S_TFT_COMMON "src|sub|align|title_align|sub_align|valign",
+#define Z2S_TFT_COMMON "id|type|at|title|title_color|title_font|stale|bg|opacity|border|radius|"
+  Z2S_TFT_COMMON "value|change|sub|sub2|icon|anim|color|font|align|title_align|value_align|sub_align|sub2_align|valign|"
+                 "sub_font|font_family|pad",
+  Z2S_TFT_COMMON "rows|font|title_align|valign|label_font|font_family|fit|pad",
+  Z2S_TFT_COMMON "cards|font|align|title_align|sub_font|font_family",
+  Z2S_TFT_COMMON "series|x|icons|mark|note|font_family|pad",
+  Z2S_TFT_COMMON "items|font|gap|align|title_align|valign|font_family|fit|pad",
+  Z2S_TFT_COMMON "sub|icon|anim|color|align|title_align|sub_align|valign|sub_font|font_family|pad",
+  Z2S_TFT_COMMON "src|sub|align|title_align|sub_align|valign|sub_font|font_family",
+  Z2S_TFT_COMMON "columns|rows|lines|font|align|title_align|valign|font_family|pad",
+  Z2S_TFT_COMMON "months|month|lang|week_numbers|nav|holidays|marks|today_color|sunday_color|"
+                 "saturday_color|holiday_color|font|title_align|font_family|pad",
 #undef Z2S_TFT_COMMON
 };
 constexpr const char* WHAT[TFT_LP_TYPE_COUNT] = {
   "", "a value block", "a list block", "a cards block", "a chart block",
-  "a text block", "an icon block", "an image block",
+  "a text block", "an icon block", "an image block", "a table block", "a calendar block",
 };
 
 void readValue(lua_State* L, int t, TftLpValue& v) {
@@ -291,6 +318,49 @@ void readCards(lua_State* L, int t, TftLpCards& c) {
   lua_pop(L, 1);
 }
 
+// Text of a text item, popped: line feeds stay; a list of pieces, each a text
+// or {text, color=}, becomes one text with colour marks
+void popItemText(lua_State* L, char* dst, size_t cap) {
+  if (lua_type(L, -1) != LUA_TTABLE) {
+    if (lua_type(L, -1) == LUA_TSTRING) {
+      size_t len;
+      const char* s = lua_tolstring(L, -1, &len);
+      tftLpCopyText(dst, cap, s, len, true);
+      lua_pop(L, 1);
+    } else {
+      popText(L, "text", dst, cap);
+    }
+  } else {
+    const int list = lua_gettop(L);
+    const lua_Integer n = luaL_len(L, list);
+    size_t used = 0;
+    dst[0] = '\0';
+    for (lua_Integer i = 1; i <= n; ++i) {
+      uint32_t color = 0;
+      if (lua_rawgeti(L, list, i) == LUA_TTABLE) {
+        const int e = lua_gettop(L);
+        checkKeys(L, e, "a piece of text", "color");
+        getColor(L, e, color);
+        lua_rawgeti(L, e, 1);
+        lua_remove(L, e);
+      }
+      size_t len;
+      const char* s = lua_tolstring(L, -1, &len);
+      if (!s) luaL_error(L, "tft: a piece of text must be a string, a number or {text, color=}");
+      if (color && used + 9 < cap)
+        used += snprintf(dst + used, cap - used, "%c%06lX", TFT_LP_COLOR_MARK,
+                         static_cast<unsigned long>(color & 0xFFFFFFUL));
+      tftLpCopyText(dst + used, cap - used, s, len, true);
+      used += strlen(dst + used);
+      if (color && used + 9 < cap)
+        used += snprintf(dst + used, cap - used, "%c------", TFT_LP_COLOR_MARK);
+      lua_pop(L, 1);
+    }
+    lua_pop(L, 1);
+  }
+  for (size_t n = strlen(dst); n && (dst[n - 1] == ' ' || dst[n - 1] == '\n'); --n) dst[n - 1] = '\0';
+}
+
 void readText(lua_State* L, int t, TftLpText& x) {
   if (lua_getfield(L, t, "gap") != LUA_TNIL) {
     const lua_Number g = (lua_type(L, -1) == LUA_TNUMBER) ? lua_tonumber(L, -1) : -1;
@@ -307,13 +377,14 @@ void readText(lua_State* L, int t, TftLpText& x) {
     if (lua_rawgeti(L, -1, i) == LUA_TTABLE) {
       const int e = lua_gettop(L);
       checkKeys(L, e, "a text item", "text|time|color|time_color");
-      getText(L, e, "text", it.text, sizeof(it.text));
+      lua_getfield(L, e, "text");
+      popItemText(L, it.text, sizeof(it.text));
       getText(L, e, "time", it.time, sizeof(it.time));
       getColor(L, e, it.color);
       getColor(L, e, it.time_color, "time_color");
       lua_pop(L, 1);
     } else {
-      popText(L, "items[]", it.text, sizeof(it.text));
+      popItemText(L, it.text, sizeof(it.text));
     }
   }
   x.n = static_cast<uint8_t>(n);
@@ -412,17 +483,230 @@ void readChart(lua_State* L, int t, TftLpChart& c) {
   }
 }
 
+// Boolean field; nil = keep
+void getBool(lua_State* L, int t, const char* key, bool& dst) {
+  const int ty = lua_getfield(L, t, key);
+  if (ty != LUA_TNIL) {
+    if (ty != LUA_TBOOLEAN) luaL_error(L, "tft: %s must be true or false", key);
+    dst = lua_toboolean(L, -1) != 0;
+  }
+  lua_pop(L, 1);
+}
+
+uint16_t to565(uint32_t c) {
+  return static_cast<uint16_t>(((c >> 8) & 0xF800) | ((c >> 5) & 0x07E0) | ((c >> 3) & 0x001F));
+}
+
+// color, bg and align of a cell or a row, over those already in c
+void readCellStyle(lua_State* L, int t, TftLpCell& c) {
+  uint32_t color = 0;
+  getColor(L, t, color);
+  if (color) { c.color = to565(color); c.flags |= TFT_LP_CELL_COLOR; }
+  color = 0;
+  getColor(L, t, color, "bg");
+  if (color) { c.bg = to565(color); c.flags |= TFT_LP_CELL_BG; }
+}
+
+void readTable(lua_State* L, int t, TftLpTable& tb) {
+  if (lua_getfield(L, t, "lines") != LUA_TNIL) {
+    const Name* l = (lua_type(L, -1) == LUA_TSTRING) ? find(LINES, lua_tostring(L, -1)) : nullptr;
+    if (!l && lua_toboolean(L, -1)) luaL_error(L, "tft: lines must be rows, all or none");
+    tb.lines = l ? static_cast<uint8_t>(l->v) : static_cast<uint8_t>(TFT_LP_LINES_ROWS);
+  }
+  lua_pop(L, 1);
+
+  int n;
+  if (pushArray(L, t, "columns", TFT_LP_TCOLS, n)) {
+    memset(tb.cols, 0, sizeof(tb.cols));
+    for (int i = 1; i <= n; ++i) {
+      TftLpCol& c = tb.cols[i - 1];
+      const int e = pushRow(L, i, "columns");
+      checkKeys(L, e, "a table column", "title|width|align|color");
+      getText(L, e, "title", c.title, sizeof(c.title));
+      getColor(L, e, c.color);
+      getAlign(L, e, "align", c.align, ALIGNS, "left, center or right");
+      if (lua_getfield(L, e, "width") != LUA_TNIL) {
+        const lua_Number w = (lua_type(L, -1) == LUA_TNUMBER) ? lua_tonumber(L, -1) : 0;
+        if (!(w >= 1 && w <= 100)) luaL_error(L, "tft: width of a column must be 1..100");
+        c.width = static_cast<uint8_t>(w);
+      }
+      lua_pop(L, 2);
+    }
+    tb.ncol = static_cast<uint8_t>(n);
+    lua_pop(L, 1);
+  }
+
+  if (!pushArray(L, t, "rows", TFT_LP_TROWS, n)) return;
+  memset(tb.cells, 0, sizeof(tb.cells));
+  size_t nc = 0;
+  for (int i = 1; i <= n; ++i) {                       // the longest row
+    const int e = pushRow(L, i, "rows");
+    checkKeys(L, e, "a table row", "color|bg");
+    const size_t len = static_cast<size_t>(luaL_len(L, e));
+    if (len > nc) nc = len;
+    lua_pop(L, 1);
+  }
+  if (nc > TFT_LP_TCOLS || nc * n > TFT_LP_TCELLS)
+    luaL_error(L, "tft: a table holds up to %d columns and %d cells",
+               static_cast<int>(TFT_LP_TCOLS), static_cast<int>(TFT_LP_TCELLS));
+  size_t used = 1;                                     // text[0] = the empty text
+  tb.text[0] = '\0';
+  for (int i = 1; i <= n; ++i) {
+    const int e = pushRow(L, i, "rows");
+    TftLpCell row = {};
+    readCellStyle(L, e, row);
+    for (size_t k = 1; k <= nc; ++k) {
+      TftLpCell& c = tb.cells[(i - 1) * nc + k - 1];
+      c = row;
+      if (lua_rawgeti(L, e, static_cast<lua_Integer>(k)) == LUA_TTABLE) {
+        const int s = lua_gettop(L);                   // {text, color=, bg=, align=}
+        checkKeys(L, s, "a table cell", "color|bg|align");
+        readCellStyle(L, s, c);
+        uint8_t align = 0;
+        getAlign(L, s, "align", align, ALIGNS, "left, center or right");
+        c.flags |= align;
+        lua_rawgeti(L, s, 1);
+        lua_remove(L, s);                              // the text takes its place
+      }
+      // when the texts of the table are too long together, the last ones are cut
+      popText(L, "rows[][]", tb.text + used, sizeof(tb.text) - used);
+      if (tb.text[used]) {
+        c.text = static_cast<uint16_t>(used);
+        used += strlen(tb.text + used) + 1;
+        if (used >= sizeof(tb.text)) used = sizeof(tb.text) - 1;
+      }
+    }
+    lua_pop(L, 1);
+  }
+  tb.nr = static_cast<uint8_t>(n);
+  tb.nc = static_cast<uint8_t>(nc);
+  lua_pop(L, 1);
+}
+
+// "2026-12-25", or "12-25" = every year; popped
+TftLpDate popDate(lua_State* L, const char* key) {
+  const char* s = (lua_type(L, -1) == LUA_TSTRING) ? lua_tostring(L, -1) : "";
+  auto digits = [](const char* p, int n) {
+    int v = 0;
+    for (int i = 0; i < n; ++i) {
+      if (p[i] < '0' || p[i] > '9') return -1;
+      v = v * 10 + p[i] - '0';
+    }
+    return v;
+  };
+  const size_t len = strlen(s);
+  int y = 0;
+  const char* md = s;
+  if (len == 10 && s[4] == '-') { y = digits(s, 4); md = s + 5; }
+  const bool ok = (len == 10 || len == 5) && md[2] == '-' && y >= 0 && (len == 5 || y >= 1970);
+  const int m = ok ? digits(md, 2) : 0, d = ok ? digits(md + 3, 2) : 0;
+  if (m < 1 || m > 12 || d < 1 || d > 31)
+    luaL_error(L, "tft: %s: a date must be \"YYYY-MM-DD\" or \"MM-DD\"", key);
+  lua_pop(L, 1);
+  return {static_cast<uint16_t>(y), static_cast<uint8_t>(m), static_cast<uint8_t>(d)};
+}
+
+void readCalendar(lua_State* L, int t, TftLpCalendar& c) {
+  if (lua_getfield(L, t, "months") != LUA_TNIL) {
+    const lua_Number m = (lua_type(L, -1) == LUA_TNUMBER) ? lua_tonumber(L, -1) : 0;
+    if (lua_toboolean(L, -1) && !(m >= 1 && m <= TFT_LP_MONTHS))
+      luaL_error(L, "tft: months must be 1..%d", static_cast<int>(TFT_LP_MONTHS));
+    c.months = static_cast<uint8_t>(m);
+  }
+  lua_pop(L, 1);
+
+  if (lua_getfield(L, t, "month") != LUA_TNIL) {
+    c.year = 0;
+    c.month = 0;
+    if (lua_toboolean(L, -1)) {
+      // "2026-12": read as the first day of that month
+      const char* s = (lua_type(L, -1) == LUA_TSTRING) ? lua_tostring(L, -1) : "";
+      if (strlen(s) != 7) luaL_error(L, "tft: month must be \"YYYY-MM\"");
+      lua_pushfstring(L, "%s-01", s);
+      const TftLpDate d = popDate(L, "month");
+      c.year = d.year;
+      c.month = d.month;
+    }
+  }
+  lua_pop(L, 1);
+
+  if (lua_getfield(L, t, "lang") != LUA_TNIL) {
+    const char* s = (lua_type(L, -1) == LUA_TSTRING) ? lua_tostring(L, -1) : "";
+    if (lua_toboolean(L, -1) && strcmp(s, "en") != 0 && strcmp(s, "pl") != 0)
+      luaL_error(L, "tft: lang must be en or pl");
+    c.lang = (strcmp(s, "pl") == 0) ? 1 : 0;
+  }
+  lua_pop(L, 1);
+
+  getBool(L, t, "week_numbers", c.weeks);
+  bool nav = !c.no_nav;
+  getBool(L, t, "nav", nav);
+  c.no_nav = !nav;
+  getColor(L, t, c.today_color,    "today_color");
+  getColor(L, t, c.sunday_color,   "sunday_color");
+  getColor(L, t, c.saturday_color, "saturday_color");
+  getColor(L, t, c.holiday_color,  "holiday_color");
+
+  int n;
+  if (pushArray(L, t, "holidays", TFT_LP_DATES, n)) {
+    c.nh = 0;
+    for (int i = 1; i <= n; ++i) {
+      lua_rawgeti(L, -1, i);
+      c.holidays[i - 1] = popDate(L, "holidays");
+    }
+    c.nh = static_cast<uint8_t>(n);
+    lua_pop(L, 1);
+  }
+  if (pushArray(L, t, "marks", TFT_LP_DATES, n)) {
+    memset(c.mark_colors, 0, sizeof(c.mark_colors));
+    for (int i = 1; i <= n; ++i) {
+      if (lua_rawgeti(L, -1, i) == LUA_TTABLE) {       // {"2026-12-25", color=}
+        const int e = lua_gettop(L);
+        checkKeys(L, e, "a marked day", "color");
+        getColor(L, e, c.mark_colors[i - 1]);
+        lua_rawgeti(L, e, 1);
+        lua_remove(L, e);
+      }
+      c.marks[i - 1] = popDate(L, "marks");
+    }
+    c.nm = static_cast<uint8_t>(n);
+    lua_pop(L, 1);
+  }
+}
+
 // Reads the fields present in table t into b (b.type is set)
 void readBlock(lua_State* L, int t, TftLpBlock& b) {
   luaL_checkstack(L, 12, "tft");
   checkKeys(L, t, WHAT[b.type], FIELDS[b.type]);
   getText(L, t, "title", b.title, sizeof(b.title));
   getColor(L, t, b.title_color, "title_color");
-  static constexpr uint8_t SIZES[] = {14, 16, 22, 28, 48, 0}, TITLE[] = {14, 16, 22, 0},
-                           TEXT[] = {14, 16, 22, 28, 0};
-  getFont(L, t, "title_font", b.title_font, TITLE, "14, 16 or 22");
-  if (b.type == TFT_LP_VALUE) getFont(L, t, "font", b.font, SIZES, "14, 16, 22, 28 or 48");
-  else                        getFont(L, t, "font", b.font, TEXT, "14, 16, 22 or 28");
+  static constexpr uint8_t SIZES[] = {12, 14, 16, 22, 28, 48, 0}, TITLE[] = {12, 14, 16, 22, 0},
+                           TEXT[] = {12, 14, 16, 22, 28, 0};
+  getFont(L, t, "title_font", b.title_font, TITLE, "12, 14, 16 or 22");
+  if (b.type == TFT_LP_VALUE) getFont(L, t, "font", b.font, SIZES, "12, 14, 16, 22, 28 or 48");
+  else                        getFont(L, t, "font", b.font, TEXT, "12, 14, 16, 22 or 28");
+  getFont(L, t, b.type == TFT_LP_LIST ? "label_font" : "sub_font", b.sub_font, TITLE, "12, 14, 16 or 22");
+  if (lua_getfield(L, t, "font_family") != LUA_TNIL) {
+    b.mono = lua_type(L, -1) == LUA_TSTRING && strcmp(lua_tostring(L, -1), "mono") == 0;
+    if (!b.mono && lua_toboolean(L, -1)) luaL_error(L, "tft: font_family must be \"mono\" or false");
+  }
+  lua_pop(L, 1);
+  getBool(L, t, "fit", b.fit);
+  getColor(L, t, b.bg, "bg");
+  getNumber(L, t, "opacity", 0, 100, b.opacity);
+  getNumber(L, t, "radius", 0, 30, b.radius);
+  getNumber(L, t, "pad", 4, 30, b.pad);
+  // false = none, a colour, true = the usual one
+  if (lua_getfield(L, t, "border") == LUA_TBOOLEAN) {
+    b.no_border = !lua_toboolean(L, -1);
+    b.border_color = 0;
+    lua_pop(L, 1);
+  } else if (!lua_isnil(L, -1)) {
+    b.border_color = popColor(L);
+    b.no_border = false;
+  } else {
+    lua_pop(L, 1);
+  }
   // checkKeys() let through only those this type has
   for (const auto& a : {std::pair<const char*, uint8_t*>{"align", &b.align},
                         {"title_align", &b.title_align}, {"value_align", &b.value_align},
@@ -440,6 +724,8 @@ void readBlock(lua_State* L, int t, TftLpBlock& b) {
     case TFT_LP_CARD_ROW: readCards(L, t, b.u.cards); break;
     case TFT_LP_CHART:    readChart(L, t, b.u.chart); break;
     case TFT_LP_TEXT:     readText(L, t, b.u.text);   break;
+    case TFT_LP_TABLE:    readTable(L, t, b.u.table); break;
+    case TFT_LP_CALENDAR: readCalendar(L, t, b.u.cal); break;
     case TFT_LP_ICON:
       getText(L, t, "sub", b.u.value.sub, sizeof(b.u.value.sub));
       getIcon(L, t, b.u.value.icon);
@@ -493,16 +779,25 @@ int Z2S_luaTftPage(lua_State* L) {
   if (!p) return fail(L, "low memory");
   memset(p, 0, sizeof(*p));
 
-  checkKeys(L, 2, "a page", "title|title_color|blocks");
+  checkKeys(L, 2, "a page", "title|title_color|blocks|grid|background|background_color");
   getText(L, 2, "title", p->title, sizeof(p->title));
   getColor(L, 2, p->title_color, "title_color");
+  getColor(L, 2, p->bg, "background_color");
+  getText(L, 2, "background", p->background, sizeof(p->background));
+  int grid = TFT_LP_GRID;
+  if (lua_getfield(L, 2, "grid") != LUA_TNIL) {
+    const lua_Number g = (lua_type(L, -1) == LUA_TNUMBER) ? lua_tonumber(L, -1) : 0;
+    if (g != 4 && g != 8 && g != 12) return luaL_error(L, "tft: grid must be 4, 8 or 12");
+    grid = static_cast<int>(g);
+  }
+  lua_pop(L, 1);
+  p->grid = static_cast<uint8_t>(grid);
   if (lua_getfield(L, 2, "blocks") != LUA_TTABLE)
     return luaL_error(L, "tft: blocks must be a list of tables");
   const lua_Integer n = luaL_len(L, -1);
   if (n < 1 || n > TFT_LP_BLOCKS)
     return luaL_error(L, "tft: a page holds 1..%d blocks", (int)TFT_LP_BLOCKS);
 
-  uint16_t used = 0;                                // grid cells taken
   for (int i = 1; i <= n; ++i) {
     TftLpBlock& b = p->b[i - 1];
     const int t = pushRow(L, i, "blocks");
@@ -519,7 +814,7 @@ int Z2S_luaTftPage(lua_State* L) {
 
     lua_getfield(L, t, "type");
     const Name* ty = (lua_type(L, -1) == LUA_TSTRING) ? find(TYPES, lua_tostring(L, -1)) : nullptr;
-    if (!ty) return luaL_error(L, "tft: '%s': type must be value, list, cards, chart, text, icon or image", b.id);
+    if (!ty) return luaL_error(L, "tft: '%s': type must be value, list, cards, chart, text, icon, image, table or calendar", b.id);
     b.type = static_cast<uint8_t>(ty->v);
     lua_pop(L, 1);
 
@@ -529,23 +824,21 @@ int Z2S_luaTftPage(lua_State* L) {
     for (int k = 0; k < 4; ++k) {
       lua_rawgeti(L, -1, k + 1);
       const lua_Number v = (lua_type(L, -1) == LUA_TNUMBER) ? lua_tonumber(L, -1) : 0;
-      at[k] = (v >= 1 && v <= TFT_LP_GRID) ? static_cast<int>(v) : 0;
+      at[k] = (v >= 1 && v <= grid) ? static_cast<int>(v) : 0;
       lua_pop(L, 1);
     }
     lua_pop(L, 1);
     if (!at[0] || !at[1] || !at[2] || !at[3] ||
-        at[0] + at[2] > TFT_LP_GRID + 1 || at[1] + at[3] > TFT_LP_GRID + 1)
-      return luaL_error(L, "tft: '%s': at is outside the 4 x 4 grid", b.id);
+        at[0] + at[2] > grid + 1 || at[1] + at[3] > grid + 1)
+      return luaL_error(L, "tft: '%s': at is outside the %d x %d grid", b.id, grid, grid);
     b.col = static_cast<uint8_t>(at[0] - 1);
     b.row = static_cast<uint8_t>(at[1] - 1);
     b.w   = static_cast<uint8_t>(at[2]);
     b.h   = static_cast<uint8_t>(at[3]);
-    for (int r = b.row; r < b.row + b.h; ++r) {
-      for (int c = b.col; c < b.col + b.w; ++c) {
-        const uint16_t bit = static_cast<uint16_t>(1U << (r * TFT_LP_GRID + c));
-        if (used & bit) return luaL_error(L, "tft: '%s' overlaps another block", b.id);
-        used |= bit;
-      }
+    for (int k = 0; k < i - 1; ++k) {
+      const TftLpBlock& o = p->b[k];
+      if (b.col < o.col + o.w && o.col < b.col + b.w && b.row < o.row + o.h && o.row < b.row + b.h)
+        return luaL_error(L, "tft: '%s' overlaps another block", b.id);
     }
 
     readBlock(L, t, b);
@@ -582,18 +875,46 @@ int Z2S_luaTftShow(lua_State* L) {
   return 1;
 }
 
-int Z2S_luaOnTap(lua_State* L) {
+int Z2S_luaTftTitle(lua_State* L) {
+  const uint8_t page = checkPage(L, 1);
+  luaL_checkany(L, 2);
+  lua_settop(L, 3);
+  char title[TFT_LP_TITLE_LEN];
+  uint32_t color = 0;
+  const bool colored = !lua_isnil(L, 3);
+  if (colored) color = popColor(L); else lua_pop(L, 1);
+  popText(L, "title", title, sizeof(title));
+  if (!tftLpSetTitle(page, title, colored ? &color : nullptr)) return fail(L, "no such page");
+  return stored(L, page);
+}
+
+int Z2S_luaTftTextWidth(lua_State* L) {
+  size_t len;
+  const char* s = luaL_checklstring(L, 1, &len);
+  const lua_Integer size = luaL_optinteger(L, 2, 16);
+  luaL_argcheck(L, size == 12 || size == 14 || size == 16 || size == 22 || size == 28 || size == 48,
+                2, "size must be 12, 14, 16, 22, 28 or 48");
+  const char* family = lua_toboolean(L, 3) ? luaL_checkstring(L, 3) : "";
+  luaL_argcheck(L, !family[0] || strcmp(family, "mono") == 0, 3, "\"mono\" or nothing");
+  char text[sizeof(TftLpItem::text)];                 // the longest text of a block
+  tftLpCopyText(text, sizeof(text), s, len, true);
+  lua_pushinteger(L, tftLpTextWidth(text, static_cast<uint8_t>(size), family[0] != '\0'));
+  return 1;
+}
+
+// z2s.on_tap() and its relatives: [page,] fn | nil
+static int setTouchHandler(lua_State* L, TftLpTouch kind) {
   int page = 0;                                     // 0 = every page
   int fn = 1;
   if (lua_type(L, 1) == LUA_TNUMBER) { page = checkPage(L, 1); fn = 2; }
   if (!lua_isnoneornil(L, fn)) luaL_checktype(L, fn, LUA_TFUNCTION);
   lua_settop(L, fn);
 
-  if (lua_rawgetp(L, LUA_REGISTRYINDEX, &s_tap_key) != LUA_TTABLE) {
+  if (lua_rawgetp(L, LUA_REGISTRYINDEX, &s_touch_key[kind]) != LUA_TTABLE) {
     lua_pop(L, 1);
     lua_newtable(L);
     lua_pushvalue(L, -1);
-    lua_rawsetp(L, LUA_REGISTRYINDEX, &s_tap_key);
+    lua_rawsetp(L, LUA_REGISTRYINDEX, &s_touch_key[kind]);
   }
   lua_pushvalue(L, fn);
   lua_rawseti(L, -2, page);
@@ -604,29 +925,52 @@ int Z2S_luaOnTap(lua_State* L) {
     if (lua_rawgeti(L, -1, p) == LUA_TFUNCTION) mask |= p ? (1U << p) : ALL_PAGES;
     lua_pop(L, 1);
   }
-  tftLpSetTapMask(mask);
+  tftLpSetTouchMask(kind, mask);
   lua_pushboolean(L, 1);
   return 1;
 }
 
+int Z2S_luaOnTap(lua_State* L)       { return setTouchHandler(L, TFT_LP_TAP); }
+int Z2S_luaOnDoubleTap(lua_State* L) { return setTouchHandler(L, TFT_LP_DOUBLE); }
+int Z2S_luaOnSwipe(lua_State* L)     { return setTouchHandler(L, TFT_LP_SWIPE); }
+
 bool Z2S_luaTftTapDispatch(lua_State* L, uint8_t slot) {
   TftLpTap t;
   if (!tftLpTakeTap(slot, t)) return false;
-  if (lua_rawgetp(L, LUA_REGISTRYINDEX, &s_tap_key) != LUA_TTABLE) { lua_pop(L, 1); return false; }
+  if (lua_rawgetp(L, LUA_REGISTRYINDEX, &s_touch_key[t.kind]) != LUA_TTABLE) { lua_pop(L, 1); return false; }
   if (lua_rawgeti(L, -1, t.page) != LUA_TFUNCTION) {
     lua_pop(L, 1);
     if (lua_rawgeti(L, -1, 0) != LUA_TFUNCTION) { lua_pop(L, 2); return false; }
   }
   lua_pushinteger(L, t.page);
+  if (t.kind == TFT_LP_SWIPE) {
+    static constexpr const char* DIRS[] = {"left", "right", "up", "down"};
+    lua_pushstring(L, DIRS[t.dir & 3]);
+    if (t.id[0]) lua_pushstring(L, t.id); else lua_pushnil(L);
+    lua_call(L, 3, 0);
+    lua_pop(L, 1);
+    return true;
+  }
   lua_pushstring(L, t.id);
   if (t.item) lua_pushinteger(L, t.item); else lua_pushnil(L);
-  lua_pushboolean(L, t.hold);
-  lua_call(L, 4, 0);
+  if (t.kind == TFT_LP_TAP) lua_pushboolean(L, t.hold);
+  // last: the column of a table, the date of a calendar
+  if (t.date.month) {
+    char d[24];
+    snprintf(d, sizeof(d), "%04u-%02u-%02u", static_cast<unsigned>(t.date.year),
+             static_cast<unsigned>(t.date.month), static_cast<unsigned>(t.date.day));
+    lua_pushstring(L, d);
+  } else if (t.col) {
+    lua_pushinteger(L, t.col);
+  } else {
+    lua_pushnil(L);
+  }
+  lua_call(L, t.kind == TFT_LP_TAP ? 5 : 4, 0);
   lua_pop(L, 1);
   return true;
 }
 
-void Z2S_luaTftVmClosed()   { tftLpSetTapMask(0); }
+void Z2S_luaTftVmClosed()   { tftLpClearTouchMasks(); }
 void Z2S_luaTftClearPages() { tftLpClearAll(); }
 
 #endif  // USE_TFT_DISPLAY

@@ -65,8 +65,8 @@ enum TftIconPartId : uint8_t {
 
 struct TftIconName { const char* name; uint16_t id; };
 
-static constexpr uint16_t TFT_ICON_NAME_COUNT   = 49;
-static constexpr uint16_t TFT_ICON_SYMBOL_COUNT = 25;
+static constexpr uint16_t TFT_ICON_NAME_COUNT   = 135;
+static constexpr uint16_t TFT_ICON_SYMBOL_COUNT = 111;
 extern const TftIconName TFT_ICON_NAMES[TFT_ICON_NAME_COUNT];
 
 #endif  // USE_TFT_DISPLAY

@@ -60,6 +60,7 @@ nav:
           - Overview: user-guide/lua.md
           - Schedules and events: user-guide/lua-scheduling.md
           - API reference: user-guide/lua-api.md
+          - Characters and symbols: user-guide/lua-tft-characters.md
           - Examples: user-guide/lua-examples.md
           - AI assistant: user-guide/lua-ai-assistant.md
       - Updates: user-guide/updates.md
