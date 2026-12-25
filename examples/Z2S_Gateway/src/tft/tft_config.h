@@ -59,6 +59,10 @@ enum TftTemplate : uint8_t {
   TFT_TPL_SPLIT_1_2 = 3, // 3 tiles: Slot 0 Hero 228x228, Slots 1..2 228x110
   TFT_TPL_LIST_4    = 4, // 4 rows:  464x51 px  (slots 0..3)
   TFT_TPL_LUA       = 5, // filled by the script (z2s.tft_page), slots unused
+  TFT_TPL_PANEL_CTL    = 6, // Calculated GPM controller: slot 0, small tiles 1..2, settings
+  TFT_TPL_PANEL_HVAC   = 7, // Thermostat: slot 0, tiles 1..3
+  TFT_TPL_PANEL_LEVEL  = 8, // Dimmer, Local PWM, roller shutter: slot 0, tiles 1..3
+  TFT_TPL_PANEL_GAUGES = 9, // 3 gauges: slots 0..2 (range in icon_id / param), tiles 3..5
   TFT_TPL_COUNT
 };
 
@@ -137,6 +141,30 @@ struct TftSlotConfig {
   char    label[TFT_SLOT_LABEL_LEN];   // 12..31: Empty = fallback to Z2S channel name
 };
 
+// Settings of TFT_TPL_PANEL_CTL, kept in slot 5, which that layout doesn't use.
+// As a slot it is an empty one (channel 0xFF, label ""), so nothing that walks
+// over the slots needs to know. All 0 = defaults.
+struct TftPanelSettings {
+  uint8_t slot[13];                    // 0..12: as tftSlotSetEmpty()
+  uint8_t manual_q;                    // 13: MANUAL ends after n x 15 min, 0 = 2 h, 255 = never
+  int16_t min10, max10;                // 14..17: setpoint knob, 0.1 degrees, equal = 5..35
+  uint8_t step10;                      // 18: 0 = 0.5
+  uint8_t reserved[13];                // 19..31
+};
+static constexpr uint8_t TFT_PANEL_SETTINGS_SLOT = 5;
+
+// Ends of a gauge in one byte: sign, 2 bits for the unit, 5 bits for how many
+constexpr float tftGaugeEnd(uint8_t code) {
+  const int   n = code & 0x1F;
+  const int   u = (code >> 5) & 3;
+  const int   v = n * (u == 0 ? 1 : u == 1 ? 5 : u == 2 ? 50 : 500);
+  return static_cast<float>((code & 0x80) ? -v : v);
+}
+
+constexpr bool tftIsPanel(uint8_t tpl) {
+  return tpl >= TFT_TPL_PANEL_CTL && tpl <= TFT_TPL_PANEL_GAUGES;
+}
+
 // Exactly 212 bytes per page
 struct TftPageConfig {
   uint8_t       template_id;                 // 0:  TftTemplate (0 = disabled)
@@ -174,6 +202,7 @@ struct TftConfigFile {
 };
 
 static_assert(sizeof(TftSlotConfig) == 32,          "TftSlotConfig size mismatch");
+static_assert(sizeof(TftPanelSettings) == sizeof(TftSlotConfig), "it takes the place of a slot");
 static_assert(sizeof(TftPageConfig) == 212,         "TftPageConfig size mismatch");
 static_assert(sizeof(TftDisplaySettings) == 16,     "TftDisplaySettings size mismatch");
 static_assert(sizeof(TftConfigFile) == 2568,        "TftConfigFile size mismatch");
@@ -222,7 +251,7 @@ inline void tftConfigSetDefaults(TftConfigFile& cfg) {
 // false only when magic / version do not match (nothing was changed then).
 bool tftConfigSanitize(TftConfigFile& cfg);
 
-// Slots used by a template (0 for TFT_TPL_DISABLED)
+// Tiles of a template (0 for TFT_TPL_DISABLED, Lua pages and panels)
 uint8_t tftTemplateSlotCount(uint8_t template_id);
 
 #if defined(USE_TFT_DISPLAY)

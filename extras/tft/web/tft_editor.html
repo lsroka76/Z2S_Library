@@ -82,7 +82,11 @@ button:disabled{opacity:.5;cursor:default}
 <script>
 "use strict";
 const SZ=2568,MAGIC=0x54465431,VER=2,NP=12,NS=6,PG=24,PGS=212,SL=20,SLS=32;
-const TPL=["Disabled","Grid 2x2","Grid 3x2","Hero + 2","List (4 rows)","Lua page"],TPLN=[0,4,6,3,4,0];
+const TPL=["Disabled","Grid 2x2","Grid 3x2","Hero + 2","List (4 rows)","Lua page","Panel: controller","Panel: thermostat","Panel: level","Panel: gauges"],TPLN=[0,4,6,3,4,0,3,4,4,6];
+// panels (tft_ui_panel.cpp): what the big control takes
+const PK={6:c=>c.ctl,7:c=>c.kind==12,8:c=>[8,9,10,11].includes(c.kind)};
+const PH={6:"Calculated GPM (PI, PID, linear map)",7:"Thermostat",8:"Local PWM, dimmer or roller shutter"};
+const isPanel=t=>t>=6&&t<=9;
 const TILE=["Auto","Switch","Sensor","Thermostat","Slider","Binary","Clock","Gateway action"];
 const TAP=["Auto","Toggle","Open control","Ignore","Gateway action"];
 const FLD={0:"Main value",1:"2nd value",2:"3rd value",3:"4th value",4:"Battery",5:"RSSI",15:"Nothing"};
@@ -97,7 +101,15 @@ const DF=[[1,"24 h clock"],[2,"Night clock"],[4,"Back to Home on wake"],[8,"Wake
 const GEO={1:[[8,8,228,110],[244,8,228,110],[8,126,228,110],[244,126,228,110]],
 2:[[7,8,149,110],[164,8,149,110],[321,8,149,110],[7,126,149,110],[164,126,149,110],[321,126,149,110]],
 3:[[8,8,228,228],[244,8,228,110],[244,126,228,110]],
-4:[[8,8,464,51],[8,65,464,51],[8,122,464,51],[8,179,464,51]]};
+4:[[8,8,464,51],[8,65,464,51],[8,122,464,51],[8,179,464,51]],
+6:[[8,8,252,228],[268,8,98,76],[374,8,98,76]],
+7:[[8,8,252,228],[268,8,98,76],[374,8,98,76],[268,92,204,84]],
+9:[[7,8,149,136],[164,8,149,136],[321,8,149,136],[7,152,149,84],[164,152,149,84],[321,152,149,84]]};
+GEO[8]=GEO[7];
+// ends of a gauge in one byte (tftGaugeEnd): sign, unit 1 / 5 / 50 / 500, count 0..31
+const GU=[1,5,50,500];
+const gDec=c=>(c&128?-1:1)*(c&31)*GU[c>>5&3];
+function gEnc(v){const a=Math.abs(v);let best=0,err=1e9;GU.forEach((u,i)=>{const n=Math.min(31,Math.round(a/u)),e=Math.abs(n*u-a);if(e<err-1e-9){err=e;best=i<<5|n}});return best&31?best|(v<0?128:0):0}
 let buf=null,dv=null,chans=[],chMap={},curPage=0,curSlot=0,dirty=false;
 const $=i=>document.getElementById(i),te=new TextEncoder(),td=new TextDecoder();
 function st(t,c){const s=$("st");s.textContent=t;s.style.color=c||""}
@@ -167,16 +179,52 @@ function drawPreview(){const pv=$("prev");if(!pv)return;pv.innerHTML="";const o=
  if(tp==5){pv.append(el("div",{style:"left:80px;top:90px;width:320px;height:64px;text-align:center;cursor:default"},el("b",{textContent:"Filled by the Lua script"}),"z2s.tft_page("+(curPage+1)+", {...})"));return}
  GEO[tp].forEach((g,s)=>{const b=so(curPage,s),ch=u8(b),kind=u8(b+2),lab=rstr(b+12,20),gw=u8(b+10);
   let n=lab||chName(ch,gw);if(kind==6)n=n||"Clock";if(kind==7)n=n||SYS[u8(b+9)]||"Action";
+  if(isPanel(tp)&&ch==255)n=s==0&&tp!=9?"Choose a channel":tp==6?["","(source temperature)","(setpoint)"][s]:tp==7?["","(room)","","(state)"][s]:"";
   const d=el("div",{className:s==curSlot?"sel":"",style:`left:${g[0]}px;top:${g[1]}px;width:${g[2]}px;height:${g[3]}px`,on:{click:()=>{curSlot=s;drawPage()}}},
    el("b",{textContent:n||"(empty)"}),ch!=255?(gw?gwName(gw)+" ":"")+"#"+ch+" "+(KIND[(chGet(ch,gw)||{}).kind]||""):"");
+  if(tp==9&&s<3&&ch!=255){const l=gDec(u8(b+5)),h=gDec(u8(b+9));d.append(el("br"),h>l?l+" .. "+h:"automatic scale")}
   const c=u8(b+6);if(c)d.style.borderColor=["","#38bdf8","#22c55e","#f59e0b","#ef4444","#a78bfa","#f472b6","#2dd4bf","#e2e8f0"][c];
-  pv.append(d)})}
+  pv.append(d)});
+ const fix=(x,y,w,h,t)=>pv.append(el("div",{style:`left:${x}px;top:${y}px;width:${w}px;height:${h}px;cursor:default;opacity:.6`},t));
+ if(tp==6)fix(268,92,204,84,"Output of the controller");
+ if(tp>=6&&tp<=8)fix(268,184,204,52,["AUTO | MANUAL","OFF | ON | AUTO","On/off (open) | 50% | 100% (close)"][tp-6])}
 
-function drawSlot(s){const b=so(curPage,s),kind=u8(b+2),fs=u8(b+7),gw=u8(b+10);
+// The big control of a panel, or one gauge
+function drawPanelSlot(s,tp){const b=so(curPage,s),g=el("div",{className:"grid"}),add=(t,i)=>g.append(el("label",null,t,i));
+ if(tp==9){add("Channel",sel(chOpts("(empty)"),u8(b),v=>{w8(b,v);drawPreview()}));
+  add("Value",sel(Object.entries(FLD).filter(e=>e[0]<4).map(([k,v])=>[+k,v]),u8(b+7)&15,v=>w8(b+7,(u8(b+7)&0xF0)|v)));
+  for(const [o,t] of [[5,"Scale from"],[9,"Scale to"]]){const i=num(gDec(u8(b+o)),-15500,15500,v=>{const c=gEnc(v);w8(b+o,c);i.value=gDec(c);drawPreview()});i.title="Both 0 = automatic. Rounded to what the display can store.";add(t,i)}
+  const lt=txt(rstr(b+12,20),20,v=>wstr(b+12,20,v));lt.dataset.p=1;add("Label (max 19 bytes)",lt)}
+ else{const o=[[255,"(choose)"],...chOpts().slice(1).filter(x=>PK[tp](chMap[x[0]]))];
+  add(PH[tp],sel(o,u8(b),v=>{w8(b,v);drawPage()}))}
+ add("Colour",sel(COL.map((t,i)=>[i,t]),u8(b+6),v=>{w8(b+6,v);drawPreview()}));
+ let note="";
+ if(tp==6){const P=so(curPage,5),q=u8(P+13),i16=o=>dv.getInt16(P+o,true),def=i16(16)<=i16(14);
+  add("MANUAL ends after",sel([[1,"15 min"],[2,"30 min"],[4,"1 h"],[0,"2 h"],[16,"4 h"],[32,"8 h"],[48,"12 h"],[96,"24 h"],[255,"Never"]],q,v=>w8(P+13,v)));
+  const deg=(o,d)=>{const i=el("input",{type:"number",step:.5,min:-50,max:150,value:(def?d*10:i16(o))/10});
+   i.onchange=()=>{let v=Math.round(+i.value*10);if(isNaN(v))v=d*10;v=Math.min(1500,Math.max(-500,v));
+    if(i16(16)<=i16(14)){dv.setInt16(P+14,50,true);dv.setInt16(P+16,350,true)}
+    dv.setInt16(P+o,v,true);mark();if(i16(16)<=i16(14)){dv.setInt16(P+14,50,true);dv.setInt16(P+16,350,true);st("The setpoint range must end above its start","#f59e0b")}drawPage()};return i};
+  add("Setpoint from (°C)",deg(14,5));add("Setpoint to (°C)",deg(16,35));
+  add("Setpoint step (°C)",sel([[1,"0.1"],[2,"0.2"],[0,"0.5"],[10,"1"]],u8(P+18),v=>w8(P+18,v)));
+  note="The panel finds the temperature source and the output of the controller by itself. With a thermostat as the source, its own setpoint and range are used. In MANUAL nothing watches the temperature: don't rely on it as the only protection of a heater."}
+ return el("div",{className:"slot sel"},el("h3",null,tp==9?"Gauge "+(s+1):"Main control"),g,note?el("p",{className:"muted",textContent:note}):null)}
+
+// Another layout: what only the old one stored in the slots goes
+function setTpl(o,v){const old=u8(o),clr=b=>{const a=new Uint8Array(buf,b,SLS);a.fill(0);a[0]=255;a[1]=255;a[7]=0x10;a[8]=3};
+ if((old==6)!=(v==6))clr(so(curPage,5));
+ if(old==9&&v!=9)for(let s=0;s<3;s++){w8(so(curPage,s)+5,0);w8(so(curPage,s)+9,0)}
+ if(isPanel(v))for(let s=0;s<NS;s++)if(u8(so(curPage,s)+10))clr(so(curPage,s));
+ if(v==9&&old!=9)for(let s=0;s<3;s++)w8(so(curPage,s)+9,0);
+ if(PK[v]){const c=chMap[u8(so(curPage,0))];if(!c||!PK[v](c))clr(so(curPage,0))}
+ w8(o,v)}
+
+function drawSlot(s){const tp=u8(PG+curPage*PGS);if(isPanel(tp)&&(tp==9?s<3:!s))return drawPanelSlot(s,tp);
+ const b=so(curPage,s),kind=u8(b+2),fs=u8(b+7),gw=u8(b+10);
  const g=el("div",{className:"grid"});
  const add=(t,i)=>g.append(el("label",null,t,i));
  if(gw&&!rst[gw])loadRemote(gw);
- if(kind<6&&(gw||gws.gateways.some(g=>g.host)))add("Gateway",sel([[0,"This gateway"],...gws.gateways.map((g,k)=>[k+1,g.host]).filter(o=>o[1]||o[0]==gw).map(o=>[o[0],o[1]||"(not set)"])],gw,
+ if(kind<6&&!isPanel(tp)&&(gw||gws.gateways.some(g=>g.host)))add("Gateway",sel([[0,"This gateway"],...gws.gateways.map((g,k)=>[k+1,g.host]).filter(o=>o[1]||o[0]==gw).map(o=>[o[0],o[1]||"(not set)"])],gw,
   v=>{w8(b+10,v);w8(b,255);w8(b+1,255);drawPage()}));
  add(gw&&rst[gw]!="ok"?(rst[gw]=="failed"?"Channel (no answer from "+gwName(gw)+")":"Channel (loading...)"):"Channel",sel(chOpts("(empty)",gw),u8(b),v=>{w8(b,v);drawPreview()}));
  add("Tile",sel(TILE.map((t,i)=>[i,t]),kind,v=>{w8(b+2,v);drawPage()}));
@@ -198,7 +246,7 @@ function drawSlot(s){const b=so(curPage,s),kind=u8(b+2),fs=u8(b+7),gw=u8(b+10);
 function drawPage(){const o=PG+curPage*PGS,tp=u8(o),p=$("page");p.innerHTML="";
  const top=el("div",{className:"page-top"});
  const f=el("div",{className:"grid",style:"flex:1;min-width:220px"});
- f.append(el("label",null,"Layout",sel(TPL.map((t,i)=>[i,t]),tp,v=>{w8(o,v);curSlot=0;drawTabs();drawPage()})));
+ f.append(el("label",null,"Layout",sel(TPL.map((t,i)=>[i,t]),tp,v=>{setTpl(o,v);curSlot=0;drawTabs();drawPage()})));
  const ti=txt(rstr(o+4,16),16,v=>{wstr(o+4,16,v);drawTabs()});ti.placeholder="Page "+(curPage+1);if(tp==5)ti.title="Used when the script gives no title";
  f.append(el("label",null,"Title (max 15 bytes)",ti));
  top.append(el("div",{className:"prev",id:"prev"}),f);p.append(top);drawPreview();

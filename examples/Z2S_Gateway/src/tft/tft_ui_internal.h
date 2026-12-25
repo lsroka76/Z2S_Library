@@ -171,6 +171,48 @@ bool lgridHit(lv_obj_t* grid, const lv_point_t& p, LgridHit& out);
 lv_obj_t* pictureCreate(lv_obj_t* parent, const TftImagePtr& img, int32_t max_w, int32_t max_h);
 
 // ---------------------------------------------------------------------------
+// Knob, gauge, slider (tft_ui_controls.cpp)
+// ---------------------------------------------------------------------------
+enum CtlType : uint8_t { CTL_KNOB = 0, CTL_GAUGE, CTL_SLIDER };
+constexpr uint8_t CTL_ZONES = 4;
+
+struct CtlSpec {
+  uint8_t  type = CTL_KNOB;
+  int32_t  x = 0, y = 0, w = 0, h = 0;
+  float    min = 0, max = 100, step = 1;
+  uint8_t  dec = 0;                       // decimals shown
+  char     unit[12] = "%";                // right after the number
+  uint32_t color = COL_ACCENT;
+  bool     buttons = false;               // - / +
+  uint8_t  nz = 0;                        // colour zones, in rising order
+  float    zone_to[CTL_ZONES] = {};
+  uint32_t zone_color[CTL_ZONES] = {};
+  int32_t  thick = 0;                     // of the ring, set by ctlCreate()
+  void   (*set)(void* ud, float v) = nullptr;   // the user's value, once
+  void*    ud = nullptr;
+};
+struct Ctl;                               // goes with its parent object
+
+Ctl* ctlCreate(lv_obj_t* parent, const CtlSpec& spec);     // nullptr = no memory
+// NaN = unknown. Ignored while the user turns it, and shortly after (not with force).
+void ctlSetValue(Ctl* c, float v, bool force = false);
+void ctlSetTexts(Ctl* c, const char* top, const char* sub, uint32_t sub_color = COL_MUTED);
+void ctlSetMark(Ctl* c, float v, uint32_t color);          // dot on the scale, NaN = none
+void ctlEnable(Ctl* c, bool on);
+bool ctlBusy(const Ctl* c);
+void ctlPoll(Ctl* c);                     // 250 ms: sends after the last - / + tap
+void ctlFlush(Ctl* c);                    // before it is deleted: don't lose a tap
+
+// ---------------------------------------------------------------------------
+// Panel pages (tft_ui_panel.cpp); used by the custom pages
+// ---------------------------------------------------------------------------
+void panelBuild(lv_obj_t* parent, uint8_t page_index);
+void panelPoll();
+// One of its small tiles, at the place of that slot (tft_ui_pages.cpp)
+void pageAddTile(lv_obj_t* parent, uint8_t tpl, uint8_t slot, const TftSlotConfig& sc);
+void panelLeave();                        // the page is about to go
+
+// ---------------------------------------------------------------------------
 // Modals (tft_ui_modals.cpp) - one shared thermostat and one slider overlay
 // ---------------------------------------------------------------------------
 void modalsInit();
@@ -234,7 +276,7 @@ void luaBadgeRefresh();         // 1 s on every view
 bool animOn();
 void barGlide(lv_obj_t* bar, int32_t v, bool glide = true);   // also sliders
 void barGlideStop(lv_obj_t* bar);          // before the user drags a slider
-void arcGlide(lv_obj_t* arc, int32_t v, bool glide = true);   // one arc at a time
+void arcGlide(lv_obj_t* arc, int32_t v, bool glide = true);
 void arcGlideStop(lv_obj_t* arc);
 void slideIn(lv_obj_t* obj, int32_t y);    // from above the screen down to y
 // kind: TftLpAnim, until the object is deleted. image: TftIconId of an image,

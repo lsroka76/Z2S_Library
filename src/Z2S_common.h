@@ -61,6 +61,7 @@
 #define USER_DATA_FLAG_IGNORE_CHANNEL_BATTERY_LEVEL       (1 << 16) // 0x10000
 #define USER_DATA_FLAG_EM_SW_REVERSE_ENERGY               (1 << 17) // 0x20000
 #define USER_DATA_FLAG_CGPM_CONTROLLER_DISABLED           (1 << 18) // 0x40000
+#define CGPM_MANUAL_TAG                                   0x4D4C
 
 /*****************************************************************************/
 
@@ -2051,6 +2052,25 @@ public:
     _z2s_channel.calculated_gpm_failsafe_duty = failsafe_duty;
     if (save)
       saveChannelData();
+  }
+
+  // MANUAL (CalculatedGPM::setManual) and after how many minutes it ends by
+  // itself, 0 = never. The tag tells it from whatever older firmware left there.
+  bool isCalculatedGpmManual() {
+
+    return (_z2s_channel.calculated_gpm_reserved_32 >> 16) == CGPM_MANUAL_TAG;
+  }
+
+  uint16_t getCalculatedGpmManualMinutes() {
+
+    return isCalculatedGpmManual()
+      ? (uint16_t)(_z2s_channel.calculated_gpm_reserved_32 & 0xFFFF) : 0;
+  }
+
+  void setCalculatedGpmManual(bool manual, uint16_t minutes = 0) {  // doesn't save
+
+    _z2s_channel.calculated_gpm_reserved_32 =
+      manual ? (((uint32_t)CGPM_MANUAL_TAG << 16) | minutes) : 0;
   }
 
   bool updateCalculatedGpmParams();

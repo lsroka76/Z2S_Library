@@ -141,6 +141,8 @@ empty polls), so I2C hiccups do not cut taps.
 | `tft_ui*.cpp`, `tft_power.cpp` | LVGL screens, modals, animations, backlight, night clock | UI task |
 | `tft_lua.h/.cpp` | Lua page data: `z2s.tft_msg()` ring (PSRAM), script status, print() console | writes: Lua task, reads: UI |
 | `tft_pages.h/.cpp` | store of the Lua-filled pages (`z2s.tft_page()`), taps on their way to the script, icon names | writes: Lua task, reads: UI |
+| `tft_ui_controls.cpp` | knob, slider and gauge with a scale | UI task |
+| `tft_ui_panel.cpp` | the ready-made panels | UI task |
 | `tft_ui_lpage.cpp` | draws the blocks of a Lua page, taps and swipes | UI task |
 | `tft_ui_lgrid.cpp` | table and calendar blocks: one object that draws all its cells | UI task |
 | `tft_images.h/.cpp` | store of the uploaded pictures (LittleFS, loaded into PSRAM on demand) | files: loopTask, reads: any |
@@ -220,6 +222,16 @@ nothing. Simulator: `z2s_tft_sim <dir> nozb`.
   Templates 2x2, 3x2, hero + 2, 4-row list, and "Lua page" (filled by a script on a
   4 x 4, 8 x 8 or 12 x 12 grid: value, list, cards, chart, text, icon, image, table and calendar blocks). Tiles: switch, sensor, thermostat,
   slider, binary, clock, gateway action (permit join, reboot with double tap).
+* **Panels** (`tft_ui_panel.cpp`): four more templates with a knob or gauges: controller (Calculated
+  GPM with PI, PID or linear map), thermostat, level (dimmer, Local PWM, shutter) and gauges.
+  The controls (`Ctl` in `tft_ui_controls.cpp`: knob, slider, gauge) are LVGL arcs and sliders with
+  ticks and colour zones drawn on top. A value is sent once, when the finger is lifted, or 0.7 s after
+  the last - / +, and the channel's own value doesn't move the knob while it is touched.
+  The settings of the controller panel (time of MANUAL, range and step of the setpoint) are in the
+  unused slot 5 of its page (`TftPanelSettings` in `tft_config.h`), so the layout file keeps its size
+  and version. A layout with a panel, read by firmware older than 1.9.61, shows that page as disabled.
+  Commands: `TFT_ACT_CTL_AUTO`, `_MANUAL`, `_SETPOINT`, carried out by `CalculatedGPM::setManual()`
+  and `setSetpoint()`.
 * **Devices**: paged device list (battery, RSSI), channels of a device, all channels.
   Tapping a channel row controls it like a tile.
 * **System**: two tabs. *Info*: network, Supla, Zigbee, uptime, firmware, memory. *Actions*: permit
@@ -314,6 +326,7 @@ make LVGL=/tmp/lvgl
 ./out/z2s_tft_sim out setup  # Wi-Fi and Supla data entered on the display, with checks
 ./out/z2s_tft_sim out ota    # online update: every state and error
 ./out/z2s_tft_sim out remote # tiles with channels of another gateway, with checks
+./out/z2s_tft_sim out panel  # ready-made panels, with checks
 ./out/z2s_tft_sim out noota  # System view of a board that can't update itself
 ```
 
@@ -351,6 +364,8 @@ NODE_PATH=<that folder>/node_modules node extras/tft/tools/gen_icons.mjs
 ## Not done yet
 
 * Online update from the display: checked in the simulator only.
+
+* Panels: checked in the simulator only (25 Dec 2026).
 
 * Pictures: display side checked in the simulator, the editor in a desktop browser against a
   fake gateway (23 Dec 2026). Page backgrounds and pictures over HTTP are not included.

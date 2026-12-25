@@ -35,6 +35,8 @@ enum TftChStyle : uint8_t {
   TFT_STYLE_MOTION     // motion / occupancy / presence
 };
 
+enum TftChCtl : uint8_t { TFT_CTL_NONE = 0, TFT_CTL_LINEAR, TFT_CTL_PID };
+
 static constexpr size_t TFT_NAME_LEN = 40;   // channel / device names (UTF-8)
 static constexpr size_t TFT_UNIT_LEN = 15;   // SUPLA_GENERAL_PURPOSE_UNIT_SIZE
 
@@ -60,6 +62,15 @@ struct TftChSnap {
   uint8_t precision   = 1;
   char    unit_before[TFT_UNIT_LEN + 1] = {};
   char    unit_after[TFT_UNIT_LEN + 1]  = {};
+
+  // Calculated GPM controller. Not sent to other gateways.
+  uint8_t ctl         = TFT_CTL_NONE;
+  bool    ctl_on      = false;     // it drives its output; false = MANUAL or off
+  bool    ctl_cool    = false;     // negative Kp: more output when too warm
+  uint8_t ctl_src     = 0xFF;      // channel numbers, 0xFF = none
+  uint8_t ctl_dst     = 0xFF;
+  uint16_t ctl_left   = 0;         // minutes until MANUAL ends by itself, 0 = never
+  float   ctl_set     = 0;         // PI / PID setpoint, unless the source is a thermostat
 
   bool has(uint8_t i) const { return (i < 4) && (v_valid & (1U << i)); }
 };

@@ -13,6 +13,7 @@
 #   ./out/z2s_tft_sim out grid   (tables and calendars, with checks)
 #   ./out/z2s_tft_sim out look  (grid of 12, colours, fonts, touch, z2s.after, with checks)
 #   ./out/z2s_tft_sim out remote (tiles with channels of another gateway, with checks)
+#   ./out/z2s_tft_sim out panel (ready-made panels, with checks)
 #   ./out/z2s_tft_sim out lua    (pages filled by Lua scripts, see lua/ and ../lua/)
 #
 # Needs g++ / gcc (C++17). python3 + Pillow only for the PNG conversion.

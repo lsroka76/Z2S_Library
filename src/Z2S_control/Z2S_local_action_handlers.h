@@ -682,6 +682,18 @@ class CalculatedGPM : public VirtualGeneralPurposeMeasurement,
     void resetControllerState();
     void setControllerEnabled(bool enabled);
     bool isControllerEnabled() const { return _controller_enabled; }
+
+    // MANUAL from a display or a script: the controller lets go of its
+    // destination. A Local PWM keeps its level, a relay is switched off.
+    // After minutes the controller takes over again (0 = never); a restart of
+    // the gateway starts the time anew. TURN OFF still sets the output to 0 %.
+    void setManual(uint16_t minutes);
+
+    uint16_t manualMinutesLeft() const;   // rounded up, 0 = no limit or not MANUAL
+
+    // PI / PID, saved. With a thermostat as the source its setpoint changes.
+    // false = not possible (linear map, thermostat follows another one)
+    bool setSetpoint(float setpoint);
     bool isControlAlgorithmFunc();
     bool isHvacSource();
     float getEffectiveSetpoint();
@@ -722,6 +734,8 @@ class CalculatedGPM : public VirtualGeneralPurposeMeasurement,
     float _d_filtered = 0.0f;
     uint8_t _last_pwm_duty = 0xFF;
     bool _controller_enabled = true;
+    uint32_t _manual_since_ms = 0;
+    uint32_t _manual_limit_ms = 0;      // 0 = no limit
     bool _hvac_halted = false;
     int8_t _last_kp_dir = 0;
     float _last_effective_setpoint = NAN;

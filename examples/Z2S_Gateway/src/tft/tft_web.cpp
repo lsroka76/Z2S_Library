@@ -157,6 +157,7 @@ static void handleChannels(AsyncWebServerRequest* request) {
       buf->put(",\"dev\":");
       const uint8_t d = sc->ch_dev[ids[i]];
       buf->putJsonStr(d < 64 ? sc->dev_name[d] : "local");
+      if (s.ctl != TFT_CTL_NONE) buf->put(",\"ctl\":1");   // for the controller panel
       buf->put("}");
     }
   }
