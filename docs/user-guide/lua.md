@@ -46,24 +46,51 @@ Clock and sun events start by themselves once the clock is synchronised; you don
 | `Safe Mode Status` | Whether the crash guard has blocked the script, the crash count, and `Clear Safe Mode & Reload` (active only in safe mode) |
 | `Lua VM Telemetry` | Engine state (`NO SCRIPT`, `RUNNING`, `STOPPED`, `ERROR`, `SAFE MODE`), autostart, script size, memory used, peak and largest free block, events processed and dropped, watchdog trips, the smallest free stack, and the last error |
 | `Lua Memory (no PSRAM)` | C6 only: the size of the engine's memory and the low-memory guard; see [Limits on a C6](#limits-on-a-c6) |
-| `Lua Script Editor` | The editor and its buttons (below) |
+| `Lua Scripts` | The saved scripts and the editor; see [The script library](#the-script-library) |
 | `Lua Console Output` | Output of `print()` and error messages, the last 1 KB (768 bytes on a C6); `Clear Console` empties it |
 
-The editor's buttons:
+### The script library
 
-- `Save & Reload`: checks the syntax, saves the script and starts it in a fresh engine. A syntax error is shown with its line number, and then nothing is saved. On an S3 the running script keeps running. On a C6 the check needs the engine's memory, so the running script stops for the check; after a syntax error the gateway starts the saved script again. An empty editor isn't accepted; use `Delete Script` to remove a script.
-- `Load`: loads the saved script into the editor. Clicking into an empty editor does the same.
+From version 1.9.64 the gateway keeps many saved scripts, and **one of them runs at a time**. The `Lua Scripts` panel lists them with their size; the running one is marked with its state.
+
+Each script has these buttons:
+
+- `Run`: stops the running script and starts this one. On the running script the button says `Restart`.
+- `Edit`: opens the script in the editor below the list. Clicking into an empty editor opens the running script.
+- `Rename`, `Copy`: names have up to 31 bytes; letters such as `ą` or `ż` take 2.
+- `Delete`: deletes the script after a question. Deleting the running script also stops it.
+
+Below the editor:
+
+- `Save`: checks the syntax and saves the script in the library. What runs doesn't change: if you save the running script, the gateway goes on with the version it started, and the list says so.
+- `Save & Run`: the same, and then starts it in a fresh engine.
+
+A syntax error is shown with its line number, and then nothing is saved. On an S3 the running script keeps running during the check. On a C6 the check needs the engine's memory, so the running script stops for it and then starts again.
+
+**What to expect when you switch scripts:**
+
+- Devices keep the state the last script left them in. Its timers are gone: a light it was going to turn off in 5 minutes stays on.
+- Variables are lost, as with every reload.
+- The Lua pages of the TFT are cleared. A page the new script doesn't draw stays empty.
+- If the new script stops with an error at its start, nothing runs. The list shows the error; click `Run` on another script to go back.
+- Safe mode ends.
+
+**Limits:** 16 scripts on an S3, 8 on a C6. They share the gateway's file system with its settings and the TFT's pictures. A save is refused when it would leave less than 256 KB free (100 KB on a C6).
+
+**After the update** to 1.9.64 your script is in the library as `My script` and runs as before. Older firmware runs the script that ran last, but doesn't show the others. If you change the script there, the list shows it as `(not in the library)` after the next update; `Add to library` gives it a name. If you start another script first, the gateway adds it by itself.
+
+The other buttons in the panel:
+
 - `Reload from Flash`: restarts the saved script.
 - `Stop VM`: stops the script and removes its event subscriptions. The script stays saved.
-- `Autostart on Boot`: whether the script starts when the gateway starts. It's on by default and independent of the other buttons: turning it off doesn't stop a running script, but after the next restart the engine stays `STOPPED`.
-- `Delete Script`: click it, then click `Confirm Delete?` within 5 seconds. This deletes the script and its backup and stops the engine.
+- `Autostart on Boot`: whether the script that ran last starts when the gateway starts. It's on by default and independent of the other buttons: turning it off doesn't stop a running script, but after the next restart the engine stays `STOPPED`.
 
 !!! tip "Testing a new script"
     Turn `Autostart on Boot` off while you test. If the script misbehaves, `Stop VM` or a restart gets you out, and the test version won't start again by itself.
 
 ## How the engine keeps the gateway safe
 
-- **One script.** The gateway keeps a single script (`lua_script_v1.z2s` in its file system, with a checksum and a `.bak` copy). Put all your automations in that one file.
+- **One running script.** Put all automations that have to work at the same time into one script. The gateway runs a copy of it (`lua_script_v1.z2s` in its file system, with a checksum); the saved scripts are in `lua_lib_01.z2s` and so on. If the copy is damaged, the gateway restores it from the library when it starts.
 - **Size:** at most **128 KB** (131,072 bytes) on an S3 with 8 MB of PSRAM (64 KB before firmware 1.9.62), **64 KB** (65,536 bytes) on an S3 with 2 MB of PSRAM, **12 KB** (12,288 bytes) on a C6 (8 KB before firmware 1.9.52). The built-in helpers (`z2s.on`, `z2s.window`, `z2s.at`) are stored in the firmware and don't count towards this limit.
 - **Compiled copy:** after a script has started once, the gateway keeps a compiled copy (`lua_script_v1.bc`). Later starts load that copy instead of compiling the script again, which is faster and needs less memory. Saving a new script or installing new firmware makes a fresh copy by itself.
 - **Own memory:** the engine runs in a separate block of memory, its *arena*. A script that runs out of memory gets an error; the gateway keeps working.
@@ -140,7 +167,7 @@ After the guard stops Lua, the gateway starts the script again by itself once it
 - The free memory must stay at or above the arena plus the guard's free memory plus 8 KB (64 KB with the defaults) for 3 minutes. There must also be a free block the arena fits in. While the gateway isn't connected to Supla, that block must also leave room for a new connection: arena plus 17 KB.
 - It restarts at most 3 times in 24 hours. After that, Lua stays stopped until you click `Reload from Flash`. The count survives a restart of the gateway.
 - It doesn't restart after a crash or watchdog reset while Lua held its memory, or when `Autostart on Boot` is off. Click `Reload from Flash` then.
-- `Stop VM` and `Delete Script` cancel a waiting restart. `Reload from Flash` resets the count.
+- `Stop VM` and deleting the running script cancel a waiting restart. `Reload from Flash` resets the count.
 - A restarted script starts fresh: timers and variables from before the stop are gone.
 
 ### Firmware updates

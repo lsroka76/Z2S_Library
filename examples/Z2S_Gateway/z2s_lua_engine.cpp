@@ -722,6 +722,9 @@ bool Z2S_LuaEngine::begin() {
 
   _started = true;
 
+  // Before the script is loaded: a damaged one is restored from the library
+  Z2S_LuaLib::begin(maxScriptBytes());
+
   if (_safe_mode) {
     freeArena();  // lean: reserved by reserveEarly(), not needed in Safe Mode
     setErrorStatus(Z2S_LuaState::SAFE_MODE,
@@ -1039,33 +1042,6 @@ void Z2S_LuaEngine::handleValidateSyntax() {
   }
 }
 
-bool Z2S_LuaEngine::saveAndReload(const char* src, size_t len) {
-  if (len == 0) {
-    return (_started && _msg_queue) ? deleteScriptAndStop() : false;
-  }
-  return saveScript(src, len) && reloadSavedScript();
-}
-
-bool Z2S_LuaEngine::saveScript(const char* src, size_t len) {
-  if (!_started || !_msg_queue) return false;
-  if (!src || len == 0) return false;
-  if (len > maxScriptBytes()) {
-    setErrorStatus(Z2S_LuaState::ERROR,
-                   LEAN           ? "script exceeds 12 KB limit"
-                   : smallPsram() ? "script exceeds 64 KB limit"
-                                  : "script exceeds 128 KB limit");
-    return false;
-  }
-
-  if (!Z2S_saveFileWithCRCAndBackup(
-          SCRIPT_FILE, reinterpret_cast<const uint8_t*>(src),
-          len, SCRIPT_BAK_FILE)) {
-    setErrorStatus(Z2S_LuaState::ERROR, "LittleFS script save failed");
-    return false;
-  }
-  return true;
-}
-
 bool Z2S_LuaEngine::requestReloadFromFS(bool clear_safe_mode, bool is_boot) {
   if (!_started || !_msg_queue || _worker_stopped) return false;
 
@@ -1171,8 +1147,7 @@ bool Z2S_LuaEngine::setAutostart(bool enabled) {
 bool Z2S_LuaEngine::deleteScriptAndStop() {
   if (!_started || !_msg_queue) return false;
 
-  Z2S_deleteFile(SCRIPT_FILE);
-  Z2S_deleteFile(SCRIPT_BAK_FILE);
+  if (!Z2S_LuaLib::deleteRunning()) return false;
 
   s_lua_rtc_guard.crash_count       = 0;
   s_lua_rtc_guard.safe_mode_latched = 0;
