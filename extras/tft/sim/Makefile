@@ -12,6 +12,7 @@
 #   ./out/z2s_tft_sim out image (uploaded pictures: screensaver, image blocks, with checks)
 #   ./out/z2s_tft_sim out grid   (tables and calendars, with checks)
 #   ./out/z2s_tft_sim out look  (grid of 12, colours, fonts, touch, z2s.after, with checks)
+#   ./out/z2s_tft_sim out remote (tiles with channels of another gateway, with checks)
 #   ./out/z2s_tft_sim out lua    (pages filled by Lua scripts, see lua/ and ../lua/)
 #
 # Needs g++ / gcc (C++17). python3 + Pillow only for the PNG conversion.
@@ -32,7 +33,7 @@ CXXFLAGS := $(CFLAGS_COMMON) -std=gnu++17 -Wextra -Wno-unused-parameter -Wno-mis
 LV_SRC  := $(shell find $(LVGL)/src -name '*.c')
 LV_OBJ  := $(patsubst $(LVGL)/%.c,$(BUILD)/lv/%.o,$(LV_SRC))
 UI_SRC  := $(wildcard $(TFT)/tft_ui*.cpp) $(TFT)/tft_power.cpp $(TFT)/tft_config.cpp $(TFT)/tft_lua.cpp \
-           $(TFT)/tft_pages.cpp $(TFT)/tft_images.cpp $(TFT)/tft_icons.cpp $(wildcard $(TFT)/tft_font_*.cpp)
+           $(TFT)/tft_pages.cpp $(TFT)/tft_images.cpp $(TFT)/tft_remote.cpp $(TFT)/tft_icons.cpp $(wildcard $(TFT)/tft_font_*.cpp)
 UI_OBJ  := $(patsubst $(TFT)/%.cpp,$(BUILD)/ui/%.o,$(UI_SRC))
 # Lua 5.5 as in the firmware (32-bit numbers), the real z2s.tft_page() code
 LUA_OBJ := $(patsubst %,$(BUILD)/lua/%.o,lapi lcode lctype ldebug ldo ldump lfunc lgc llex lmem lobject \

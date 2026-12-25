@@ -15,6 +15,7 @@
 
 #include "z2s_link.h"
 #include "z2s_remote_core.h"
+#include "z2s_share.h"
 
 using namespace z2s_remote;
 
@@ -213,11 +214,13 @@ Channels *channels() {
 
 z2s_link::Status onCommand(uint32_t ip, const uint8_t sender[6], const uint8_t *data,
                            size_t len, uint32_t *extra) {
+  if (Z2S_isShareCommand(data, len)) return Z2S_shareReceived(ip, data, len);
   Channels *c = channels();
   return c ? c->received(ip, sender, data, len, extra) : z2s_link::Status::BUSY;
 }
 
 void onFinished(uint16_t id, z2s_link::Result r, uint32_t extra) {
+  if (Z2S_isShareId(id)) { Z2S_shareFinished(id, r); return; }
   if (s_run) s_run->channels.finished(id, r, extra, millis());
 }
 
@@ -263,6 +266,7 @@ void Z2S_remoteLinkLoop() {
     free(r);
   }
   if (s_run) s_run->channels.loop(millis());
+  Z2S_shareLoop();
 }
 
 void Z2S_remoteRelayChanged(uint8_t ch) {

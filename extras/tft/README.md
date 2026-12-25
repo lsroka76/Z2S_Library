@@ -157,6 +157,10 @@ Rules the code follows:
   (about 3.5 KB, allocated on the first message) under a spinlock, plus a change
   counter the UI reads every 250 ms. The Lua task never touches LVGL, and a script
   that posts in a loop only overwrites the oldest entries.
+* Channels of other gateways: `tft_remote.cpp` (loopTask) asks for them over the gateway link
+  (`../../z2s_share_core.h`) and keeps the last states in PSRAM; `tft_ui_pages.cpp` reads a tile
+  from there when `TftSlotConfig::gateway` is 1-4. The other gateway runs `../../z2s_share.cpp`,
+  which is in every build. Names of the gateways are in NVS (`z2s_tft`), not in the layout file.
 * Lua pages work the same way: `../../z2s_lua_tft.cpp` checks the script's tables and
   copies them into `tft_pages.cpp` (34 KB PSRAM per page in use, plus 37 KB of work
   buffers, under a mutex); the UI polls a change counter and redraws only the block that
@@ -307,6 +311,7 @@ make LVGL=/tmp/lvgl
 ./out/z2s_tft_sim out config # config mode button and screen, with checks
 ./out/z2s_tft_sim out setup  # Wi-Fi and Supla data entered on the display, with checks
 ./out/z2s_tft_sim out ota    # online update: every state and error
+./out/z2s_tft_sim out remote # tiles with channels of another gateway, with checks
 ./out/z2s_tft_sim out noota  # System view of a board that can't update itself
 ```
 

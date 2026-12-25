@@ -29,6 +29,9 @@ g++ -std=gnu++17 $SAN -w -DESP32 -I"$S/shim" -I"$L" -I"$G" "$HERE/test_remote_co
 wait $C
 echo "== remote channels"
 "$W/remote_core"
+g++ -std=gnu++17 $SAN -Wall -Wextra -I"$G" "$HERE/test_share_core.cpp" -o "$W/share_core"
+echo "== channels on the display of another gateway"
+"$W/share_core"
 
 cp "$G"/z2s_link.{h,cpp} "$G"/z2s_link_core.h "$G"/z2s_lua_link.{h,cpp} "$S"/src/z2s_lua_engine.h "$HERE"/sim/gateway.cpp "$W/src/"
 g++ -std=gnu++17 $SAN -w -DESP32 -DZ2S_ENABLE_LUA=1 -DZ2S_LUA_LEAN=1 -I"$W/src" -I"$HERE/shim" -I"$S/shim" \
@@ -36,7 +39,7 @@ g++ -std=gnu++17 $SAN -w -DESP32 -DZ2S_ENABLE_LUA=1 -DZ2S_LUA_LEAN=1 -I"$W/src" 
 # remote relays and temperature: two gateways and an older one
 rm -rf "$W/src2"; mkdir -p "$W/src2"
 cp "$G"/z2s_link.{h,cpp} "$G"/z2s_link_core.h "$G"/z2s_remote_link.{h,cpp} "$G"/z2s_remote_core.h \
-  "$R"/src/Z2S_remote_link.{h,cpp} "$HERE"/sim/remote.cpp "$W/src2/"
+  "$R"/src/Z2S_remote_link.{h,cpp} "$G"/z2s_share.h "$HERE"/sim/remote.cpp "$W/src2/"
 g++ -std=gnu++17 $SAN -w -DESP32 -I"$W/src2" -I"$HERE/shim" -I"$S/shim" -I"$L" -I"$A/supla-device/src" \
   "$W"/src2/*.cpp "$W"/o/{sha2small,hmac,dec32be,enc32be,ccopy}.o -lpthread -o "$W/remote"
 echo "== remote channels between processes"

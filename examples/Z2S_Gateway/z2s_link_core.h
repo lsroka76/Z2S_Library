@@ -58,14 +58,16 @@ static_assert(PAYLOAD_MAX <= 255, "payload length is one byte");
 constexpr uint8_t  PEERS        = 8;    // remembered senders / destinations
 constexpr uint8_t  MAX_PENDING  = 8;    // script messages waiting for an answer
 constexpr uint8_t  MAX_COMMANDS = 4;    // channel commands waiting for one
-constexpr uint8_t  MAX_OUT      = MAX_PENDING + MAX_COMMANDS;
+constexpr uint8_t  MAX_SHARE    = 2;    // channels shown on another display
+constexpr uint8_t  MAX_OUT      = MAX_PENDING + MAX_COMMANDS + MAX_SHARE;
 constexpr uint8_t  MAX_TRIES    = 5;
 constexpr uint8_t  MAX_CHALLENGES = 3;
 
 // wait after try 1..5; ~5 s in all
 constexpr uint16_t RETRY_MS[MAX_TRIES] = {200, 400, 800, 1600, 2000};
 
-// COMMAND: like DATA, for the channels of the gateway (z2s_remote_core.h).
+// COMMAND: like DATA, for the channels of the gateway (z2s_remote_core.h,
+// z2s_share_core.h).
 // Firmware 1.9.52 doesn't know it and doesn't answer.
 enum Type : uint8_t { DATA = 1, ACK = 2, CHALLENGE = 3, COMMAND = 4 };
 

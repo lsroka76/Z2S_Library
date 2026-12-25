@@ -24,6 +24,8 @@
 #include "tft_pages.h"
 #include "tft_images.h"
 #include "sim_lua.h"
+#include "tft_remote.h"
+#include "z2s_share_core.h"
 
 // ---------------------------------------------------------------------------
 // fake gateway
@@ -118,6 +120,8 @@ static void buildFakeGateway() {
 }
 
 static uint32_t simMs();
+
+void Z2S_copyUtf8(char* dst, size_t cap, const char* src) { snprintf(dst, cap, "%s", src ? src : ""); }
 
 bool tftBridgeReadChannel(uint8_t ch, TftChSnap& out) {
   FakeCh* c = findCh(ch);
@@ -564,6 +568,161 @@ static int luaPages(const char* dir) {
 
   printf("\nLua errors: %d\n", simLuaErrors());
   return simLuaErrors() ? 1 : 0;
+}
+
+// ---------------------------------------------------------------------------
+// Channels of another gateway: "./z2s_tft_sim out remote". The real Source and
+// Viewer (z2s_share_core.h) with a wire in between; the other gateway "pietro"
+// has channels of its own.
+// ---------------------------------------------------------------------------
+struct FarPort : z2s_share::SourcePort {
+  struct Msg { std::vector<uint8_t> d; uint16_t id; bool to_far; };
+  std::vector<FakeCh> ch;
+  std::vector<Msg>    wire;
+  bool alive = true, old = false;
+  size_t packets = 0;
+  bool send(uint32_t, const uint8_t* d, size_t n, uint16_t id) override {
+    wire.push_back({{d, d + n}, id, false});
+    return true;
+  }
+  bool read(uint8_t c, TftChSnap& out) override {
+    for (auto& x : ch) if (x.s.ch == c) { out = x.s; return true; }
+    return false;
+  }
+  void name(uint8_t c, char* out, size_t cap) override {
+    for (auto& x : ch) if (x.s.ch == c) snprintf(out, cap, "%s", x.name);
+  }
+  uint16_t count() override { return ch.size(); }
+  uint8_t list(uint16_t first, uint8_t* out, uint8_t max) override {
+    uint8_t n = 0;
+    for (size_t i = first; i < ch.size() && n < max; ++i) out[n++] = ch[i].s.ch;
+    return n;
+  }
+};
+static FarPort            g_far;
+static z2s_share::Source* g_far_source = nullptr;
+bool g_sim_link_key = true;
+
+bool tftSimLinkSend(const char* to, const uint8_t* d, size_t n, uint16_t id) {
+  if (!g_sim_link_key) return false;
+  if (strcmp(to, "pietro") != 0) { printf("unknown gateway %s\n", to); return false; }
+  g_far.wire.push_back({{d, d + n}, id, true});
+  return true;
+}
+
+static void runFar(uint32_t ms) {
+  using z2s_link::Result;
+  using z2s_link::Status;
+  for (uint32_t t = 0; t < ms; t += 50) {
+    auto wire = std::move(g_far.wire);
+    g_far.wire.clear();
+    for (auto& m : wire) {
+      g_far.packets++;
+      Result r = Result::TIMEOUT;
+      if (g_far.alive) {
+        const Status st = !m.to_far ? tftRemoteReceived(m.d.data(), m.d.size())
+                        : g_far.old ? Status::BAD
+                        : g_far_source->received(7, m.d.data(), m.d.size(), s_ms);
+        r = st == Status::OK ? Result::OK : st == Status::BAD ? Result::BAD
+          : st == Status::BUSY ? Result::BUSY : Result::NO_CHANNEL;
+      }
+      if (m.to_far) tftRemoteFinished(m.id, r);
+      else          g_far_source->finished(m.id, r, s_ms);
+    }
+    tftRemoteLoop();
+    if (g_far.alive) g_far_source->loop(s_ms);
+    run(50);
+  }
+}
+
+static int remoteScreens(const char* dir) {
+  int errors = 0;
+  auto expect = [&](const char* what, bool ok) {
+    printf("  %s: %s\n", ok ? "ok" : "FAILED", what);
+    if (!ok) errors++;
+  };
+  auto trouble = [](const char* t) {
+    const char* is = tftRemoteTrouble(1);
+    return t ? is && strcmp(is, t) == 0 : is == nullptr;
+  };
+  // the other gateway: the same channels, other names and values
+  g_far.ch = g_ch;
+  const char* names[] = {"Lampa korytarz", "Pralka", "Pokój Zosi", "Grzejnik sypialnia", "Lampki nocne",
+                         "Roleta sypialnia", "Okno łazienka", "CO2 sypialnia", "Wentylator", "Zalanie łazienka",
+                         "Strych", "Taśma LED"};
+  for (size_t i = 0; i < g_far.ch.size(); ++i) g_far.ch[i].name = names[i];
+  g_far.ch[2].s.v[0] = 19.7f;
+  g_far.ch[10].s.v[0] = 7.5f;
+  g_far_source = new z2s_share::Source(g_far);
+
+  TftConfigFile c;
+  tftConfigSetDefaults(c);
+  auto page = [&](int p, uint8_t tpl, const char* title, std::initializer_list<int> chs) {
+    c.pages[p].template_id = tpl;
+    strcpy(c.pages[p].title, title);
+    int s = 0;
+    for (int ch : chs) { c.pages[p].slots[s].primary_ch = ch; c.pages[p].slots[s++].gateway = 1; }
+  };
+  page(0, TFT_TPL_GRID_3X2, "Piętro", {0, 2, 3, 5, 6, 1});
+  page(1, TFT_TPL_GRID_2X2, "Piętro 2", {7, 4, 77, 9});
+  c.pages[1].slots[3].gateway = 0;                      // one of our own
+  tftConfigCommit(c);
+  tftRemoteBegin();
+  nav(1);
+  runFar(1000); shot(dir, "not_set");
+  expect("no gateway: nothing sent", g_far.packets == 0 && trouble("gateway not set"));
+
+  char hosts[TFT_REMOTE_MAX][TFT_REMOTE_HOST_LEN] = {};
+  expect("bad names refused", !tftRemoteCleanHost(hosts[0], "http://1.2.3.4") &&
+                              !tftRemoteCleanHost(hosts[0], "much-too-long-name-here"));
+  expect("name cleaned", tftRemoteCleanHost(hosts[0], " mdns://pietro.local ") && !strcmp(hosts[0], "pietro"));
+
+  g_sim_link_key = false;
+  tftRemoteSetHosts(hosts); runFar(1000); shot(dir, "no_key");
+  g_sim_link_key = true;
+  runFar(3000); shot(dir, "tiles");
+  expect("connected", trouble(nullptr));
+  TftChSnap s; char name[TFT_NAME_LEN];
+  expect("every kind arrives", tftRemoteRead(1, 5, s) && s.kind == TFT_CK_SHUTTER && s.v[0] == 35.0f &&
+         tftRemoteRead(1, 3, s) && s.hvac_heating && s.hvac_max == 3000 && s.v[1] == 23.0f &&
+         tftRemoteRead(1, 7, s) && !strcmp(s.unit_after, "ppm") && s.precision == 0);
+  expect("names arrive", tftRemoteName(1, 3, name, sizeof(name)) && !strcmp(name, "Grzejnik sypialnia"));
+  expect("a channel that isn't there", tftRemoteRead(1, 77, s) && s.kind == TFT_CK_NONE);
+
+  tap(80, 90); shot(dir, "tap");                        // states only
+  g_far.packets = 0;
+  runFar(25000);
+  printf("  %zu messages in 25 s without a change\n", g_far.packets);
+  expect("quiet without changes", g_far.packets <= 2);
+  g_far.ch[0].s.on = false; g_far.ch[2].s.v[0] = 21.2f;
+  runFar(1500); shot(dir, "changed");
+  expect("a change arrives", tftRemoteRead(1, 0, s) && !s.on && tftRemoteRead(1, 2, s) && s.v[0] == 21.2f);
+
+  nav(1); runFar(500); shot(dir, "page2");
+  tftRemoteRequestList(1); runFar(2000);
+  TftRemoteItem it; int n = 0;
+  while (tftRemoteListItem(1, n, it)) { if (it.name != std::string(names[n])) errors++; ++n; }
+  expect("the editor gets the channel list", tftRemoteListState(1) == TFT_REMOTE_LIST_READY && n == 12);
+
+  nav(1); g_far.alive = false;
+  runFar(60000); tap(5, 5); runFar(300); shot(dir, "lost");
+  expect("a lost gateway shows", trouble("no connection"));
+  tftRemoteRequestList(1); runFar(2000);
+  expect("no list from a lost gateway", tftRemoteListState(1) == TFT_REMOTE_LIST_FAILED);
+  delete g_far_source; g_far_source = new z2s_share::Source(g_far);   // restarted
+  g_far.wire.clear(); g_far.alive = true; g_far.ch[0].s.on = true;
+  runFar(35000);
+  expect("back again after its restart", trouble(nullptr) && tftRemoteRead(1, 0, s) && s.on);
+
+  g_far.old = true;
+  runFar(35000); expect("old firmware there", trouble("old firmware there"));
+  g_far.old = false; runFar(65000); expect("and updated", trouble(nullptr));
+
+  for (auto& p : c.pages) for (auto& sl : p.slots) sl.gateway = 0;
+  tftConfigCommit(c); tftRemoteLayoutChanged(); runFar(1000);
+  expect("nothing shown: the other gateway stops", g_far_source->watchers() == 0 && !tftRemoteInUse(1));
+  printf("\nremote errors: %d\n", errors);
+  return errors ? 1 : 0;
 }
 
 // Table and calendar blocks: "./z2s_tft_sim out grid"
@@ -1488,6 +1647,7 @@ int main(int argc, char** argv) {
 
   if (argc > 2 && strcmp(argv[2], "lua") == 0) return luaPages(dir);
 
+  if (argc > 2 && strcmp(argv[2], "remote") == 0) return remoteScreens(dir);
   if (argc > 2 && strcmp(argv[2], "anim") == 0) return animScreens(dir);
   if (argc > 2 && strcmp(argv[2], "grid") == 0) return gridScreens(dir);
   if (argc > 2 && strcmp(argv[2], "look") == 0) return lookScreens(dir);

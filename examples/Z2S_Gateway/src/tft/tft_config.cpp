@@ -53,6 +53,7 @@ bool tftConfigSanitize(TftConfigFile& cfg) {
       if (slot.tile_kind   >= TFT_TILE_COUNT) slot.tile_kind   = TFT_TILE_AUTO;
       if (slot.tap_action  >= TFT_TAP_COUNT)  slot.tap_action  = TFT_TAP_AUTO;
       if (slot.hold_action >= TFT_TAP_COUNT)  slot.hold_action = TFT_TAP_AUTO;
+      if (slot.gateway > TFT_REMOTE_MAX)      slot.gateway     = 0;
       terminateUtf8(slot.label, sizeof(slot.label));
     }
   }

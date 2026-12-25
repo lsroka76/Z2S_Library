@@ -19,6 +19,7 @@
 #include "tft_web.h"
 #include "tft_gateway.h"
 #include "tft_images.h"
+#include "tft_remote.h"
 #include "tft_z2s_bridge.h"
 #include "tft_web_assets.h"
 
@@ -91,6 +92,10 @@ static AsyncWebServerRequest* s_post_owner = nullptr;
 static SemaphoreHandle_t      s_post_mtx   = nullptr;
 static StaticSemaphore_t      s_post_mtx_buf;
 
+static long queryInt(AsyncWebServerRequest* request, const char* name) {
+  return request->hasParam(name) ? request->getParam(name)->value().toInt() : 0;
+}
+
 static bool     s_routes_registered = false;
 static bool     s_tab_built         = false;
 static uint16_t s_tab_tft           = Control::noParent;
@@ -158,6 +163,73 @@ static void handleChannels(AsyncWebServerRequest* request) {
   buf->put("]}");
   heap_caps_free(sc);
 
+  sendBuf(request, "application/json", buf);
+}
+
+// ----------------------------------------------------------------------------
+// Other gateways (tft_remote.h)
+// ----------------------------------------------------------------------------
+static void handleGateways(AsyncWebServerRequest* request) {
+  auto buf = std::make_shared<TftWebBuf>(1024);
+  if (!buf->ok()) {
+    request->send(503, "text/plain", "Out of memory");
+    return;
+  }
+  buf->putf("{\"key\":%d,\"gateways\":[", tftRemoteHasKey() ? 1 : 0);
+  for (uint8_t gw = 1; gw <= TFT_REMOTE_MAX; ++gw) {
+    char host[TFT_REMOTE_HOST_LEN];
+    tftRemoteHost(gw, host, sizeof(host));
+    const char* trouble = tftRemoteTrouble(gw);
+    if (gw > 1) buf->put(",");
+    buf->put("{\"host\":");
+    buf->putJsonStr(host);
+    buf->put(",\"trouble\":");
+    buf->putJsonStr(host[0] && trouble ? trouble : "");
+    buf->putf(",\"used\":%d}", tftRemoteInUse(gw) ? 1 : 0);
+  }
+  buf->put("]}");
+  sendBuf(request, "application/json", buf);
+}
+
+static void handleGatewaysPost(AsyncWebServerRequest* request) {
+  char hosts[TFT_REMOTE_MAX][TFT_REMOTE_HOST_LEN] = {};
+  for (uint8_t k = 0; k < TFT_REMOTE_MAX; ++k) {
+    const char name[3] = {'g', static_cast<char>('1' + k), '\0'};
+    if (!request->hasParam(name)) continue;
+    const String& v = request->getParam(name)->value();
+    if (!tftRemoteCleanHost(hosts[k], v.c_str())) {
+      request->send(400, "text/plain", "Not a gateway name or address");
+      return;
+    }
+  }
+  tftRemoteSetHosts(hosts);
+  request->send(200, "text/plain", "Saved");
+}
+
+// ?gw=N&start=1 asks the gateway, then without start until state is 2 or 3
+static void handleRemote(AsyncWebServerRequest* request) {
+  const long gw = queryInt(request, "gw");
+  if (gw < 1 || gw > TFT_REMOTE_MAX) {
+    request->send(400, "text/plain", "gw = 1..4");
+    return;
+  }
+  if (queryInt(request, "start")) tftRemoteRequestList(static_cast<uint8_t>(gw));
+  auto buf = std::make_shared<TftWebBuf>(24 * 1024);
+  if (!buf->ok()) {
+    request->send(503, "text/plain", "Out of memory");
+    return;
+  }
+  const uint8_t state = tftRemoteListState(static_cast<uint8_t>(gw));
+  buf->putf("{\"state\":%u,\"channels\":[", state);
+  if (state == TFT_REMOTE_LIST_READY) {
+    TftRemoteItem it;
+    for (uint16_t i = 0; tftRemoteListItem(static_cast<uint8_t>(gw), i, it); ++i) {
+      buf->putf("%s{\"ch\":%u,\"kind\":%u,\"name\":", i ? "," : "", it.ch, it.kind);
+      buf->putJsonStr(it.name);
+      buf->put("}");
+    }
+  }
+  buf->put("]}");
   sendBuf(request, "application/json", buf);
 }
 
@@ -232,10 +304,6 @@ static uint8_t*               s_img_px    = nullptr;
 static size_t                 s_img_len   = 0;
 static const char*            s_img_error = nullptr;
 static TftImageInfo           s_img_info;
-
-static long queryInt(AsyncWebServerRequest* request, const char* name) {
-  return request->hasParam(name) ? request->getParam(name)->value().toInt() : 0;
-}
 
 static void imageUploadEnd() {
   tftImageFree(s_img_px);
@@ -363,6 +431,9 @@ void tftWebRegisterRoutes() {
   });
 
   srv->on("/api/tft/channels", HTTP_GET, handleChannels);
+  srv->on("/api/tft/gateways", HTTP_GET, handleGateways);
+  srv->on("/api/tft/gateways", HTTP_POST, handleGatewaysPost);
+  srv->on("/api/tft/remote", HTTP_GET, handleRemote);
   srv->on("/api/tft/config", HTTP_GET, handleConfigGet);
   srv->on("/api/tft/config", HTTP_POST, handleConfigPost, nullptr,
           handleConfigPostBody);
