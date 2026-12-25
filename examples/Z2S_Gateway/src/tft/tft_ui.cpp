@@ -9,6 +9,7 @@
 
 #include <stdio.h>
 #include <string.h>
+#include "tft_remote.h"
 #include "tft_ui_internal.h"
 
 namespace tftui {
@@ -191,6 +192,28 @@ bool sendCmd(uint8_t ch, uint8_t action, int32_t value, int16_t param) {
     return false;
   }
   return true;
+}
+
+bool readChannel(uint8_t gw, uint8_t ch, TftChSnap& s) {
+  return gw ? tftRemoteRead(gw, ch, s) : tftBridgeReadChannel(ch, s);
+}
+
+bool sendChannelCmd(uint8_t gw, uint8_t ch, uint8_t action, int32_t value, int16_t param) {
+  if (!gw) return sendCmd(ch, action, value, param);
+  if (const char* trouble = tftRemoteTrouble(gw)) {
+    char msg[64];
+    snprintf(msg, sizeof(msg), "Other gateway: %s", trouble);
+    toast(msg);
+    return false;
+  }
+  if (action == TFT_ACT_TOGGLE) {        // the other gateway compares it with its own
+    TftChSnap s;
+    tftRemoteRead(gw, ch, s);
+    value = s.on ? 1 : 0;
+  }
+  if (tftRemoteControl(gw, ch, action, static_cast<uint8_t>(param), value)) return true;
+  toast("Gateway busy - try again");
+  return false;
 }
 
 // The new rotation is sent, not "turn it": a second tap before the picture
@@ -791,6 +814,7 @@ void tftUiTick50ms() {
     lpageGlobalPoll();
     otaGlobalPoll();
     if (modalIsOpen()) modalPoll();
+    if (const char* why = tftRemoteMessage()) toast(why);
   }
   if (s_tick >= 20U) {                  // 1 s
     s_tick = 0;

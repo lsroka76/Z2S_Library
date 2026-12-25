@@ -579,7 +579,8 @@ struct FarPort : z2s_share::SourcePort {
   struct Msg { std::vector<uint8_t> d; uint16_t id; bool to_far; };
   std::vector<FakeCh> ch;
   std::vector<Msg>    wire;
-  bool alive = true, old = false;
+  bool alive = true, old = false, allowed = false;
+  int  commands = 0;
   size_t packets = 0;
   bool send(uint32_t, const uint8_t* d, size_t n, uint16_t id) override {
     wire.push_back({{d, d + n}, id, false});
@@ -598,8 +599,25 @@ struct FarPort : z2s_share::SourcePort {
     for (size_t i = first; i < ch.size() && n < max; ++i) out[n++] = ch[i].s.ch;
     return n;
   }
+  bool controlAllowed() override { return allowed; }
+  bool control(uint32_t, uint8_t c, z2s_share::Control what, uint8_t, int32_t v) override {
+    commands++;
+    for (auto& x : ch) {
+      if (x.s.ch != c) continue;
+      if (what == z2s_share::CTL_SWITCH) x.s.on = !x.s.on;
+      else if (what == z2s_share::CTL_VALUE) { x.s.v[0] = v; if (x.s.kind != TFT_CK_SHUTTER) x.s.on = v > 0; }
+      else if (what == z2s_share::CTL_HVAC_TEMP) x.s.v[1] = v / 100.0f;
+      else x.s.hvac_mode = v == 1 ? 1 : 2;
+      return true;
+    }
+    return false;
+  }
 };
 static FarPort            g_far;
+void tftSimLinkCancel(uint16_t id) {
+  for (size_t i = 0; i < g_far.wire.size(); ++i)
+    if (g_far.wire[i].id == id) { g_far.wire.erase(g_far.wire.begin() + i); return; }
+}
 static z2s_share::Source* g_far_source = nullptr;
 bool g_sim_link_key = true;
 
@@ -619,14 +637,15 @@ static void runFar(uint32_t ms) {
     for (auto& m : wire) {
       g_far.packets++;
       Result r = Result::TIMEOUT;
+      uint32_t extra = 0;
       if (g_far.alive) {
         const Status st = !m.to_far ? tftRemoteReceived(m.d.data(), m.d.size())
                         : g_far.old ? Status::BAD
-                        : g_far_source->received(7, m.d.data(), m.d.size(), s_ms);
+                        : g_far_source->received(7, m.d.data(), m.d.size(), s_ms, &extra);
         r = st == Status::OK ? Result::OK : st == Status::BAD ? Result::BAD
           : st == Status::BUSY ? Result::BUSY : Result::NO_CHANNEL;
       }
-      if (m.to_far) tftRemoteFinished(m.id, r);
+      if (m.to_far) tftRemoteFinished(m.id, r, extra);
       else          g_far_source->finished(m.id, r, s_ms);
     }
     tftRemoteLoop();
@@ -689,7 +708,28 @@ static int remoteScreens(const char* dir) {
   expect("names arrive", tftRemoteName(1, 3, name, sizeof(name)) && !strcmp(name, "Grzejnik sypialnia"));
   expect("a channel that isn't there", tftRemoteRead(1, 77, s) && s.kind == TFT_CK_NONE);
 
-  tap(80, 90); shot(dir, "tap");                        // states only
+  // control: refused first, then allowed there
+  tap(80, 90); shot(dir, "tap_waiting");
+  expect("a tap waits for the answer", tftRemoteWaiting(1, 0));
+  runFar(600); shot(dir, "tap_refused");
+  expect("not allowed: nothing happens", g_far.commands == 0 && !tftRemoteWaiting(1, 0));
+  g_far.allowed = true;
+  const bool was = g_far.ch[0].s.on;
+  tap(80, 90); runFar(600); shot(dir, "tap_done");
+  expect("allowed: switched, and shown", g_far.commands == 1 && g_far.ch[0].s.on != was &&
+         tftRemoteRead(1, 0, s) && s.on != was && !tftRemoteWaiting(1, 0));
+  tap(240, 90); runFar(300); expect("a sensor stays read-only", g_far.commands == 1);
+  runFar(3000);
+  tap(400, 90); runFar(500); shot(dir, "thermostat");
+  tap(20 + 332 + 45, 26 + 56 + 32); runFar(1500);
+  expect("+ raises the set temperature by 0.5", g_far.commands == 2 && g_far.ch[3].s.v[1] == 23.5f);
+  tap(430, 50); runFar(300);
+  tap(80, 220); runFar(500); shot(dir, "shutter");
+  tap(20 + 30 + 260 + 60, 26 + 180 + 25); runFar(800);
+  expect("shutter closes", g_far.commands == 3 && g_far.ch[5].s.v[0] == 100.0f &&
+         tftRemoteRead(1, 5, s) && s.v[0] == 100.0f);
+  tap(430, 50); runFar(300);
+  g_far.ch[0].s.on = true; runFar(1500);
   g_far.packets = 0;
   runFar(25000);
   printf("  %zu messages in 25 s without a change\n", g_far.packets);
@@ -707,6 +747,8 @@ static int remoteScreens(const char* dir) {
   nav(1); g_far.alive = false;
   runFar(60000); tap(5, 5); runFar(300); shot(dir, "lost");
   expect("a lost gateway shows", trouble("no connection"));
+  g_far.packets = 0; tap(80, 90); runFar(200); shot(dir, "lost_tap");
+  expect("a tap on it isn't sent", !tftRemoteWaiting(1, 0) && g_far.commands == 3);
   tftRemoteRequestList(1); runFar(2000);
   expect("no list from a lost gateway", tftRemoteListState(1) == TFT_REMOTE_LIST_FAILED);
   delete g_far_source; g_far_source = new z2s_share::Source(g_far);   // restarted

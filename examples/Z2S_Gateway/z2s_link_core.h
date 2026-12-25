@@ -58,7 +58,7 @@ static_assert(PAYLOAD_MAX <= 255, "payload length is one byte");
 constexpr uint8_t  PEERS        = 8;    // remembered senders / destinations
 constexpr uint8_t  MAX_PENDING  = 8;    // script messages waiting for an answer
 constexpr uint8_t  MAX_COMMANDS = 4;    // channel commands waiting for one
-constexpr uint8_t  MAX_SHARE    = 2;    // channels shown on another display
+constexpr uint8_t  MAX_SHARE    = 3;    // channels shown on another display, taps there
 constexpr uint8_t  MAX_OUT      = MAX_PENDING + MAX_COMMANDS + MAX_SHARE;
 constexpr uint8_t  MAX_TRIES    = 5;
 constexpr uint8_t  MAX_CHALLENGES = 3;
@@ -300,6 +300,19 @@ class Engine {
   // Gives up all waiting messages
   void clear() {
     while (_count) finish(0, Result::TIMEOUT);
+  }
+
+  // Gives up one message, without finished(). A copy may have arrived already.
+  bool cancel(uint16_t id) {
+    for (uint8_t k = 0; k < _count; k++) {
+      if (_out[k]->id != id) continue;
+      free(_out[k]);
+      for (uint8_t j = k; j + 1 < _count; j++) _out[j] = _out[j + 1];
+      _out[--_count] = nullptr;
+      _stats.failed++;
+      return true;
+    }
+    return false;
   }
 
   uint8_t pending() const { return _count; }

@@ -1,6 +1,7 @@
 #pragma once
 
-// Channels of one gateway on the display of another one, states only.
+// Channels of one gateway on the display of another one: states, and control
+// where the other gateway allows it.
 // Runs on top of the gateway link (z2s_link_core.h, type COMMAND). No Arduino,
 // no sockets: tools/link_host_test and extras/tft/sim run it on a PC.
 //
@@ -16,6 +17,11 @@
 //   LIST       6, version, u16 token, first
 //   LIST_PART  7, version, u16 token, total, first, count,
 //              count x (channel, kind, name length, name)
+//   CONTROL    8, version, u16 token, channel, Control, part, i32 value
+// The ACK of a CONTROL brings a Reply. The channel must be in the running
+// WATCH with this token. A command is worth something only right after the
+// tap: the Viewer gives it up after CONTROL_MS, and a Source whose loop() was
+// blocked for longer than STALL_MS refuses what has piled up.
 // The token is made up by the Viewer; the answers carry it, so late ones of
 // an older list are ignored. Firmware without this answers BAD.
 //
@@ -35,7 +41,8 @@ using z2s_link::Result;
 using z2s_link::Status;
 
 constexpr uint8_t  VERSION       = 1;
-constexpr uint8_t  WATCH = 4, STATE = 5, LIST = 6, LIST_PART = 7;
+constexpr uint8_t  WATCH = 4, STATE = 5, LIST = 6, LIST_PART = 7,
+                           CONTROL = 8;
 constexpr uint8_t  WATCH_ALL     = 0x01;    // send every channel again, with names
 
 constexpr uint8_t  MAX_CHANNELS  = 64;      // per Viewer and Source
@@ -51,16 +58,38 @@ constexpr uint32_t POLL_MS       = 20;      // one channel is read this often
 constexpr uint32_t CHANNEL_MS    = 1000;    // one channel is sent at most this often
 constexpr uint32_t LIST_WAIT_MS  = 12000;
 constexpr uint8_t  LOST_AFTER    = 2;       // tries without an answer
+constexpr uint32_t CONTROL_MS    = 3000;    // tap to answer
+constexpr uint32_t STALL_MS      = 2000;
+constexpr uint32_t STALL_REST_MS = 500;
+constexpr uint8_t  MAX_CONTROLS  = 4;       // taps waiting in the Viewer
+
+enum Control : uint8_t {
+  // value = the state the display showed: the channel is toggled like on its
+  // own display, but only when it still has that state
+  CTL_SWITCH    = 1,
+  CTL_VALUE     = 2,   // %, part 1 = colour
+  CTL_HVAC_TEMP = 3,   // 0.01 degrees
+  CTL_HVAC_MODE = 4,   // SUPLA_HVAC_MODE_*
+};
+
+enum class Reply : uint8_t {
+  NONE = 0,
+  DONE,
+  NOT_ALLOWED,         // switched off there
+  NOT_POSSIBLE,        // not with this channel
+  NOT_READY,           // unknown token (restarted), or too late
+};
 
 // Ids of the messages: bit 7 = command, bit 6 = ours, bit 5 = Viewer
 constexpr uint8_t  ID_SHARE  = 0xC0;
 constexpr uint8_t  ID_VIEWER = 0x20;
+constexpr uint8_t  ID_CONTROL = 0x10;       // of the Viewer
 
 inline void put16(uint8_t *p, uint16_t v) { p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); }
 inline uint16_t get16(const uint8_t *p) { return (uint16_t)(p[0] | (p[1] << 8)); }
 
 inline bool isShare(const uint8_t *data, size_t len) {
-  return len > 0 && data[0] >= WATCH && data[0] <= LIST_PART;
+  return len > 0 && data[0] >= WATCH && data[0] <= CONTROL;
 }
 
 /*****************************************************************************/
@@ -199,6 +228,9 @@ class SourcePort {
   virtual void name(uint8_t ch, char *out, size_t cap) = 0;
   virtual uint16_t count() = 0;
   virtual uint8_t  list(uint16_t first, uint8_t *out, uint8_t max) = 0;
+  virtual bool controlAllowed() = 0;
+  // false = not possible
+  virtual bool control(uint32_t ip, uint8_t ch, Control what, uint8_t part, int32_t value) = 0;
 };
 
 class Source {
@@ -208,10 +240,16 @@ class Source {
   Source(const Source &) = delete;
   Source &operator=(const Source &) = delete;
 
-  // WATCH or LIST from the gateway with the display
-  Status received(uint32_t ip, const uint8_t *data, size_t len, uint32_t now) {
+  // WATCH, LIST or CONTROL from the gateway with the display
+  Status received(uint32_t ip, const uint8_t *data, size_t len, uint32_t now,
+                  uint32_t *extra) {
     if (len < 5 || data[1] != VERSION) return Status::BAD;
     const uint16_t token = get16(data + 2);
+    if (data[0] == CONTROL) {
+      if (len < 11) return Status::BAD;
+      *extra = (uint32_t)control(ip, token, data + 4, now);
+      return Status::OK;
+    }
     if (data[0] == LIST) {
       _list = {true, ip, token, data[4]};
       return Status::OK;
@@ -243,6 +281,9 @@ class Source {
   }
 
   void loop(uint32_t now) {
+    if (now - _loop_ms > STALL_MS) { _stalled = true; _stall_ms = now; }
+    else if (now - _stall_ms > STALL_REST_MS) _stalled = false;
+    _loop_ms = now;
     for (auto *&w : _watch)
       if (w && now - w->lease_ms >= LEASE_MS) drop(w);
     poll(now);
@@ -307,6 +348,39 @@ class Source {
       if (w && w->ip == ip && (w->token & (MAX_GATEWAYS - 1)) == (token & (MAX_GATEWAYS - 1)))
         return w;
     return nullptr;
+  }
+
+  Reply control(uint32_t ip, uint16_t token, const uint8_t *p, uint32_t now) {
+    const uint8_t ch    = p[0];
+    const auto    what  = (Control)p[1];
+    const uint8_t part  = p[2];
+    const int32_t value = (int32_t)z2s_link::get32(p + 3);
+    if (!_port.controlAllowed()) return Reply::NOT_ALLOWED;
+    const Watcher *w = find(ip, token);
+    if (!w || w->token != token || !memchr(w->ch, ch, w->count) ||
+        _stalled || now - _loop_ms > STALL_MS)
+      return Reply::NOT_READY;
+    TftChSnap s;
+    if (!read(ch, s) || !possible(s, what)) return Reply::NOT_POSSIBLE;
+    const bool skip = what == CTL_SWITCH && s.on != (value != 0);
+    if (!skip && !_port.control(ip, ch, what, part, value)) return Reply::NOT_POSSIBLE;
+    for (auto *x : _watch)                     // the new state goes out at once
+      for (uint8_t i = 0; x && i < x->count; i++)
+        if (x->ch[i] == ch) { x->item[i].dirty = true; x->item[i].sent = false; }
+    return Reply::DONE;
+  }
+
+  static bool possible(const TftChSnap &s, Control what) {
+    const bool light = s.kind == TFT_CK_DIMMER || s.kind == TFT_CK_RGB ||
+                       s.kind == TFT_CK_DIMMER_RGB;
+    const bool hvac  = s.kind == TFT_CK_HVAC && !s.readonly;
+    switch (what) {
+      case CTL_SWITCH:    return light || hvac || s.kind == TFT_CK_RELAY || s.kind == TFT_CK_VALVE;
+      case CTL_VALUE:     return light || s.kind == TFT_CK_SHUTTER;
+      case CTL_HVAC_TEMP:
+      case CTL_HVAC_MODE: return hvac;
+    }
+    return false;
   }
 
   Watcher *add(uint32_t ip, uint16_t token, uint32_t now) {
@@ -443,6 +517,8 @@ class Source {
   Flight      _flight;
   ListRequest _list = {};
   uint32_t    _poll_ms = 0;
+  uint32_t    _loop_ms = 0, _stall_ms = 0;
+  bool        _stalled = false;
   uint32_t    _hash[MAX_CHANNELS];             // sendStates() only
   uint8_t     _turn = 0, _poll_turn = 0, _seq = 0;
 };
@@ -470,6 +546,10 @@ class ViewerPort {
   virtual void contact(uint8_t gw, Contact c) = 0;
   virtual void listItem(uint8_t gw, uint8_t ch, uint8_t kind, const char *name) = 0;
   virtual void listDone(uint8_t gw, bool ok) = 0;
+  // Gives up a message, without finished()
+  virtual void cancel(uint16_t id) = 0;
+  // End of a control(): OK with a Reply, BAD = old firmware there, or not delivered
+  virtual void controlDone(uint8_t gw, uint8_t ch, Result r, Reply reply) = 0;
 };
 
 class Viewer {
@@ -510,6 +590,22 @@ class Viewer {
     _list.seen_ms = now;
   }
 
+  // A tap on a watched channel; controlDone() follows. A newer value for the
+  // same thing replaces one that still waits. false = too many waiting.
+  bool control(uint8_t gw, uint8_t ch, Control what, uint8_t part, int32_t value, uint32_t now) {
+    if (gw >= MAX_GATEWAYS) return false;
+    for (uint8_t k = _ctl_id ? 1 : 0; k < _ctl_count; k++) {
+      Tap &t = _ctl[k];
+      if (t.gw != gw || t.ch != ch || t.what != what || t.part != part) continue;
+      t.value = value;
+      t.ms    = now;
+      return true;
+    }
+    if (_ctl_count >= MAX_CONTROLS) return false;
+    _ctl[_ctl_count++] = {gw, ch, what, part, value, now};
+    return true;
+  }
+
   Status received(const uint8_t *data, size_t len, uint32_t now) {
     if (len < 4 || data[1] != VERSION) return Status::BAD;
     const uint16_t token = get16(data + 2);
@@ -529,6 +625,7 @@ class Viewer {
   }
 
   void loop(uint32_t now) {
+    controls(now);
     if (_list.active && now - _list.seen_ms >= LIST_WAIT_MS) endList(false);
     if (_flight) return;
     if (_list.active && _list.send) {
@@ -559,7 +656,17 @@ class Viewer {
     }
   }
 
-  void finished(uint16_t id, Result r, uint32_t now) {
+  void finished(uint16_t id, Result r, uint32_t extra, uint32_t now) {
+    if (_ctl_id && id == _ctl_id) {
+      const Reply reply = r == Result::OK ? (Reply)extra : Reply::NONE;
+      Gateway &g = _gw[_ctl[0].gw];
+      if (reply == Reply::NOT_READY && g.count) {   // it may have restarted: watch again
+        g.next_ms = now;
+        g.again   = true;
+      }
+      endControl(r, reply);
+      return;
+    }
     if (!_flight || id != _flight) return;
     _flight = 0;
     if (_flight_list) {
@@ -599,6 +706,13 @@ class Viewer {
     bool     due = false, again = false;
     Contact  contact = Contact::NONE;
   };
+  struct Tap {
+    uint8_t  gw, ch;
+    Control  what;
+    uint8_t  part;
+    int32_t  value;
+    uint32_t ms;
+  };
   struct List {
     bool     active = false, send = false;
     uint8_t  gw = 0, next = 0;
@@ -618,6 +732,37 @@ class Viewer {
     _port.contact(gw, c);
   }
 
+  // One tap at a time, next to the other messages: a gateway that doesn't
+  // answer holds nothing up for longer than CONTROL_MS
+  void controls(uint32_t now) {
+    while (_ctl_count && now - _ctl[0].ms >= CONTROL_MS) {
+      if (_ctl_id) _port.cancel(_ctl_id);
+      endControl(Result::TIMEOUT, Reply::NONE);
+    }
+    if (!_ctl_count || _ctl_id) return;
+    const Tap &t = _ctl[0];
+    const Gateway &g = _gw[t.gw];
+    if (!g.count) { endControl(Result::NO_CHANNEL, Reply::NONE); return; }
+    uint8_t p[11] = {CONTROL, VERSION, 0, 0, t.ch, t.what, t.part};
+    put16(p + 2, g.token);
+    z2s_link::put32(p + 7, (uint32_t)t.value);
+    const uint16_t id = newId(ID_CONTROL);
+    if (_port.send(g.host, p, sizeof(p), id)) _ctl_id = id;
+  }
+
+  void endControl(Result r, Reply reply) {
+    const Tap t = _ctl[0];
+    _ctl_id = 0;
+    _ctl_count--;
+    for (uint8_t k = 0; k < _ctl_count; k++) _ctl[k] = _ctl[k + 1];
+    _port.controlDone(t.gw, t.ch, r, reply);
+  }
+
+  uint16_t newId(uint8_t bits) {
+    if (!++_seq) _seq = 1;
+    return (uint16_t)((_seq << 8) | ID_SHARE | ID_VIEWER | bits);
+  }
+
   uint16_t newToken(uint8_t gw) {              // never one that is in use
     static_assert((MAX_GATEWAYS & (MAX_GATEWAYS - 1)) == 0, "used as a mask");
     for (;;) {
@@ -629,8 +774,7 @@ class Viewer {
   }
 
   bool submit(uint8_t gw, const uint8_t *data, size_t len) {
-    if (!++_seq) _seq = 1;
-    const uint16_t id = (uint16_t)((_seq << 8) | ID_SHARE | ID_VIEWER);
+    const uint16_t id = newId(0);
     if (!_port.send(_gw[gw].host, data, len, id)) return false;
     _flight    = id;
     _flight_gw = gw;
@@ -669,6 +813,9 @@ class Viewer {
   uint16_t    _flight_token = 0;
   uint8_t     _flight_gw = 0;
   bool        _flight_list = false;
+  Tap         _ctl[MAX_CONTROLS] = {};         // [0] is on its way when _ctl_id is set
+  uint16_t    _ctl_id = 0;
+  uint8_t     _ctl_count = 0;
   uint8_t     _turn = 0, _seq = 0;
 };
 

@@ -121,7 +121,7 @@ bool isArmed(const Tile& t) {
 }
 
 bool readTile(const Tile& t, uint8_t ch, TftChSnap& s) {
-  return t.gw ? tftRemoteRead(t.gw, ch, s) : tftBridgeReadChannel(ch, s);
+  return readChannel(t.gw, ch, s);
 }
 
 // ---------------------------------------------------------------------------
@@ -268,6 +268,9 @@ void refreshTile(Tile& t) {
     snprintf(sub, sizeof(sub), LV_SYMBOL_WARNING " %s", trouble);
     active = false;
   }
+  if (!trouble && t.gw && tftRemoteWaiting(t.gw, t.ch)) {
+    snprintf(sub, sizeof(sub), "waiting...");
+  }
   if (isArmed(t)) {
     snprintf(sub, sizeof(sub), "tap again to confirm");
   }
@@ -287,10 +290,6 @@ void refreshTile(Tile& t) {
 // ---------------------------------------------------------------------------
 void runAction(Tile& t, uint8_t action) {
   if (action == TFT_TAP_READONLY || action == TFT_TAP_AUTO) return;
-  if (t.gw && action != TFT_TAP_SYS_CMD) {
-    toast("Other gateway: display only");
-    return;
-  }
 
   const bool needs_confirm = (t.flags & TFT_SLOT_FLAG_CONFIRM_TAP) ||
                              (action == TFT_TAP_SYS_CMD && t.param == TFT_ACT_REBOOT);
@@ -318,7 +317,7 @@ void runAction(Tile& t, uint8_t action) {
     return;
   }
 
-  channelTap(t.ch, t.title, action);
+  channelTap(t.gw, t.ch, t.title, action);
 }
 
 void tileEventCb(lv_event_t* e) {

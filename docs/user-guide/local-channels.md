@@ -62,11 +62,19 @@ A new gateway, set up for the first time with firmware 1.9.54 or newer, starts w
 
 ### Channels of another gateway on the TFT display
 
-From firmware 1.9.59, a gateway with the 3.5" TFT display can show channels of up to 4 other Z2S gateways as normal tiles. It shows states only: a tap on such a tile doesn't switch anything yet.
+From firmware 1.9.59, a gateway with the 3.5" TFT display can show channels of up to 4 other Z2S gateways as normal tiles. From 1.9.60 it can also control them, when the other gateway allows it.
 
 1. Enter the same link key on every gateway (see [Gateway link](#gateway-link)). All of them need firmware 1.9.59 or newer; the other gateways need no display and no other settings.
 2. On the gateway with the display, open `TFT Display` (or `http://<gateway>/tft`). Under `Other gateways`, enter the mDNS name or IP address of each gateway and click `Save gateways`.
 3. In a slot of a custom page, choose the `Gateway`, then the `Channel`. The editor asks the other gateway for its channels, which takes a few seconds. Click `Save to gateway`.
+
+To control these channels from the display, switch on `Allow control from the display of other gateways` on the gateway that **owns the channels** (`Gateway` tab > `Gateway Link`). It is off by default and applies to all its channels that a display shows. Both gateways need firmware 1.9.60 or newer. Then a tap works as on the display's own channels: relays, valves, lights, roller shutters and thermostats. A tile's `confirm` option works too.
+
+- After a tap the tile shows `waiting...` until the new state arrives.
+- A tap that isn't answered within 3 seconds is given up and the display says so. The other gateway may still have received it, so look at the tile before you tap again.
+- A tap switches only from the state that the display showed. If the channel has changed in the meantime, nothing is switched and the tile is refreshed.
+- Restart, pairing and updates of the other gateway aren't possible from the display.
+- Anyone who can use the display can switch these channels. Think twice before you allow it on a gateway with a gate or a lock.
 
 Good to know:
 

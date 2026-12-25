@@ -49,6 +49,10 @@ bool Z2S_linkSend(const char *to, const char *name, const z2s_link::Value &value
 // the link is not open or too many are waiting.
 bool Z2S_linkCommand(const char *to, const uint8_t *data, size_t len, uint16_t id);
 
+// loop() only. Gives up a channel command: it isn't sent again and its
+// finished() isn't called. It may have arrived already.
+void Z2S_linkCancel(uint16_t id);
+
 // loop() only, link open. Address of a gateway, without waiting.
 z2s_link::Port::Lookup Z2S_linkResolve(const char *to, uint32_t &ip);
 

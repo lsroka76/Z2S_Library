@@ -40,6 +40,7 @@
 #include <Z2S_control/Z2S_local_action_handlers.h>
 #include <Z2S_control/Z2S_rgbcct_interface.h>
 
+#include "../../z2s_channel_control.h"
 #include "../../z2s_devices_table.h"
 #include "../../z2s_version_info.h"
 
@@ -621,112 +622,12 @@ uint8_t tftBridgeListChannels(int16_t device_index, uint16_t first,
 // loopTask: writes
 // ----------------------------------------------------------------------------
 
-static void execToggle(uint8_t ch) {
-  Supla::Element* el = Z2S_Core::getSuplaElementByChannelNumber(ch);
-  Supla::ActionHandler* handler = getActionHandlerPtr(ch);
-  if (!el || !handler) {
-    log_w("[TFT] toggle ignored: ch %u has no action handler", ch);
-    return;
-  }
-  Supla::Channel* sch = el->getChannel();
-  if (sch && sch->getChannelType() == SUPLA_CHANNELTYPE_VALVE_OPENCLOSE) {
-    const bool open = !sch->getValueBool();
-    handler->handleAction(0, open ? Supla::CLOSE : Supla::OPEN);
-    return;
-  }
-  if (sch && sch->getChannelType() == SUPLA_CHANNELTYPE_HVAC) {
-    auto* hvac = static_cast<Supla::Control::HvacBase*>(el);
-    if (hvac->isMasterThermostatSet()) return;
-    if (hvac->getMode() == SUPLA_HVAC_MODE_OFF) {
-      hvac->applyNewRuntimeSettings(SUPLA_HVAC_MODE_CMD_TURN_ON);
-    } else {
-      hvac->applyNewRuntimeSettings(SUPLA_HVAC_MODE_OFF);
-    }
-    return;
-  }
-  handler->handleAction(0, Supla::TOGGLE);
-}
-
-static void execSetValue(uint8_t ch, int32_t value, int16_t param) {
-  uint8_t pct = static_cast<uint8_t>(value < 0 ? 0 : (value > 100 ? 100 : value));
-
-  Supla::Element* el   = Z2S_Core::getSuplaElementByChannelNumber(ch);
-  Z2S_Core*       core = Z2S_Core::getZ2SCoreByChannelNumber(ch);
-  if (!el || !el->getChannel()) return;
-  Supla::Channel* sch = el->getChannel();
-
-  if (sch->getChannelType() == SUPLA_CHANNELTYPE_RELAY &&
-      sch->isRollerShutterRelayType()) {
-    static_cast<Supla::Control::RollerShutterInterface*>(el)->setTargetPosition(pct);
-    return;
-  }
-
-  if (core && core->getZ2SLocalChannelType() == LOCAL_CHANNEL_TYPE_GPIO_PWM) {
-    static_cast<Supla::Control::LocalPWM*>(el)->setBrightness(pct);
-    return;
-  }
-
-  // Zigbee lights are Z2S_RGBCCTInterface (local channel type 0 only)
-  if (!core || core->getZ2SLocalChannelType() != 0) return;
-  auto* light = static_cast<Supla::Control::Z2S_RGBCCTInterface*>(el);
-
-  switch (sch->getChannelType()) {
-    case SUPLA_CHANNELTYPE_DIMMER:
-      light->setDimmerBrightness(pct);
-      break;
-    case SUPLA_CHANNELTYPE_RGBLEDCONTROLLER:
-      light->setColorBrightness(pct);
-      break;
-    case SUPLA_CHANNELTYPE_DIMMERANDRGBLED:
-      if (param == 1) light->setColorBrightness(pct);
-      else            light->setDimmerBrightness(pct);
-      break;
-    default:
-      break;
-  }
-}
-
-static void execHvacTemp(uint8_t ch, int32_t value) {
-  Supla::Element* el = Z2S_Core::getSuplaElementByChannelNumber(ch);
-  if (!el || !el->getChannel() ||
-      el->getChannel()->getChannelType() != SUPLA_CHANNELTYPE_HVAC) return;
-  auto* hvac = static_cast<Supla::Control::HvacBase*>(el);
-  if (hvac->isMasterThermostatSet()) {
-    log_w("[TFT] setpoint ignored: ch %u follows a master thermostat", ch);
-    return;
-  }
-  const int16_t heat = static_cast<int16_t>(value);
-  // Same path as the Supla app and z2s.set_setpoint()
-  if (!hvac->applyNewRuntimeSettings(SUPLA_HVAC_MODE_NOT_SET, heat, INT16_MIN, 0)) {
-    log_w("[TFT] setpoint %d rejected by ch %u", heat, ch);
-  }
-}
-
-static void execHvacMode(uint8_t ch, int32_t mode) {
-  Supla::Element* el = Z2S_Core::getSuplaElementByChannelNumber(ch);
-  if (!el || !el->getChannel() ||
-      el->getChannel()->getChannelType() != SUPLA_CHANNELTYPE_HVAC) return;
-  auto* hvac = static_cast<Supla::Control::HvacBase*>(el);
-  if (hvac->isMasterThermostatSet()) return;
-  switch (mode) {
-    case SUPLA_HVAC_MODE_OFF:
-    case SUPLA_HVAC_MODE_CMD_TURN_ON:
-    case SUPLA_HVAC_MODE_CMD_WEEKLY_SCHEDULE:
-    case SUPLA_HVAC_MODE_CMD_SWITCH_TO_MANUAL:
-      hvac->applyNewRuntimeSettings(mode);
-      break;
-    default:
-      log_w("[TFT] HVAC mode %ld not allowed from the display", (long)mode);
-      break;
-  }
-}
-
 void tftBridgeExecute(const TftUiCommand& cmd) {
   switch (cmd.action) {
-    case TFT_ACT_TOGGLE:        execToggle(cmd.channel_id); break;
-    case TFT_ACT_SET_VALUE:     execSetValue(cmd.channel_id, cmd.value, cmd.param); break;
-    case TFT_ACT_SET_HVAC_TEMP: execHvacTemp(cmd.channel_id, cmd.value); break;
-    case TFT_ACT_SET_HVAC_MODE: execHvacMode(cmd.channel_id, cmd.value); break;
+    case TFT_ACT_TOGGLE:        Z2S_channelToggle(cmd.channel_id); break;
+    case TFT_ACT_SET_VALUE:     Z2S_channelSetValue(cmd.channel_id, cmd.value, cmd.param == 1); break;
+    case TFT_ACT_SET_HVAC_TEMP: Z2S_channelSetHvacTemp(cmd.channel_id, cmd.value); break;
+    case TFT_ACT_SET_HVAC_MODE: Z2S_channelSetHvacMode(cmd.channel_id, cmd.value); break;
 
     case TFT_ACT_PERMIT_JOIN:
       if (!Zigbee.started()) {

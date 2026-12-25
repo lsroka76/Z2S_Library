@@ -44,7 +44,7 @@ void homeCardCb(lv_event_t* e) {
     case 1: systemSetTab(SYS_ACTIONS); showView(VIEW_SYSTEM); return;
     case 2: openBrowserChannels(-2); return;
     case 3: systemSetTab(SYS_INFO); showView(VIEW_SYSTEM); return;
-    default: channelTap(c->ch, c->title, TFT_TAP_AUTO); return;
+    default: channelTap(0, c->ch, c->title, TFT_TAP_AUTO); return;
   }
 }
 
@@ -208,7 +208,7 @@ void rowCb(lv_event_t* e) {
     s_b_page = 0;
     browserRefill();
   } else {
-    channelTap(r->id, r->title, TFT_TAP_AUTO);
+    channelTap(0, r->id, r->title, TFT_TAP_AUTO);
   }
 }
 

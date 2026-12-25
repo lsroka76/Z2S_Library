@@ -24,7 +24,7 @@ struct Net { std::vector<Packet> air; int loss = 0, repeat = 0; uint32_t delay =
 struct Gw : ln::Port, SourcePort, ViewerPort {
   Net &net;
   uint32_t ip;
-  bool on = true, old = false;
+  bool on = true, old = false, states_only = false, stalled = false, allowed = true;
   std::unique_ptr<ln::Engine> link;
   std::unique_ptr<Source> source;
   std::unique_ptr<Viewer> viewer;
@@ -66,13 +66,13 @@ struct Gw : ln::Port, SourcePort, ViewerPort {
   }
   void forget(const char *) override {}
   Status received(uint32_t, const ln::Message &) override { return Status::NOBODY; }
-  Status command(uint32_t from, const uint8_t *, const uint8_t *d, size_t n, uint32_t *) override {
-    if (old || !isShare(d, n)) return Status::BAD;
+  Status command(uint32_t from, const uint8_t *, const uint8_t *d, size_t n, uint32_t *extra) override {
+    if (old || !isShare(d, n) || (states_only && d[0] == CONTROL)) return Status::BAD;
     return d[0] == STATE || d[0] == LIST_PART ? viewer->received(d, n, g_now)
-                                              : source->received(from, d, n, g_now);
+                                              : source->received(from, d, n, g_now, extra);
   }
-  void finished(uint16_t id, Result r, uint32_t) override {
-    if (id & ID_VIEWER) viewer->finished(id, r, g_now); else source->finished(id, r, g_now);
+  void finished(uint16_t id, Result r, uint32_t extra) override {
+    if (id & ID_VIEWER) viewer->finished(id, r, extra, g_now); else source->finished(id, r, g_now);
   }
   bool queue(const char *to, const uint8_t *d, size_t n, uint16_t id) {
     ln::Outgoing *o = ln::Engine::make(id, to, d, n, ln::COMMAND);
@@ -98,7 +98,23 @@ struct Gw : ln::Port, SourcePort, ViewerPort {
     for (auto &c : ch) if (pos++ >= first && n < max) o[n++] = (uint8_t)c.first;
     return n;
   }
+  std::vector<std::string> done;                 // commands carried out
+  bool controlAllowed() override { return allowed; }
+  bool control(uint32_t from, uint8_t c, Control what, uint8_t part, int32_t v) override {
+    done.push_back(std::to_string(from) + ":" + std::to_string(c) + ":" + std::to_string(what) + ":" +
+                   std::to_string(part) + ":" + std::to_string(v));
+    if (what == CTL_SWITCH) ch[c].on = !ch[c].on;
+    else if (what == CTL_VALUE) { ch[c].v_valid |= 1; ch[c].v[0] = (float)v; }
+    return true;
+  }
   // viewer
+  std::vector<std::string> answers;
+  std::vector<uint32_t> answer_ms;
+  void cancel(uint16_t id) override { link->cancel(id); }
+  void controlDone(uint8_t g, uint8_t c, Result r, Reply p) override {
+    answers.push_back(std::to_string(g) + ":" + std::to_string(c) + ":" + std::to_string((int)r) + ":" + std::to_string((int)p));
+    answer_ms.push_back(g_now);
+  }
   bool send(const char *to, const uint8_t *d, size_t n, uint16_t id) override { return queue(to, d, n, id); }
   uint16_t random() override { return (uint16_t)g_rng(); }
   void state(uint8_t g, const Record &r) override {
@@ -117,10 +133,12 @@ static void run(Net &net, std::vector<Gw *> gws, uint32_t ms) {
     auto air = std::move(net.air);
     net.air.clear();
     for (auto &p : air) {
-      if (p.due > g_now) { net.air.push_back(p); continue; }
+      bool held = p.due > g_now;
+      for (auto *g : gws) held = held || (g->stalled && g->ip == p.to);   // in its socket
+      if (held) { net.air.push_back(p); continue; }
       for (auto *g : gws) if (g->on && g->ip == p.to) g->link->onPacket(p.from, p.d.data(), p.d.size(), g_now);
     }
-    for (auto *g : gws) if (g->on) { g->link->loop(g_now); g->source->loop(g_now); g->viewer->loop(g_now); }
+    for (auto *g : gws) if (g->on && !g->stalled) { g->link->loop(g_now); g->source->loop(g_now); g->viewer->loop(g_now); }
   }
 }
 
@@ -184,10 +202,10 @@ static void records() {
   for (int k = 0; k < 300000; k++) {
     std::vector<uint8_t> x(g_rng() % 60);
     for (auto &v : x) v = (uint8_t)(g_rng() % 9);
-    if (x.size() > 1) { x[0] = (uint8_t)(4 + g_rng() % 4); x[1] = 1; }
+    if (x.size() > 1) { x[0] = (uint8_t)(4 + g_rng() % 5); x[1] = 1; }
     if (!isShare(x.data(), x.size())) continue;
     if (x[0] == STATE || x[0] == LIST_PART) a.viewer->received(x.data(), x.size(), g_now);
-    else a.source->received(9, x.data(), x.size(), g_now);
+    else { uint32_t e; a.source->received(9, x.data(), x.size(), g_now, &e); }
     Record r; Reader q(x.data(), x.data() + x.size()); while (decodeRecord(q, r) && q.p < q.end) {}
   }
 }
@@ -290,8 +308,99 @@ static void trouble() {
   CHECK(d.contacts[0] == Contact::OK && e.contacts[0] == Contact::BUSY && a.contacts[0] == Contact::OK);
 }
 
+static std::string answer(int g, int c, Result r, Reply p) {
+  return std::to_string(g) + ":" + std::to_string(c) + ":" + std::to_string((int)r) + ":" + std::to_string((int)p);
+}
+static TftChSnap plain(int c, uint8_t kind, bool on) {
+  TftChSnap s; s.ch = (uint8_t)c; s.kind = kind; s.on = on; s.online = true; return s;
+}
+
+static void control() {
+  g_rng.seed(8);
+  Net net; Gw a(net, 1), b(net, 2), c(net, 3);
+  std::vector<Gw *> all = {&a, &b, &c};
+  b.ch[1] = plain(1, TFT_CK_RELAY, false);  b.ch[2] = plain(2, TFT_CK_SHUTTER, false);
+  b.ch[3] = plain(3, TFT_CK_BINARY, false); b.ch[4] = plain(4, TFT_CK_HVAC, false);
+  b.ch[5] = plain(5, TFT_CK_HVAC, false);   b.ch[5].readonly = true;
+  b.ch[6] = plain(6, TFT_CK_RELAY, false);                 // not on the display
+  c.ch[1] = plain(1, TFT_CK_RELAY, false);
+  const uint8_t want[] = {1, 2, 3, 4, 5};
+  a.viewer->watch(0, "2", want, 5, g_now);
+  a.viewer->watch(1, "3", want, 1, g_now);
+  run(net, all, 3000);
+  auto tap = [&](int g, int ch, Control w, int v, uint32_t ms, int part = 0) {
+    a.answers.clear(); a.answer_ms.clear(); b.done.clear(); c.done.clear();
+    CHECK(a.viewer->control((uint8_t)g, (uint8_t)ch, w, (uint8_t)part, v, g_now));
+    run(net, all, ms);
+    return a.answers.size() == 1 ? a.answers[0] : std::string("?");
+  };
+  // carried out, and the new state is there at once
+  CHECK(tap(0, 1, CTL_SWITCH, 0, 150) == answer(0, 1, Result::OK, Reply::DONE));
+  CHECK(b.done.size() == 1 && b.done[0] == "1:1:1:0:0" && b.ch[1].on && a.shown[0][1].snap.on);
+  // the display showed an old state: nothing is switched
+  CHECK(tap(0, 1, CTL_SWITCH, 0, 150) == answer(0, 1, Result::OK, Reply::DONE) && b.done.empty() && b.ch[1].on);
+  CHECK(tap(0, 2, CTL_VALUE, 70, 150) == answer(0, 2, Result::OK, Reply::DONE) && a.shown[0][2].snap.v[0] == 70);
+  CHECK(tap(0, 4, CTL_HVAC_TEMP, -2150, 150, 1) == answer(0, 4, Result::OK, Reply::DONE) && b.done[0] == "1:4:3:1:-2150");
+  // not with these channels
+  CHECK(tap(0, 3, CTL_SWITCH, 0, 150) == answer(0, 3, Result::OK, Reply::NOT_POSSIBLE));
+  CHECK(tap(0, 2, CTL_SWITCH, 0, 150) == answer(0, 2, Result::OK, Reply::NOT_POSSIBLE));
+  CHECK(tap(0, 1, CTL_VALUE, 5, 150) == answer(0, 1, Result::OK, Reply::NOT_POSSIBLE));
+  CHECK(tap(0, 5, CTL_HVAC_MODE, 1, 150) == answer(0, 5, Result::OK, Reply::NOT_POSSIBLE));
+  CHECK(tap(0, 1, (Control)9, 1, 150) == answer(0, 1, Result::OK, Reply::NOT_POSSIBLE));
+  CHECK(tap(0, 6, CTL_SWITCH, 0, 150) == answer(0, 6, Result::OK, Reply::NOT_READY) && b.done.empty());
+  // not allowed there; firmware with states only
+  b.allowed = false; c.states_only = true;
+  CHECK(tap(0, 1, CTL_SWITCH, 1, 150) == answer(0, 1, Result::OK, Reply::NOT_ALLOWED) && b.done.empty());
+  CHECK(tap(1, 1, CTL_SWITCH, 0, 150) == answer(1, 1, Result::BAD, Reply::NONE));
+  CHECK(a.contacts[1] == Contact::OK);
+  b.allowed = true; c.states_only = false;
+  // off: given up in time, and not carried out when it comes back
+  run(net, all, 31000);
+  b.on = false;
+  const uint32_t t0 = g_now;
+  CHECK(tap(0, 1, CTL_SWITCH, 1, 4000) == answer(0, 1, Result::TIMEOUT, Reply::NONE));
+  CHECK(a.answer_ms.size() == 1 && a.answer_ms[0] - t0 <= CONTROL_MS + 20);
+  b.on = true; run(net, all, 20000);
+  CHECK(b.done.empty() && b.ch[1].on);
+  // its loop() hangs: what waits in the socket is refused
+  b.stalled = true;
+  CHECK(tap(0, 1, CTL_SWITCH, 1, 10000) == answer(0, 1, Result::TIMEOUT, Reply::NONE));
+  b.stalled = false; run(net, all, 5000);
+  CHECK(b.done.empty() && b.ch[1].on);
+  // one that hangs doesn't hold up the other one for long
+  b.stalled = true; a.answers.clear(); c.done.clear();
+  a.viewer->control(0, 1, CTL_SWITCH, 0, 1, g_now); a.viewer->control(1, 1, CTL_SWITCH, 0, 0, g_now + 100);
+  run(net, all, 3300); b.stalled = false;
+  CHECK(a.answers.size() == 2 && a.answers[1] == answer(1, 1, Result::OK, Reply::DONE) && c.done.size() == 1);
+  run(net, all, 40000);
+  // restarted: refused, watched again at once, then it works
+  b.boot();
+  CHECK(tap(0, 1, CTL_SWITCH, 1, 1500) == answer(0, 1, Result::OK, Reply::NOT_READY));
+  CHECK(tap(0, 1, CTL_SWITCH, 1, 500) == answer(0, 1, Result::OK, Reply::DONE) && !b.ch[1].on);
+  // a slider moved quickly: the last value counts; too many different taps are refused
+  a.answers.clear(); b.done.clear();
+  for (int v = 1; v <= 50; v++) CHECK(a.viewer->control(0, 2, CTL_VALUE, 0, v, g_now));
+  CHECK(a.viewer->control(0, 1, CTL_SWITCH, 0, 0, g_now) && a.viewer->control(0, 4, CTL_HVAC_TEMP, 0, 1, g_now) &&
+        a.viewer->control(0, 4, CTL_HVAC_MODE, 0, 1, g_now) && !a.viewer->control(1, 1, CTL_SWITCH, 0, 1, g_now));
+  run(net, all, 1000);
+  CHECK(b.done.size() == 4 && b.done[0] == "1:2:2:0:50" && a.answers.size() == 4);
+  // bad network: never twice, never late, and OK means carried out
+  int ok = 0;
+  net.loss = 25; net.repeat = 20; net.delay = 150;
+  for (int k = 0; k < 400; k++) {
+    const bool before = b.ch[1].on;
+    const uint32_t start = g_now;
+    const std::string r = tap(0, 1, CTL_SWITCH, before, 3500);
+    CHECK(b.done.size() <= 1 && a.answers.size() == 1 && a.answer_ms[0] - start <= CONTROL_MS + 20);
+    if (r == answer(0, 1, Result::OK, Reply::DONE)) { ok++; CHECK(b.done.size() == 1 && b.ch[1].on != before); }
+  }
+  CHECK(ok > 350);
+  printf("bad network: %d of 400 taps confirmed\n", ok);
+}
+
 int main() {
   records();
+  control();
   network(0, 0, 5, 1);
   for (uint32_t s = 1; s <= 6; s++) network(10 * (int)(s % 4), 10, 5 + 40 * (s % 3), s);
   trouble();

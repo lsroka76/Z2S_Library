@@ -7,10 +7,15 @@
 #include <string.h>
 
 #include "../../z2s_share_core.h"
+#include "tft_driver.h"
 
 using namespace z2s_share;
 
 static_assert(TFT_REMOTE_MAX == MAX_GATEWAYS, "one place per gateway");
+static_assert(int(TFT_ACT_TOGGLE) == int(CTL_SWITCH) && int(TFT_ACT_SET_VALUE) == int(CTL_VALUE) &&
+              int(TFT_ACT_SET_HVAC_TEMP) == int(CTL_HVAC_TEMP) &&
+              int(TFT_ACT_SET_HVAC_MODE) == int(CTL_HVAC_MODE),
+              "the actions of a tap are sent as they are");
 
 // ---------------------------------------------------------------------------
 // Platform
@@ -22,6 +27,7 @@ static_assert(TFT_REMOTE_MAX == MAX_GATEWAYS, "one place per gateway");
 // sim_main.cpp
 uint32_t tftSimMs();
 bool     tftSimLinkSend(const char* to, const uint8_t* data, size_t len, uint16_t id);
+void     tftSimLinkCancel(uint16_t id);
 extern bool g_sim_link_key;
 
 typedef char HostList[TFT_REMOTE_MAX][TFT_REMOTE_HOST_LEN];
@@ -33,6 +39,7 @@ static uint16_t random16() { return static_cast<uint16_t>(rand()); }
 static bool linkSend(const char* to, const uint8_t* d, size_t n, uint16_t id) {
   return tftSimLinkSend(to, d, n, id);
 }
+static void linkCancel(uint16_t id) { tftSimLinkCancel(id); }
 static bool linkKey() { return g_sim_link_key; }
 static void loadHosts(HostList& h) { memset(h, 0, sizeof(h)); }
 static void saveHosts(const HostList&) {}
@@ -62,6 +69,7 @@ static uint16_t random16() { return static_cast<uint16_t>(esp_random()); }
 static bool linkSend(const char* to, const uint8_t* d, size_t n, uint16_t id) {
   return Z2S_linkCommand(to, d, n, id);
 }
+static void linkCancel(uint16_t id) { Z2S_linkCancel(id); }
 static bool linkKey() { return Z2S_linkHasKey(); }
 
 static constexpr const char* NVS_NS  = "z2s_tft";
@@ -91,6 +99,8 @@ static void saveHosts(const HostList& h) {
 struct Entry {
   bool      known;                         // a state has arrived
   uint8_t   ch;
+  bool      waiting;                       // tapped, until the state changes
+  uint32_t  wait_ms;                       // or until then
   TftChSnap snap;
   char      name[TFT_NAME_LEN];
 };
@@ -103,6 +113,16 @@ struct ListData {
   TftRemoteItem item[255];
 };
 
+// a tap on its way from the UI task to loopTask
+struct Tap {
+  uint8_t gw, ch, action, part;
+  int32_t value;
+};
+constexpr uint32_t SETTLE_MS = 2000;       // done there, but the state is still the old one
+
+static Tap        s_tap[MAX_CONTROLS];            // under the lock
+static uint8_t    s_taps = 0;                     // under the lock
+static std::atomic<const char*> s_message{nullptr};
 static Channels*  s_ch[TFT_REMOTE_MAX] = {};      // under the lock
 static ListData*  s_list = nullptr;               // under the lock
 static HostList   s_hosts = {};                   // under the lock
@@ -122,6 +142,22 @@ static Entry* findEntry(uint8_t gw, uint8_t ch) {
   return nullptr;
 }
 
+// A new state that a tap can have caused
+static bool changed(const TftChSnap& a, const TftChSnap& b) {
+  return a.on != b.on || a.v_valid != b.v_valid || memcmp(a.v, b.v, sizeof(a.v)) != 0 ||
+         a.hvac_mode != b.hvac_mode || a.hvac_schedule != b.hvac_schedule;
+}
+
+static const char* failText(z2s_link::Result r, Reply reply) {
+  if (r == Result::BAD) return "Old firmware there: display only";
+  if (r != Result::OK)  return "No answer from the other gateway";
+  switch (reply) {
+    case Reply::NOT_ALLOWED: return "Control is not allowed on that gateway";
+    case Reply::NOT_READY:   return "Gateway not ready - try again";
+    default:                 return "Not possible with this channel";
+  }
+}
+
 // ---------------------------------------------------------------------------
 // loopTask
 // ---------------------------------------------------------------------------
@@ -134,11 +170,23 @@ class RemotePort : public ViewerPort {
   void state(uint8_t gw, const Record& r) override {
     REM_LOCK();
     if (Entry* e = findEntry(gw + 1, r.snap.ch)) {
+      if (changed(e->snap, r.snap)) e->waiting = false;
       e->snap = r.snap;
       if (r.has_name) memcpy(e->name, r.name, sizeof(e->name));
       e->known = true;
     }
     REM_UNLOCK();
+  }
+  void cancel(uint16_t id) override { linkCancel(id); }
+  void controlDone(uint8_t gw, uint8_t ch, Result r, Reply reply) override {
+    const bool done = r == Result::OK && reply == Reply::DONE;
+    REM_LOCK();
+    if (Entry* e = findEntry(gw + 1, ch)) {
+      if (done) e->wait_ms = msNow() + SETTLE_MS;
+      else      e->waiting = false;
+    }
+    REM_UNLOCK();
+    if (!done) s_message.store(failText(r, reply), std::memory_order_release);
   }
   void contact(uint8_t gw, Contact c) override {
     s_contact[gw].store(static_cast<uint8_t>(c), std::memory_order_relaxed);
@@ -250,6 +298,17 @@ void tftRemoteLoop() {
     s_layout_changed = false;
     applyLayout();
   }
+  Tap tap[MAX_CONTROLS];
+  REM_LOCK();
+  const uint8_t taps = s_taps;
+  memcpy(tap, s_tap, sizeof(tap));
+  s_taps = 0;
+  REM_UNLOCK();
+  for (uint8_t k = 0; k < taps; ++k) {
+    const Tap& t = tap[k];
+    if (!s_run->viewer.control(t.gw - 1, t.ch, static_cast<Control>(t.action), t.part, t.value, msNow()))
+      s_run->port.controlDone(t.gw - 1, t.ch, Result::BUSY, Reply::NONE);
+  }
   const uint8_t want = s_want_list.exchange(0, std::memory_order_acquire);
   if (want) {
     REM_LOCK();
@@ -266,8 +325,8 @@ z2s_link::Status tftRemoteReceived(const uint8_t* data, size_t len) {
   return s_run ? s_run->viewer.received(data, len, msNow()) : z2s_link::Status::NO_CHANNEL;
 }
 
-void tftRemoteFinished(uint16_t id, z2s_link::Result r) {
-  if (s_run) s_run->viewer.finished(id, r, msNow());
+void tftRemoteFinished(uint16_t id, z2s_link::Result r, uint32_t extra) {
+  if (s_run) s_run->viewer.finished(id, r, extra, msNow());
 }
 
 // ---------------------------------------------------------------------------
@@ -313,6 +372,33 @@ const char* tftRemoteTrouble(uint8_t gw) {
     default:                    return "no connection";
   }
 }
+
+// ---------------------------------------------------------------------------
+// UI task
+// ---------------------------------------------------------------------------
+bool tftRemoteControl(uint8_t gw, uint8_t ch, uint8_t action, uint8_t part, int32_t value) {
+  REM_LOCK();
+  Entry* e = findEntry(gw, ch);
+  const bool ok = e && s_taps < MAX_CONTROLS;
+  if (ok) {
+    s_tap[s_taps++] = {gw, ch, action, part, value};
+    e->waiting = true;
+    e->wait_ms = msNow() + CONTROL_MS + SETTLE_MS;
+  }
+  REM_UNLOCK();
+  return ok;
+}
+
+bool tftRemoteWaiting(uint8_t gw, uint8_t ch) {
+  REM_LOCK();
+  Entry* e = findEntry(gw, ch);
+  if (e && e->waiting && static_cast<int32_t>(msNow() - e->wait_ms) >= 0) e->waiting = false;
+  const bool waiting = e && e->waiting;
+  REM_UNLOCK();
+  return waiting;
+}
+
+const char* tftRemoteMessage() { return s_message.exchange(nullptr, std::memory_order_acquire); }
 
 // ---------------------------------------------------------------------------
 // Web editor

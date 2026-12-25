@@ -398,6 +398,10 @@ bool Z2S_linkCommand(const char *to, const uint8_t *data, size_t len, uint16_t i
   return false;
 }
 
+void Z2S_linkCancel(uint16_t id) {
+  if (s_run) s_run->engine.cancel(id);
+}
+
 Port::Lookup Z2S_linkResolve(const char *to, uint32_t &ip) {
   return s_names ? s_names->resolve(to, ip) : Port::Lookup::FAILED;
 }

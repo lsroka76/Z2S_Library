@@ -161,6 +161,8 @@ Rules the code follows:
   (`../../z2s_share_core.h`) and keeps the last states in PSRAM; `tft_ui_pages.cpp` reads a tile
   from there when `TftSlotConfig::gateway` is 1-4. The other gateway runs `../../z2s_share.cpp`,
   which is in every build. Names of the gateways are in NVS (`z2s_tft`), not in the layout file.
+  Taps go back as CONTROL commands; the other gateway carries them out with
+  `../../z2s_channel_control.cpp`, like our own display, if its owner allows it.
 * Lua pages work the same way: `../../z2s_lua_tft.cpp` checks the script's tables and
   copies them into `tft_pages.cpp` (34 KB PSRAM per page in use, plus 37 KB of work
   buffers, under a mutex); the UI polls a change counter and redraws only the block that
