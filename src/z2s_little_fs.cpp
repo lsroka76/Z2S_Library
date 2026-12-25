@@ -392,12 +392,20 @@ bool Z2S_saveFile(
 
 /*****************************************************************************/
 
-bool Z2S_saveFileWithCRCAndBackup(
-  const char *z2s_file_name, const uint8_t *z2s_file_data,
-  size_t z2s_file_size, const char *backup_file_name) {
+bool Z2S_saveFilePartsWithCRC(
+  const char *z2s_file_name, const Z2S_FsPart *parts, size_t parts_count,
+  const char *backup_file_name) {
 
-  if (!z2s_file_name || (z2s_file_size > 0 && !z2s_file_data)) {
+  if (!z2s_file_name || (parts_count > 0 && !parts)) {
     return false;
+  }
+
+  size_t z2s_file_size = 0;
+  for (size_t i = 0; i < parts_count; i++) {
+    if (parts[i].size > 0 && !parts[i].data) {
+      return false;
+    }
+    z2s_file_size += parts[i].size;
   }
 
   log_d("Z2S LittleFs: saving CRC file %s (%u B)",
@@ -429,8 +437,11 @@ bool Z2S_saveFileWithCRCAndBackup(
   }
 
   uint32_t crc32 = 0xFFFFFFFF;
-  if (z2s_file_size > 0) {
-    crc32 = esp_rom_crc32_le(crc32, z2s_file_data, z2s_file_size);
+  for (size_t i = 0; i < parts_count; i++) {
+    if (parts[i].size > 0) {
+      crc32 = esp_rom_crc32_le(
+        crc32, static_cast<const uint8_t *>(parts[i].data), parts[i].size);
+    }
   }
 
   FileHeader hdr = {};
@@ -449,8 +460,14 @@ bool Z2S_saveFileWithCRCAndBackup(
   size_t hdr_written = file.write(reinterpret_cast<const uint8_t *>(&hdr),
                                   sizeof(hdr));
   size_t data_written = 0;
-  if (hdr_written == sizeof(hdr) && z2s_file_size > 0) {
-    data_written = file.write(z2s_file_data, z2s_file_size);
+  if (hdr_written == sizeof(hdr)) {
+    for (size_t i = 0; i < parts_count; i++) {
+      if (parts[i].size == 0) continue;
+      size_t n = file.write(
+        static_cast<const uint8_t *>(parts[i].data), parts[i].size);
+      data_written += n;
+      if (n != parts[i].size) break;
+    }
   }
 
   file.flush();
@@ -479,6 +496,19 @@ bool Z2S_saveFileWithCRCAndBackup(
   }
 
   return true;
+}
+
+/*****************************************************************************/
+
+bool Z2S_saveFileWithCRCAndBackup(
+  const char *z2s_file_name, const uint8_t *z2s_file_data,
+  size_t z2s_file_size, const char *backup_file_name) {
+
+  if (z2s_file_size > 0 && !z2s_file_data) {
+    return false;
+  }
+  const Z2S_FsPart part = {z2s_file_data, z2s_file_size};
+  return Z2S_saveFilePartsWithCRC(z2s_file_name, &part, 1, backup_file_name);
 }
 
 /*****************************************************************************/

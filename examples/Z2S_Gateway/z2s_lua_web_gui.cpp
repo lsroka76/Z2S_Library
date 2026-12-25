@@ -4,6 +4,7 @@
 
 #include <memory>
 #include <Arduino.h>
+#include <esp_heap_caps.h>
 #include <cstdio>
 #include <cstring>
 #include <freertos/FreeRTOS.h>
@@ -11,6 +12,8 @@
 
 #include "Z2S_ESPUI.h"
 #include "z2s_lua_engine.h"
+#include "z2s_lua_library.h"
+#include "z2s_web_assets.h"
 
 namespace {
 
@@ -19,7 +22,6 @@ namespace {
 /*****************************************************************************/
 
 constexpr uint32_t LUA_GUI_REFRESH_MS = 1000;
-constexpr uint32_t DELETE_CONFIRM_MS  = 5000;
 constexpr size_t   CONSOLE_JSON_CAP   = 960;  // Safe inside Z2S_ESPUI s_batch_buf[1360]
 
 // Split literals prevent HTML renderers from decoding entities on copy/paste;
@@ -58,39 +60,10 @@ static constexpr const char* STYLE_CONSOLE =
     "text-align:left;font-family:monospace;font-size:11.5px;white-space:pre-wrap;"
     "max-height:220px;overflow-y:auto;";
 
-// Single-quoted HTML (0 double quotes / 0 newlines => 0 JSON escape expansion).
-// Size: ~1,064 B -> ~1,210 B with /api/ui JSON envelope (< 1,360 B s_batch_buf).
-#define Z2S_LUA_EDITOR_HTML(MAX_STR) \
-    "<textarea id='le' rows='24' maxlength='" MAX_STR "' spellcheck='false' " \
-    "placeholder='Lua script...' " \
-    "onfocus='if(!this.dataset.l){this.dataset.l=1;if(!this.value)document.getElementById(`ll`).click()}' " \
-    "oninput='document.getElementById(`ls`).textContent=this.value.length+`/" MAX_STR " B`'>" \
-    "</textarea>" \
-    "<div style='display:flex;gap:8px;align-items:center;margin-top:8px'>" \
-    "<button type='button' class='z2s-btn emerald' style='width:auto' " \
-    "onclick='let g=i=>document.getElementById(i),s=g(`ls`);s.textContent=`Saving...`;" \
-    "fetch(`/api/lua/script`,{method:`POST`,headers:{[`Content-Type`]:`text/x-lua`},body:g(`le`).value})" \
-    ".then(r=>r.text()).then(t=>s.textContent=t).catch(()=>s.textContent=`Err`)'>" \
-    "Save &" "amp; Reload</button>" \
-    "<button id='ll' type='button' class='z2s-btn' style='width:auto' " \
-    "onclick='let g=i=>document.getElementById(i),s=g(`ls`);s.textContent=`Loading...`;" \
-    "fetch(`/api/lua/script`).then(r=>r.text()).then(t=>{let e=g(`le`);" \
-    "e.value=t;e.dataset.l=1;s.textContent=t.length+` B`}).catch(()=>s.textContent=`Err`)'>" \
-    "Load</button>" \
-    "<span id='ls' style='font:12px monospace'>Ready</span></div>"
-
-#if Z2S_LUA_LEAN
-static const char LUA_EDITOR_HTML[]       PROGMEM = Z2S_LUA_EDITOR_HTML("12288");
-#else
-static const char LUA_EDITOR_HTML[]       PROGMEM = Z2S_LUA_EDITOR_HTML("131072");
-static const char LUA_EDITOR_HTML_SMALL[] PROGMEM = Z2S_LUA_EDITOR_HTML("65536");  // 2 MB of PSRAM
-#endif
-
-static_assert(sizeof(LUA_EDITOR_HTML) < 1120,
-              "LUA_EDITOR_HTML must fit inside Z2S_ESPUI s_batch_buf[1360] with JSON envelope");
-static_assert(Z2S_LuaEngine::MAX_SCRIPT_BYTES == (Z2S_LUA_LEAN ? 12288 : 131072) &&
-              Z2S_LuaEngine::MAX_SCRIPT_BYTES_SMALL == (Z2S_LUA_LEAN ? 12288 : 65536),
-              "the editor's limits must match the engine's");
+// The script list and the editor: web/lua_library.js builds them in this box.
+// data-keep: index.html doesn't put the empty box back after a reconnect.
+static const char LUA_EDITOR_HTML[] PROGMEM =
+    "<div id='lua-lib' data-keep='1'>Loading the script library...</div>";
 
 uint16_t s_tab_lua            = Control::noParent;
 uint16_t s_lbl_safemode       = Control::noParent;
@@ -99,7 +72,6 @@ uint16_t s_lbl_telemetry      = Control::noParent;
 uint16_t s_lbl_editor         = Control::noParent;
 uint16_t s_btn_reload_fs      = Control::noParent;
 uint16_t s_btn_stop_vm        = Control::noParent;
-uint16_t s_btn_delete_script  = Control::noParent;
 uint16_t s_lbl_console        = Control::noParent;
 uint16_t s_btn_clear_console  = Control::noParent;
 uint16_t s_lbl_mem            = Control::noParent;  // lean: memory settings card
@@ -111,7 +83,6 @@ uint16_t s_btn_mem_save       = Control::noParent;
 bool     s_gui_built          = false;
 bool     s_routes_registered  = false;
 uint32_t s_last_refresh_ms    = 0;
-uint32_t s_delete_armed_ms    = 0;
 
 uint32_t s_last_status_hash   = 0;
 uint32_t s_last_console_hash  = 0;
@@ -119,10 +90,8 @@ bool     s_last_safemode_ui   = false;
 uint16_t s_sw_autostart       = Control::noParent;
 bool     s_last_autostart_ui  = true;
 
-// Dedicated PSRAM buffers for /api/lua/script HTTP GET/POST (allocated once)
-char*             s_http_get_buf  = nullptr;
+// Dedicated PSRAM buffer for /api/lua/script HTTP POST (allocated once)
 char*             s_http_post_buf = nullptr;
-size_t            s_http_get_len  = 0;
 size_t            s_http_post_len = 0;
 bool              s_post_overflow = false;
 #if Z2S_LUA_LEAN
@@ -140,9 +109,7 @@ void releasePostBuf() {
   s_post_owner    = nullptr;
 }
 #endif
-StaticSemaphore_t s_get_mtx_buf   = {};
 StaticSemaphore_t s_post_mtx_buf  = {};
-SemaphoreHandle_t s_get_mtx       = nullptr;
 SemaphoreHandle_t s_post_mtx      = nullptr;
 
 /*****************************************************************************/
@@ -271,6 +238,149 @@ void formatConsoleTailForBatch(
 }
 
 /*****************************************************************************/
+// Script library: HTTP helpers (async_tcp task)
+/*****************************************************************************/
+
+uint8_t idParam(AsyncWebServerRequest* request) {
+  const AsyncWebParameter* p = request->getParam("id");
+  const long v = p ? p->value().toInt() : 0;
+  return (v >= 0 && v <= 255) ? static_cast<uint8_t>(v) : 255;
+}
+
+void sendResult(AsyncWebServerRequest* request, Z2S_LuaLib::Res r) {
+  using Res = Z2S_LuaLib::Res;
+  int code = 409;
+  switch (r) {
+    case Res::OK:        code = 200; break;
+    case Res::BUSY:
+    case Res::NO_MEMORY: code = 503; break;
+    case Res::NO_SPACE:  code = 507; break;
+    case Res::NOT_FOUND: code = 404; break;
+    case Res::BAD_NAME:
+    case Res::BAD_SIZE:  code = 400; break;
+    case Res::IO_ERROR:
+    case Res::DAMAGED:   code = 500; break;
+    default: break;
+  }
+  request->send(code, "text/plain", Z2S_LuaLib::resText(r));
+}
+
+bool scriptRuns() {
+  Z2S_LuaStatus st{};
+  Z2S_LuaEngine::instance().getStatus(st);
+  return st.state == Z2S_LuaState::RUNNING;
+}
+
+// one JSON string; dst has room for 2 * cap + 1 bytes
+void jsonEscape(const char* src, char* dst, size_t dst_cap) {
+  size_t w = 0;
+  for (; *src && w + 3 < dst_cap; ++src) {
+    const uint8_t c = static_cast<uint8_t>(*src);
+    if (c < 0x20) { dst[w++] = ' '; continue; }
+    if (c == '"' || c == '\\') dst[w++] = '\\';
+    dst[w++] = static_cast<char>(c);
+  }
+  dst[w] = '\0';
+}
+
+void sendScriptList(AsyncWebServerRequest* request) {
+  Z2S_LuaLib::Running run;
+  if (!Z2S_LuaLib::running(run)) {
+    sendResult(request, Z2S_LuaLib::Res::BUSY);
+    return;
+  }
+  constexpr size_t CAP = 700 + Z2S_LuaLib::SLOTS * 160;
+  std::unique_ptr<char, decltype(&free)> json(
+      static_cast<char*>(z2s_gui_malloc(CAP)), &free);
+  if (!json) {
+    sendResult(request, Z2S_LuaLib::Res::NO_MEMORY);
+    return;
+  }
+  char*  buf = json.get();
+  size_t off = 0;
+  auto put = [&](const char* fmt, auto... args) {
+    if (off >= CAP) return;
+    const int n = snprintf(buf + off, CAP - off, fmt, args...);
+    off = (n < 0) ? CAP : off + static_cast<size_t>(n);
+  };
+  {
+    Z2S_LuaStatus st{};
+    Z2S_LuaEngine::instance().getStatus(st);
+    char err[2 * sizeof(st.last_error) + 1];
+    jsonEscape(st.last_error, err, sizeof(err));
+    put("{\"state\":\"%s\",\"error\":\"%s\"", luaStateName(st.state), err);
+  }
+  put(",\"slots\":%u,\"max\":%u,\"free\":%u,\"reserve\":%u",
+      static_cast<unsigned>(Z2S_LuaLib::SLOTS),
+      static_cast<unsigned>(Z2S_LuaEngine::maxScriptBytes()),
+      static_cast<unsigned>(Z2S_LuaLib::fsFree()),
+      static_cast<unsigned>(Z2S_LuaLib::FS_RESERVE));
+  // size of a running script that is not in the library, 0 = it is (or none)
+  put(",\"other\":%u,\"scripts\":[",
+      static_cast<unsigned>(run.exists && run.slot == 0 ? run.len : 0));
+  bool first = true;
+  for (uint8_t i = 1; i <= Z2S_LuaLib::SLOTS; ++i) {
+    Z2S_LuaLib::Entry e;
+    if (!Z2S_LuaLib::entry(i, e) || !e.used) continue;
+    char name[2 * Z2S_LuaLib::NAME_CAP + 1];
+    jsonEscape(e.name, name, sizeof(name));
+    const bool active = run.exists && run.slot == i;
+    put("%s{\"id\":%u,\"name\":\"%s\",\"size\":%u", first ? "" : ",",
+        static_cast<unsigned>(i), name, static_cast<unsigned>(e.len));
+    if (e.damaged) put(",\"damaged\":1");
+    if (active)    put(",\"active\":1");
+    // saved without Run: the gateway still runs the version before
+    if (active && (e.len != run.len || e.fnv != run.fnv)) put(",\"newer\":1");
+    put("}");
+    first = false;
+  }
+  put("]}");
+  if (off >= CAP) {
+    request->send(500, "text/plain", "List too long");
+    return;
+  }
+  AsyncWebServerResponse* resp = request->beginResponse(200, "application/json", buf);
+  resp->addHeader("Cache-Control", "no-store");
+  resp->addHeader("Connection", "close");
+  request->send(resp);
+}
+
+void handleScriptAction(AsyncWebServerRequest* request) {
+  using Res = Z2S_LuaLib::Res;
+  Z2S_LuaEngine& engine = Z2S_LuaEngine::instance();
+  const AsyncWebParameter* p_do = request->getParam("do");
+  const String  what = p_do ? p_do->value() : String();
+  const uint8_t slot = idParam(request);
+  const String  name = request->hasParam("name") ? request->getParam("name")->value() : String();
+  Res r = Res::OK;
+
+  if (what == "run") {
+    r = Z2S_LuaLib::setRunning(slot);
+    if (r == Res::OK && !engine.reloadSavedScript()) r = Res::BUSY;
+  } else if (what == "rename") {
+    r = Z2S_LuaLib::rename(slot, name.c_str());
+  } else if (what == "copy") {
+    uint8_t new_slot = 0;
+    r = Z2S_LuaLib::copy(slot, name.c_str(), new_slot);
+  } else if (what == "delete") {
+    Z2S_LuaLib::Running run;
+    if (!Z2S_LuaLib::running(run)) {
+      r = Res::BUSY;
+    } else if (run.exists && run.slot == slot) {
+      // the running script: stop it, then forget its library entry
+      if (!engine.deleteScriptAndStop()) r = Res::BUSY;
+      else if (slot) r = Z2S_LuaLib::remove(slot);
+    } else {
+      r = slot ? Z2S_LuaLib::remove(slot) : Res::NOT_FOUND;
+    }
+  } else {
+    request->send(400, "text/plain", "Unknown action");
+    return;
+  }
+  sendResult(request, r);
+}
+
+/*****************************************************************************/
 // Z2S_ESPUI Button Callbacks (dispatched on loopTask by ESPUI.loop())
 /*****************************************************************************/
 
@@ -298,21 +408,6 @@ void onAutostartSwitch(BasicControl* /*sender*/, int type, void* /*param*/) {
   s_last_autostart_ui = enabled;
   Z2S_LuaEngine::instance().setAutostart(enabled);
   Z2S_loopLuaWebGUI(true);
-}
-
-void onDeleteScriptBtn(BasicControl* /*sender*/, int type, void* /*param*/) {
-  if (type != B_UP) return;
-
-  uint32_t now = millis();
-  if (s_delete_armed_ms != 0 && (now - s_delete_armed_ms) <= DELETE_CONFIRM_MS) {
-    s_delete_armed_ms = 0;
-    ESPUI.updateControlValue(s_btn_delete_script, "Delete Script");
-    Z2S_LuaEngine::instance().deleteScriptAndStop();
-    Z2S_loopLuaWebGUI(true);
-  } else {
-    s_delete_armed_ms = now ? now : 1;
-    ESPUI.updateControlValue(s_btn_delete_script, "Confirm Delete?");
-  }
 }
 
 #if Z2S_LUA_LEAN
@@ -355,18 +450,9 @@ void Z2S_buildLuaWebGUI() {
   if (s_gui_built) return;
 
   if (!s_post_mtx) s_post_mtx = xSemaphoreCreateMutexStatic(&s_post_mtx_buf);
-#if Z2S_LUA_LEAN
-  // Lean (internal RAM): no permanent HTTP buffers. GET reads the script into
-  // a temporary buffer per request; POST allocates on the first body chunk
-  // and frees after the save (see Z2S_registerLuaHttpEndpoints()).
-  if (!s_get_mtx) s_get_mtx = s_post_mtx;
-#else
-  if (!s_get_mtx)  s_get_mtx  = xSemaphoreCreateMutexStatic(&s_get_mtx_buf);
-
-  if (!s_http_get_buf) {
-    s_http_get_buf = static_cast<char*>(
-        z2s_gui_malloc(Z2S_LuaEngine::maxScriptBytes() + 1));
-  }
+  // Lean (internal RAM): no permanent HTTP buffer, POST allocates one on the
+  // first body chunk and frees it after the save (Z2S_registerLuaHttpEndpoints())
+#if !Z2S_LUA_LEAN
   if (!s_http_post_buf) {
     s_http_post_buf = static_cast<char*>(
         z2s_gui_malloc(Z2S_LuaEngine::maxScriptBytes() + 1));
@@ -429,15 +515,9 @@ void Z2S_buildLuaWebGUI() {
   }
 #endif
 
-  // 3. Script Editor Card (static Flash DROM pointer -> 0 RAM copy)
-#if Z2S_LUA_LEAN
-  const char* editor_html = LUA_EDITOR_HTML;
-#else
-  const char* editor_html =
-      Z2S_LuaEngine::smallPsram() ? LUA_EDITOR_HTML_SMALL : LUA_EDITOR_HTML;
-#endif
+  // 3. Script Library Card (static Flash DROM pointer -> 0 RAM copy)
   s_lbl_editor = ESPUI.addControl(
-      Control::Type::Label, "Lua Script Editor", editor_html,
+      Control::Type::Label, "Lua Scripts", LUA_EDITOR_HTML,
       Control::Color::Dark, s_tab_lua);
   ESPUI.setPanelWide(s_lbl_editor, true);
   ESPUI.setElementStyle(s_lbl_editor, STYLE_EDITOR_WRAP);
@@ -458,10 +538,6 @@ void Z2S_buildLuaWebGUI() {
       Control::Type::Switcher, "Autostart on Boot",
       init_st.autostart_enabled ? 1L : 0L,
       Control::Color::Emerald, s_lbl_editor, onAutostartSwitch);
-
-  s_btn_delete_script = ESPUI.addControl(
-      Control::Type::Button, "Delete", "Delete Script",
-      Control::Color::Alizarin, s_lbl_editor, onDeleteScriptBtn);
 
   // 4. Live Console Output Card (tail-capped for s_batch_buf)
   s_lbl_console = ESPUI.addControl(
@@ -484,69 +560,58 @@ void Z2S_registerLuaHttpEndpoints() {
     return;
   }
 
-  // GET /api/lua/script — chunked PSRAM stream (zero Arduino String)
-  srv->on(
-      "/api/lua/script", HTTP_GET,
-      [](AsyncWebServerRequest* request) {
-#if Z2S_LUA_LEAN
-        // one buffer of the script's size, sent from directly and freed with
-        // the response
-        size_t tmp_len = 0;
-        bool   oom     = false;
-        std::shared_ptr<char> tmp(
-            Z2S_LuaEngine::instance().readStoredScriptAlloc(tmp_len, &oom), free);
-        if (oom) {
-          request->send(503, "text/plain", "Lua buffer unavailable (heap)");
-          return;
-        }
-        AsyncWebServerResponse* sresp = request->beginChunkedResponse(
-            "text/plain; charset=utf-8",
-            [tmp, tmp_len](uint8_t* buffer, size_t maxLen, size_t index) -> size_t {
-              if (index >= tmp_len) return 0;
-              size_t chunk = (tmp_len - index < maxLen) ? (tmp_len - index) : maxLen;
-              memcpy(buffer, tmp.get() + index, chunk);
-              return chunk;
-            });
-        sresp->addHeader("Cache-Control", "no-store");
-        sresp->addHeader("Connection", "close");
-        request->send(sresp);
-        return;
-#endif
-        if (!s_http_get_buf || !s_get_mtx) {
-          request->send(503, "text/plain", "Lua buffer unavailable");
-          return;
-        }
-        if (xSemaphoreTake(s_get_mtx, pdMS_TO_TICKS(200)) != pdTRUE) {
-          request->send(503, "text/plain", "Busy");
-          return;
-        }
+  // The script list and editor of the Lua tab
+  srv->on("/lua_library.js", HTTP_GET, [](AsyncWebServerRequest* request) {
+    AsyncWebServerResponse* resp = request->beginResponse(
+        200, "application/javascript", Z2S_LUA_LIBRARY_JS_GZ, Z2S_LUA_LIBRARY_JS_GZ_LEN);
+    resp->addHeader("Content-Encoding", "gzip");
+    resp->addHeader("Cache-Control", "no-store");
+    resp->addHeader("Connection", "close");
+    request->send(resp);
+  });
 
-        size_t len = 0;
-        Z2S_LuaEngine::instance().readStoredScript(
-            s_http_get_buf, Z2S_LuaEngine::maxScriptBytes() + 1, len);
-        s_http_get_len = len;
-        xSemaphoreGive(s_get_mtx);
+  // GET /api/lua/scripts - the library as JSON
+  srv->on("/api/lua/scripts", HTTP_GET, sendScriptList);
 
-        AsyncWebServerResponse* resp = request->beginChunkedResponse(
-            "text/plain; charset=utf-8",
-            [len](uint8_t* buffer, size_t maxLen, size_t index) -> size_t {
-              if (index >= len || !s_http_get_buf) return 0;
-              if (xSemaphoreTake(s_get_mtx, pdMS_TO_TICKS(50)) != pdTRUE) return 0;
+  // POST /api/lua/scripts?do=run|rename|copy|delete&id=N[&name=...]
+  // id=0: the running script while it is not in the library
+  srv->on("/api/lua/scripts", HTTP_POST, handleScriptAction);
 
-              size_t avail = (index < s_http_get_len) ? (s_http_get_len - index) : 0;
-              size_t chunk = (avail < maxLen) ? avail : maxLen;
-              if (chunk > 0) {
-                memcpy(buffer, s_http_get_buf + index, chunk);
-              }
-              xSemaphoreGive(s_get_mtx);
-              return chunk;
-            });
-        resp->addHeader("Cache-Control", "no-store");
-        resp->addHeader("Connection", "close");
-        request->send(resp);
-      });
+  // GET /api/lua/script[?id=N] - one script, without an id the running one;
+  // sent from a buffer of its size that is freed with the response
+  srv->on("/api/lua/script", HTTP_GET, [](AsyncWebServerRequest* request) {
+    char*  block = nullptr;
+    char*  text  = nullptr;
+    size_t len   = 0;
+    if (request->hasParam("id")) {
+      Z2S_LuaLib::Text t;
+      const Z2S_LuaLib::Res r = Z2S_LuaLib::load(idParam(request), t);
+      if (r != Z2S_LuaLib::Res::OK) { sendResult(request, r); return; }
+      len  = t.size();
+      text = t.release(block);
+    } else {
+      bool oom = false;
+      block = text = Z2S_LuaEngine::instance().readStoredScriptAlloc(len, &oom);
+      if (oom) { sendResult(request, Z2S_LuaLib::Res::NO_MEMORY); return; }
+    }
+    std::shared_ptr<char> keep(block, [](char* p) { if (p) heap_caps_free(p); });
+    AsyncWebServerResponse* resp = request->beginChunkedResponse(
+        "text/plain; charset=utf-8",
+        [keep, text, len](uint8_t* buffer, size_t maxLen, size_t index) -> size_t {
+          if (index >= len) return 0;
+          size_t chunk = (len - index < maxLen) ? (len - index) : maxLen;
+          memcpy(buffer, text + index, chunk);
+          return chunk;
+        });
+    resp->addHeader("Cache-Control", "no-store");
+    resp->addHeader("Connection", "close");
+    request->send(resp);
+  });
 
-  // POST /api/lua/script — raw body into PSRAM staging buffer, validate, then save & reload
+  // POST /api/lua/script - raw body into the staging buffer, syntax check, save:
+  //   (no parameter)       the running script and its library entry, then reload
+  //   ?id=N[&run=1]        new text for a library script
+  //   ?name=...[&run=1]    a new library script
   srv->on(
       "/api/lua/script", HTTP_POST,
       [](AsyncWebServerRequest* request) {
@@ -604,7 +669,7 @@ void Z2S_registerLuaHttpEndpoints() {
             return;
           }
           request->send(400, "text/plain",
-                        "Empty script (use Delete Script to clear)");
+                        "Empty script");
           return;
         }
 
@@ -620,9 +685,12 @@ void Z2S_registerLuaHttpEndpoints() {
         if (!has_code) {
           xSemaphoreGive(s_post_mtx);
           request->send(400, "text/plain",
-                        "Empty script (use Delete Script to clear)");
+                        "Empty script");
           return;
         }
+
+        // On a C6 the check below stops the running script
+        const bool was_running = Z2S_LUA_LEAN && scriptRuns();
 
         // Pre-save syntax gate: rejects broken Lua without touching LittleFS or running VM
         char err_buf[192];
@@ -637,24 +705,53 @@ void Z2S_registerLuaHttpEndpoints() {
           return;
         }
 
+        using Res = Z2S_LuaLib::Res;
+        uint8_t    slot    = idParam(request);
+        const bool library = request->hasParam("id") || request->hasParam("name");
+        const bool run     = !library || request->hasParam("run");
+        Res saved;
+        if (!library) {
+          saved = Z2S_LuaLib::saveRunning(s_http_post_buf, body_len);
+        } else if (request->hasParam("name")) {
+          saved = Z2S_LuaLib::add(request->getParam("name")->value().c_str(),
+                                  s_http_post_buf, body_len, slot);
+        } else {
+          saved = Z2S_LuaLib::save(slot, s_http_post_buf, body_len);
+        }
 #if Z2S_LUA_LEAN
-        // free the body before the Lua task reads the script back
-        bool ok = Z2S_LuaEngine::instance().saveScript(s_http_post_buf, body_len);
-        releasePostBuf();
-        if (ok) ok = Z2S_LuaEngine::instance().reloadSavedScript();
-#else
-        bool ok = Z2S_LuaEngine::instance().saveAndReload(s_http_post_buf, body_len);
+        releasePostBuf();  // before the script is read back
 #endif
+        Res started = Res::OK;
+        if (saved == Res::OK && library && run) started = Z2S_LuaLib::setRunning(slot);
+        bool ok = true;
+        if (saved == Res::OK && started == Res::OK && run) {
+          ok = Z2S_LuaEngine::instance().reloadSavedScript();
+        } else if (was_running) {
+          Z2S_LuaEngine::instance().requestReloadFromFS();
+        }
         xSemaphoreGive(s_post_mtx);
 
-        if (ok) {
-          char reply[64];
-          snprintf(reply, sizeof(reply), "Saved & reloading (%u B)",
-                   static_cast<unsigned>(body_len));
-          request->send(200, "text/plain", reply);
-        } else {
-          request->send(500, "text/plain", "Save failed (check telemetry)");
+        if (saved != Res::OK) {
+          sendResult(request, saved);
+          return;
         }
+        char reply[200];
+        int  code = 200;
+        if (started != Res::OK) {
+          code = 409;
+          snprintf(reply, sizeof(reply), "Saved in the library, but not started: %s",
+                   Z2S_LuaLib::resText(started));
+        } else if (!ok) {
+          code = 503;
+          snprintf(reply, sizeof(reply), "Saved, but the Lua engine is busy: "
+                                         "click Reload from Flash");
+        } else {
+          snprintf(reply, sizeof(reply), run ? "Saved & reloading (%u B)" : "Saved (%u B)",
+                   static_cast<unsigned>(body_len));
+        }
+        AsyncWebServerResponse* resp = request->beginResponse(code, "text/plain", reply);
+        if (library) resp->addHeader("X-Script-Id", String(slot));
+        request->send(resp);
       },
       nullptr,
       [](AsyncWebServerRequest* request, uint8_t* data, size_t len,
@@ -722,11 +819,6 @@ void Z2S_loopLuaWebGUI(bool force) {
   if (!s_gui_built) return;
 
   uint32_t now = millis();
-
-  if (s_delete_armed_ms != 0 && (now - s_delete_armed_ms) > DELETE_CONFIRM_MS) {
-    s_delete_armed_ms = 0;
-    ESPUI.updateControlValue(s_btn_delete_script, "Delete Script");
-  }
 
   if (!force && (now - s_last_refresh_ms) < LUA_GUI_REFRESH_MS) {
     return;

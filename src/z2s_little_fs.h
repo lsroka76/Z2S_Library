@@ -63,6 +63,16 @@ bool Z2S_saveFileWithCRCAndBackup(
   const char *z2s_file_name, const uint8_t *z2s_file_data,
   size_t z2s_file_size, const char *backup_file_name);
 
+// The same file, put together from several pieces in RAM (a header and a long
+// text, for example), so they don't have to be copied into one buffer first.
+struct Z2S_FsPart {
+  const void *data;
+  size_t      size;
+};
+bool Z2S_saveFilePartsWithCRC(
+  const char *z2s_file_name, const Z2S_FsPart *parts, size_t parts_count,
+  const char *backup_file_name = nullptr);
+
 /*****************************************************************************/
 
 bool Z2S_loadFileWithCRC(

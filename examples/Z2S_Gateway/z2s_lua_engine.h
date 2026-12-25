@@ -14,6 +14,7 @@
 
 #include <Z2S_Lua_API.h>
 #include "z2s_lua_bindings.h"
+#include "z2s_lua_library.h"
 
 /*****************************************************************************/
 
@@ -111,8 +112,9 @@ class Z2S_LuaEngine {
   // redraws; sending one page takes ~47 ms. C6 has no TFT and keeps 20 ms.
   static constexpr int64_t  EVENT_MAX_WALL_US = LEAN ? 20000 : 200000;
 
-  static constexpr const char* SCRIPT_FILE     = "lua_script_v1.z2s";
-  static constexpr const char* SCRIPT_BAK_FILE = "lua_script_v1.bak";
+  // the running script; the saved ones are in Z2S_LuaLib
+  static constexpr const char* SCRIPT_FILE     = Z2S_LuaLib::RUNNING_FILE;
+  static constexpr const char* SCRIPT_BAK_FILE = Z2S_LuaLib::RUNNING_BAK;
 
   static Z2S_LuaEngine& instance() {
     static Z2S_LuaEngine inst;
@@ -156,10 +158,7 @@ class Z2S_LuaEngine {
                       char* err_out, size_t err_cap,
                       bool log_to_console = true,
                       bool* src_taken = nullptr);
-  bool saveAndReload(const char* src, size_t len);
-  // The two halves of saveAndReload(), so the caller can free its copy of the
-  // script before the worker loads it again
-  bool saveScript(const char* src, size_t len);
+  // Starts the script that Z2S_LuaLib saved as the running one, ends safe mode
   bool reloadSavedScript() {
     return requestReloadFromFS(/*clear_safe_mode=*/true, /*is_boot=*/false);
   }

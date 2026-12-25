@@ -779,6 +779,7 @@ function isTextSelected(el){
   return !!sel&&!sel.isCollapsed&&sel.rangeCount>0&&sel.getRangeAt(0).intersectsNode(el);
 }
 function setLabelText(wrap,el,html){
+  if(el.querySelector("[data-keep]"))return;  // filled by a script of its own
   if(isTextSelected(el)){heldLabels.set(el,{wrap,html});return;}
   heldLabels.delete(el);
   el.innerHTML=html;
@@ -951,6 +952,20 @@ async function loadUiLayout(){
   });
   window.__z2sUiReady=true;
   connectWebSocket();
+  loadLuaLibrary();
+}
+// Script list and editor of the Lua tab
+function loadLuaLibrary(tries=0){
+  const box=document.getElementById("lua-lib");
+  if(!box)return;
+  const s=document.createElement("script");
+  s.src="/lua_library.js";
+  s.onerror=()=>{
+    s.remove();
+    if(tries<3)setTimeout(()=>loadLuaLibrary(tries+1),2000);
+    else box.textContent="The script library could not be loaded. Reload the page.";
+  };
+  document.body.appendChild(s);
 }
 
 // "Busy" state: the gateway queued our action but its main loop is busy

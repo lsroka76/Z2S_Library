@@ -6,6 +6,7 @@
 | `update_center.html` | Update Center path | `ESPAsyncHTTPUpdateServer.cpp` |
 | `login.html` | every page address, until the browser is logged in | `Z2S_ESPUI.cpp` |
 | `z2s_backup.js` | `/z2s_backup.js` | partition backup dialog (`z2s_web_gui.cpp`) |
+| `lua_library.js` | `/lua_library.js` | script list and editor of the Lua tab (`z2s_lua_web_gui.cpp`) |
 
 The firmware does not contain these files directly: `tools/gen_web_assets.py`
 compresses them into `../z2s_web_assets.h`, and the gateway sends them with

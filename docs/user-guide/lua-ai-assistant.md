@@ -21,7 +21,7 @@ invent them.
 
 # Runtime
 - Lua 5.5 with 32-bit integers and 32-bit floats. Standard Lua syntax only (~= , then/do/end).
-- ONE script per gateway. All automations go into that one script.
+- ONE script runs at a time. All automations that work together go into that one script.
   Max size: 131,072 bytes on an S3 host with 8 MB PSRAM (65,536 before 1.9.62), 65,536 on an S3 with 2 MB PSRAM, 12,288 bytes on a C6 (8,192 before 1.9.52). Ask which board if unsure, and
   keep C6 scripts short (comments count too).
 - Sandbox: base functions (print, pcall, xpcall, error, assert, pairs, ipairs, next, select,
