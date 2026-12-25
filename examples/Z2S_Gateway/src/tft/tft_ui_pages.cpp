@@ -37,7 +37,8 @@ struct Tile {
   uint8_t   flags  = 0;
   uint8_t   param  = 0;
   bool      bar_set = false;           // the bar has shown a value
-  uint8_t   size   = 0;                // 0 small (3x2), 1 normal, 2 hero, 3 list row
+  uint8_t   size   = 0;                // 0 small (3x2), 1 normal, 2 hero, 3 list row,
+                                       // 4 mini, 5 low (both on panels)
   uint32_t  accent = COL_ACCENT;
   uint32_t  armed_until = 0;
   char      title[TFT_NAME_LEN] = {};
@@ -47,6 +48,7 @@ Tile    s_tiles[TFT_MAX_SLOTS];
 uint8_t s_tile_count = 0;
 uint8_t s_page_idx   = 0;
 bool    s_lua        = false;        // the page on screen is filled by the script
+bool    s_panel      = false;        // it is a panel, its small tiles are s_tiles
 
 // ---------------------------------------------------------------------------
 // Geometry: content area is 480 x 244
@@ -69,6 +71,19 @@ void tileRect(uint8_t tpl, uint8_t i, int32_t& x, int32_t& y, int32_t& w,
       w = 228; h = 110; size = 1;
       x = 8 + 228 + 8;
       y = 8 + (i - 1) * (h + 8);
+      return;
+    case TFT_TPL_PANEL_CTL:
+    case TFT_TPL_PANEL_HVAC:
+    case TFT_TPL_PANEL_LEVEL:                    // slots 1..3, right of the knob
+      if (i == 3) { x = 268; y = 92; w = 204; h = 84; size = 5; return; }
+      w = 98; h = 76; size = 4;
+      x = (i == 1) ? 268 : 374;
+      y = 8;
+      return;
+    case TFT_TPL_PANEL_GAUGES:                   // slots 3..5, below the gauges
+      w = 149; h = 84; size = 5;
+      x = 7 + ((i + 3) % 3) * (w + 8);
+      y = 152;
       return;
     case TFT_TPL_LIST_4:
     default:
@@ -95,6 +110,13 @@ const lv_font_t* valueFont(uint8_t size, const char* text) {
     case 2:  return isDigitsOnly(text) ? &z2s_font_48 : &z2s_font_28;
     case 1:  return &z2s_font_28;
     case 0:  return (strlen(text) > 7) ? &z2s_font_22 : &z2s_font_28;
+    case 4:
+    case 5: {                            // the widest that fits a panel's small tile
+      const int32_t room = (size == 4) ? 82 : 84;
+      if (size == 5 && lv_text_get_width(text, strlen(text), &z2s_font_28, 0) <= room) return &z2s_font_28;
+      return (size == 5 || lv_text_get_width(text, strlen(text), &z2s_font_22, 0) <= room) ? &z2s_font_22
+                                                                                           : &z2s_font_16;
+    }
     default: return &z2s_font_22;
   }
 }
@@ -332,7 +354,18 @@ void tileEventCb(lv_event_t* e) {
 // ---------------------------------------------------------------------------
 // Build
 // ---------------------------------------------------------------------------
-void buildTile(lv_obj_t* parent, uint8_t tpl, uint8_t index, const TftSlotConfig& sc) {
+void buildBar(Tile& t, int32_t w) {
+  t.bar = lv_bar_create(t.card);
+  lv_obj_set_size(t.bar, w, 5);
+  lv_obj_align(t.bar, LV_ALIGN_BOTTOM_MID, 0, -6);
+  lv_bar_set_range(t.bar, 0, 100);
+  lv_obj_set_style_bg_color(t.bar, lv_color_hex(COL_BORDER), LV_PART_MAIN);
+  lv_obj_set_style_bg_color(t.bar, lv_color_hex(t.accent), LV_PART_INDICATOR);
+  lv_obj_remove_flag(t.bar, LV_OBJ_FLAG_CLICKABLE);
+}
+
+// index: in s_tiles; place: in the layout
+void buildTile(lv_obj_t* parent, uint8_t tpl, uint8_t index, const TftSlotConfig& sc, uint8_t place) {
   Tile& t = s_tiles[index];
   t = Tile();
   t.slot  = index;
@@ -345,7 +378,7 @@ void buildTile(lv_obj_t* parent, uint8_t tpl, uint8_t index, const TftSlotConfig
   t.f2    = tftSecondaryField(sc.field_sel);
 
   int32_t x, y, w, h;
-  tileRect(tpl, index, x, y, w, h, t.size);
+  tileRect(tpl, place, x, y, w, h, t.size);
 
   // effective kind from the channel, unless the slot says otherwise
   TftChSnap s;
@@ -410,6 +443,21 @@ void buildTile(lv_obj_t* parent, uint8_t tpl, uint8_t index, const TftSlotConfig
     lv_obj_set_pos(t.sub, tx, 27);
     t.value = mkLabel(t.card, &z2s_font_22, COL_TEXT, "--");
     lv_obj_align(t.value, LV_ALIGN_RIGHT_MID, -14, 0);
+  } else if (t.size >= 4) {
+    // ---- panel: name on top, value below it, sub line right of it ---------
+    const int32_t bar = (t.kind == TFT_TILE_SLIDER) ? 8 : 0;
+    t.name = mkLabel(t.card, &z2s_font_14, COL_MUTED, t.title);
+    setOneLine(t.name, w - 18);
+    lv_obj_set_pos(t.name, 9, 7);
+    t.value = mkLabel(t.card, &z2s_font_22, COL_TEXT, "--");
+    lv_obj_align(t.value, LV_ALIGN_BOTTOM_LEFT, 9, -8 - bar);
+    if (t.size == 5) {
+      t.sub = mkLabel(t.card, &z2s_font_14, COL_MUTED, "");
+      setOneLine(t.sub, w * 45 / 100);
+      lv_obj_set_style_text_align(t.sub, LV_TEXT_ALIGN_RIGHT, 0);
+      lv_obj_align(t.sub, LV_ALIGN_BOTTOM_RIGHT, -9, -11 - bar);
+    }
+    if (bar) buildBar(t, w - 18);
   } else {
     // ---- card: icon + name on top, big value, sub line at the bottom ----
     const int32_t pad = (t.size == 0) ? 8 : 10;
@@ -435,13 +483,7 @@ void buildTile(lv_obj_t* parent, uint8_t tpl, uint8_t index, const TftSlotConfig
     lv_obj_align(t.sub, LV_ALIGN_BOTTOM_LEFT, pad, -pad + ((t.kind == TFT_TILE_SLIDER) ? -6 : 0));
 
     if (t.kind == TFT_TILE_SLIDER) {
-      t.bar = lv_bar_create(t.card);
-      lv_obj_set_size(t.bar, w - 2 * pad, 5);
-      lv_obj_align(t.bar, LV_ALIGN_BOTTOM_MID, 0, -6);
-      lv_bar_set_range(t.bar, 0, 100);
-      lv_obj_set_style_bg_color(t.bar, lv_color_hex(COL_BORDER), LV_PART_MAIN);
-      lv_obj_set_style_bg_color(t.bar, lv_color_hex(t.accent), LV_PART_INDICATOR);
-      lv_obj_remove_flag(t.bar, LV_OBJ_FLAG_CLICKABLE);
+      buildBar(t, w - 2 * pad);
     }
   }
 
@@ -477,12 +519,20 @@ void pageBuild(lv_obj_t* parent, uint8_t page_index) {
   s_tile_count = 0;
   const TftPageConfig& pg = layout().pages[page_index];
   s_lua = (pg.template_id == TFT_TPL_LUA);
+  s_panel = tftIsPanel(pg.template_id);
   if (s_lua) { lpageBuild(parent, page_index); return; }
+  if (s_panel) { panelBuild(parent, page_index); return; }
   const uint8_t n = tftTemplateSlotCount(pg.template_id);
   for (uint8_t i = 0; i < n; ++i) {
     s_tile_count = i + 1;   // callbacks of earlier tiles see a valid count
-    buildTile(parent, pg.template_id, i, pg.slots[i]);
+    buildTile(parent, pg.template_id, i, pg.slots[i], i);
   }
+}
+
+void pageAddTile(lv_obj_t* parent, uint8_t tpl, uint8_t slot, const TftSlotConfig& sc) {
+  if (s_tile_count >= TFT_MAX_SLOTS) return;
+  const uint8_t i = s_tile_count++;
+  buildTile(parent, tpl, i, sc, slot);
 }
 
 static void pageListCb(lv_event_t* e) {
@@ -522,6 +572,7 @@ void pageListBuild(lv_obj_t* parent, uint8_t current) {
 
 void pagePoll() {
   if (s_lua) { lpagePoll(); return; }
+  if (s_panel) panelPoll();
   for (uint8_t i = 0; i < s_tile_count; ++i) {
     Tile& t = s_tiles[i];
     if (!t.card) continue;

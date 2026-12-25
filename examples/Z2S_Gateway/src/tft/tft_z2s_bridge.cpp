@@ -629,6 +629,10 @@ void tftBridgeExecute(const TftUiCommand& cmd) {
     case TFT_ACT_SET_HVAC_TEMP: Z2S_channelSetHvacTemp(cmd.channel_id, cmd.value); break;
     case TFT_ACT_SET_HVAC_MODE: Z2S_channelSetHvacMode(cmd.channel_id, cmd.value); break;
 
+    case TFT_ACT_CTL_AUTO:      Z2S_controllerAuto(cmd.channel_id); break;
+    case TFT_ACT_CTL_MANUAL:    Z2S_controllerManual(cmd.channel_id, static_cast<uint16_t>(cmd.value)); break;
+    case TFT_ACT_CTL_SETPOINT:  Z2S_controllerSetpoint(cmd.channel_id, cmd.value); break;
+
     case TFT_ACT_PERMIT_JOIN:
       if (!Zigbee.started()) {
         log_w("[TFT] permit join ignored: Zigbee not started");

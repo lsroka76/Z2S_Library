@@ -164,6 +164,19 @@ static bool readChannelLocked(uint8_t ch_num, TftChSnap& s) {
       memset(unit, 0, sizeof(unit));
       gpm->getUnitAfterValue(unit);
       Z2S_copyUtf8(s.unit_after, sizeof(s.unit_after), unit);
+      if (local_type == LOCAL_CHANNEL_TYPE_CALC_GPM) {
+        auto* c = static_cast<Supla::Sensor::CalculatedGPM*>(el);
+        if (c->isControlAlgorithmFunc()) {
+          s.ctl      = c->getZ2SLocalChannelFunc() == CALCULATED_GPM_FUNC_LINEAR_MAP
+                         ? TFT_CTL_LINEAR : TFT_CTL_PID;
+          s.ctl_on   = c->isControllerEnabled();
+          s.ctl_cool = c->getCalculatedGpmParam2() < 0.0f;
+          s.ctl_src  = c->getSourceChannel();
+          s.ctl_dst  = c->getDestinationChannel();
+          s.ctl_left = c->manualMinutesLeft();
+          s.ctl_set  = c->getCalculatedGpmParam1();
+        }
+      }
     } break;
 
     case SUPLA_CHANNELTYPE_DIMMER:

@@ -109,3 +109,31 @@ bool Z2S_channelSetHvacMode(uint8_t ch, int32_t mode) {
       return false;
   }
 }
+
+// nullptr = not a controller
+static Supla::Sensor::CalculatedGPM* controller(uint8_t ch) {
+  Supla::Element* el   = Z2S_Core::getSuplaElementByChannelNumber(ch);
+  Z2S_Core*       core = Z2S_Core::getZ2SCoreByChannelNumber(ch);
+  if (!el || !core || core->getZ2SLocalChannelType() != LOCAL_CHANNEL_TYPE_CALC_GPM) return nullptr;
+  auto* cgpm = static_cast<Supla::Sensor::CalculatedGPM*>(el);
+  return cgpm->isControlAlgorithmFunc() ? cgpm : nullptr;
+}
+
+bool Z2S_controllerAuto(uint8_t ch) {
+  auto* c = controller(ch);
+  if (c) c->setControllerEnabled(true);
+  return c != nullptr;
+}
+
+bool Z2S_controllerManual(uint8_t ch, uint16_t minutes) {
+  auto* c = controller(ch);
+  if (c) c->setManual(minutes);
+  return c != nullptr;
+}
+
+bool Z2S_controllerSetpoint(uint8_t ch, int32_t temp) {
+  auto* c = controller(ch);
+  if (c && c->setSetpoint(temp * 0.01f)) return true;
+  log_w("setpoint %ld not possible for ch %u", (long)temp, ch);
+  return false;
+}

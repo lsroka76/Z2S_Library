@@ -263,6 +263,15 @@ void tftBridgeExecute(const TftUiCommand& cmd) {
       if (c) { c->s.hvac_mode = cmd.value == 1 ? 1 : 2; c->s.on = cmd.value != 1;
                c->s.hvac_schedule = cmd.value == 9; }
       break;
+    case TFT_ACT_CTL_AUTO:
+      if (c) { c->s.ctl_on = true; c->s.ctl_left = 0; }
+      break;
+    case TFT_ACT_CTL_MANUAL:
+      if (c) { c->s.ctl_on = false; c->s.ctl_left = cmd.value; setV(c->s.ch, 0, 0); }
+      break;
+    case TFT_ACT_CTL_SETPOINT:
+      if (c) c->s.ctl_set = cmd.value / 100.0f;
+      break;
     case TFT_ACT_PERMIT_JOIN:
       g_zb_open = cmd.value > 0;
       g_zb_open_until = simMs() + cmd.value * 1000;
@@ -1280,6 +1289,96 @@ static int imageScreens(const char* dir) {
 }
 
 // Online update: "./z2s_tft_sim out ota"
+// Ready-made panels: "./z2s_tft_sim out panel"
+static int panelScreens(const char* dir) {
+  int bad = 0;
+  auto expect = [&](const char* what, bool ok) { printf("%s  %s\n", ok ? "ok  " : "FAIL", what); if (!ok) ++bad; };
+  auto sent = [&](const char* line) {
+    for (const auto& l : g_log) if (l == line) return true;
+    return false;
+  };
+  auto page = [](int p) { tap(48 + 96, 298, 900); tap(80 + (p % 3) * 157, 32 + 34 + (p / 3) * 59); g_log.clear(); };
+  addCh(20, TFT_CK_THERMOMETER, "Szklarnia temp.", 0xFF);  setV(20, 0, 21.3f);
+  addCh(21, TFT_CK_DIMMER, "Grzałka PWM", 0xFF, true);     setV(21, 0, 43);
+  addCh(22, TFT_CK_GPM, "Regulator PI", 0xFF);             setV(22, 0, 43);
+  TftChSnap& pi = findCh(22)->s;
+  strcpy(pi.unit_after, " %");
+  pi.ctl = TFT_CTL_PID; pi.ctl_on = true; pi.ctl_src = 20; pi.ctl_dst = 21; pi.ctl_set = 22.5f;
+  addCh(23, TFT_CK_GPM, "Mapa liniowa", 0xFF);             setV(23, 0, 60);
+  TftChSnap& lin = findCh(23)->s;
+  lin.ctl = TFT_CTL_LINEAR; lin.ctl_on = true; lin.ctl_src = 20; lin.ctl_dst = 21;
+  addCh(24, TFT_CK_GPM, "Regulator TPI", 0xFF);            setV(24, 0, 30);
+  TftChSnap& tpi = findCh(24)->s;
+  tpi.ctl = TFT_CTL_PID; tpi.ctl_on = true; tpi.ctl_src = 3; tpi.ctl_dst = 0;
+
+  TftConfigFile c;
+  tftConfigSetDefaults(c);
+  auto set = [&](int p, uint8_t tpl, const char* title, uint8_t ch) {
+    c.pages[p].template_id = tpl;
+    strcpy(c.pages[p].title, title);
+    c.pages[p].slots[0].primary_ch = ch;
+  };
+  set(0, TFT_TPL_PANEL_CTL, "Szklarnia", 22);
+  set(1, TFT_TPL_PANEL_HVAC, "Łazienka", 3);
+  c.pages[1].slots[2].primary_ch = 10;
+  set(2, TFT_TPL_PANEL_LEVEL, "Kuchnia", 4);
+  slot(c, 2, 1, 2); slot(c, 2, 2, 7); slot(c, 2, 3, 0);
+  set(3, TFT_TPL_PANEL_GAUGES, "Wentylacja", 2);
+  slot(c, 3, 1, 7); slot(c, 3, 2, 1); slot(c, 3, 3, 21); slot(c, 3, 4, 5); slot(c, 3, 5, 0);
+  c.pages[3].slots[0].icon_id = (1 << 5) | 2;             // 10
+  c.pages[3].slots[0].param   = (1 << 5) | 7;             // 35
+  set(4, TFT_TPL_PANEL_CTL, "Liniowa", 23);
+  set(5, TFT_TPL_PANEL_CTL, "Podlogowka", 24);
+  set(6, TFT_TPL_PANEL_LEVEL, "Roleta", 5);
+  set(7, TFT_TPL_PANEL_CTL, "Zly kanal", 7);
+  TftPanelSettings& ps = *reinterpret_cast<TftPanelSettings*>(&c.pages[0].slots[TFT_PANEL_SETTINGS_SLOT]);
+  ps.min10 = 100; ps.max10 = 300;
+  tftConfigCommit(c);
+  run(600);
+
+  const int K = 32 + 8, bx = 8;                           // the big card
+  page(0); shot(dir, "panel_pi_auto");
+  tap(bx + 222, K + 206); tap(bx + 222, K + 206); run(300);
+  expect("- / + wait for the last tap", !sent("cmd ch=22 action=13 param=0 value=2300"));
+  run(1200);
+  expect("+ twice: one setpoint, 1 degree up", sent("cmd ch=22 action=13 param=0 value=2350") && g_log.size() == 1);
+  g_log.clear();
+  swipe(bx + 126, K + 12, bx + 126 + 91, K + 100); run(300);
+  expect("turning the ring sends once", g_log.size() == 1);
+  for (auto& l : g_log) printf("      %s\n", l.c_str());
+  shot(dir, "panel_pi_turned");
+  g_log.clear();
+  tap(bx + 126, K + 104); run(1000);
+  expect("a tap in the middle sends nothing", g_log.empty());
+  tap(268 + 151, 32 + 210); run(600);
+  expect("MANUAL for 2 h", sent("cmd ch=22 action=12 param=0 value=120"));
+  shot(dir, "panel_pi_manual");
+  expect("MANUAL keeps the output", findCh(21)->s.v[0] == 43);
+  g_log.clear();
+  tap(bx + 222, K + 206); run(1200);
+  expect("+ goes to the next 5 %", sent("cmd ch=21 action=2 param=0 value=45"));
+  tap(bx + 222, K + 206); nav(0); run(200);
+  expect("leaving the page doesn't lose a tap", sent("cmd ch=21 action=2 param=0 value=50"));
+  page(0); tap(268 + 40, 32 + 210); run(600);
+  expect("AUTO", sent("cmd ch=22 action=11 param=0 value=0") && pi.ctl_on);
+  findCh(20)->s.online = false; run(500); shot(dir, "panel_pi_no_reading"); findCh(20)->s.online = true;
+  page(1); shot(dir, "panel_thermostat");
+  tap(268 + 30, 32 + 210); run(600); shot(dir, "panel_thermostat_off");
+  expect("thermostat OFF", sent("cmd ch=3 action=4 param=0 value=1"));
+  tap(268 + 100, 32 + 210); run(600);
+  page(2); shot(dir, "panel_level");
+  tap(268 + 100, 32 + 210); run(900);
+  expect("50 %", sent("cmd ch=4 action=2 param=0 value=50"));
+  page(3); shot(dir, "panel_gauges");
+  page(4); shot(dir, "panel_linear");
+  page(5); shot(dir, "panel_relay_auto");
+  tap(268 + 151, 32 + 210); run(600); shot(dir, "panel_relay_manual");
+  page(6); shot(dir, "panel_shutter");
+  page(7); shot(dir, "panel_wrong_channel");
+  printf("%s\n", bad ? "FAILED" : "all ok");
+  return bad ? 1 : 0;
+}
+
 static int otaScreens(const char* dir) {
   const int CHECK_X = 244 + 10 + 46, UPDATE_X = 244 + 108 + 51, BTN_Y = 32 + 44 + 10 + 38 + 20;
   int errors = 0;
@@ -1695,6 +1794,7 @@ int main(int argc, char** argv) {
   if (argc > 2 && strcmp(argv[2], "look") == 0) return lookScreens(dir);
   if (argc > 2 && strcmp(argv[2], "weather") == 0) return weatherScreens(dir, argc > 3);
   if (argc > 2 && strcmp(argv[2], "image") == 0) return imageScreens(dir);
+  if (argc > 2 && strcmp(argv[2], "panel") == 0) return panelScreens(dir);
   if (argc > 2 && strcmp(argv[2], "ota") == 0) return otaScreens(dir);
   if (argc > 2 && strcmp(argv[2], "config") == 0) return configScreens(dir, disp);
   if (argc > 2 && strcmp(argv[2], "setup") == 0) return setupScreens(dir, disp);

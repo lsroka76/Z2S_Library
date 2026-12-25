@@ -122,7 +122,6 @@ struct IconAnim {
 };
 
 IconAnim s_icons[ANIM_ICONS];
-int32_t  s_arc_end = 0;                  // where the arc glide ends, degrees
 
 int32_t restValue(uint8_t kind) { return (kind == TFT_LP_ANIM_SPIN) ? 0 : LV_OPA_COVER; }
 
@@ -316,7 +315,7 @@ void arcGlide(lv_obj_t* arc, int32_t v, bool glide) {
   if (!glide || !animOn()) return;
 
   const int32_t start = static_cast<int32_t>(lv_arc_get_angle_start(arc));
-  s_arc_end = static_cast<int32_t>(lv_arc_get_angle_end(arc));
+  const int32_t end = static_cast<int32_t>(lv_arc_get_angle_end(arc));
   // the scale runs through 0 degrees: count on from its start
   auto unwrap = [start](int32_t deg) { return deg < start ? deg + 360 : deg; };
   lv_arc_set_end_angle(arc, from);
@@ -324,14 +323,17 @@ void arcGlide(lv_obj_t* arc, int32_t v, bool glide) {
   lv_anim_init(&a);
   lv_anim_set_var(&a, arc);
   lv_anim_set_exec_cb(&a, arcCb);
-  lv_anim_set_values(&a, unwrap(from), unwrap(s_arc_end));
+  lv_anim_set_values(&a, unwrap(from), unwrap(end));
   lv_anim_set_duration(&a, GLIDE_MS);
   lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
   lv_anim_start(&a);
 }
 
 void arcGlideStop(lv_obj_t* arc) {
-  if (lv_anim_delete(arc, arcCb)) lv_arc_set_end_angle(arc, s_arc_end);
+  if (!lv_anim_delete(arc, arcCb)) return;
+  const int32_t v = lv_arc_get_value(arc);         // sets the angle only when it changes
+  lv_arc_set_value(arc, v == lv_arc_get_min_value(arc) ? v + 1 : v - 1);
+  lv_arc_set_value(arc, v);
 }
 
 // ---------------------------------------------------------------------------

@@ -2239,6 +2239,8 @@ void Supla::Sensor::CalculatedGPM::onInit() {
 
   if (!_controller_enabled && isControlAlgorithmFunc()) {
     setValue(0.0);
+    _manual_since_ms = millis();
+    _manual_limit_ms = getCalculatedGpmManualMinutes() * 60000UL;
   }
 }
 
@@ -2544,8 +2546,19 @@ float Supla::Sensor::CalculatedGPM::getEffectiveSetpoint() {
 
 void Supla::Sensor::CalculatedGPM::setControllerEnabled(bool enabled) {
 
-  if (_controller_enabled == enabled)
+  if (_controller_enabled == enabled) {
+    // TURN OFF during MANUAL (an automation, say) must stop the output too
+    if (!enabled && isCalculatedGpmManual()) {
+      _manual_limit_ms = 0;
+      setCalculatedGpmManual(false);
+      saveChannelData();
+      commitPwmOutput(0.0);
+    }
     return;
+  }
+
+  _manual_limit_ms = 0;
+  setCalculatedGpmManual(false);      // saved with the flag below
 
   _controller_enabled = enabled;
   resetControllerState();
@@ -2585,6 +2598,88 @@ void Supla::Sensor::CalculatedGPM::setControllerEnabled(bool enabled) {
     }
     _last_refresh_ms = 0;
   }
+}
+
+/*****************************************************************************/
+
+void Supla::Sensor::CalculatedGPM::setManual(uint16_t minutes) {
+
+  if (!isControlAlgorithmFunc())
+    return;
+
+  if (_controller_enabled) {
+
+    validateDestinationChannel();
+    Z2S_Core *dst_core = _destination_Supla_element
+      ? Z2S_Core::getZ2SCoreByChannelNumber(_last_destination_channel)
+      : nullptr;
+
+    const bool is_pwm = dst_core && (dst_core->getZ2SLocalChannelType() ==
+                                     LOCAL_CHANNEL_TYPE_GPIO_PWM);
+    _controller_enabled = false;
+    resetControllerState();
+    if (is_pwm)
+      setValue(0.0);            // as after a restart; the PWM keeps its level
+    else
+      commitPwmOutput(0.0);
+  }
+
+  _manual_since_ms = millis();
+  _manual_limit_ms = minutes * 60000UL;
+  setCalculatedGpmManual(true, minutes);
+  // saves the whole channel, the minutes included
+  setChannelUserDataFlags(USER_DATA_FLAG_CGPM_CONTROLLER_DISABLED);
+}
+
+/*****************************************************************************/
+
+uint16_t Supla::Sensor::CalculatedGPM::manualMinutesLeft() const {
+
+  if (_controller_enabled || !_manual_limit_ms)
+    return 0;
+
+  uint32_t gone_ms = millis() - _manual_since_ms;
+  return (gone_ms < _manual_limit_ms)
+    ? (uint16_t)((_manual_limit_ms - gone_ms + 59999UL) / 60000UL) : 1;
+}
+
+/*****************************************************************************/
+
+bool Supla::Sensor::CalculatedGPM::setSetpoint(float setpoint) {
+
+  uint8_t fn = getZ2SLocalChannelFunc();
+  if ((fn != CALCULATED_GPM_FUNC_PI_CONTROL &&
+       fn != CALCULATED_GPM_FUNC_PID_CONTROL) ||
+      !(setpoint >= -100.0f && setpoint <= 300.0f)) {
+    return false;
+  }
+
+  if (isHvacSource()) {
+
+    auto *hvac =
+      static_cast<Supla::Control::HvacBase *>(_source_Supla_element);
+    if (hvac->isMasterThermostatSet())
+      return false;
+
+    float current = NAN;
+    bool is_cooling = false;
+    if (!resolveHvacSetpointAndDirection(hvac, current, is_cooling))
+      is_cooling = hvac->isCoolingSubfunction();
+
+    int16_t t = static_cast<int16_t>(lroundf(setpoint * 100.0f));
+    return hvac->applyNewRuntimeSettings(SUPLA_HVAC_MODE_NOT_SET,
+                                         is_cooling ? INT16_MIN : t,
+                                         is_cooling ? t : INT16_MIN, 0);
+  }
+
+  if (fabsf(setpoint - getCalculatedGpmParam1()) < 0.005f)
+    return true;                // spares the flash
+
+  setCalculatedGpmParam1(setpoint, true);
+  _last_refresh_ms = 0;
+  CalculatedThermometer::updateLinkedThermometers(getZ2SChannelNumber());
+  GUI_onChannelDataChanged(getZ2SChannelIndex());
+  return true;
 }
 
 /*****************************************************************************/
@@ -2927,6 +3022,12 @@ void Supla::Sensor::CalculatedGPM::iterateAlways() {
 
   uint32_t now_ms = millis();
   if (now_ms == 0) now_ms = 1;
+
+  if (_manual_limit_ms && !_controller_enabled && isControlAlgorithmFunc() &&
+      ((now_ms - _manual_since_ms) >= _manual_limit_ms)) {
+    log_i("ch %u: MANUAL time is over, controller on", getZ2SChannelNumber());
+    setControllerEnabled(true);
+  }
 
   if (isControlAlgorithmFunc() && _controller_enabled && !_hvac_halted &&
       !isnan(_tpi_duty_pct) && ((now_ms - _tpi_last_tick_ms) >= 1000UL)) {

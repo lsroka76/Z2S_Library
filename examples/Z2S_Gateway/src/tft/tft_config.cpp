@@ -50,6 +50,7 @@ bool tftConfigSanitize(TftConfigFile& cfg) {
 
     for (uint8_t s = 0; s < TFT_MAX_SLOTS; ++s) {
       TftSlotConfig& slot = page.slots[s];
+      if (tftIsPanel(page.template_id)) slot.gateway = 0;   // own channels only
       if (slot.tile_kind   >= TFT_TILE_COUNT) slot.tile_kind   = TFT_TILE_AUTO;
       if (slot.tap_action  >= TFT_TAP_COUNT)  slot.tap_action  = TFT_TAP_AUTO;
       if (slot.hold_action >= TFT_TAP_COUNT)  slot.hold_action = TFT_TAP_AUTO;

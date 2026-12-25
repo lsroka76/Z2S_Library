@@ -25,6 +25,9 @@ enum TftUiAction : uint8_t {
   TFT_ACT_OTA_INSTALL   = 8, // online update: install everything newer (C6 first)
   TFT_ACT_CONFIG_MODE   = 9, // restart into the Supla config mode
   TFT_ACT_ROTATE        = 10, // value = new display rotation (1 or 3), stored in the layout
+  TFT_ACT_CTL_AUTO      = 11, // Calculated GPM controller: drives its output
+  TFT_ACT_CTL_MANUAL    = 12, // it lets go of it, value = minutes (0 = for good)
+  TFT_ACT_CTL_SETPOINT  = 13, // value = temp * 100
   TFT_ACT_COUNT
 };
 

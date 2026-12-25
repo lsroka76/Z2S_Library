@@ -237,6 +237,34 @@ As the destination of a local action, a controller channel accepts:
 
 The on/off state is saved. After a restart, a switched-off controller stays off and leaves its destination as it is, so you can keep controlling a fan or heater by hand meanwhile.
 
+#### Taking over by hand: MANUAL
+
+A running controller sets its destination again and again, so a level you set yourself doesn't last. On a gateway with the TFT display, the controller panel (see below) has a `MANUAL` button for this. It makes the controller let go of its destination:
+
+- A Local PWM keeps its level, and the knob on the display now sets it. A relay is switched off, and the round button on the display switches it.
+- `AUTO` gives control back. PI and PID continue from the current PWM level. The output can still change at once, because it is computed anew from the temperature.
+- MANUAL ends by itself after the time chosen in the TFT editor (2 hours by default). A restart of the gateway starts that time from the beginning.
+- `TURN OFF` from an action also works during MANUAL: it sets the output to 0 %, and the controller then stays off.
+
+!!! warning "Heaters"
+    In MANUAL nothing watches the temperature. Don't use a controller as the only protection of a heater: keep a thermal cut-out or another safety device in the circuit.
+
+#### Control panels on the TFT display
+
+From firmware 1.9.61, a page of the 3.5" TFT display can be a ready-made panel. In the TFT editor (`http://<gateway>/tft`), choose the `Layout` of a custom page:
+
+| Layout | Main control | Around it |
+| --- | --- | --- |
+| `Panel: controller` | A knob for the setpoint of a PI or PID controller (`AUTO`), or for the PWM level (`MANUAL`). Linear map has no setpoint, so in `AUTO` the panel only shows its output. | Temperature, setpoint, output, `AUTO` / `MANUAL` |
+| `Panel: thermostat` | A knob for the setpoint of a thermostat | Two tiles of your choice, the state, `OFF` / `ON` / `AUTO` |
+| `Panel: level` | A knob for a dimmer, a Local PWM or a roller shutter | Three tiles of your choice, quick buttons |
+| `Panel: gauges` | Three gauges with a scale you set | Three normal tiles |
+
+- For the controller panel you choose only the Calculated GPM channel. The panel finds the temperature source and the destination by itself. You can set the range and the step of the setpoint, and how long MANUAL lasts.
+- The knob sends its value once, when you lift your finger. The `-` and `+` buttons send it 0.7 seconds after the last tap.
+- Each new setpoint is saved in the flash memory of the gateway.
+- The main control of a panel must be a channel of this gateway, not of another one.
+
 To show the setpoint or `T_min`/`T_max` in the Supla app, add a **calculated thermometer** with the function `READ CGPM SETPOINT (PI/PID)`, `READ CGPM T_MIN (LINEAR MAP)` or `READ CGPM T_MAX (LINEAR MAP)`, and the Calculated GPM's channel number as its source. It updates whenever the value changes.
 
 ## Local PWM
