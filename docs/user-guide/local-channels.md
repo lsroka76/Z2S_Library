@@ -73,6 +73,7 @@ To control these channels from the display, switch on `Allow control from the di
 - After a tap the tile shows `waiting...` until the new state arrives.
 - A tap that isn't answered within 3 seconds is given up and the display says so. The other gateway may still have received it, so look at the tile before you tap again.
 - A tap switches only from the state that the display showed. If the channel has changed in the meantime, nothing is switched and the tile is refreshed.
+- From 1.9.65, lights with colours have a `Colour` button after a tap on the tile, see [Colour of a light on a tile](#colour-of-a-light-on-a-tile). Both gateways need firmware 1.9.65 or newer; with an older one on the other side the button isn't there.
 - Restart, pairing and updates of the other gateway aren't possible from the display.
 - Anyone who can use the display can switch these channels. Think twice before you allow it on a gateway with a gate or a lock.
 
@@ -270,6 +271,12 @@ From firmware 1.9.61, a page of the 3.5" TFT display can be a ready-made panel. 
 - The main control of a panel must be a channel of this gateway, not of another one.
 
 To show the setpoint or `T_min`/`T_max` in the Supla app, add a **calculated thermometer** with the function `READ CGPM SETPOINT (PI/PID)`, `READ CGPM T_MIN (LINEAR MAP)` or `READ CGPM T_MAX (LINEAR MAP)`, and the Calculated GPM's channel number as its source. It updates whenever the value changes.
+
+### Colour of a light on a tile
+
+From firmware 1.9.65, a tap on the tile of an RGB or RGBCCT light opens the brightness window with a `Colour` button. It opens the same controls as `Panel: light`: the colour field, brightness, 8 ready colours, on / off and, for a lamp with white, the `White` field. It works from the `Devices` list too, and for lights of [other gateways](#channels-of-another-gateway-on-the-tft-display) that allow control.
+
+The other button in the brightness window, `White %` / `Colour %`, chooses which brightness the slider changes.
 
 ## Local PWM
 

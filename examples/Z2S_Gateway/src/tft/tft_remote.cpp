@@ -14,7 +14,8 @@ using namespace z2s_share;
 static_assert(TFT_REMOTE_MAX == MAX_GATEWAYS, "one place per gateway");
 static_assert(int(TFT_ACT_TOGGLE) == int(CTL_SWITCH) && int(TFT_ACT_SET_VALUE) == int(CTL_VALUE) &&
               int(TFT_ACT_SET_HVAC_TEMP) == int(CTL_HVAC_TEMP) &&
-              int(TFT_ACT_SET_HVAC_MODE) == int(CTL_HVAC_MODE),
+              int(TFT_ACT_SET_HVAC_MODE) == int(CTL_HVAC_MODE) &&
+              int(TFT_ACT_SET_COLOR) == int(CTL_COLOR) && int(TFT_ACT_SET_WHITE) == int(CTL_WHITE),
               "the actions of a tap are sent as they are");
 
 // ---------------------------------------------------------------------------
@@ -145,7 +146,8 @@ static Entry* findEntry(uint8_t gw, uint8_t ch) {
 // A new state that a tap can have caused
 static bool changed(const TftChSnap& a, const TftChSnap& b) {
   return a.on != b.on || a.v_valid != b.v_valid || memcmp(a.v, b.v, sizeof(a.v)) != 0 ||
-         a.hvac_mode != b.hvac_mode || a.hvac_schedule != b.hvac_schedule;
+         a.hvac_mode != b.hvac_mode || a.hvac_schedule != b.hvac_schedule ||
+         a.rgb != b.rgb || a.cct != b.cct;
 }
 
 static const char* failText(z2s_link::Result r, Reply reply) {

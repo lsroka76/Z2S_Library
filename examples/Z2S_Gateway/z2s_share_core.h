@@ -70,7 +70,11 @@ enum Control : uint8_t {
   CTL_VALUE     = 2,   // %, part 1 = colour
   CTL_HVAC_TEMP = 3,   // 0.01 degrees
   CTL_HVAC_MODE = 4,   // SUPLA_HVAC_MODE_*
+  CTL_COLOR     = 15,  // 0xRRGGBB, the brightness stays
+  CTL_WHITE     = 16,  // %, part = temperature 0 (warm)..100, NO_CCT = none
 };
+
+constexpr uint8_t NO_CCT = 0xFF;
 
 enum class Reply : uint8_t {
   NONE = 0,
@@ -98,12 +102,19 @@ inline bool isShare(const uint8_t *data, size_t len) {
 //   HVAC: mode, i16 min, i16 max
 //   GPM:  precision, text before, text after (each with a length byte)
 //   F_NAME: name (with a length byte)
+//   F_LIGHT: L_ bits, temperature, red, green, blue. Last, so that firmware
+//            before 1.9.65 skips it
 
 enum : uint8_t {
   F_ONLINE = 1, F_ON = 2, F_READONLY = 4, F_HEATING = 8, F_COOLING = 16,
-  F_SCHEDULE = 32, F_NAME = 64,
+  F_SCHEDULE = 32, F_NAME = 64, F_LIGHT = 128,
 };
+enum : uint8_t { L_COLOR = 1, L_WHITE = 2 };
 constexpr size_t RECORD_MAX = 1 + 7 + 16 + 1 + 2 * (1 + TFT_UNIT_LEN) + 1 + TFT_NAME_LEN;
+
+inline bool isLight(const TftChSnap &s) {
+  return s.kind == TFT_CK_DIMMER || s.kind == TFT_CK_RGB || s.kind == TFT_CK_DIMMER_RGB;
+}
 
 inline uint8_t *putText(uint8_t *p, const char *s, size_t cap) {
   const size_t n = strnlen(s, cap - 1);
@@ -120,7 +131,7 @@ inline size_t encodeRecord(uint8_t *out, const TftChSnap &s, const char *name) {
   *p++ = (uint8_t)((s.online ? F_ONLINE : 0) | (s.on ? F_ON : 0) |
                    (s.readonly ? F_READONLY : 0) | (s.hvac_heating ? F_HEATING : 0) |
                    (s.hvac_cooling ? F_COOLING : 0) | (s.hvac_schedule ? F_SCHEDULE : 0) |
-                   (name ? F_NAME : 0));
+                   (name ? F_NAME : 0) | (isLight(s) ? F_LIGHT : 0));
   *p++ = s.style;
   *p++ = s.battery;
   *p++ = (uint8_t)s.rssi;
@@ -142,6 +153,13 @@ inline size_t encodeRecord(uint8_t *out, const TftChSnap &s, const char *name) {
     p = putText(p, s.unit_after, sizeof(s.unit_after));
   }
   if (name) p = putText(p, name, TFT_NAME_LEN);
+  if (isLight(s)) {
+    *p++ = (uint8_t)((s.can_color ? L_COLOR : 0) | (s.can_white ? L_WHITE : 0));
+    *p++ = s.cct;
+    *p++ = (uint8_t)(s.rgb >> 16);
+    *p++ = (uint8_t)(s.rgb >> 8);
+    *p++ = (uint8_t)s.rgb;
+  }
   out[0] = (uint8_t)(p - out - 1);
   return (size_t)(p - out);
 }
@@ -212,6 +230,13 @@ inline bool decodeRecord(Reader &r, Record &out) {
   out.name[0]  = '\0';
   out.has_name = f & F_NAME;
   if (out.has_name) q.text(out.name, sizeof(out.name));
+  if (f & F_LIGHT) {
+    const uint8_t can = q.u8();
+    s.can_color = can & L_COLOR;
+    s.can_white = can & L_WHITE;
+    s.cct = q.u8();
+    for (uint8_t i = 0; i < 3; i++) s.rgb = s.rgb << 8 | q.u8();
+  }
   if (s.kind > TFT_CK_OTHER) s.kind = TFT_CK_OTHER;   // from newer firmware
   return q.ok;
 }
@@ -371,14 +396,15 @@ class Source {
   }
 
   static bool possible(const TftChSnap &s, Control what) {
-    const bool light = s.kind == TFT_CK_DIMMER || s.kind == TFT_CK_RGB ||
-                       s.kind == TFT_CK_DIMMER_RGB;
+    const bool light = isLight(s);
     const bool hvac  = s.kind == TFT_CK_HVAC && !s.readonly;
     switch (what) {
       case CTL_SWITCH:    return light || hvac || s.kind == TFT_CK_RELAY || s.kind == TFT_CK_VALVE;
       case CTL_VALUE:     return light || s.kind == TFT_CK_SHUTTER;
       case CTL_HVAC_TEMP:
       case CTL_HVAC_MODE: return hvac;
+      case CTL_COLOR:     return light && s.can_color;
+      case CTL_WHITE:     return light && s.can_white;
     }
     return false;
   }
@@ -596,7 +622,9 @@ class Viewer {
     if (gw >= MAX_GATEWAYS) return false;
     for (uint8_t k = _ctl_id ? 1 : 0; k < _ctl_count; k++) {
       Tap &t = _ctl[k];
-      if (t.gw != gw || t.ch != ch || t.what != what || t.part != part) continue;
+      if (t.gw != gw || t.ch != ch || t.what != what) continue;
+      if (t.part != part && what != CTL_WHITE) continue;   // there it is a value too
+      t.part  = part;
       t.value = value;
       t.ms    = now;
       return true;

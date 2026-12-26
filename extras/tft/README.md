@@ -143,7 +143,7 @@ empty polls), so I2C hiccups do not cut taps.
 | `tft_pages.h/.cpp` | store of the Lua-filled pages (`z2s.tft_page()`), taps on their way to the script, icon names | writes: Lua task, reads: UI |
 | `tft_ui_controls.cpp` | knob, slider, gauge and blind, for panels and Lua pages | UI task |
 | `tft_ui_panel.cpp`, `tft_ui_blinds.cpp` | the ready-made panels | UI task |
-| `tft_ui_color.cpp` | colour of a light: its panel and the `color` block | UI task |
+| `tft_ui_color.cpp` | colour of a light: its panel, the `Colour` overlay of a tile and the `color` block | UI task |
 | `tft_ui_lpage.cpp` | draws the blocks of a Lua page, taps and swipes | UI task |
 | `tft_ui_lgrid.cpp` | table and calendar blocks: one object that draws all its cells | UI task |
 | `tft_images.h/.cpp` | store of the uploaded pictures (LittleFS, loaded into PSRAM on demand) | files: loopTask, reads: any |
@@ -236,6 +236,10 @@ nothing. Simulator: `z2s_tft_sim <dir> nozb`.
   and version. A layout with a panel, read by firmware older than 1.9.61, shows that page as disabled.
   Commands: `TFT_ACT_CTL_AUTO`, `_MANUAL`, `_SETPOINT`, carried out by `CalculatedGPM::setManual()`
   and `setSetpoint()`.
+* **Colour of a light on a tile** (1.9.65): the `Colour` button of the slider overlay (`tft_ui_modals.cpp`) opens the
+  same controls in an overlay, built when it opens and deleted when it closes. For another gateway's light the commands
+  go as CTL_COLOR / CTL_WHITE, and STATE carries what the light can, its temperature and colour (`F_LIGHT`, at the end
+  of the record, so older firmware skips it). Checked in the simulator only (26 Dec 2026).
 * **Light panel** (1.9.63): `TFT_ACT_SET_COLOR`, `TFT_ACT_SET_WHITE` and `TFT_ACT_SET_VALUE`. The field is a picture made
   once per kind (360 x 140 and 360 x 184, 230 KB of PSRAM for both) and freed with the page; without PSRAM it stays empty.
 * **Blinds panel** (1.9.62): roller shutters in slots 0..5 as windows, `TFT_ACT_SET_VALUE` and `TFT_ACT_STOP`.
