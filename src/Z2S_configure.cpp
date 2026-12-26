@@ -509,6 +509,15 @@ void Z2S_configureDeviceSpecificReporting(
         LUMI_MANUFACTURER_CODE);
     } break;
 
+    case Z2S_DEVICE_DESC_LUMI_REMOTE_2G_WXKG17LM: {
+
+      // multi click mode, otherwise single presses only
+      write_mask = 0x02;
+      zbGateway.sendAttributeWrite(
+        device, LUMI_CUSTOM_CLUSTER, LUMI_CUSTOM_CLUSTER_CLICK_MODE_ID,
+        ESP_ZB_ZCL_ATTR_TYPE_U8, 1, &write_mask, true, 1,
+        LUMI_MANUFACTURER_CODE);
+    } break;
 
     case Z2S_DEVICE_DESC_SONOFF_TP_WGZBA: {
 

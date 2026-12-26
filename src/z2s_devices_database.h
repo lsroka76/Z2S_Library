@@ -384,6 +384,7 @@
 #define Z2S_DEVICE_DESC_LUMI_SMART_BUTTON_2F                0x5611
 #define Z2S_DEVICE_DESC_LUMI_SMART_BUTTON_5F_WXKG12LM       0x5612
 #define Z2S_DEVICE_DESC_LUMI_SMART_BUTTON_6F_WXKG11LM       0x5613
+#define Z2S_DEVICE_DESC_LUMI_REMOTE_2G_WXKG17LM             0x5614
 
 #define Z2S_DEVICE_DESC_EGLO_99099                          0x5700
 
@@ -827,6 +828,12 @@
 #define LUMI_SMART_BUTTON_6F_WXKG11LM_QUADRUPLE_PRESSED_SID 0x04
 #define LUMI_SMART_BUTTON_6F_WXKG11LM_HELD_SID              0x05
 #define LUMI_SMART_BUTTON_6F_WXKG11LM_RELEASED_SID          0x06
+
+// one per rocker endpoint: 1 left, 2 right, 3 both
+#define LUMI_REMOTE_2G_WXKG17LM_PRESSED_SID                 0x00
+#define LUMI_REMOTE_2G_WXKG17LM_DOUBLE_PRESSED_SID          0x01
+#define LUMI_REMOTE_2G_WXKG17LM_HELD_SID                    0x02
+#define LUMI_REMOTE_2G_WXKG17LM_BOTH_EP                     3
 
 
 
@@ -3190,6 +3197,11 @@ inline constexpr z2s_device_desc_t Z2S_DEVICES_DESC[] PROGMEM [[maybe_unused]] =
     .z2s_device_clusters_count = 0,
     .z2s_device_config_flags = Z2S_DEVICE_DESC_CONFIG_FLAG_LUMI_INIT,
     .z2s_device_clusters = { ESP_ZB_ZCL_CLUSTER_ID_ON_OFF }},
+
+  {	.z2s_device_desc_id = Z2S_DEVICE_DESC_LUMI_REMOTE_2G_WXKG17LM,
+    .z2s_device_clusters_count = 1,
+    .z2s_device_config_flags = Z2S_DEVICE_DESC_CONFIG_FLAG_LUMI_INIT,
+    .z2s_device_clusters = { ESP_ZB_ZCL_CLUSTER_ID_MULTI_INPUT }},
 
 
   {	.z2s_device_desc_id = Z2S_DEVICE_DESC_TUYA_SMART_BUTTON_5F,
@@ -8751,6 +8763,15 @@ inline constexpr z2s_device_entity_t Z2S_DEVICES_LIST[] PROGMEM = {
     .z2s_device_uid = 33650,
     .z2s_device_desc_id = Z2S_DEVICE_DESC_LUMI_SMART_BUTTON_6F_WXKG11LM,
     .z2s_device_endpoints_count = 1},
+
+  { .manufacturer_name = "LUMI", .model_name = "lumi.remote.acn004",
+    .z2s_device_uid = 33655,
+    .z2s_device_desc_id = Z2S_DEVICE_DESC_LUMI_REMOTE_2G_WXKG17LM,
+    .z2s_device_endpoints_count = 3,
+    .z2s_device_endpoints = {
+      { 1, 0, 0, Z2S_DEVICE_DESC_LUMI_REMOTE_2G_WXKG17LM },
+      { 2, 0, 0, Z2S_DEVICE_DESC_LUMI_REMOTE_2G_WXKG17LM },
+      { 3, 0, 0, Z2S_DEVICE_DESC_LUMI_REMOTE_2G_WXKG17LM }}},
 
   { .manufacturer_name = "LUMI", .model_name = "lumi.relay.c2acn01",
     .z2s_device_uid = 33700,

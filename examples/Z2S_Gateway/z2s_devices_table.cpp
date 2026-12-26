@@ -5098,6 +5098,48 @@ void Z2S_onMultistateInputReceive(
         } break;
 
 
+        case Z2S_DEVICE_DESC_LUMI_REMOTE_2G_WXKG17LM: {
+
+          if (!reporting) // a read answer repeats the last press
+            break;
+
+          int8_t sub_id = 0x7F;
+
+          switch (present_value) {
+
+            case 0:
+
+              sub_id = LUMI_REMOTE_2G_WXKG17LM_HELD_SID;
+            break;
+
+            case 1:
+
+              sub_id = LUMI_REMOTE_2G_WXKG17LM_PRESSED_SID;
+            break;
+
+            case 2:
+
+              sub_id = LUMI_REMOTE_2G_WXKG17LM_DOUBLE_PRESSED_SID;
+            break;
+          }
+
+          // both rockers: single press only
+          if ((sub_id == 0x7F) ||
+              ((endpoint == LUMI_REMOTE_2G_WXKG17LM_BOTH_EP) &&
+               (sub_id != LUMI_REMOTE_2G_WXKG17LM_PRESSED_SID)))
+            break;
+
+          z2s_core = Z2S_findZ2SCore(
+            short_addr, endpoint, cluster, SUPLA_CHANNELTYPE_ACTIONTRIGGER,
+            sub_id);
+
+          if (z2s_core)
+            msgZ2SDeviceActionTriggerV2(
+              z2s_core->getZ2SElementPtr(), z2s_core->isActionTriggerV2(),
+              sub_id);
+        } break;
+
+
         case Z2S_DEVICE_DESC_LUMI_SMART_BUTTON_5F_WXKG12LM:
         case Z2S_DEVICE_DESC_LUMI_SMART_BUTTON_6F_WXKG11LM: {
 
@@ -8116,7 +8158,8 @@ static uint8_t Z2S_addZ2SDeviceUnlocked(
 /*****************************************************************************/     
 
       case Z2S_DEVICE_DESC_LUMI_SMART_BUTTON_5F_WXKG12LM:
-      case Z2S_DEVICE_DESC_LUMI_SMART_BUTTON_6F_WXKG11LM: {
+      case Z2S_DEVICE_DESC_LUMI_SMART_BUTTON_6F_WXKG11LM:
+      case Z2S_DEVICE_DESC_LUMI_REMOTE_2G_WXKG17LM: {
 
         addZ2SDeviceActionTrigger(
           device, first_free_slot, sub_id, name, func);
@@ -11020,6 +11063,42 @@ void Z2S_buildSuplaChannels(
       Z2S_addZ2SDevice(
         joined_device, LUMI_SMART_BUTTON_6F_WXKG11LM_RELEASED_SID);
 
+    } break;
+
+/*****************************************************************************/
+
+    case Z2S_DEVICE_DESC_LUMI_REMOTE_2G_WXKG17LM: {
+
+      switch (joined_device->endpoint) {
+
+        case 1:
+        case 2: {
+
+          bool is_left = (joined_device->endpoint == 1);
+
+          Z2S_addZ2SDevice(
+            joined_device, LUMI_REMOTE_2G_WXKG17LM_PRESSED_SID,
+            is_left ? "LEFT PRESSED" : "RIGHT PRESSED",
+            SUPLA_CHANNELFNC_POWERSWITCH);
+
+          Z2S_addZ2SDevice(
+            joined_device, LUMI_REMOTE_2G_WXKG17LM_DOUBLE_PRESSED_SID,
+            is_left ? "LEFT DOUBLE PRESSED" : "RIGHT DOUBLE PRESSED",
+            SUPLA_CHANNELFNC_POWERSWITCH);
+
+          Z2S_addZ2SDevice(
+            joined_device, LUMI_REMOTE_2G_WXKG17LM_HELD_SID,
+            is_left ? "LEFT HELD" : "RIGHT HELD",
+            SUPLA_CHANNELFNC_POWERSWITCH);
+        } break;
+
+        case LUMI_REMOTE_2G_WXKG17LM_BOTH_EP:
+
+          Z2S_addZ2SDevice(
+            joined_device, LUMI_REMOTE_2G_WXKG17LM_PRESSED_SID,
+            "BOTH PRESSED", SUPLA_CHANNELFNC_POWERSWITCH);
+        break;
+      }
     } break;
 
 /*****************************************************************************/
