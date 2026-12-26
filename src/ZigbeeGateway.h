@@ -237,6 +237,7 @@ typedef struct esp_zb_ota_image_header_s {
 #define LUMI_CUSTOM_CLUSTER_MODE_ID                           0x0009 //U8
 #define LUMI_CUSTOM_CLUSTER_ILLUMINANCE_ID                    0x0112 //U32
 #define LUMI_CUSTOM_CLUSTER_DISPLAY_UNIT_ID                   0x0114 //U8
+#define LUMI_CUSTOM_CLUSTER_CLICK_MODE_ID                     0x0125 //U8 fast (single only): 1, multi: 2
 #define LUMI_CUSTOM_CLUSTER_AIR_QUALITY_ID                    0x0129 //U8
 
 #define LUMI_CUSTOM_CLUSTER_TRV_SYSTEM_MODE_ID                0x0271 //U8
