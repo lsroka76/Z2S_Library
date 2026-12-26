@@ -159,6 +159,8 @@ static TftChSnap channel(int c, int seed) {
   } else if (s.kind == TFT_CK_GPM) {
     s.precision = (uint8_t)(r() % 5);
     strcpy(s.unit_before, "~"); strcpy(s.unit_after, "123456789012345");
+  } else if (isLight(s)) {
+    s.can_color = r() % 2; s.can_white = r() % 2; s.cct = (uint8_t)(r() % 2 ? r() % 101 : 0xFF); s.rgb = r() & 0xFFFFFF;
   }
   return s;
 }
@@ -193,6 +195,15 @@ static void records() {
     Record r;
     Reader q(b, b + n);
     CHECK(decodeRecord(q, r) && q.p == q.end && same(s, r.snap) && r.snap.rssi == s.rssi);
+    CHECK(s.can_color == r.snap.can_color && s.can_white == r.snap.can_white && s.cct == r.snap.cct && s.rgb == r.snap.rgb);
+    if (isLight(s)) {                          // without the new fields: firmware before 1.9.65
+      uint8_t o[RECORD_MAX];
+      memcpy(o, b, n);
+      o[0] = (uint8_t)(o[0] - 5); o[3] &= (uint8_t)~F_LIGHT;
+      Reader z(o, o + n - 5);
+      Record u;
+      CHECK(decodeRecord(z, u) && z.p == z.end && !u.snap.can_color && u.snap.cct == 0xFF && u.has_name == r.has_name);
+    }
     CHECK(r.has_name == (c % 2 == 1) && (!r.has_name || longest == r.name));
     for (size_t k = 0; k < n; k++) { Reader z(b, b + k); CHECK(!decodeRecord(z, r)); }
   }
@@ -384,6 +395,19 @@ static void control() {
         a.viewer->control(0, 4, CTL_HVAC_MODE, 0, 1, g_now) && !a.viewer->control(1, 1, CTL_SWITCH, 0, 1, g_now));
   run(net, all, 1000);
   CHECK(b.done.size() == 4 && b.done[0] == "1:2:2:0:50" && a.answers.size() == 4);
+  // colours: only with a light that has them; white with changing temperature waits in one place
+  b.ch[1] = plain(1, TFT_CK_DIMMER_RGB, true); b.ch[2] = plain(2, TFT_CK_DIMMER, true);
+  b.ch[1].can_color = b.ch[1].can_white = b.ch[2].can_white = true; b.ch[1].cct = 10;
+  run(net, all, 3000);
+  CHECK(a.shown[0][1].snap.can_color && a.shown[0][1].snap.cct == 10 && !a.shown[0][2].snap.can_color);
+  CHECK(tap(0, 1, CTL_COLOR, 0xFF8000, 150) == answer(0, 1, Result::OK, Reply::DONE) && b.done[0] == "1:1:15:0:16744448");
+  CHECK(tap(0, 2, CTL_COLOR, 0xFF8000, 150) == answer(0, 2, Result::OK, Reply::NOT_POSSIBLE) && b.done.empty());
+  CHECK(tap(0, 2, CTL_WHITE, 40, 150, NO_CCT) == answer(0, 2, Result::OK, Reply::DONE) && b.done[0] == "1:2:16:255:40");
+  a.answers.clear(); b.done.clear();
+  for (int v = 1; v <= 50; v++) CHECK(a.viewer->control(0, 1, CTL_WHITE, (uint8_t)(100 - v), v, g_now));
+  run(net, all, 1000);
+  CHECK(b.done.size() == 1 && b.done[0] == "1:1:16:50:50");
+  b.ch[1] = plain(1, TFT_CK_RELAY, false); run(net, all, 3000);
   // bad network: never twice, never late, and OK means carried out
   int ok = 0;
   net.loss = 25; net.repeat = 20; net.delay = 150;

@@ -1,6 +1,6 @@
 // ============================================================================
 // Z2S TFT - shared on-demand overlays: one thermostat (arc, -/+, OFF / ON /
-// AUTO) and one slider (dimmer, RGB, roller shutter). Built once on
+// AUTO), one slider (dimmer, RGB, roller shutter) and the colour of a light. Built once on
 // lv_layer_top, reused for every channel. Commands go out on release, so a
 // drag never floods the radio, and the 250 ms poll never overwrites a value
 // the user is still changing. UI task only.
@@ -27,7 +27,7 @@ constexpr int32_t HVAC_MODE_CMD_MANUAL = 10;  // SUPLA_HVAC_MODE_CMD_SWITCH_TO_M
 constexpr uint32_t USER_HOLD_MS  = 2500;  // poll keeps off the value this long
 constexpr uint32_t STEP_SEND_MS  = 700;   // -/+ taps are sent after this pause
 
-enum ModalKind : uint8_t { MODAL_NONE = 0, MODAL_HVAC, MODAL_SLIDER };
+enum ModalKind : uint8_t { MODAL_NONE = 0, MODAL_HVAC, MODAL_SLIDER, MODAL_COLOR };
 
 ModalKind s_kind      = MODAL_NONE;
 uint8_t   s_gw        = 0;              // 0 = our own channel, 1..4 = another gateway's
@@ -60,6 +60,14 @@ lv_obj_t* s_s_slider  = nullptr;
 lv_obj_t* s_s_btn[3]  = {};
 lv_obj_t* s_s_target  = nullptr;  // white / colour switch (DIMMER_RGB)
 uint8_t   s_s_part    = 0;        // 0 = white / brightness, 1 = colour
+lv_obj_t* s_s_color   = nullptr;  // opens the colour overlay
+
+// colour
+lv_obj_t* s_c_card    = nullptr;
+lv_obj_t* s_c_title   = nullptr;
+lv_obj_t* s_c_area    = nullptr;
+ColorCtl* s_c_ctl     = nullptr;  // only while shown: its pictures take about 200 KB of PSRAM
+uint8_t   s_c_can     = 0;        // what it was built for
 
 bool userBusy() {
   return s_user_until && static_cast<int32_t>(s_user_until - lv_tick_get()) > 0;
@@ -95,9 +103,16 @@ lv_obj_t* mkCard(lv_obj_t** title_out) {
   return card;
 }
 
+void colorDrop() {
+  if (s_c_area) lv_obj_clean(s_c_area);
+  s_c_ctl = nullptr;
+}
+
 void showFrame(lv_obj_t* card) {
   setHidden(s_h_card, card != s_h_card);
   setHidden(s_s_card, card != s_s_card);
+  setHidden(s_c_card, card != s_c_card);
+  if (card != s_c_card) colorDrop();
   setHidden(s_backdrop, false);
   lv_obj_move_foreground(s_backdrop);
   s_user_until = 0;
@@ -253,6 +268,8 @@ void buildHvac() {
 // ---------------------------------------------------------------------------
 // Slider (dimmer / RGB / shutter)
 // ---------------------------------------------------------------------------
+void colorOpenCb(lv_event_t* e);
+
 bool isShutter() { return s_ch_kind == TFT_CK_SHUTTER; }
 
 void sliderShow(int32_t v) {
@@ -288,9 +305,11 @@ void sliderBtnCb(lv_event_t* e) {
   sliderSend(v);
 }
 
+const char* partText() { return s_s_part ? "Colour %" : "White %"; }
+
 void sliderPartCb(lv_event_t*) {
   s_s_part = s_s_part ? 0 : 1;
-  setText(lv_obj_get_child(s_s_target, 0), s_s_part ? "Colour" : "White");
+  setText(lv_obj_get_child(s_s_target, 0), partText());
   s_user_until = 0;
   modalPoll();
 }
@@ -298,6 +317,7 @@ void sliderPartCb(lv_event_t*) {
 void sliderRefresh(bool force) {
   TftChSnap s;
   if (!readChannel(s_gw, s_ch, s) || s.kind == TFT_CK_NONE) return;
+  setHidden(s_s_color, !s.can_color);
   if (force || (!userBusy() && !lv_obj_has_state(s_s_slider, LV_STATE_PRESSED))) {
     const uint8_t i = (s.kind == TFT_CK_DIMMER_RGB && s_s_part) ? 1 : 0;
     int32_t v = s.has(i) ? static_cast<int32_t>(s.v[i] + 0.5f) : 0;
@@ -336,8 +356,63 @@ void buildSlider() {
                           reinterpret_cast<void*>(static_cast<intptr_t>(i)));
   }
 
-  s_s_target = mkButton(s_s_card, 300, 56, 110, 40, "White", &z2s_font_14,
+  s_s_target = mkButton(s_s_card, 300, 56, 110, 40, "", &z2s_font_14,
                         COL_PANEL_HI, sliderPartCb, nullptr);
+  s_s_color = mkButton(s_s_card, 30, 56, 110, 40, LV_SYMBOL_TINT " Colour", &z2s_font_14,
+                       COL_PANEL_HI, colorOpenCb, nullptr);
+}
+
+// ---------------------------------------------------------------------------
+// Colour of a light
+// ---------------------------------------------------------------------------
+uint8_t colorCan(const TftChSnap& s) {
+  return static_cast<uint8_t>(s.can_color << 2 | s.can_white << 1 | (s.cct <= 100));
+}
+
+void colorSetCb(void*, const ColorPick& p) {
+  TftChSnap s;
+  if (readChannel(s_gw, s_ch, s)) colorSend(s_gw, s_ch, s, p);
+}
+void colorToggleCb(void*) { sendChannelCmd(s_gw, s_ch, TFT_ACT_TOGGLE, 0); }
+
+void colorRefresh() {
+  if (colorBusy(s_c_ctl)) return;
+  TftChSnap s;
+  if (!readChannel(s_gw, s_ch, s) || !s.can_color) { modalClose(); return; }   // not a light any more
+  if (!s_c_ctl || colorCan(s) != s_c_can) {
+    colorDrop();
+    ColorSpec c;
+    c.w = lv_obj_get_style_width(s_c_area, 0);
+    c.h = lv_obj_get_style_height(s_c_area, 0);
+    c.white  = s.can_white;
+    c.cct    = s.cct <= 100;
+    c.live   = true;
+    c.set    = colorSetCb;
+    c.toggle = colorToggleCb;
+    s_c_ctl = colorCreate(s_c_area, c);
+    s_c_can = colorCan(s);
+    if (!s_c_ctl) { modalClose(); toast("Not enough memory"); return; }
+  }
+  colorSetLight(s_c_ctl, s);
+  colorEnable(s_c_ctl, s.online && !(s_gw && tftRemoteTrouble(s_gw)));
+}
+
+void colorOpenCb(lv_event_t*) {
+  s_kind = MODAL_COLOR;
+  lv_label_set_text(s_c_title, lv_label_get_text(s_s_title));
+  showFrame(s_c_card);
+  colorRefresh();
+}
+
+void buildColor() {
+  s_c_card = mkCard(&s_c_title);
+  s_c_area = lv_obj_create(s_c_card);
+  lv_obj_remove_style_all(s_c_area);
+  lv_obj_set_pos(s_c_area, 12, 50);
+  lv_obj_set_size(s_c_area, 440 - 24, 268 - 50 - 12);
+  lv_obj_remove_flag(s_c_area, LV_OBJ_FLAG_SCROLLABLE);
+  lv_obj_remove_flag(s_c_area, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_add_flag(s_c_area, LV_OBJ_FLAG_OVERFLOW_VISIBLE);   // the marker sticks out
 }
 
 }  // namespace
@@ -358,6 +433,7 @@ void modalsInit() {
 
   buildHvac();
   buildSlider();
+  buildColor();
 }
 
 void modalOpenHvac(uint8_t gw, uint8_t ch, const char* title) {
@@ -388,7 +464,7 @@ void modalOpenSlider(uint8_t gw, uint8_t ch, const char* title) {
     lv_label_set_text(lv_obj_get_child(s_s_btn[i], 0), isShutter() ? SHUT[i] : LIGHT[i]);
   }
   setHidden(s_s_target, s.kind != TFT_CK_DIMMER_RGB);
-  lv_label_set_text(lv_obj_get_child(s_s_target, 0), "White");
+  lv_label_set_text(lv_obj_get_child(s_s_target, 0), partText());
 
   showFrame(s_s_card);
   sliderRefresh(true);
@@ -400,6 +476,7 @@ void modalClose() {
   s_kind = MODAL_NONE;
   s_ch = TFT_CH_NONE;
   setHidden(s_backdrop, true);
+  colorDrop();
 }
 
 bool modalIsOpen() { return s_kind != MODAL_NONE; }
@@ -412,6 +489,8 @@ void modalPoll() {
     hvacRefresh(false);
   } else if (s_kind == MODAL_SLIDER) {
     sliderRefresh(false);
+  } else if (s_kind == MODAL_COLOR) {
+    colorRefresh();
   }
 }
 

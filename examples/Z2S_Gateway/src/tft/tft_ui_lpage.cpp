@@ -1401,7 +1401,7 @@ void buttonCb(lv_event_t* e) {
 void colorSetCb(void* ud, const ColorPick& p) {
   CtlUi& u = *static_cast<CtlUi*>(ud);
   TftChSnap s;
-  if (u.d.ch && readChannel(0, channelOf(u.d), s)) colorSend(channelOf(u.d), s, p);
+  if (u.d.ch && readChannel(0, channelOf(u.d), s)) colorSend(0, channelOf(u.d), s, p);
   if (p.what != COLOR_RGB || !p.last) return;
   TftLpTap t = {};
   t.value = static_cast<float>(p.rgb);

@@ -238,7 +238,7 @@ void colorSetRgb(ColorCtl* c, uint32_t rgb, bool known);
 void colorSetLight(ColorCtl* c, const TftChSnap& s);
 void colorEnable(ColorCtl* c, bool on);
 bool colorBusy(const ColorCtl* c);
-void colorSend(uint8_t ch, const TftChSnap& s, const ColorPick& p);
+void colorSend(uint8_t gw, uint8_t ch, const TftChSnap& s, const ColorPick& p);
 void lightBuild(lv_obj_t* parent, const TftPageConfig& pg);       // the panel page
 void lightPoll();
 
@@ -273,7 +273,7 @@ void blindsBuild(lv_obj_t* parent, const TftPageConfig& pg);
 void blindsPoll();
 
 // ---------------------------------------------------------------------------
-// Modals (tft_ui_modals.cpp) - one shared thermostat and one slider overlay
+// Modals (tft_ui_modals.cpp) - one shared thermostat, slider and colour overlay
 // ---------------------------------------------------------------------------
 void modalsInit();
 void modalOpenHvac(uint8_t gw, uint8_t ch, const char* title);

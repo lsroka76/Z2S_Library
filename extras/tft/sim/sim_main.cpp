@@ -588,6 +588,13 @@ static int luaPages(const char* dir) {
   return simLuaErrors() ? 1 : 0;
 }
 
+namespace tftui {                                      // tft_ui_internal.h
+bool modalIsOpen();
+void channelTap(uint8_t gw, uint8_t ch, const char* title, uint8_t tap_action);
+}
+using tftui::channelTap;
+using tftui::modalIsOpen;
+
 // ---------------------------------------------------------------------------
 // Channels of another gateway: "./z2s_tft_sim out remote". The real Source and
 // Viewer (z2s_share_core.h) with a wire in between; the other gateway "pietro"
@@ -618,13 +625,17 @@ struct FarPort : z2s_share::SourcePort {
     return n;
   }
   bool controlAllowed() override { return allowed; }
-  bool control(uint32_t, uint8_t c, z2s_share::Control what, uint8_t, int32_t v) override {
+  std::string last;                    // command, part, value
+  bool control(uint32_t, uint8_t c, z2s_share::Control what, uint8_t part, int32_t v) override {
     commands++;
+    last = std::to_string(c) + ":" + std::to_string(what) + ":" + std::to_string(part) + ":" + std::to_string(v);
     for (auto& x : ch) {
       if (x.s.ch != c) continue;
       if (what == z2s_share::CTL_SWITCH) x.s.on = !x.s.on;
-      else if (what == z2s_share::CTL_VALUE) { x.s.v[0] = v; if (x.s.kind != TFT_CK_SHUTTER) x.s.on = v > 0; }
+      else if (what == z2s_share::CTL_VALUE) { x.s.v[part == 1] = v; if (x.s.kind != TFT_CK_SHUTTER) x.s.on = v > 0; }
       else if (what == z2s_share::CTL_HVAC_TEMP) x.s.v[1] = v / 100.0f;
+      else if (what == z2s_share::CTL_COLOR) { x.s.rgb = v; x.s.on = true; x.s.v[0] = 0; if (!x.s.v[1]) x.s.v[1] = 80; }
+      else if (what == z2s_share::CTL_WHITE) { x.s.v[0] = v; x.s.v[1] = 0; x.s.on = true; if (part <= 100) x.s.cct = part; }
       else x.s.hvac_mode = v == 1 ? 1 : 2;
       return true;
     }
@@ -703,6 +714,7 @@ static int remoteScreens(const char* dir) {
   page(0, TFT_TPL_GRID_3X2, "Piętro", {0, 2, 3, 5, 6, 1});
   page(1, TFT_TPL_GRID_2X2, "Piętro 2", {7, 4, 77, 9});
   c.pages[1].slots[3].gateway = 0;                      // one of our own
+  page(2, TFT_TPL_GRID_2X2, "Światła", {40, 41});
   tftConfigCommit(c);
   tftRemoteBegin();
   nav(1);
@@ -761,6 +773,69 @@ static int remoteScreens(const char* dir) {
   TftRemoteItem it; int n = 0;
   while (tftRemoteListItem(1, n, it)) { if (it.name != std::string(names[n])) errors++; ++n; }
   expect("the editor gets the channel list", tftRemoteListState(1) == TFT_REMOTE_LIST_READY && n == 12);
+
+  // colour of its lights
+  const auto far = [](int ch, uint8_t kind, const char* nm, bool color, uint8_t cct, float v0, float v1) {
+    FakeCh f = g_far.ch[0];
+    f.name = nm;
+    f.s = TftChSnap();
+    f.s.ch = ch; f.s.kind = kind; f.s.online = f.s.on = true; f.s.v_valid = 3; f.s.v[0] = v0; f.s.v[1] = v1;
+    f.s.can_color = color; f.s.can_white = true; f.s.cct = cct; f.s.rgb = color ? 0xFF6A00 : 0;
+    g_far.ch.push_back(f);
+  };
+  far(40, TFT_CK_DIMMER_RGB, "Lampa RGBCCT", true, 30, 0, 70);
+  far(41, TFT_CK_DIMMER, "Kinkiet", false, 0xFF, 45, 0);
+  nav(1); runFar(2000); shot(dir, "lights");
+  const auto light = [&]() -> TftChSnap& { for (auto& x : g_far.ch) if (x.s.ch == 40) return x.s; abort(); };
+  expect("what the light can arrives", tftRemoteRead(1, 40, s) && s.can_color && s.can_white && s.cct == 30 &&
+         s.rgb == 0xFF6A00 && tftRemoteRead(1, 41, s) && !s.can_color && s.can_white && s.cct == 0xFF);
+  tap(360, 90); runFar(300); shot(dir, "light_plain");
+  int before = g_far.commands;
+  tap(105, 102); runFar(300);
+  expect("no Colour button for a light without colours", modalIsOpen() && g_far.commands == before);
+  tap(446, 50); runFar(300);
+  tap(120, 90); runFar(300); shot(dir, "light_slider");
+  tap(105, 102); runFar(300); shot(dir, "light_colour");
+  tap(32 + 311 * 2 / 3, 76 + 1); runFar(200);
+  printf("      %s\n", g_far.last.c_str());
+  expect("a colour goes to the other gateway", g_far.commands == before + 1 && g_far.last.rfind("40:15:0:", 0) == 0 &&
+         (light().rgb & 0xFF) > 0xF0 && (light().rgb >> 16) < 0x10);
+  runFar(3500); shot(dir, "light_colour_set");
+  expect("and its state comes back", tftRemoteRead(1, 40, s) && s.rgb == light().rgb);
+  before = g_far.commands;
+  s_tx = 60; s_ty = 90; s_touch = true; runFar(100);
+  for (int i = 0; i < 40; ++i) { s_tx = 60 + 6 * i; s_ty = 90 + i; runFar(50); }
+  s_touch = false; runFar(500);
+  expect("a few commands while the finger moves", g_far.commands - before >= 4 && g_far.commands - before <= 7);
+  expect("the last colour is the one that stays", tftRemoteRead(1, 40, s) && s.rgb == light().rgb && (s.rgb & 0xFF) > 0xF0);
+  runFar(3000);
+  tap(400, 76 + 180); runFar(300);                      // White
+  before = g_far.commands;
+  tap(32 + 234, 76 + 41); runFar(300);
+  printf("      %s\n", g_far.last.c_str());
+  expect("white with its temperature", g_far.commands == before + 1 && g_far.last == "40:16:75:75" && light().cct == 75);
+  runFar(3000); shot(dir, "light_white");
+  light().rgb = 0x00FF00; light().v[0] = 0; light().v[1] = 40; runFar(1500); shot(dir, "light_followed");
+  g_far.allowed = false;
+  tap(200, 100); runFar(600); shot(dir, "light_refused");
+  runFar(3500); shot(dir, "light_refused_back");
+  expect("refused: nothing changes", light().rgb == 0x00FF00);
+  g_far.allowed = true;
+  light().online = false; runFar(1500); before = g_far.commands; shot(dir, "light_offline");
+  tap(200, 100); runFar(300); expect("nothing to a light that is offline", g_far.commands == before);
+  light().online = true; runFar(1500);
+  light().can_color = false; runFar(1500);
+  expect("closes when it has no colours any more", !modalIsOpen());
+  light().can_color = true; runFar(1500);
+  // opened and closed many times: no memory is left behind
+  lv_mem_monitor_t m0, m1;
+  for (int i = 0; i < 25; ++i) {
+    tap(120, 90); runFar(200); tap(105, 102); runFar(200); tap(446, 50); runFar(200);
+    if (i == 4) lv_mem_monitor(&m0);
+  }
+  lv_mem_monitor(&m1);
+  expect("closed, and no memory left behind", !modalIsOpen() && m1.free_size + 512 >= m0.free_size);
+  g_far.commands = 3;
 
   nav(1); g_far.alive = false;
   runFar(60000); tap(5, 5); runFar(300); shot(dir, "lost");
@@ -1565,6 +1640,23 @@ static int colorScreens(const char* dir) {
   page(4); shot(dir, "color_new");
   page(5); shot(dir, "color_wrong_channel");
   page(6); shot(dir, "color_none");
+
+  // the "Colour" button of a tile
+  nav(0); nav(2); run(300);
+  channelTap(0, 40, "Pasek LED", TFT_TAP_AUTO); run(300); shot(dir, "color_tile_slider");
+  g_log.clear(); tap(415, 102);
+  tap(105, 102); run(300); shot(dir, "color_tile");
+  expect("opens without a command", g_log.empty());
+  tap(32 + 104, 76 + 1); run(300);
+  for (auto& l : g_log) printf("      %s\n", l.c_str());
+  expect("colour from a tile", g_log.size() == 1 && g_log[0].rfind("cmd ch=40 action=15", 0) == 0);
+  g_log.clear(); tap(400, 100); run(300);
+  expect("on / off from a tile", last("cmd ch=40 action=1 param=0 value=0"));
+  tap(446, 50); run(200);
+  channelTap(0, 41, "Kula", TFT_TAP_AUTO); run(300); tap(105, 102); run(300); shot(dir, "color_tile_rgb");
+  tap(446, 50); run(200);
+  channelTap(0, 7, "", TFT_TAP_AUTO); run(3000);
+  expect("closed", !modalIsOpen());
 
   simLuaLoad("lua/color.lua");
   page(7); run(600); shot(dir, "color_lua");

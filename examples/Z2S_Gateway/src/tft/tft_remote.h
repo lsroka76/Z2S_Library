@@ -48,7 +48,7 @@ bool tftRemoteInUse(uint8_t gw);                    // the layout shows its chan
 
 // --- UI task ----------------------------------------------------------------
 // action: TFT_ACT_TOGGLE (value = the state shown: 0 / 1), _SET_VALUE,
-// _SET_HVAC_TEMP or _SET_HVAC_MODE. false = too many waiting.
+// _SET_HVAC_TEMP, _SET_HVAC_MODE, _SET_COLOR or _SET_WHITE. false = too many waiting.
 bool tftRemoteControl(uint8_t gw, uint8_t ch, uint8_t action, uint8_t part, int32_t value);
 bool tftRemoteWaiting(uint8_t gw, uint8_t ch);      // a tap, and no new state yet
 const char* tftRemoteMessage();                     // why a tap failed, once; or nullptr

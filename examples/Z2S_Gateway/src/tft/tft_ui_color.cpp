@@ -1,8 +1,8 @@
 // ============================================================================
 // Z2S TFT - colour of a light: a field to touch (left to right the colour, up
 // and down how strong it is; for white the temperature and the brightness),
-// brightness, ready colours, on / off. For the light panel and for the "color"
-// block of a Lua page. It knows nothing about channels: the owner shows a state
+// brightness, ready colours, on / off. For the light panel, the "Colour" button
+// of a light tile and the "color" block of a Lua page. It knows nothing about channels: the owner shows a state
 // and gets what the user picked. UI task only.
 // ============================================================================
 
@@ -468,10 +468,10 @@ bool colorBusy(const ColorCtl* c) {
   return c && (c->touched || (c->hold_until && static_cast<int32_t>(c->hold_until - lv_tick_get()) > 0));
 }
 
-void colorSend(uint8_t ch, const TftChSnap& s, const ColorPick& p) {
-  if (p.what == COLOR_WHITE)      sendCmd(ch, TFT_ACT_SET_WHITE, p.level, p.cct);
-  else if (p.what == COLOR_LEVEL) sendCmd(ch, TFT_ACT_SET_VALUE, p.level, s.kind == TFT_CK_DIMMER_RGB ? 1 : 0);
-  else                            sendCmd(ch, TFT_ACT_SET_COLOR, static_cast<int32_t>(p.rgb));
+void colorSend(uint8_t gw, uint8_t ch, const TftChSnap& s, const ColorPick& p) {
+  if (p.what == COLOR_WHITE)      sendChannelCmd(gw, ch, TFT_ACT_SET_WHITE, p.level, p.cct);
+  else if (p.what == COLOR_LEVEL) sendChannelCmd(gw, ch, TFT_ACT_SET_VALUE, p.level, s.kind == TFT_CK_DIMMER_RGB ? 1 : 0);
+  else                            sendChannelCmd(gw, ch, TFT_ACT_SET_COLOR, static_cast<int32_t>(p.rgb));
 }
 
 // ============================================================================
@@ -491,7 +491,7 @@ uint8_t canOf(const TftChSnap& s) { return static_cast<uint8_t>(s.kind << 3 | s.
 
 void lightSet(void*, const ColorPick& p) {
   TftChSnap s;
-  if (readChannel(0, s_l.ch, s)) colorSend(s_l.ch, s, p);
+  if (readChannel(0, s_l.ch, s)) colorSend(0, s_l.ch, s, p);
 }
 void lightToggle(void*) { sendCmd(s_l.ch, TFT_ACT_TOGGLE, 0); }
 

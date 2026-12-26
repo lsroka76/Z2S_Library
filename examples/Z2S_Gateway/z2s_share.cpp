@@ -45,6 +45,8 @@ class HostPort : public SourcePort {
       case CTL_VALUE:     return Z2S_channelSetValue(ch, value, part == 1);
       case CTL_HVAC_TEMP: return Z2S_channelSetHvacTemp(ch, value);
       case CTL_HVAC_MODE: return Z2S_channelSetHvacMode(ch, value);
+      case CTL_COLOR:     return Z2S_channelSetColour(ch, static_cast<uint32_t>(value));
+      case CTL_WHITE:     return Z2S_channelSetWhite(ch, value, part == NO_CCT ? -1 : part);
     }
     return false;
   }
