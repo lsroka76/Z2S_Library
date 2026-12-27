@@ -26,6 +26,7 @@
 #include "hvac_base_ee.h"
 #include "Z2S_trv_restored_output.h"
 #include "Z2S_trv_program_guard.h"
+#include "Z2S_trv_remote_sensor.h"
 #include "Z2S_common.h"
 #include "Z2S_boot_ready_timer.h"
 
@@ -2095,6 +2096,7 @@ protected:
   bool _trv_external_sensor_detection_enabled = false;
   bool _trv_external_sensor_present           = false;
   bool _trv_external_sensor_changed           = false;       
+  Z2S_TRVRemoteSensor _remote_sensor;
   uint8_t _trv_temperature_sensor_type        = 0xFF;
   uint8_t _trv_internal_sensor_channel        = 0xFF;
   uint8_t _trv_external_sensor_mode           = EXTERNAL_TEMPERATURE_SENSOR_IGNORE;

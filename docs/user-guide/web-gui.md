@@ -8,7 +8,7 @@ The GUI starts on its own after the start delay set in [First setup](../getting-
 
 | Tab | What it's for |
 | --- | --- |
-| `Gateway` | General information and the status panel, the mDNS name, the location used for sunrise and sunset, the [password](#password), restoring the Supla identity, [diagnostic mode](troubleshooting.md#sending-a-report-of-a-problem) (`logs` builds), running without Zigbee (S3), the status LED, the [gateway link](local-channels.md#gateway-link), which tabs to show, the `Lua scripting` switch, the Update Center and Zigbee OTA files |
+| `Gateway` | General information and the status panel, the mDNS name, the location used for sunrise and sunset, the [password](#password), restoring the Supla identity, [diagnostic mode](troubleshooting.md#sending-a-report-of-a-problem) (`logs` builds), running without Zigbee (S3), the status LED, the [gateway link](local-channels.md#gateway-link), which tabs to show, the `Lua scripting` and [`SupLAN`](suplan.md) switches, the Update Center and Zigbee OTA files |
 | `WiFi & Supla credentials` | Wi-Fi network, Supla server and e-mail |
 | `ZigBee settings` | Pairing, radio power and channel, install codes, Zigbee factory reset |
 | `ZigBee devices` | Paired devices: names, signal (RSSI), firmware version, battery limits, removing devices, Zigbee OTA updates |
@@ -60,6 +60,7 @@ The top of the `Gateway` tab shows two panels.
 | `FreeHeap`, `MinimalFreeHeap`, `MaxAllocHeap` | Free internal RAM now, the lowest it has been since the start, and the largest free block. The encrypted Supla connection needs a block of about 17 KB each time it reconnects, so on a C6 `MaxAllocHeap` should stay well above 17,000 B. |
 | `Saved channel states` | Whether the channel states saved by Supla (relay states, counters, thermostat settings) were restored at the last start, and how much of their storage they use |
 | `Supla config` | How big the gateway's Supla settings file is; see [The Supla settings file](backup-identity.md#the-supla-settings-file) |
+| `SupLAN` | Shown when [SupLAN](suplan.md) is on: whether the server accepted the gateway, and the channels of other devices it uses |
 | `GUI` | How many GUI windows are open, the most allowed, and the memory the GUI's text buffers use |
 
 ## Changing the Zigbee channel

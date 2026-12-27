@@ -599,10 +599,7 @@ class LocalVirtualThermHygroMeter: public VirtualThermHygroMeter,
 
   private:
 
-    uint8_t _last_source_channel = 0xFF;
     uint32_t  _last_refresh_ms = 0;
-    Supla::Sensor::VirtualThermHygroMeter *_source_virtual_therm_hygro_meter =
-      nullptr;
 };
 
 /*****************************************************************************/
@@ -638,8 +635,6 @@ class CalculatedThermometer : public VirtualThermometerWithActions,
 
   private:
 
-    uint8_t _last_source_channel = 0xFF;
-    uint8_t _last_channel_func = 0xFF;
     bool _initial_read_done = false;
     uint32_t _last_refresh_ms = 0;
     Supla::Element *_source_Supla_element = nullptr;

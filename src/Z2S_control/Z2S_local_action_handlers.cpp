@@ -1981,57 +1981,40 @@ bool Supla::Sensor::CalculatedThermometer::isActionDrivenFunc()  {
 
 void Supla::Sensor::CalculatedThermometer::validateSourceChannel() {
 
-  if (((_last_source_channel < 0xFF) && 
-       (_last_source_channel != getSourceChannel())) ||
-      ((_last_channel_func < 0xFF) &&
-       (_last_channel_func != getZ2SLocalChannelFunc()))) {
-    _source_Supla_element = nullptr;
-  }
+  // looked up each time: the source channel can be removed at any time
+  _source_Supla_element = nullptr;
 
-  if (_source_Supla_element == nullptr) {
+  switch (getZ2SLocalChannelFunc()) {
 
-    switch (getZ2SLocalChannelFunc()) {
+    case CALCULATED_THERMOMETER_FUNC_DEW_POINT: 
+    case CALCULATED_THERMOMETER_FUNC_HEAT_INDEX: {
 
-      case CALCULATED_THERMOMETER_FUNC_DEW_POINT: 
-      case CALCULATED_THERMOMETER_FUNC_HEAT_INDEX: {
+      _source_Supla_element = Z2S_Core::getSuplaElementByChannelNumberAndType(
+        getSourceChannel(), SUPLA_CHANNELTYPE_HUMIDITYANDTEMPSENSOR);
 
-        _source_Supla_element = Z2S_Core::getSuplaElementByChannelNumberAndType(
-          getSourceChannel(), SUPLA_CHANNELTYPE_HUMIDITYANDTEMPSENSOR);
+    } break;
 
-        if (_source_Supla_element) {
-          _last_source_channel = getSourceChannel();
-          _last_channel_func = getZ2SLocalChannelFunc();
-        }
-      } break;
+    case CALCULATED_THERMOMETER_FUNC_READ_HVAC_TEMP_SETPOINT_HEAT: {
 
-      case CALCULATED_THERMOMETER_FUNC_READ_HVAC_TEMP_SETPOINT_HEAT: {
+      _source_Supla_element = Z2S_Core::getSuplaElementByChannelNumberAndType(
+        getSourceChannel(), SUPLA_CHANNELTYPE_HVAC);
 
-        _source_Supla_element = Z2S_Core::getSuplaElementByChannelNumberAndType(
-          getSourceChannel(), SUPLA_CHANNELTYPE_HVAC);
+    } break;
 
-        if (_source_Supla_element) {
-          _last_source_channel = getSourceChannel();
-          _last_channel_func = getZ2SLocalChannelFunc();
-        }        
-      } break;
+    case CALCULATED_THERMOMETER_FUNC_READ_CGPM_TMIN:
+    case CALCULATED_THERMOMETER_FUNC_READ_CGPM_TMAX:
+    case CALCULATED_THERMOMETER_FUNC_READ_CGPM_SETPOINT: {
 
-      case CALCULATED_THERMOMETER_FUNC_READ_CGPM_TMIN:
-      case CALCULATED_THERMOMETER_FUNC_READ_CGPM_TMAX:
-      case CALCULATED_THERMOMETER_FUNC_READ_CGPM_SETPOINT: {
+      Z2S_Core *src_core = Z2S_Core::getZ2SCoreByChannelNumber(
+        getSourceChannel());
 
-        Z2S_Core *src_core = Z2S_Core::getZ2SCoreByChannelNumber(
-          getSourceChannel());
-
-        if (src_core &&
-            (src_core->getZ2SLocalChannelType() == 
-              LOCAL_CHANNEL_TYPE_CALC_GPM) &&
-            src_core->getZ2SElementPtr()) {
-          _source_Supla_element = src_core->getZ2SElementPtr();
-          _last_source_channel = getSourceChannel();
-          _last_channel_func = getZ2SLocalChannelFunc();
-        }
-      } break;
-    }
+      if (src_core &&
+          (src_core->getZ2SLocalChannelType() == 
+            LOCAL_CHANNEL_TYPE_CALC_GPM) &&
+          src_core->getZ2SElementPtr()) {
+        _source_Supla_element = src_core->getZ2SElementPtr();
+      }
+    } break;
   }
 }
 
@@ -2424,6 +2407,25 @@ static bool readThermometerChannelTemp(int16_t ch_no, double &out_temp) {
     return false;
 
   out_temp = t;
+  return true;
+}
+
+// Main or auxiliary thermometer of a thermostat. A sensor on another device
+// (SupLAN) has no channel number here (-1): the thermostat reads it itself.
+static bool readHvacThermometer(
+  Supla::Control::HvacBase *hvac, bool aux, double &out_temp) {
+
+  int16_t ch_no = aux ? hvac->getAuxThermometerChannelNo()
+                      : hvac->getMainThermometerChannelNo();
+  if (ch_no >= 0)
+    return readThermometerChannelTemp(ch_no, out_temp);
+
+  // 0.01 degree, INT16_MIN = not available
+  int16_t t = aux ? hvac->getSecondaryTemp() : hvac->getPrimaryTemp();
+  if (t <= -27200)
+    return false;
+
+  out_temp = t / 100.0;
   return true;
 }
 
@@ -2936,68 +2938,67 @@ void Supla::Sensor::CalculatedGPM::validateSourceChannel() {
       ((_last_channel_func < 0xFF) &&
        (_last_channel_func != getZ2SLocalChannelFunc()))) {
 
-    _source_Supla_element = nullptr;
     resetControllerState();
   }
 
-  if (_source_Supla_element == nullptr) {
+  // looked up each time: the source channel can be removed at any time
+  _source_Supla_element = nullptr;
 
-    switch (getZ2SLocalChannelFunc()) {
+  switch (getZ2SLocalChannelFunc()) {
 
-      case CALCULATED_GPM_FUNC_VPD:
-      case CALCULATED_GPM_FUNC_ABSOLUTE_HUMIDITY:
-      case CALCULATED_GPM_FUNC_SPECIFIC_ENTHALPY:
-      case CALCULATED_GPM_FUNC_DEW_POINT_SPREAD:
-      case CALCULATED_GPM_FUNC_WOOD_EMC: {
-        
-        _source_Supla_element = Z2S_Core::getSuplaElementByChannelNumberAndType(
-          getSourceChannel(), SUPLA_CHANNELTYPE_HUMIDITYANDTEMPSENSOR);
+    case CALCULATED_GPM_FUNC_VPD:
+    case CALCULATED_GPM_FUNC_ABSOLUTE_HUMIDITY:
+    case CALCULATED_GPM_FUNC_SPECIFIC_ENTHALPY:
+    case CALCULATED_GPM_FUNC_DEW_POINT_SPREAD:
+    case CALCULATED_GPM_FUNC_WOOD_EMC: {
+      
+      _source_Supla_element = Z2S_Core::getSuplaElementByChannelNumberAndType(
+        getSourceChannel(), SUPLA_CHANNELTYPE_HUMIDITYANDTEMPSENSOR);
+
+      if (_source_Supla_element) {
+        _last_source_channel = getSourceChannel();
+        _last_channel_func = getZ2SLocalChannelFunc();
+      }
+    } break;
+
+    case CALCULATED_GPM_FUNC_LINEAR_MAP:
+    case CALCULATED_GPM_FUNC_PI_CONTROL:
+    case CALCULATED_GPM_FUNC_PID_CONTROL: {
+
+      _source_Supla_element = Z2S_Core::getSuplaElementByChannelNumberAndType(
+        getSourceChannel(), SUPLA_CHANNELTYPE_THERMOMETER);
+
+      if (!_source_Supla_element) {
+        _source_Supla_element =
+          Z2S_Core::getSuplaElementByChannelNumberAndType(
+            getSourceChannel(), SUPLA_CHANNELTYPE_HUMIDITYANDTEMPSENSOR);
+      }
+
+      if (!_source_Supla_element) {
+        _source_Supla_element =
+          Z2S_Core::getSuplaElementByChannelNumberAndType(
+            getSourceChannel(), SUPLA_CHANNELTYPE_HVAC);
+      }
+
+      if (_source_Supla_element) {
+        _last_source_channel = getSourceChannel();
+        _last_channel_func = getZ2SLocalChannelFunc();
+      }
+    } break;
+
+    case CALCULATED_GPM_FUNC_READ_BATTERY_LEVEL: {
+
+      uint8_t src_ch_num = getSourceChannel();
+      if (src_ch_num < Z2S_CHANNELS_MAX_NUMBER) {
+        _source_Supla_element =
+          Z2S_Core::getSuplaElementByChannelNumber(src_ch_num);
 
         if (_source_Supla_element) {
-          _last_source_channel = getSourceChannel();
+          _last_source_channel = src_ch_num;
           _last_channel_func = getZ2SLocalChannelFunc();
         }
-      } break;
-
-      case CALCULATED_GPM_FUNC_LINEAR_MAP:
-      case CALCULATED_GPM_FUNC_PI_CONTROL:
-      case CALCULATED_GPM_FUNC_PID_CONTROL: {
-
-        _source_Supla_element = Z2S_Core::getSuplaElementByChannelNumberAndType(
-          getSourceChannel(), SUPLA_CHANNELTYPE_THERMOMETER);
-
-        if (!_source_Supla_element) {
-          _source_Supla_element =
-            Z2S_Core::getSuplaElementByChannelNumberAndType(
-              getSourceChannel(), SUPLA_CHANNELTYPE_HUMIDITYANDTEMPSENSOR);
-        }
-
-        if (!_source_Supla_element) {
-          _source_Supla_element =
-            Z2S_Core::getSuplaElementByChannelNumberAndType(
-              getSourceChannel(), SUPLA_CHANNELTYPE_HVAC);
-        }
-
-        if (_source_Supla_element) {
-          _last_source_channel = getSourceChannel();
-          _last_channel_func = getZ2SLocalChannelFunc();
-        }
-      } break;
-
-      case CALCULATED_GPM_FUNC_READ_BATTERY_LEVEL: {
-
-        uint8_t src_ch_num = getSourceChannel();
-        if (src_ch_num < Z2S_CHANNELS_MAX_NUMBER) {
-          _source_Supla_element =
-            Z2S_Core::getSuplaElementByChannelNumber(src_ch_num);
-
-          if (_source_Supla_element) {
-            _last_source_channel = src_ch_num;
-            _last_channel_func = getZ2SLocalChannelFunc();
-          }
-        }
-      } break;
-    }
+      }
+    } break;
   }
 }
 
@@ -3102,18 +3103,14 @@ void Supla::Sensor::CalculatedGPM::iterateAlways() {
                 SUPLA_CHANNELFNC_HVAC_THERMOSTAT_DIFFERENTIAL) {
               double t_main = NAN;
               double t_aux = NAN;
-              if (readThermometerChannelTemp(
-                    hvac->getMainThermometerChannelNo(), t_main) &&
-                  readThermometerChannelTemp(
-                    hvac->getAuxThermometerChannelNo(), t_aux)) {
+              if (readHvacThermometer(hvac, false, t_main) &&
+                  readHvacThermometer(hvac, true, t_aux)) {
                 temp = t_main - t_aux;
                 sensor_valid = true;
               }
             } else {
-              int16_t therm_ch = hvac->isTemperatureControlTypeAux()
-                                   ? hvac->getAuxThermometerChannelNo()
-                                   : hvac->getMainThermometerChannelNo();
-              sensor_valid = readThermometerChannelTemp(therm_ch, temp);
+              sensor_valid = readHvacThermometer(
+                hvac, hvac->isTemperatureControlTypeAux(), temp);
             }
           }
         } else if (src_ch->isStateOnline()) {
@@ -3432,31 +3429,14 @@ void Supla::Sensor::LocalVirtualThermHygroMeter::iterateAlways() {
 
     _last_refresh_ms = millis();
 
-    if ((_last_source_channel < 0xFF) && 
-        (_last_source_channel != getSourceChannel()))
-      _source_virtual_therm_hygro_meter = nullptr;
+    // looked up each time: the source channel can be removed at any time
+    Supla::Element *source = getSuplaElementByChannelNumberAndType(
+      getSourceChannel(), SUPLA_CHANNELTYPE_HUMIDITYANDTEMPSENSOR);
 
-    if (_source_virtual_therm_hygro_meter == nullptr) {
+    if (source) {
 
-      Supla::Element *element = getSuplaElementByChannelNumberAndType(
-        getSourceChannel(), SUPLA_CHANNELTYPE_HUMIDITYANDTEMPSENSOR);
-
-      if (element) {
-        _source_virtual_therm_hygro_meter = static_cast<
-          Supla::Sensor::VirtualThermHygroMeter *>(element);
-      
-        _last_source_channel = getSourceChannel();
-      }
-    }
-
-    if (_source_virtual_therm_hygro_meter) {
-
-      setTemp(
-        _source_virtual_therm_hygro_meter->getChannel()->getValueDoubleFirst(
-          ));
-      setHumi(
-        _source_virtual_therm_hygro_meter->getChannel()->getValueDoubleSecond(
-          ));
+      setTemp(source->getChannel()->getValueDoubleFirst());
+      setHumi(source->getChannel()->getValueDoubleSecond());
 
       // a restored value stays "restored" while its source is restored
       if (isValueRestored()) {

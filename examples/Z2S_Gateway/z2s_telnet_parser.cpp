@@ -16,6 +16,7 @@
 #include "z2s_auth.h"
 #include "z2s_values_snapshot.h"
 #include "z2s_diag.h"
+#include "z2s_suplan.h"
 
 namespace {
 
@@ -579,6 +580,25 @@ void cmdTrvRestore(const Args &a) {
   TOUT("\n\rThermostat heating state kept over a restart: %s%s",
        enabled ? "ON" : "OFF", a.has(0) ? " (used from the next restart)" : "");
 }
+
+#if Z2S_ENABLE_SUPLAN
+void cmdSuplan(const Args &a) {
+  if (a.has(0)) {
+    const bool on = a.is(0, "ON");
+    if (!on && !a.is(0, "OFF")) {
+      TOUT("\n\rUsage: SUPLAN [ON|OFF]");
+      return;
+    }
+    if (!Z2S_suplanSetEnabled(on)) {
+      TOUT("\n\rSaving the setting FAILED");
+      return;
+    }
+  }
+  char status[160];
+  Z2S_suplanStatusText(status, sizeof(status));
+  TOUT("\n\rSupLAN: %s", status);
+}
+#endif
 
 void cmdResetStateStorage(const Args &) {
   if (!Supla::Storage::ConfigInstance()->setUInt8(Z2S_RESET_STATE_STORAGE, 1)) {
@@ -1312,6 +1332,10 @@ const TelnetCommand TELNET_COMMANDS[] = {
    "Clear saved channel states at next boot and restart"},
   {"TRV-RESTORE", nullptr, 0, 1, 0, cmdTrvRestore, "[ON|OFF]",
    "Keep Zigbee thermostats' heating state over a planned restart"},
+#if Z2S_ENABLE_SUPLAN
+  {"SUPLAN", nullptr, 0, 1, 0, cmdSuplan, "[ON|OFF]",
+   "Direct links to other Supla devices (experimental): status, switch"},
+#endif
   {"CONFIG-INFO", nullptr, 0, 0, 0, cmdConfigInfo, "",
    "Supla config size and gateway identity state"},
   {"CONFIG-RESTORE-IDENTITY", nullptr, 2, 2,

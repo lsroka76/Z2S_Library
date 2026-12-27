@@ -68,6 +68,7 @@
 #include "z2s_link.h"
 #include "z2s_remote_link.h"
 #include "z2s_auth.h"
+#include "z2s_suplan.h"
 
 #include "z2s_devices_database.h"
 #include "z2s_devices_table.h"
@@ -1803,7 +1804,7 @@ void setup() {
     log_i("Saved channel states: %s", Z2S_stateRestoreStatusText());
   }
 
-  SuplaDevice.begin(28);
+  Z2S_suplaBegin();
 
   if (configSupla.guardState() != Z2S_ConfigGuard::OK) {
     // RAM-only placeholder identity + invalid e-mail: no registration
@@ -1966,6 +1967,7 @@ void loop() {
   }
  
   SuplaDevice.iterate();
+  Z2S_suplanLoop();
 
   if (_pairing_reconnect_pending &&
       (millis() - _pairing_reconnect_at_ms >= Z2S_PAIRING_RECONNECT_DELAY_MS)) {

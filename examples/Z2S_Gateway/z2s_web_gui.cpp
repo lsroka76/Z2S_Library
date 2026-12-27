@@ -44,6 +44,7 @@
 #include "z2s_lua_web_gui.h"
 #include "z2s_channels_export.h"
 #include "z2s_diag.h"
+#include "z2s_suplan.h"
 
 #if defined(USE_TFT_DISPLAY)
 #include "src/tft/tft_web.h"   // TFT: "TFT Display" tab + /tft editor routes
@@ -92,6 +93,7 @@ uint16_t gui_cmd_hidden_response_number;
 
 uint16_t gateway_general_info;
 uint16_t gateway_memory_info;
+#define GATEWAY_STATUS_SIZE 1200  // "Status" panel text
 uint16_t enable_gui_switcher;
 uint16_t force_config_switcher;
 uint16_t gui_start_delay_number;
@@ -918,6 +920,7 @@ void selectGuiModeCallback(BasicControl *sender, int type, void *param);
 void switchGUIBuildFlagCallback(BasicControl *sender, int type, void *param);
 #if Z2S_ENABLE_LUA
 void switchLuaEnabledCallback(BasicControl *sender, int type, void *param);
+void switchSuplanCallback(BasicControl *sender, int type, void *param);
 #endif
 void enterWifiDetailsCallback(BasicControl *sender, int type, void *param);
 void textCallback(BasicControl *sender, int type, void *param);
@@ -990,7 +993,7 @@ void editChannelMain(uint32_t update_channel_flag);
 void rebuildTuyaDevicesDatapointsList(uint8_t Tuya_device_slot);
 
 void fillGatewayGeneralnformation(char *buf, uint16_t buf_max_len = 768);
-void fillMemoryUptimeInformation(char *buf, uint16_t buf_max_len = 1024);
+void fillMemoryUptimeInformation(char *buf, uint16_t buf_max_len = GATEWAY_STATUS_SIZE);
 
 void updateActionSummary(z2s_channel_action_t &new_action);
 
@@ -1619,6 +1622,21 @@ void fillMemoryUptimeInformation(char *buf, uint16_t buf_max_len) {
 		char config_usage_buf[192] = {};
 		Z2S_configUsageHtml(config_usage_buf, sizeof(config_usage_buf));
 
+		// only when it is in use, so the status looks the same without it
+		char suplan_buf[200] = {};
+#if Z2S_ENABLE_SUPLAN
+		{
+			bool suplan_failed = false;
+			if (Z2S_suplanEnabled(&suplan_failed) || suplan_failed ||
+			    Z2S_suplanRunning()) {
+				char suplan_status[160];
+				Z2S_suplanStatusText(suplan_status, sizeof(suplan_status));
+				snprintf(suplan_buf, sizeof(suplan_buf),
+				         "<br><b><i>SupLAN:</i></b> %s", suplan_status);
+			}
+		}
+#endif
+
 		log_i("\n\rcurrent time %s\n\r", current_time_buffer);
 
 		// GUI cost: open windows and the control text buffers (str_buf),
@@ -1642,7 +1660,7 @@ void fillMemoryUptimeInformation(char *buf, uint16_t buf_max_len) {
 		  "%lu dni %02lu:%02lu:%02lu (%lu seconds)"
 		  "%s"
 		  "<br><b><i>Saved channel states:</i></b> %s"
-		  "<br><b><i>Supla config:</i></b> %s"
+		  "<br><b><i>Supla config:</i></b> %s%s"
 		  "<br><b><i>GUI:</i></b> %u window(s) open (max %u) <b>|</b> "
 		  "text buffers %lu, %lu B",
 		  ESP.getFreeHeap(), ESP.getMinFreeHeap(),
@@ -1653,6 +1671,7 @@ void fillMemoryUptimeInformation(char *buf, uint16_t buf_max_len) {
 		  Supla_uptime_s, ncp_status_buf
 		  , Z2S_stateRestoreStatusText()
 		  , config_usage_buf
+		  , suplan_buf
 		  , gui_windows, (unsigned)guiMaxWsClients()
 		  , (unsigned long)gui_str.buffers, (unsigned long)gui_str.bytes
 		);
@@ -1970,7 +1989,8 @@ static void addC6BoardInfoLabel(uint16_t parent_id) {
 
 void buildGatewayTabGUI() {
 
-	Z2S_LOCAL_BUF(char, general_purpose_gui_buffer, 1024, 1024);
+	Z2S_LOCAL_BUF(char, general_purpose_gui_buffer, GATEWAY_STATUS_SIZE,
+	              GATEWAY_STATUS_SIZE);
 
 	auto gatewaytab = ESPUI.addControl(
 	  Control::Type::Tab, empty_str, "Gateway", Control::Color::Dark,
@@ -2003,7 +2023,7 @@ void buildGatewayTabGUI() {
 
 	ESPUI.setPanelWide(gateway_general_info, true);
 
-	fillMemoryUptimeInformation(general_purpose_gui_buffer, 1024);
+	fillMemoryUptimeInformation(general_purpose_gui_buffer, GATEWAY_STATUS_SIZE);
  	
 	ESPUI.addControl(
   	Control::Type::Separator, "Status", empty_str, Control::Color::None,
@@ -2011,8 +2031,8 @@ void buildGatewayTabGUI() {
  	gateway_memory_info = ESPUI.addControl(
   	Control::Type::Label, empty_str, empty_str, Control::Color::Dark,
   	gatewaytab);
-	// Refreshed periodically from a 1024 B buffer.
-	ESPUI.reserveValue(gateway_memory_info, 1023);
+	// Refreshed periodically from a buffer of this size.
+	ESPUI.reserveValue(gateway_memory_info, GATEWAY_STATUS_SIZE - 1);
  	ESPUI.updateLabel(gateway_memory_info, general_purpose_gui_buffer);
 
 	ESPUI.setElementStyle(
@@ -2332,6 +2352,12 @@ void buildGatewayTabGUI() {
 	  Control::Type::Switcher, "Lua scripting",
 	  Z2S_LuaEngine::instance().isEnabled() ? (long)1 : (long)0,
 	  Control::Color::Dark, build_gateway_switcher, switchLuaEnabledCallback);
+#endif
+#if Z2S_ENABLE_SUPLAN
+	ESPUI.addControl(
+	  Control::Type::Switcher, "SupLAN (experimental)",
+	  Z2S_suplanEnabled() ? (long)1 : (long)0,
+	  Control::Color::Dark, build_gateway_switcher, switchSuplanCallback);
 #endif
 	addEmptyLineLabel(build_gateway_switcher);
 
@@ -6990,7 +7016,8 @@ static void refreshGatewayGeneralInfoOnChannelChange(
 
 void Z2S_updateWebGUI() {
 
-	Z2S_LOCAL_BUF(char, memory_info_gui_buffer, 1024, 1024);
+	Z2S_LOCAL_BUF(char, memory_info_gui_buffer, GATEWAY_STATUS_SIZE,
+	              GATEWAY_STATUS_SIZE);
 
 	refreshGatewayGeneralInfoOnChannelChange(memory_info_gui_buffer, 768);
 
@@ -6999,7 +7026,7 @@ void Z2S_updateWebGUI() {
 		ESPUI.WebSocket()->cleanupClients(2);
 	}*/
 	
-	fillMemoryUptimeInformation(memory_info_gui_buffer, 1024);
+	fillMemoryUptimeInformation(memory_info_gui_buffer, GATEWAY_STATUS_SIZE);
 
 	updateLabel_P(gateway_memory_info, memory_info_gui_buffer);
 	//ESPUI.updateLabel(gateway_memory_info, memory_info_gui_buffer);
@@ -8338,6 +8365,14 @@ void switchLuaEnabledCallback(BasicControl *sender, int type, void *param) {
 
 	(void)type; (void)param;
 	Z2S_LuaEngine::instance().setEnabled(sender->getValueInt() == 1);
+}
+#endif
+
+#if Z2S_ENABLE_SUPLAN
+void switchSuplanCallback(BasicControl *sender, int type, void *param) {
+
+	(void)type; (void)param;
+	Z2S_suplanSetEnabled(sender->getValueInt() == 1);
 }
 #endif
 
@@ -13097,8 +13132,9 @@ void gatewayCallback(BasicControl *sender, int type, void *param) {
 				}
 				ESPUI.updateText(gateway_solar_location_text, norm);
 
-				Z2S_LOCAL_BUF(char, solar_mem_buf, 1024, 1024);
-				fillMemoryUptimeInformation(solar_mem_buf, 1024);
+				Z2S_LOCAL_BUF(char, solar_mem_buf, GATEWAY_STATUS_SIZE,
+				              GATEWAY_STATUS_SIZE);
+				fillMemoryUptimeInformation(solar_mem_buf, GATEWAY_STATUS_SIZE);
 				updateLabel_P(gateway_memory_info, solar_mem_buf);
 			}
 			else {
