@@ -19,7 +19,12 @@
 
 #include "Z2S_local_action_handlers.h"
 
+#include <Z2S_ssl_client.h>
 #include <WiFi.h>
+#include <WiFiClient.h>
+
+ESP_SSLClient ssl_client;
+WiFiClient basic_client;
 
 
 extern bool force_leave_global_flag;
@@ -574,6 +579,13 @@ void LocalActionHandlerWithTrigger::iterateAlways() {
 void GatewayEvents::onInit() {
 
   _cyclic_event_ms = millis();
+
+  ssl_client.setInsecure();
+  ssl_client.setBufferSizes(1024 /* rx */, 512 /* tx */);
+  ssl_client.setDebugLevel(3);
+  ssl_client.setSessionTimeout(120);
+  ssl_client.setClient(&basic_client);
+  //ssl_client.setTimeout(5000);
 }
 
 /*****************************************************************************/
