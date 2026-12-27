@@ -103,7 +103,7 @@ def main() -> None:
         if isinstance(key, rsa.RSAPublicKey):
             pub = key.public_numbers()
             n, e = int_bytes(pub.n), int_bytes(pub.e)
-            # e right after n: the linker puts arrays of up to 8 bytes in RAM
+            # e right after n, in one array
             arrays.append(c_bytes(f"N{k}", n + e))
             size += len(n) + len(e)
             anchors.append(
