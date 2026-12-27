@@ -15,6 +15,7 @@
 */
 
 #include <time.h>
+#include <supla/clock/clock.h>
 
 #include "Z2S_trv_interface.h"
 
@@ -1653,6 +1654,15 @@ void Supla::Control::Z2S_TRVInterface::sendHvacTemperatureSetpoint(
     return;
 
   if (_trv_hvac->isWeeklyScheduleEnabled()) {
+
+    if (!_program_guard.synced) {
+
+      log_i(
+        "TRV setpoint %d ignored - no match with the program since the restart",
+        temperature_setpoint);
+      return;
+    }
+
     if ((abs(_trv_hvac->getTemperatureSetpointHeat() - 
         temperature_setpoint) > 40) &&
         (_trv_hvac->getCurrentProgramId() != 0)) {
@@ -1676,6 +1686,25 @@ void Supla::Control::Z2S_TRVInterface::sendHvacTemperatureSetpoint(
         
     //setTRVTemperatureSetpoint(temperature_setpoint);
   }
+}
+
+void Supla::Control::Z2S_TRVInterface::updateProgramGuard(
+  uint32_t millis_ms) {
+
+  if (!_trv_hvac || !_ready_to_send)
+    return;
+
+  int32_t hvac_setpoint = _trv_hvac->getTemperatureSetpointHeat();
+
+  //only a setpoint reported by the TRV and already handled counts
+  bool matches =
+    _trv_temperature_setpoint_updated &&
+    (_hvac_temperature_setpoint_pending_ms == 0) &&
+    ((abs(hvac_setpoint - _trv_temperature_setpoint) <= 40) ||
+     (quantizeSetpoint(hvac_setpoint) ==
+       quantizeSetpoint(_trv_temperature_setpoint)));
+
+  _program_guard.update(millis_ms, Supla::Clock::IsReady(), matches);
 }
 
 void Supla::Control::Z2S_TRVInterface::setTRVTemperatureSetpoint(
@@ -2098,6 +2127,8 @@ void Supla::Control::Z2S_TRVInterface::iterateAlways() {
   //boot sequence - every state has an attempt limit, see runInitSequence()
   if (runInitSequence(millis_ms))
     return;
+
+  updateProgramGuard(millis_ms);
 
   if (_hvac_temperature_setpoint_pending_ms && 
       ((millis_ms - _hvac_temperature_setpoint_pending_ms) > 350)) {

@@ -42,11 +42,19 @@ How it works:
 
 - The values are saved just before a planned restart: `Restart gateway` in the GUI, an update from the Update Center or Supla Cloud, `RESTART` in telnet, a restart from Supla Cloud, and entering configuration mode.
 - At the next start they are restored before local actions are set up, so a restored value doesn't trigger anything. Conditions start from the restored value.
-- A value is restored only while it is still valid: the channel's timeout keeps counting from the last real reading. A channel with no timeout keeps its restored value for at most 30 minutes, and nothing is restored after more than 24 hours off.
+- A value is restored only while it is still valid: the channel's timeout keeps counting from the last real reading. A channel with no timeout keeps its restored value for at most 65 minutes after its last reading (30 minutes before 1.9.68), and nothing is restored after more than 24 hours off.
 - A thermostat's heating state is kept for at most 10 minutes, counted from the restart. The thermostat's own report replaces it as soon as it's known, and nothing extra is sent to the thermostat. `TRV-RESTORE OFF` in [telnet](../reference/telnet.md) turns this off.
+- Since 1.9.68, the clock keeps running over a planned restart, so schedules don't wait for the Supla server.
 - Readings that were already offline or never arrived are not saved.
 
 Not covered: a power cut, a crash, and a filesystem update. After those, channels start empty as before. `RESET-STATE-STORAGE CONFIRM` in telnet starts clean on purpose: it clears the saved channel states and skips the readings too.
+
+### Thermostats in program mode
+
+Since 1.9.68, a Zigbee thermostat in program mode (weekly schedule) stays in it after a restart:
+
+- Without the time, for example after a power cut with no internet, the thermostat keeps its last temperature until the gateway gets the time from the Supla server. A window sensor assigned to it still works.
+- A temperature set on the thermostat itself is ignored until the thermostat has shown the program's temperature once, for at most 10 minutes. The gateway sends the program's temperature again. After that, a change on the thermostat switches it to manual mode, unless you turned that off in Supla Cloud. If the time comes later, the 10 minutes start again.
 
 ## Going back to an older version
 

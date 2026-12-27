@@ -19,7 +19,9 @@
  */
 /*****************************************************************************/
 
-#define Z2S_RESTORE_NO_TIMEOUT_CAP_MS   (30UL * 60UL * 1000UL)  // timeout 0
+// Channels with timeout 0. Many battery sensors report at least once an hour,
+// so allow a little more.
+#define Z2S_RESTORE_NO_TIMEOUT_CAP_MS   (65UL * 60UL * 1000UL)
 
 struct Z2S_RestoredAge {
 

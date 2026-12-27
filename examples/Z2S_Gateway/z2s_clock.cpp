@@ -48,6 +48,9 @@ Z2S_Clock::Z2S_Clock() {
       s_retained.check ==
           (OFFSET_MAGIC ^ static_cast<uint32_t>(s_retained.offset_s))) {
     s_offset_s = s_retained.offset_s;
+    // Schedules don't have to wait for the server. It is still asked for the
+    // time after the first connection.
+    isClockReady = true;
   } else {
     s_retained.magic = 0;
   }

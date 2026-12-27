@@ -19,6 +19,8 @@ namespace Supla
         virtual ~HvacBaseEE();
 
         void handleAction(int event, int action) override;
+
+        void iterateAlways() override;
         
         Supla::Control::OutputInterface *getPrimaryOutputEE();
         void setPrimaryOutputEE(Supla::Control::OutputInterface *output);
