@@ -116,6 +116,18 @@ int main(int argc, char **argv) {
     assert(type(a.ms) == "number" and a.id > 0)
   )"));
 
+  printf("-- verify\n");
+  CHECK(runLua(L, R"(
+    z2s.http({url=S.."/json", verify=true}, function(r) R.v = r end)
+    z2s.http({url=S.."/json", verify=false}, function(r) R.w = r end)
+  )"));
+  CHECK(pump(L, 10000, 2) == 2);
+  CHECK(runLua(L, R"(
+    assert(not R.v.ok and R.v.status == 0 and (R.v.body or "") == "")
+    assert(R.v.err == "verify: certificate not from a trusted CA", R.v.err)
+    assert(R.w.ok)
+  )"));
+
   printf("-- array values\n");
   CHECK(runLua(L, R"(
     z2s.http({url=P.."/hourly", json={"hourly.time","hourly.t","hourly.code","hourly.none","hourly.t.2"}},
@@ -173,6 +185,9 @@ int main(int argc, char **argv) {
     assert(bad({url=P, json={"a\0b"}}):find("json path"))
     assert(bad({url=P, json={1,2,3,4,5,6,7,8,9}}):find("json"))
     assert(bad({url=P, json=5}):find("json"))
+    assert(bad({url=S, verify="false"}):find("true or false"))
+    assert(bad({url=S, verify=1}):find("true or false"))
+    assert(bad({url=P, verify=true}):find("https"))
     assert(bad({url=P, body={}}):find("body"))
     assert(bad({url=P, body=string.rep("x", 3000)}):find("body longer"))
     assert(bad({url=P.."/"..string.rep("a", 400)}):find("URL longer"))

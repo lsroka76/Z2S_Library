@@ -8,15 +8,11 @@
 
 #include <WiFi.h>
 #include <errno.h>
+#include <memory>
 #include <lwip/netdb.h>
 #include <lwip/sockets.h>
 
-// Must match z2s_pushover.cpp, z2s_version_info.cpp, z2s_supla_tls_client.cpp
-// and Z2S_local_action_handlers.cpp: these macros change the layout of
-// ESP_SSLClient's classes, and two layouts in one program corrupt memory.
-#define SSLCLIENT_INSECURE_ONLY
-#define SSLCLIENT_HALF_DUPLEX
-#include <ESP_SSLClient.h>
+#include <Z2S_ssl_client.h>
 
 #include <ArduinoJson.h>
 
@@ -25,6 +21,7 @@
 
 #include "z2s_http_core.h"
 #include "z2s_lua_engine.h"
+#include "z2s_tls_verify.h"
 
 using namespace z2s_http;
 
@@ -40,6 +37,7 @@ constexpr uint16_t TLS_TX            = 512;
 constexpr size_t   TLS_SMALL_BLOCK   = TLS_RX_SMALL + 325 + 64;
 constexpr size_t   TLS_BIG_BLOCK     = TLS_RX_BIG + 325 + 64;
 constexpr size_t   TLS_CTX_BYTES     = 4096;
+constexpr size_t   TLS_VERIFY_BYTES  = 3200;  // validator context, only with verify
 constexpr uint8_t  MAX_REDIRECTS     = 3;
 constexpr uint8_t  BIG_HOSTS         = 4;
 
@@ -49,6 +47,7 @@ struct Req {
   uint8_t  method;
   uint8_t  npaths;
   bool     keep_body;
+  bool     verify;
   uint16_t timeout_s;
   uint16_t url_len, headers_len, body_len, paths_len;
   char     data[1];   // url \0 headers body paths (allocated longer)
@@ -357,12 +356,13 @@ class TraceClient : public Client {
 
 // Memory for one exchange: keep the Lua guard's free heap + what the
 // request needs (TLS context and the 1 KB or 16 KB record buffer).
-bool memoryFor(bool tls, bool big_tls, size_t &need_free, size_t &need_block,
+bool memoryFor(bool tls, bool verify, bool big_tls, size_t &need_free, size_t &need_block,
                size_t &free_now, size_t &largest) {
   need_free = luaGuardBytes() + 8192;
   need_block = 2048;
   if (tls) {
     need_free += TLS_CTX_BYTES + (big_tls ? TLS_BIG_BLOCK : TLS_SMALL_BLOCK) + 4096;
+    if (verify) need_free += TLS_VERIFY_BYTES;
     need_block = big_tls ? TLS_BIG_BLOCK : TLS_CTX_BYTES;
   }
   free_now = internalFree();
@@ -405,8 +405,20 @@ Outcome exchange(const Req &q, uint8_t method, bool same_origin, const Url &u,
   auto remaining = [&]() -> int32_t { return (int32_t)(deadline_ms - millis()); };
   const uint32_t started_ms = millis();
 
+  // Exists only for a request that asks for the check; freed on every return
+  std::unique_ptr<Z2S_TlsVerifier> verifier;
+  if (q.verify) {
+    if (!u.tls) { setErr(r, "verify: redirect to http:// not followed"); return Outcome::FAILED; }
+    verifier.reset(new (std::nothrow) Z2S_TlsVerifier);
+    if (!verifier) { setErr(r, "low memory (tls)"); return Outcome::FAILED; }
+    if (!verifier->begin()) {
+      setErr(r, "verify: %s", verifier->error());
+      return Outcome::FAILED;
+    }
+  }
+
   size_t need_free, need_block, free_now, largest;
-  if (!memoryFor(u.tls, big_tls, need_free, need_block, free_now, largest)) {
+  if (!memoryFor(u.tls, q.verify, big_tls, need_free, need_block, free_now, largest)) {
     setErr(r, "low memory (free %u, block %u, need %u/%u)",
            (unsigned)free_now, (unsigned)largest,
            (unsigned)need_free, (unsigned)need_block);
@@ -443,7 +455,8 @@ Outcome exchange(const Req &q, uint8_t method, bool same_origin, const Url &u,
     // request. The wrapper's setTimeout() also takes seconds, not ms.
     ssl = new (std::nothrow) BSSL_SSLClient();
     if (!ssl) { setErr(r, "low memory (tls)"); basic.stop(); return Outcome::FAILED; }
-    ssl->setInsecure();
+    if (verifier) ssl->setCertStore(verifier.get());
+    else ssl->setInsecure();
     ssl->setBufferSizes(big_tls ? TLS_RX_BIG : TLS_RX_SMALL, TLS_TX);
     ssl->setDebugLevel(0);
     ssl->setClient(&trace, true);
@@ -456,6 +469,10 @@ Outcome exchange(const Req &q, uint8_t method, bool same_origin, const Url &u,
       ssl->stop();
       delete ssl;
       basic.stop();
+      if (verifier && verifier->refused()) {
+        setErr(r, "verify: %s", verifier->error());
+        return Outcome::FAILED;
+      }
       if (!big_tls && remaining() > 0) {
         // BearSSL can't take a record larger than its buffer: a server that
         // ignores MFL fails the handshake (certificates > 1 KB). The host is
@@ -469,6 +486,10 @@ Outcome exchange(const Req &q, uint8_t method, bool same_origin, const Url &u,
       else
         setErr(r, "TLS handshake with %s failed", u.host);
       return Outcome::FAILED;
+    }
+    if (verifier && !verifier->passed()) {   // must not happen; send nothing
+      setErr(r, "verify: %s", verifier->error());
+      goto done;
     }
     // (this BearSSL copy never reports a negotiated MFL: a server without
     // MFL whose certificates fit in 1 KB is caught below at the first big
@@ -610,7 +631,8 @@ void runRequest(const Req &q, Z2S_HttpResult *r) {
       // answers fit). Without memory for 16 KB, try 1 KB rather than refuse:
       // if a big record comes, the 16 KB retry still reports low memory.
       size_t nf, nb, fr, lg;
-      if (!memoryFor(true, true, nf, nb, fr, lg) && memoryFor(true, false, nf, nb, fr, lg)) {
+      if (!memoryFor(true, q.verify, true, nf, nb, fr, lg) &&
+          memoryFor(true, q.verify, false, nf, nb, fr, lg)) {
         log_i("HTTP #%u: no memory for 16 KB TLS (free %u, block %u), trying 1 KB",
               q.id, (unsigned)fr, (unsigned)lg);
         big = false;
@@ -843,6 +865,7 @@ uint8_t Z2S_httpSubmit(const Z2S_HttpSpec &s, const char **err) {
   if (url_len >= Z2S_HTTP_URL_MAX) { *err = "URL too long"; return 0; }
   Url u;
   if (!parseUrl(s.url, u, err)) return 0;
+  if (s.verify && !u.tls) { *err = "verify needs an https:// URL"; return 0; }
   if (s.headers_len > Z2S_HTTP_HEADERS_MAX) { *err = "headers too long"; return 0; }
   if (s.body_len > Z2S_HTTP_REQ_BODY_MAX) { *err = "request body too long"; return 0; }
   if (s.method >= METHOD_COUNT) { *err = "bad method"; return 0; }
@@ -855,6 +878,7 @@ uint8_t Z2S_httpSubmit(const Z2S_HttpSpec &s, const char **err) {
   q->method      = s.method;
   q->npaths      = s.npaths;
   q->keep_body   = s.keep_body;
+  q->verify      = s.verify;
   q->timeout_s   = s.timeout_s;
   q->url_len     = (uint16_t)url_len;
   q->headers_len = (uint16_t)s.headers_len;

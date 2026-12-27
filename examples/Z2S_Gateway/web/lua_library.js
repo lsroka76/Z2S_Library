@@ -36,7 +36,26 @@ const bar=el("div",{},
   button("Save","",()=>save(false)),
   button("Save & Run","emerald",()=>save(true)),edMsg);
 bar.style.cssText="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px";
-box.replaceChildren(rows,info,listMsg,title,area,bar);
+// own CA certificates, loaded when the box is opened for the first time
+const caArea=el("textarea",{rows:8,spellcheck:false,
+  placeholder:"-----BEGIN CERTIFICATE-----"});
+const caMsg=el("span"),caFile=el("input",{type:"file",accept:".pem,.crt,.cer"});
+const caBar=el("div",{},button("Save CA","",()=>caArea.value.trim()?saveCa(caArea.value):(caMsg.textContent="Paste a certificate first")),
+  button("Remove","alizarin",()=>confirm("Remove your CA certificates?")&&saveCa("")),caFile,caMsg);
+caBar.style.cssText=bar.style.cssText;
+caMsg.style.cssText=edMsg.style.cssText;
+const ca=el("details",{},el("summary",{textContent:"HTTPS: your own CA certificate"}),
+  el("p",{textContent:"For z2s.http requests with verify = true. The common public CAs are built in. "+
+    "Add your own only for a server whose certificate you signed yourself, for example at home. "+
+    "PEM text, up to 4 KB."}),caArea,caBar);
+ca.style.marginTop="16px";
+ca.ontoggle=()=>{if(ca.open&&!ca.dataset.ready)run(loadCa);};
+caFile.onchange=async()=>{
+  const f=caFile.files[0];
+  if(f)caArea.value=await f.text();
+  caFile.value="";
+};
+box.replaceChildren(rows,info,listMsg,title,area,bar,ca);
 box.style.textAlign="left";
 
 const changed=()=>area.value!==saved;
@@ -210,6 +229,21 @@ async function save(start){
   }
   edMsg.textContent=t;
   await (start?refreshAfterStart():refresh());
+}
+
+async function loadCa(){
+  const r=await call("/api/lua/ca",{cache:"no-store"});
+  const t=await r.text();
+  if(!r.ok){caMsg.textContent=t;return;}
+  caArea.value=t;
+  ca.dataset.ready="1";
+}
+async function saveCa(text){
+  text=text.trim();
+  caMsg.textContent="Saving...";
+  const r=await call("/api/lua/ca",{method:"POST",headers:{"Content-Type":"text/x-pem"},body:text&&text+"\n"});
+  caMsg.textContent=await r.text();
+  if(r.ok&&!text)caArea.value="";
 }
 
 showTitle();

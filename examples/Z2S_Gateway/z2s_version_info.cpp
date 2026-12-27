@@ -14,11 +14,7 @@
 #include <SuplaDevice.h>
 #include <supla/device/sw_update.h>
 
-// Must match Z2S_local_action_handlers.cpp and z2s_pushover.cpp: these macros
-// change the layout of ESP_SSLClient's classes (two layouts corrupt memory).
-#define SSLCLIENT_INSECURE_ONLY
-#define SSLCLIENT_HALF_DUPLEX
-#include <ESP_SSLClient.h>
+#include <Z2S_ssl_client.h>
 
 #include <Z2S_Lua_Config.h>
 #if Z2S_ENABLE_LUA

@@ -10,8 +10,9 @@
 //
 // HTTPS uses ESP_SSLClient (BearSSL, half duplex) with a 1 KB receive buffer
 // (TLS max fragment length 1024), and a 16 KB one for servers that do not
-// negotiate MFL (remembered per host). Certificates are NOT verified
-// (SSLCLIENT_INSECURE_ONLY, the same as Pushover and the GitHub check).
+// negotiate MFL (remembered per host). Certificates are only checked for
+// requests with verify set (z2s_tls_verify.h); such a request never falls
+// back to an unchecked connection.
 
 #include <Arduino.h>
 #include <Z2S_Lua_Config.h>
@@ -49,6 +50,7 @@ struct Z2S_HttpSpec {
   size_t      paths_len;
   uint8_t     npaths;
   bool        keep_body;     // with json paths: also return r.body
+  bool        verify;        // check the server's certificate and host name
 };
 
 enum class Z2S_HttpValType : uint8_t { NIL = 0, BOOL, INT, NUMBER, STRING, ARRAY };

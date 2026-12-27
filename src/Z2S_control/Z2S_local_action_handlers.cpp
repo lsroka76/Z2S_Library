@@ -19,10 +19,7 @@
 
 #include "Z2S_local_action_handlers.h"
 
-#define SSLCLIENT_INSECURE_ONLY
-#define SSLCLIENT_HALF_DUPLEX
-
-#include <ESP_SSLClient.h>
+#include <Z2S_ssl_client.h>
 #include <WiFi.h>
 #include <WiFiClient.h>
 
