@@ -1657,6 +1657,10 @@ void Supla::Control::LocalPWM::handleAction(int event, int action) {
     increaseBrightness(step);
   }
 
+  if ((action >= Z2S_SUPLA_ACTION_SET_BRIGHTNESS_FIRST_ACTION) &&
+      (action <= Z2S_SUPLA_ACTION_SET_BRIGHTNESS_LAST_ACTION))
+    setBrightness(action - Z2S_SUPLA_ACTION_SET_BRIGHTNESS_FIRST_ACTION);
+
   /*if ((action >= Z2S_SUPLA_ACTION_SET_PWM_DUTY_PERCENTAGE_FIRST_ACTION) &&
       (action <= Z2S_SUPLA_ACTION_SET_PWM_DUTY_PERCENTAGE_LAST_ACTION)) {
 

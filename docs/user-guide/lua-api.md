@@ -141,6 +141,8 @@ Light actions with a step are given as the first ID plus the step:
 | Saturation up / down | `0x58FE` / `0x5963` | 0–100 % |
 | Warmer / cooler white | `0x5A98` / `0x5AFD` | 0–100 % |
 | Set colour temperature | `0x5B62` | value 0–100 (0 = warmest) |
+| Set white brightness (from 1.9.73) | `0x5C08` | value 0–100 |
+| Set shutter position (from 1.9.73) | `0x5C6D` | value 0–100 (100 = closed) |
 | Music mode (Tuya LED controllers) | `0x59C8` | 0–5: rock, jazz, classic, rolling, energy, spectrum |
 
 ```lua
@@ -736,6 +738,8 @@ Good to know:
 | `z2s.set_value(ch, value)` | Sets the value of a [Local virtual GPM](local-channels.md); `nil` clears it (no value) |
 | `z2s.set_humidity(ch, pct)` | Sets the humidity, 0–100 %, of a virtual thermhygrometer without a source; `nil` = not available |
 
+From 1.9.73, brightness, position and setpoint can also be set on a [remote SUPLA channel](suplan.md#switch-a-channel-of-another-device) with the source `LAN: read and control`.
+
 `z2s.set_setpoint()` works like changing the temperature in the Supla app:
 
 - **Weekly schedule:** the new temperature overrides the current program until the next one starts. If the thermostat is set to switch to manual on a temperature change, it switches to manual instead.
@@ -777,7 +781,7 @@ z2s.set_humidity(30, 48)        --             48 %
 | `z2s.set_color_brightness(ch, pct)` | Colour brightness 0–100 %; `0` turns the colour part off. Turning it on uses the last colour. |
 | `z2s.set_cct(ch, pct)` | Colour temperature 0–100 (0 = warmest, 100 = coolest), like *Set colour temperature*: applied at once when white is on, otherwise stored for the next time white is turned on. Follows the channel's *Invert colour temperature* option. |
 
-They work on Zigbee lights only (RGB, RGBCCT; `set_cct` also on dimmer channels with colour temperature). `z2s.set_brightness()` sets the white part.
+They work on Zigbee lights (RGB, RGBCCT; `set_cct` also on dimmer channels with colour temperature) and, from 1.9.73, on lights of other devices over SupLAN. `z2s.set_brightness()` sets the white part.
 
 ```lua
 z2s.set_rgb(5, 255, 80, 0)         -- orange, brightness unchanged

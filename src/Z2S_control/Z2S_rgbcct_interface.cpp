@@ -2930,6 +2930,12 @@ void Supla::Control::Z2S_RGBCCTInterface::handleAction(
     setColorTemperaturePct(getColorTemperaturePct() + 
       (action - Z2S_SUPLA_ACTION_COOLER_WITH_STEP_FIRST_ACTION));
 
+  if ((action >= Z2S_SUPLA_ACTION_SET_BRIGHTNESS_FIRST_ACTION) &&
+      (action <= Z2S_SUPLA_ACTION_SET_BRIGHTNESS_LAST_ACTION) &&
+      isDimmerSupported())
+    setDimmerBrightness(
+      action - Z2S_SUPLA_ACTION_SET_BRIGHTNESS_FIRST_ACTION);
+
   if ((action >= Z2S_SUPLA_ACTION_SET_COLOR_TEMPERATURE_FIRST_ACTION) &&
       (action <= Z2S_SUPLA_ACTION_SET_COLOR_TEMPERATURE_LAST_ACTION))
     setColorTemperaturePct(

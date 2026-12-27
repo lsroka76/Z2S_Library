@@ -180,6 +180,14 @@
 #define Z2S_SUPLA_ACTION_RAISE_USER_EVENT_FIRST_ACTION                        0x5C00
 #define Z2S_SUPLA_ACTION_RAISE_USER_EVENT_LAST_ACTION                         0x5C07
 
+//101 subactions - white brightness 0..100 %
+#define Z2S_SUPLA_ACTION_SET_BRIGHTNESS_FIRST_ACTION                          0x5C08
+#define Z2S_SUPLA_ACTION_SET_BRIGHTNESS_LAST_ACTION                           0x5C6C
+
+//101 subactions - roller shutter position 0..100 % (100 = closed)
+#define Z2S_SUPLA_ACTION_SET_POSITION_FIRST_ACTION                            0x5C6D
+#define Z2S_SUPLA_ACTION_SET_POSITION_LAST_ACTION                             0x5CD1
+
 
 /***********************************************************************************/
 

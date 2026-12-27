@@ -70,12 +70,15 @@ Choose the source `LAN: read and control`. The remote channel can then be the ta
 | --- | --- |
 | Relay, light switch, staircase timer | `TURN ON`, `TURN OFF`, `TOGGLE` |
 | Gate, garage door, door lock (impulse) | `TURN ON` or `TOGGLE` gives one impulse. `TURN OFF` does nothing |
-| Dimmer, RGB light | `TURN ON`, `TURN OFF`, `TOGGLE` |
+| Dimmer, RGB light | `TURN ON`, `TURN OFF`, `TOGGLE`; from 1.9.73 also `SET WHITE BRIGHTNESS`, `BRIGHTEN ...` and `DIM ...` (white, RGB, all; also with a step), `WARMER WHITE`, `COOLER WHITE`, `SET COLOUR TEMPERATURE` |
 | Valve | `OPEN`, `CLOSE`, `TOGGLE` |
-| Roller shutter and similar | `OPEN`, `CLOSE`, `STOP`, `MOVE UP`, `MOVE DOWN`, the `... OR STOP` actions. `TOGGLE` works as step by step |
-| Thermostat | `TURN ON`, `TURN OFF`, `TOGGLE` |
+| Roller shutter and similar | `OPEN`, `CLOSE`, `STOP`, `MOVE UP`, `MOVE DOWN`, the `... OR STOP` actions. `TOGGLE` works as step by step. From 1.9.73 also `SET SHUTTER POSITION` |
+| Thermostat | `TURN ON`, `TURN OFF`, `TOGGLE`; from 1.9.73 also `INCREASE TEMPERATURE` and `DECREASE TEMPERATURE` (0.5 °C), `SWITCH TO MANUAL MODE`, `SWITCH TO WEEKLY SCHEDULE MODE` and the toggle of both |
 
-- Brightness, position and temperature can't be set yet.
+- **In Lua**, from 1.9.73, these also work on a remote channel: `z2s.set_brightness()`, `z2s.set_rgb()`, `z2s.set_color_brightness()`, `z2s.set_cct()`, `z2s.set_position()` and `z2s.set_setpoint()`.
+- `z2s.set_rgb()` without a brightness turns a colour that is off on at 100 %, because its last brightness isn't known here. Black (0, 0, 0) isn't sent.
+- The tilt of blinds and the values of lights, shutters and thermostats on the TFT display can't be set yet.
+- A thermostat that follows a master thermostat ignores a new temperature.
 - A command is sent once. When the other device has no valid value here, for example because it is offline, the command is dropped, not sent later.
 - When the other device is also a Z2S gateway, its lights need firmware 1.9.71 or newer to be switched this way.
 
