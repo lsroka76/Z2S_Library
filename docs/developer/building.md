@@ -31,7 +31,7 @@ In the gateway builds with logs the workflow also adds `-include src/z2s_logs_bu
 - The ESP32 core and the libraries print their log lines in the short format of `src/Z2S_log.h`, without the function name. Only errors show the line number. While diagnostic mode records, it saves these lines too.
 - The debug and verbose messages of the Supla library are left out. With `DebugLevel=info` they were never printed, but their texts took up flash. With `DebugLevel=debug` or `verbose` they stay in.
 
-A build without this flag, such as one from the Arduino IDE, works the same, but is bigger.
+The TFT builds don't get this flag: they have flash to spare, and a C file of LovyanGFX doesn't compile with it. A build without the flag, such as one from the Arduino IDE, works the same, but is bigger.
 
 ### Generated headers
 

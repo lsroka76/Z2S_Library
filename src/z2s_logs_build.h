@@ -2,9 +2,9 @@
 
 // Smaller gateway builds with logs, to save flash. The workflow (unified.yml)
 // gives this file to the compiler with -include in the gateway builds with
-// logs, so it comes first in every C and C++ file: the core, the libraries
-// and the sketch. No source file includes it. A build without the -include
-// works too, it is only bigger.
+// logs, except the TFT ones, so it comes first in every C and C++ file: the
+// core, the libraries and the sketch. No source file includes it. A build
+// without the -include works too, it is only bigger.
 //
 // 1. Z2S_log.h: the core and the libraries get the short log format too.
 //    Their lines lose the function name, warnings and infos also the line

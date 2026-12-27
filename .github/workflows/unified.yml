@@ -289,9 +289,12 @@ jobs:
 
           # Gateway builds with logs: short log lines in the core and the
           # libraries too, and no SuplaDevice debug texts. C and C++ only, the
-          # assembler can't read a C header.
+          # assembler can't read a C header. Not in the TFT builds: they have
+          # flash to spare, and a C file of LovyanGFX defines its own bool,
+          # which fails after any header that includes stdbool.h.
           LOGS_INCLUDE=""
-          if [ "$SKETCH" = "Z2S_Gateway" ] && [[ "$FQBN" == *DebugLevel=* ]]; then
+          if [ "$SKETCH" = "Z2S_Gateway" ] && [[ "$FQBN" == *DebugLevel=* ]] &&
+             [[ "$FLAGS" != *USE_TFT_DISPLAY* ]]; then
             LOGS_INCLUDE=" -include '$PWD/src/z2s_logs_build.h'"
           fi
 
