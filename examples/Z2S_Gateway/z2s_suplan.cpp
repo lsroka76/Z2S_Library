@@ -156,7 +156,7 @@ bool Z2S_suplanRemoteText(uint8_t channel, char *buf, size_t size) {
 
   uint32_t cloud_id;
   uint32_t type;
-  bool     button, available;
+  bool     button, available, checking;
   const char *source;
   auto     status = Supla::ChannelAccessStatus::INVALID;
   {
@@ -168,6 +168,7 @@ bool Z2S_suplanRemoteText(uint8_t channel, char *buf, size_t size) {
     source    = remote->isServerSource() ? "server" :
                 remote->canControl() ? "LAN control" :
                 button ? "LAN button" : "LAN";
+    checking  = remote->checking();
     status    = remote->accessStatus();
     type      = remote->snapshot().type;
     available = remote->snapshot().usable();
@@ -194,6 +195,8 @@ bool Z2S_suplanRemoteText(uint8_t channel, char *buf, size_t size) {
     text = "enter the channel's Cloud ID";
   else if (!s_running)
     text = "SupLAN is off";
+  else if (checking)
+    text = "checking...";
   else if (available)
     text = value;
   else switch (status) {

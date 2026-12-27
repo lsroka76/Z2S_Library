@@ -45,11 +45,12 @@ From firmware 1.9.70, the gateway can read any channel of your Supla account for
 
 5. If the status says `approve it in Cloud`, open the device in Supla Cloud, tab `Local communication`, and approve the request. Changing the source usually needs a new approval.
 
-The status and the value are in the channel's information panel, after `Remote SUPLA channel`. Select the channel again to refresh it. The telnet command `SUPLAN` lists all remote channels.
+The status and the value are in the channel's information panel, after `Remote SUPLA channel`. After a change of the ID or the source it is refreshed once, after 4 seconds; later, select the channel again to refresh it. The telnet command `SUPLAN` lists all remote channels.
 
 | Status | Meaning |
 | --- | --- |
 | A value | The channel works |
+| `checking...` | The ID or the source was just changed |
 | `access granted, no value now` | The other device is offline, or its last value expired |
 | `access granted` | A button: ready, it has no value to show |
 | `approve it in Cloud`, `access rejected in Cloud` | Your decision in Supla Cloud |
