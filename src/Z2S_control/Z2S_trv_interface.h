@@ -25,6 +25,7 @@
 
 #include "hvac_base_ee.h"
 #include "Z2S_trv_restored_output.h"
+#include "Z2S_trv_program_guard.h"
 #include "Z2S_common.h"
 #include "Z2S_boot_ready_timer.h"
 
@@ -2079,6 +2080,8 @@ protected:
   int32_t _trv_temperature_setpoint         = 0;
   bool    _trv_temperature_setpoint_updated = false;
 
+  Z2S_TRVProgramGuard _program_guard;
+
   int32_t _trv_local_temperature         = INT32_MIN;
   int32_t _trv_last_local_temperature    = INT32_MIN;
   bool    _trv_local_temperature_updated = false;
@@ -2200,6 +2203,7 @@ protected:
   void sendTRVPing();
 
   void sendHvacTemperatureSetpoint(int32_t temperature_setpoint);
+  void updateProgramGuard(uint32_t millis_ms);
 };
 
 };  // namespace Control

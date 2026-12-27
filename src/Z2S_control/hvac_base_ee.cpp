@@ -14,6 +14,7 @@
  Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 */
 
+#include <supla/clock/clock.h>
 #include <Z2S_custom_actions_events.h>
 #include "hvac_base_ee.h"
 #include "Z2S_trv_interface.h"
@@ -47,6 +48,37 @@ Supla::Control::OutputInterface *HvacBaseEE::getPrimaryOutputEE() {
 void HvacBaseEE::setPrimaryOutputEE(Supla::Control::OutputInterface *output) {
 
   primaryOutputEE = output;
+}
+
+// Without a clock the SDK runs program 1 from 30 s after the start, whatever the
+// schedule says (and turns the thermostat off when program 1 is empty). Keep
+// the last setpoint until the clock is set. The window sensor still works.
+void HvacBaseEE::iterateAlways() {
+
+  if (isWeeklyScheduleEnabled() && !Supla::Clock::IsReady()) {
+
+    updateChannelState();  // heating state
+
+    // The window sensor works without a clock. The flag is also saved with the
+    // channel state, so it can be out of date after a restart.
+    bool window_open = false;
+    int16_t sensor_channel = getBinarySensorChannelNo();
+    if ((sensor_channel >= 0) && (sensor_channel != getChannelNumber())) {
+
+      auto sensor =
+        Supla::Element::getElementByChannelNumber(sensor_channel);
+      window_open = sensor && sensor->getChannel() &&
+                    sensor->getChannel()->isStateOnline() &&
+                    !sensor->getChannel()->getValueBool();
+    }
+    getChannel()->setHvacFlagForcedOffBySensor(window_open);
+
+    if (millis() > 30000)
+      setWeeklyScheduleClockError(true);
+    return;
+  }
+
+  HvacBase::iterateAlways();
 }
 
 void HvacBaseEE::handleAction(int event, int action) {
