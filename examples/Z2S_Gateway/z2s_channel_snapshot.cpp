@@ -86,8 +86,10 @@ static uint8_t styleFromFunction(uint32_t fnc) {
 }
 
 #if Z2S_SDK_HAS_SUPLAN
-// Channel of another SUPLA device: only shown, never switched from here
-static void readRemote(TftChSnap& s, const Z2S_Remote::Snapshot& r) {
+// Channel of another SUPLA device: shown, and with the source "LAN: read and
+// control" relays and valves can be switched
+static void readRemote(TftChSnap& s, const Z2S_Remote::Snapshot& r,
+                       bool can_control) {
   using namespace Z2S_Remote;
 
   s.kind     = TFT_CK_OTHER;   // no value yet: the type is not known
@@ -96,6 +98,8 @@ static void readRemote(TftChSnap& s, const Z2S_Remote::Snapshot& r) {
   if (!s.online) return;
 
   s.style = styleFromFunction(r.function);
+  s.readonly = !(can_control && !isShutter(r) &&
+                 (r.type == T_RELAY || r.type == T_VALVE));
   auto set = [&](uint8_t i, const char* field) {
     const Value v = read(r, field);
     if (v) setV(s, i, v.v);
@@ -178,7 +182,7 @@ static bool readChannelLocked(uint8_t ch_num, TftChSnap& s) {
 
 #if Z2S_SDK_HAS_SUPLAN
   if (auto* remote = getSupLanRemotePtr(ch_num)) {
-    readRemote(s, remote->snapshot());
+    readRemote(s, remote->snapshot(), remote->canControl());
     return true;
   }
 #endif

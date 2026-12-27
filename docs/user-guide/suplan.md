@@ -27,21 +27,23 @@ The [PI/PID and linear map functions](local-channels.md#calculated-gpm) with a t
 
 ## Remote SUPLA channel
 
-From firmware 1.9.70, the gateway can read any channel of your Supla account for its own use: in [local actions](local-actions.md), [Lua scripts](lua-api.md#reading-channels), notifications and on the TFT display. The remote channel is not a channel in Supla, like a logic gate, and it is read only: you can't switch the other device with it.
+From firmware 1.9.70, the gateway can read any channel of your Supla account for its own use: in [local actions](local-actions.md), [Lua scripts](lua-api.md#reading-channels), notifications and on the TFT display. From 1.9.71 it can also switch a channel of another device and receive the events of its buttons, directly over the local network. The remote channel is not a channel in Supla, like a logic gate.
 
-1. In Supla Cloud, open the channel you want to read and note its ID.
+1. In Supla Cloud, open the channel you want to use and note its ID.
 2. On the gateway's `Supla channels` tab, click `Add remote SUPLA channel` and select the new channel.
 3. In `PARAM(1)`, enter the ID and click `Save`.
 4. Choose the source in the function list:
 
-    | Source | What it reads | What it needs |
+    | Source | What it does | What it needs |
     | --- | --- | --- |
-    | `LAN` | A channel of another device with SupLAN on, directly | Both devices in the same network. Works without the internet once access is granted |
-    | `Server` | Any other channel of your account, also of devices without SupLAN | An internet connection |
+    | `LAN: read` | Reads a channel of another device with SupLAN on, directly | Both devices in the same network. Works without the internet once access is granted |
+    | `LAN: read and control` | The same, and switches it | As above |
+    | `LAN: button events` | Receives presses of a button (an action trigger channel) | As above |
+    | `Server: read any channel` | Reads any other channel of your account, also of devices without SupLAN | An internet connection |
 
     SupLAN must be on in this gateway for both.
 
-5. If the status says `approve it in Cloud`, open the device in Supla Cloud, tab `Local communication`, and approve the request. Each source needs its own access.
+5. If the status says `approve it in Cloud`, open the device in Supla Cloud, tab `Local communication`, and approve the request. Changing the source usually needs a new approval.
 
 The status and the value are in the channel's information panel, after `Remote SUPLA channel`. Select the channel again to refresh it. The telnet command `SUPLAN` lists all remote channels.
 
@@ -49,14 +51,36 @@ The status and the value are in the channel's information panel, after `Remote S
 | --- | --- |
 | A value | The channel works |
 | `access granted, no value now` | The other device is offline, or its last value expired |
+| `access granted` | A button: ready, it has no value to show |
 | `approve it in Cloud`, `access rejected in Cloud` | Your decision in Supla Cloud |
-| `waiting for access`, `waiting for the server` | Usually passes in a moment. If it stays with the source `LAN`, check that the other device has SupLAN on |
+| `waiting for access`, `waiting for the server` | Usually passes in a moment. If it stays with a `LAN` source, check that the other device has SupLAN on |
 | `wrong ID, or a channel of this gateway` | Use the gateway's own channels directly |
 | `SupLAN is off` | Turn it on and restart |
 
 **In actions**, it can be the source of events such as a change, turn on and turn off, and of conditions, such as above 25°. A condition uses the main value; for humidity, use the conditions with `(2ND VALUE)`. The first value after a restart or a break doesn't start any action, so a condition that already holds then works only after the value has crossed the limit again.
 
 **In Lua**, `z2s.get()` returns `nil` when there is no valid value, and `z2s.get(ch, "online")` tells whether there is one. There is no room temperature for a remote thermostat (add its thermometer instead), and no power for a remote electricity meter, only `"energy"`.
+
+### Switch a channel of another device
+
+Choose the source `LAN: read and control`. The remote channel can then be the target of local actions, of `z2s.action()` in Lua, and of a tap on the TFT display (relays and valves).
+
+| Remote channel | Actions |
+| --- | --- |
+| Relay, light switch, staircase timer | `TURN ON`, `TURN OFF`, `TOGGLE` |
+| Gate, garage door, door lock (impulse) | `TURN ON` or `TOGGLE` gives one impulse. `TURN OFF` does nothing |
+| Dimmer, RGB light | `TURN ON`, `TURN OFF`, `TOGGLE` |
+| Valve | `OPEN`, `CLOSE`, `TOGGLE` |
+| Roller shutter and similar | `OPEN`, `CLOSE`, `STOP`, `MOVE UP`, `MOVE DOWN`, the `... OR STOP` actions. `TOGGLE` works as step by step |
+| Thermostat | `TURN ON`, `TURN OFF`, `TOGGLE` |
+
+- Brightness, position and temperature can't be set yet.
+- A command is sent once. When the other device has no valid value here, for example because it is offline, the command is dropped, not sent later.
+- When the other device is also a Z2S gateway, its lights need firmware 1.9.71 or newer to be switched this way.
+
+### Buttons of another gateway
+
+Choose the source `LAN: button events` and use the remote channel as the source of actions with the events `ON CLICK 1` to `ON CLICK 5` and `ON HOLD`. SupLAN doesn't tell a long click from a short one, so both arrive as `ON CLICK`. Rotation events don't arrive.
 
 ## When the other device is missing
 

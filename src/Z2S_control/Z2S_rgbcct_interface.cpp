@@ -16,6 +16,7 @@
 
 #include "ColorFormat.h"
 #include "Z2S_rgbcct_interface.h"
+#include "Z2S_remote_action.h"
 #include "rgbhsv.h"
 
 #include <cmath>
@@ -812,6 +813,50 @@ int32_t Supla::Control::Z2S_RGBCCTInterface::handleNewValueFromServer(
 }
 
 /*****************************************************************************/
+
+#if Z2S_SDK_HAS_SUPLAN
+uint8_t Supla::Control::Z2S_RGBCCTInterface::handleRemoteAction(
+  uint32_t actionId, const uint8_t *params, size_t length) {
+
+  if (actionId != ACTION_SET_RGBW_PARAMETERS)
+    return SUPLA_RESULTCODE_ACTION_UNSUPPORTED;
+
+  const auto c = Z2S_Remote::parseLight(
+    params, length, RGBW_COMMAND_SET_WHITE_TEMPERATURE_WITHOUT_TURN_ON);
+
+  if (!c.valid) return SUPLA_RESULTCODE_INCORRECT_PARAMETERS;
+
+  if (c.command) {
+
+    TSD_SuplaChannelNewValue value = {};
+    channel.fillRawValue(value.value);
+    if (c.brightness >= 0) value.value[0] = c.brightness;
+    if (c.color_brightness >= 0) value.value[1] = c.color_brightness;
+    if (c.red >= 0) {
+      value.value[2] = c.blue;
+      value.value[3] = c.green;
+      value.value[4] = c.red;
+    }
+    value.value[5] = 0;
+    value.value[6] = c.command;
+    if (c.white_temp >= 0) value.value[7] = c.white_temp;
+    handleNewValueFromServer(&value);
+    return SUPLA_RESULTCODE_TRUE;
+  }
+
+  if (c.hasValues())
+    applyTarget(c.red, c.green, c.blue, c.color_brightness, c.brightness,
+                c.white_temp);
+  if (c.on_off == 0)
+    turnOff();
+  else if (c.on_off == 1)
+    turnOn();
+
+  return SUPLA_RESULTCODE_TRUE;
+}
+
+/*****************************************************************************/
+#endif
 
 // The app sends the full RGBW value with every slider step and keeps the
 // values it last showed for the part it is not driving. After a mode switch

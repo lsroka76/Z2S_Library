@@ -5396,10 +5396,16 @@ bool buildSupLanRemoteSourceSelectJsonPayload(
 	  "Select the source...", [&](auto add_function_option) {
 		  return add_function_option(
 							Supla::Z2S_SupLanRemote::SOURCE_LAN, 
-							"LAN: directly from the device") &&
+							"LAN: read") &&
+						 add_function_option(
+							Supla::Z2S_SupLanRemote::SOURCE_LAN_CONTROL,
+							"LAN: read and control") &&
+						 add_function_option(
+							Supla::Z2S_SupLanRemote::SOURCE_LAN_BUTTON,
+							"LAN: button events") &&
 						 add_function_option(
 							Supla::Z2S_SupLanRemote::SOURCE_SERVER, 
-							"Server: any channel of the account");
+							"Server: read any channel");
 	  });
 }
 /*****************************************************************************/

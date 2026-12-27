@@ -21,7 +21,7 @@ The label of each field tells you what it means for the selected channel. To del
 | `Add HTTP binary` | A binary sensor that calls a web address when it turns on, and repeats the call while it stays on. |
 | `Add virtual hvac` | A thermostat without its own output; its heating and cooling drive other channels through actions. |
 | `Add remote relay` / `Add remote thermometer` | A relay or thermometer of another Z2S gateway on your network. See [Channels of another gateway](#channels-of-another-gateway). |
-| `Add remote SUPLA channel` | Reads a channel of any other device on your Supla account, by its Cloud ID (since 1.9.70, needs SupLAN). See [Remote SUPLA channel](suplan.md#remote-supla-channel). |
+| `Add remote SUPLA channel` | Reads a channel of any other device on your Supla account by its Cloud ID (since 1.9.70, needs SupLAN). Can also switch it, or receive button events, over the local network (since 1.9.71). See [Remote SUPLA channel](suplan.md#remote-supla-channel). |
 | `Add virtual thermhygrometer` | A temperature and humidity channel that copies another channel. Without a source (`PARAM(3)` = `255`) a Lua script sets its values, see [Setting values](lua-api.md#setting-values). |
 | `Add calculated thermometer` | A thermometer computed from another channel: dew point, heat index (feels like), a thermostat's heating setpoint, or a Calculated GPM's settings. |
 | `Add calculated GPM` | A measurement computed from other channels, or a controller that drives a fan, heater or valve. See [Calculated GPM](#calculated-gpm). |
