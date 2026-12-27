@@ -574,7 +574,7 @@ The callback gets one table:
 | --- | --- |
 | `r.ok` | `true` for an HTTP 2xx answer with no error. |
 | `r.status` | HTTP status code, `0` if there was no answer. |
-| `r.err` | Error text, or `nil`: `"timeout"`, `"no Wi-Fi"`, `"connect to host:port failed"`, `"TLS handshake with host failed"`, `"TLS handshake with host timed out (N s)"`, `"low memory (...)"`, `"json: ..."`, `"bad response: ..."`, `"verify: ..."`. |
+| `r.err` | Error text, or `nil`: `"timeout"`, `"no Wi-Fi"`, `"connect to host:port failed"`, `"TLS handshake with host failed"`, `"TLS handshake with host timed out (N s)"`, `"low memory (...)"`, `"json: ..."`, `"bad response: ..."`, `"verify: ..."`, `"key: ..."`. |
 | `r.values` | With `json`: table of path → value (number, string, boolean, or a list). A missing value, `null` or an object gives `nil`. A path to an array gives a Lua list, counted from 1: `r.values["hourly.temperature_2m"][1]`. A `null`, object or array inside the list becomes `false`, so the positions stay right. Longer lists are cut at 384 elements (S3) or 64 (C6), texts at 512 bytes (S3) or 256 (C6). |
 | `r.body` | The body (not with `json` unless `keep_body`). Up to 2 KB (C6) or 16 KB (S3). If the Lua memory has no free block that big (C6 with a full arena), `r.body` is `nil`, `r.ok` is `false` and `r.err` says "low Lua memory: body (N B) dropped". On C6 prefer `json` paths: their values are small. |
 | `r.truncated` | `true` if the body was longer than that. |
@@ -619,7 +619,7 @@ end)
 Good to know:
 
 - **Up to 8 requests** (4 on a C6 gateway) can be queued, running or waiting for their callback. Beyond that `z2s.http()` returns `nil, "busy"`. `z2s.status("http_free")` tells how many more fit. Requests run one at a time.
-- **HTTPS checks the server's certificate only with `verify = true`.** Without it the connection is encrypted, but a device that takes over your network could read it. Use `verify` whenever you send a token or an API key.
+- **HTTPS checks the server's certificate only with `verify = true`.** Without it the connection is encrypted, but a device that takes over your network could read it. Use `verify` whenever you send a token or an API key, and [store the key outside the script](#keys-and-tokens-outside-the-script).
 - Redirects are followed up to 3 times for `GET` and `HEAD` (and after `303`). Your `headers` are only sent to the same host and port, not to a redirect target elsewhere.
 - **Memory (C6):** HTTPS uses a 1 KB TLS buffer when the server supports small TLS records (Pushover, Supla, most home servers) and 16 KB for servers that don't (many big clouds); the gateway remembers which. A request is refused with `"low memory"` rather than starve the gateway or trip the Lua memory guard. A JSON answer can be up to 8 KB on the C6 (48 KB on the S3); prefer APIs that let you pick fields. With `json`, only the values you ask for enter the script's memory.
 - Lua numbers on the gateway are 32-bit: about 7 significant digits, integers up to ±2147483647.
@@ -649,6 +649,26 @@ With `verify = true` the gateway sends nothing until it has checked that the cer
 - **Trusted CAs:** the common public ones are built in (Let's Encrypt, DigiCert, Google, GlobalSign, Amazon, Sectigo, GoDaddy, Microsoft, SSL.com, Certum).
 - **Your own CA**, for example for a server at home: open `HTTPS: your own CA certificate` at the bottom of the `Lua` tab, paste the CA certificate (PEM text, up to 4 KB, more than one is fine) and click `Save CA`. It is used from the next request on, together with the built-in ones. Save the CA's certificate, not the server's.
 - **Memory:** a checked request needs about 3 KB more RAM while it runs (up to 6 KB more with your own CA file). Scripts that don't use `verify` need nothing extra.
+
+### Keys and tokens outside the script
+
+Keep tokens and API keys out of the script. At the bottom of the `Lua` tab open `HTTPS: stored keys and tokens`, enter a name, the host the key is for and the key itself, and click `Save key`. In the script write the name in double braces, in a header or in the URL:
+
+```lua
+z2s.http({url = "https://svr1.supla.org/api/v3/channels/123?include=state",
+          headers = {Authorization = "Bearer {{supla}}"}, json = "state.temperature"}, function(r)
+  if r.ok then print(r.values["state.temperature"]) else print(r.err or r.status) end
+end)
+```
+
+- The gateway puts the key in when it sends the request. The script can't read it, and the GUI and the log never show it.
+- A key is only sent to its own host, and always with the certificate check, also without `verify = true`. An `http://` URL raises an error.
+- In a URL the key is percent-encoded for you. `{{name}}` in `body` is not replaced.
+- Errors: `key: supla is not stored`, `key: supla is for another host`, `key: can't read the stored keys`.
+- Up to 8 keys of up to 512 characters, 4 KB together. To change a key or its host, save it again under the same name.
+- **The file with the keys is not encrypted.** A partition backup contains it, and so does the gateway's flash. Don't share a backup, use a token with only the rights the script needs, and delete the token at the service if the gateway gets lost.
+- Set a [gateway password](web-gui.md) too: without one, anyone in your network can change the script.
+- From 1.9.67. Older firmware would send the text `{{supla}}` itself.
 
 ## Messages between gateways
 

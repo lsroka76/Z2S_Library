@@ -9,6 +9,8 @@
 #include "z2s_tls_verify.h"
 #include "z2s_tls_roots.h"
 #include "z2s_clock.h"
+#include "z2s_secrets.h"
+#include "z2s_secrets_core.h"
 #include <z2s_little_fs.h>
 #include <Z2S_custom_actions_events.h>
 extern "C" size_t __sanitizer_get_current_allocated_bytes(void);
@@ -136,6 +138,55 @@ int main(int argc, char **argv) {
   refused("to an untrusted server", GOOD + "/redirect-to?" + SELF + "/json", "not from a trusted CA");
   CHECK(get(PLAIN + "/json").err.find("https://") != std::string::npos);
 
+  printf("-- stored keys\n");
+  CHECK(!Z2S_secretSave("api", "localhost", "s3cret/&+ x"));
+  CHECK(!Z2S_secretSave("else", "other.example", "not-for-you"));
+  CHECK(Z2S_secretSave("bad name", "localhost", "x"));
+  CHECK(Z2S_secretSave("n", "https://localhost", "x"));
+  CHECK(Z2S_secretSave("n", "localhost", "a\r\nX: y"));
+  CHECK(Z2S_secretSave("n", "localhost", ""));
+  CHECK(Z2S_secretSave("n", "localhost", std::string(513, 'x').c_str()));
+  const char *AUTH = "Authorization: Bearer {{api}}\r\n";
+  a = get(GOOD + "/echo", false, AUTH);     // the check is on without verify
+  CHECK(a.status == 200 && a.body.find("\"auth\": \"Bearer s3cret/&+ x\"") != std::string::npos);
+  a = get(GOOD + "/echo?key={{api}}&b={{&c=}}");
+  CHECK(a.status == 200 && a.body.find("key=s3cret%2F%26%2B%20x&b={{&c=}}") != std::string::npos);
+  auto keyFails = [&](const std::string &url, const char *h, const char *want) {
+    Answer x = get(url, false, h);
+    printf("  %-34s %d '%s'\n", want, x.status, x.err.c_str());
+    CHECK(x.status <= 0 && x.body.empty() && x.err.find(want) != std::string::npos);
+  };
+  keyFails(SELF + "/echo", AUTH, "not from a trusted CA");
+  keyFails(PLAIN + "/echo", AUTH, "https://");
+  keyFails(GOOD + "/echo", "A: {{else}}\r\n", "else is for another host");
+  keyFails(GOOD + "/echo", "A: {{none}}\r\n", "none is not stored");
+  keyFails(GOOD + "/echo?k={{else}}", nullptr, "else is for another host");
+  keyFails(GOOD + "/redirect-to?" + PLAIN + "/echo", AUTH, "redirect to http://");
+  a = get(GOOD + "/redirect-to?" + EC + "/echo", false, AUTH);   // another origin: no headers
+  CHECK(a.status == 200 && a.body.find("\"auth\": null") != std::string::npos);
+  a = get(GOOD + "/redirect-to?/echo", false, AUTH);
+  CHECK(a.status == 200 && a.body.find("Bearer s3cret") != std::string::npos);
+  CHECK(!Z2S_secretSave("api", "LOCALHOST", "new"));             // replaced, case of the host ignored
+  a = get(GOOD + "/echo", false, AUTH);
+  CHECK(a.status == 200 && a.body.find("\"Bearer new\"") != std::string::npos);
+  const std::string longest(512, 'k');
+  CHECK(!Z2S_secretSave("long", "localhost", longest.c_str()));
+  a = get(GOOD + "/echo", false, "Authorization: {{long}}\r\n");
+  CHECK(a.status == 200 && a.body.find(longest) != std::string::npos);
+  keyFails(GOOD + "/echo", "A: {{long}}{{long}}{{long}}\r\n", "too long");
+  for (int k = 0; k < 5; k++) CHECK(!Z2S_secretSave(("k" + std::to_string(k)).c_str(), "h", "v"));
+  CHECK(Z2S_secretSave("k9", "h", "v"));                          // 8 are stored
+  CHECK(!Z2S_secretSave("k4", "h", "w"));
+  CHECK(Z2S_secretDelete("k9") && !Z2S_secretDelete("k4") && Z2S_secretDelete("k4"));
+  CHECK(!Z2S_secretSave("big1", "h", longest.c_str()));
+  g_files["lua_keys.z2s"] = "api\tlocalhost\n";                  // damaged line
+  keyFails(GOOD + "/echo", AUTH, "api is not stored");
+  g_fs_broken = true;
+  keyFails(GOOD + "/echo", AUTH, "can't read the stored keys");
+  g_fs_broken = false;
+  CHECK(!Z2S_secretDelete(nullptr) && !g_files.count("lua_keys.z2s") && !Z2S_secretDelete(nullptr));
+  CHECK(!Z2S_secretSave("api", "localhost", "abc"));              // for the leak check below
+
   printf("-- clock\n");
   Z2S_Clock::offset = 3650L * 86400;
   refused("ten years later", GOOD + "/json", "expired");
@@ -163,6 +214,7 @@ int main(int argc, char **argv) {
   size_t h0 = 0;
   for (int k = 0; k < 40; k++) {
     get(k % 2 ? GOOD + "/json" : OTHER + "/json");
+    get(GOOD + "/redirect?{{api}}", true, AUTH);
     if (k == 5) { delay(50); h0 = __sanitizer_get_current_allocated_bytes(); }
   }
   delay(50);
@@ -170,6 +222,7 @@ int main(int argc, char **argv) {
   printf("  heap difference after 34 more requests: %ld B\n", diff);
   CHECK(diff < 1024);
 
+  CHECK(!Z2S_secretDelete("api"));
   CHECK(Z2S_caSave("", 0) == Z2S_CaResult::OK && g_files.empty());
   CHECK(Z2S_caSave("", 0) == Z2S_CaResult::OK);
   refused("own CA removed", GOOD + "/json", "not from a trusted CA");

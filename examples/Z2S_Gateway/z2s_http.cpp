@@ -22,6 +22,8 @@
 #include "z2s_http_core.h"
 #include "z2s_lua_engine.h"
 #include "z2s_tls_verify.h"
+#include "z2s_secrets.h"
+#include "z2s_secrets_core.h"
 
 using namespace z2s_http;
 
@@ -48,6 +50,7 @@ struct Req {
   uint8_t  npaths;
   bool     keep_body;
   bool     verify;
+  bool     keys;        // {{name}} in the URL or a header: verify is set too
   uint16_t timeout_s;
   uint16_t url_len, headers_len, body_len, paths_len;
   char     data[1];   // url \0 headers body paths (allocated longer)
@@ -397,7 +400,9 @@ bool resolveHost(const char *host, IPAddress &ip) {
 // method: the request's, or GET after a redirect (then no body is sent).
 // same_origin: false after a redirect to another host/port/scheme - the
 // script's headers (Authorization, API keys) are not sent there.
-Outcome exchange(const Req &q, uint8_t method, bool same_origin, const Url &u,
+// headers: the script's headers, with stored keys put in.
+Outcome exchange(const Req &q, const char *headers, size_t headers_len,
+                 uint8_t method, bool same_origin, const Url &u,
                  uint32_t deadline_ms, bool big_tls,
                  BodyBuffer &body, ResponseParser &parser,
                  Z2S_HttpResult *r) {
@@ -520,7 +525,7 @@ Outcome exchange(const Req &q, uint8_t method, bool same_origin, const Url &u,
       snprintf(line, sizeof(line), "Content-Length: %u\r\n", (unsigned)q.body_len);
       w.put(line);
     }
-    if (same_origin) w.put(q.headers(), q.headers_len);
+    if (same_origin) w.put(headers, headers_len);
     w.put("\r\n");
     if (send_body && q.body_len) w.put(q.body(), q.body_len);
     // Push the buffered request out. Not ssl->flush(): BSSL_SSLClient's
@@ -596,6 +601,38 @@ done:
   return out;
 }
 
+// Puts the stored keys into the URL and the headers of a request that names
+// some. On an error r->err is set and nothing may be sent.
+bool putKeysIn(const Req &q, char *url, size_t url_cap, char *headers,
+               size_t headers_cap, size_t &headers_len, Z2S_HttpResult *r) {
+  using namespace z2s_secrets;
+
+  Url u;
+  const char *err = nullptr;
+  if (!parseUrl(q.url(), u, &err)) { setErr(r, "%s", err); return false; }
+
+  size_t len = 0;
+  char *keys = Z2S_secretsLoad(len, &err);
+  if (err) { setErr(r, "key: %s", err); return false; }
+
+  const char *bad = "";
+  size_t bad_len = 0, url_len = 0;
+  Expand e = expand(q.url(), q.url_len, keys, len, u.host, true, url, url_cap,
+                    url_len, bad, bad_len);
+  if (e == Expand::OK)
+    e = expand(q.headers(), q.headers_len, keys, len, u.host, false, headers,
+               headers_cap, headers_len, bad, bad_len);
+  Z2S_wipeFree(keys, len);
+
+  switch (e) {
+    case Expand::OK:         return true;
+    case Expand::NO_KEY:     setErr(r, "key: %.*s is not stored", (int)bad_len, bad); break;
+    case Expand::OTHER_HOST: setErr(r, "key: %.*s is for another host", (int)bad_len, bad); break;
+    default:                 setErr(r, "key: URL or headers too long"); break;
+  }
+  return false;
+}
+
 void runRequest(const Req &q, Z2S_HttpResult *r) {
 
   uint32_t start = millis();
@@ -603,10 +640,27 @@ void runRequest(const Req &q, Z2S_HttpResult *r) {
 
   if (WiFi.status() != WL_CONNECTED) { setErr(r, "no Wi-Fi"); return; }
 
-  char *url = static_cast<char *>(malloc(Z2S_HTTP_URL_MAX));
+  const size_t url_cap = Z2S_HTTP_URL_MAX + (q.keys ? z2s_secrets::VALUE_MAX_LEN : 0);
+  char *url = static_cast<char *>(malloc(url_cap));
   if (!url) { setErr(r, "low memory"); return; }
   strncpy(url, q.url(), Z2S_HTTP_URL_MAX - 1);
   url[Z2S_HTTP_URL_MAX - 1] = '\0';
+
+  const char *headers = q.headers();
+  size_t headers_len = q.headers_len;
+  char *key_headers = nullptr;      // the headers with stored keys in them
+  const size_t key_headers_cap = Z2S_HTTP_HEADERS_MAX + z2s_secrets::VALUE_MAX_LEN;
+  if (q.keys) {
+    key_headers = static_cast<char *>(malloc(key_headers_cap));
+    if (!key_headers) setErr(r, "low memory");
+    if (!key_headers || !putKeysIn(q, url, url_cap, key_headers, key_headers_cap,
+                                   headers_len, r)) {
+      Z2S_wipeFree(key_headers, key_headers ? key_headers_cap : 0);
+      Z2S_wipeFree(url, url_cap);
+      return;
+    }
+    headers = key_headers;
+  }
 
   const bool want_json = q.npaths > 0;
   const size_t cap = want_json ? Z2S_HTTP_JSON_SRC_MAX : Z2S_HTTP_BODY_MAX;
@@ -645,7 +699,7 @@ void runRequest(const Req &q, Z2S_HttpResult *r) {
       parser = new (std::nothrow) ResponseParser(method == HEAD);
       bodyp  = new (std::nothrow) BodyBuffer(cap, bigRealloc);
       if (!parser || !bodyp) { setErr(r, "low memory"); o = Outcome::FAILED; break; }
-      o = exchange(q, method, same_origin, u, deadline, big || attempt > 0, *bodyp, *parser, r);
+      o = exchange(q, headers, headers_len, method, same_origin, u, deadline, big || attempt > 0, *bodyp, *parser, r);
       if (attempt > 0 && o == Outcome::OK) bigHostAdd(u);
     }
     if (o == Outcome::RETRY_BIG) o = Outcome::FAILED;
@@ -660,7 +714,7 @@ void runRequest(const Req &q, Z2S_HttpResult *r) {
       if (ok) {
         delete parser;
         delete bodyp;
-        free(url);
+        if (key_headers) Z2S_wipeFree(url, strlen(url)); else free(url);
         url = next;
         if (method != HEAD) method = GET;   // 303 (and old 301/302 behaviour)
         r->err[0] = '\0';
@@ -699,7 +753,12 @@ void runRequest(const Req &q, Z2S_HttpResult *r) {
     delete bodyp;
     break;
   }
-  free(url);
+  if (key_headers) {
+    Z2S_wipeFree(key_headers, key_headers_cap);
+    Z2S_wipeFree(url, strlen(url));
+  } else {
+    free(url);
+  }
   r->ms = millis() - start;
 }
 
@@ -865,6 +924,9 @@ uint8_t Z2S_httpSubmit(const Z2S_HttpSpec &s, const char **err) {
   if (url_len >= Z2S_HTTP_URL_MAX) { *err = "URL too long"; return 0; }
   Url u;
   if (!parseUrl(s.url, u, err)) return 0;
+  const bool keys = z2s_secrets::hasPlaceholder(s.url, url_len) ||
+                    z2s_secrets::hasPlaceholder(s.headers, s.headers_len);
+  if (keys && !u.tls) { *err = "a stored key needs an https:// URL"; return 0; }
   if (s.verify && !u.tls) { *err = "verify needs an https:// URL"; return 0; }
   if (s.headers_len > Z2S_HTTP_HEADERS_MAX) { *err = "headers too long"; return 0; }
   if (s.body_len > Z2S_HTTP_REQ_BODY_MAX) { *err = "request body too long"; return 0; }
@@ -878,7 +940,8 @@ uint8_t Z2S_httpSubmit(const Z2S_HttpSpec &s, const char **err) {
   q->method      = s.method;
   q->npaths      = s.npaths;
   q->keep_body   = s.keep_body;
-  q->verify      = s.verify;
+  q->verify      = s.verify || keys;
+  q->keys        = keys;
   q->timeout_s   = s.timeout_s;
   q->url_len     = (uint16_t)url_len;
   q->headers_len = (uint16_t)s.headers_len;

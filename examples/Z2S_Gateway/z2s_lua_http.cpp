@@ -6,6 +6,7 @@
 
 #include "z2s_http.h"
 #include "z2s_http_core.h"
+#include "z2s_secrets_core.h"
 
 /*****************************************************************************/
 // z2s.http(url | {url=, method=, headers=, body=, timeout=, json=, keep_body=},
@@ -180,6 +181,9 @@ int Z2S_luaHttp(lua_State* L) {
       return luaL_error(L, "z2s.http: URL longer than %d B", (int)Z2S_HTTP_URL_MAX - 1);
     if (!z2s_http::parseUrl(spec.url, u, &uerr))
       return luaL_error(L, "z2s.http: %s", uerr);
+    if (!u.tls && (z2s_secrets::hasPlaceholder(spec.url, strlen(spec.url)) ||
+                   z2s_secrets::hasPlaceholder(spec.headers, spec.headers_len)))
+      return luaL_error(L, "z2s.http: a stored key needs an https:// URL");
     if (spec.verify && !u.tls)
       return luaL_error(L, "z2s.http: verify needs an https:// URL");
   }

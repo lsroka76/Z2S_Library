@@ -14,6 +14,8 @@
 #include "z2s_lua_engine.h"
 #include "z2s_lua_library.h"
 #include "z2s_tls_verify.h"
+#include "z2s_secrets.h"
+#include "z2s_secrets_core.h"
 #include "z2s_web_assets.h"
 
 namespace {
@@ -604,6 +606,53 @@ void handleCaBody(AsyncWebServerRequest* request, uint8_t* data, size_t len,
   memcpy(static_cast<char*>(request->_tempObject) + index, data, len);
 }
 
+// Stored keys: names and hosts, never a value.
+void handleKeyList(AsyncWebServerRequest* request) {
+  size_t      len = 0;
+  const char* err = nullptr;
+  char*       text = Z2S_secretsLoad(len, &err);
+  if (err) { request->send(500, "text/plain", err); return; }
+
+  // names and hosts only have characters that JSON takes as they are
+  constexpr size_t ITEM = z2s_secrets::NAME_MAX_LEN + z2s_http::HOST_MAX + 24;
+  constexpr size_t CAP  = 32 + z2s_secrets::MAX_KEYS * ITEM;
+  std::unique_ptr<char[]> json(new (std::nothrow) char[CAP]);
+  if (!json) {
+    Z2S_wipeFree(text, len);
+    request->send(503, "text/plain", "Not enough free gateway memory");
+    return;
+  }
+  size_t n = snprintf(json.get(), CAP, "{\"max\":%u,\"keys\":[", (unsigned)z2s_secrets::MAX_KEYS);
+  z2s_secrets::Entry e;
+  for (size_t pos = 0; text && n + ITEM + 3 <= CAP && z2s_secrets::entryAt(text, len, pos, e);
+       pos += e.line_len) {
+    n += snprintf(json.get() + n, CAP - n, "%s{\"name\":\"%.*s\",\"host\":\"%.*s\"}",
+                  pos ? "," : "", (int)e.name_len, e.name, (int)e.host_len, e.host);
+  }
+  snprintf(json.get() + n, CAP - n, "]}");
+  Z2S_wipeFree(text, len);
+  request->send(200, "application/json", json.get());
+}
+
+// Form fields, so that a key is never part of a URL
+void handleKeyAction(AsyncWebServerRequest* request) {
+  auto field = [&](const char* f) -> const char* {
+    const AsyncWebParameter* p = request->getParam(f, true);
+    return p ? p->value().c_str() : "";
+  };
+  const char* what = field("do");
+  const char* err;
+  if (!strcmp(what, "save"))           err = Z2S_secretSave(field("name"), field("host"), field("value"));
+  else if (!strcmp(what, "delete"))    err = Z2S_secretDelete(field("name"));
+  else if (!strcmp(what, "deleteall")) err = Z2S_secretDelete(nullptr);
+  else                                 err = "unknown action";
+
+  if (!err) { request->send(200, "text/plain", "OK"); return; }
+  char msg[120];
+  snprintf(msg, sizeof(msg), "Not done: %s", err);
+  request->send(400, "text/plain", msg);
+}
+
 }  // namespace
 
 void Z2S_registerLuaHttpEndpoints() {
@@ -623,6 +672,11 @@ void Z2S_registerLuaHttpEndpoints() {
   });
   // POST /api/lua/ca - replaces them, an empty body removes them
   srv->on("/api/lua/ca", HTTP_POST, handleCaSave, nullptr, handleCaBody);
+
+  // GET /api/lua/keys - names and hosts of the stored keys
+  srv->on("/api/lua/keys", HTTP_GET, handleKeyList);
+  // POST /api/lua/keys - form: do=save|delete|deleteall, name, host, value
+  srv->on("/api/lua/keys", HTTP_POST, handleKeyAction);
 
   // The script list and editor of the Lua tab
   srv->on("/lua_library.js", HTTP_GET, [](AsyncWebServerRequest* request) {

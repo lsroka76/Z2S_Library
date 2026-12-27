@@ -55,7 +55,30 @@ caFile.onchange=async()=>{
   if(f)caArea.value=await f.text();
   caFile.value="";
 };
-box.replaceChildren(rows,info,listMsg,title,area,bar,ca);
+// keys for z2s.http: the gateway lists names and hosts, never a value
+const keyRows=el("div"),keyMsg=el("span");
+const field=(label,props)=>{
+  const i=el("input",{type:"text",autocomplete:"off",spellcheck:false,...props});
+  i.style.cssText="width:100%";
+  const l=el("label",{},label,i);
+  l.style.cssText="flex:1 1 180px";
+  return [l,i];
+};
+const [keyNameBox,keyName]=field("Name",{maxLength:24,placeholder:"supla"});
+const [keyHostBox,keyHost]=field("Host",{maxLength:63,placeholder:"svr1.supla.org"});
+const [keyValueBox,keyValue]=field("Key or token",{type:"password",autocomplete:"new-password",maxLength:512});
+const keyFields=el("div",{},keyNameBox,keyHostBox,keyValueBox);
+const keyBar=el("div",{},button("Save key","",saveKey),keyMsg);
+keyFields.style.cssText=keyBar.style.cssText=bar.style.cssText;
+keyMsg.style.cssText=edMsg.style.cssText;
+const keys=el("details",{},el("summary",{textContent:"HTTPS: stored keys and tokens"}),
+  el("p",{textContent:"A script writes {{name}} in a header or in the URL of z2s.http, and the gateway puts the key in. "+
+    "A key is only sent to its host, after the certificate check. It is never shown again. "+
+    "It is not encrypted in the gateway's memory: a partition backup contains it."}),
+  keyRows,keyFields,keyBar);
+keys.style.marginTop="16px";
+keys.ontoggle=()=>{if(keys.open&&!keys.dataset.ready)run(loadKeys);};
+box.replaceChildren(rows,info,listMsg,title,area,bar,keys,ca);
 box.style.textAlign="left";
 
 const changed=()=>area.value!==saved;
@@ -229,6 +252,42 @@ async function save(start){
   }
   edMsg.textContent=t;
   await (start?refreshAfterStart():refresh());
+}
+
+async function loadKeys(){
+  const r=await call("/api/lua/keys",{cache:"no-store"});
+  if(!r.ok){
+    keyMsg.textContent=await r.text();
+    keyRows.replaceChildren(button("Delete all keys","alizarin",()=>keyAction({do:"deleteall"},"Delete all stored keys?")));
+    return;
+  }
+  const d=await r.json();
+  keys.dataset.ready="1";
+  keyRows.replaceChildren(...d.keys.map(k=>{
+    const text=el("span",{textContent:"{{"+k.name+"}} for "+k.host});
+    text.style.cssText="flex:1 1 180px;overflow-wrap:anywhere";
+    const row=el("div",{},text,button("Delete","alizarin",
+      ()=>keyAction({do:"delete",name:k.name},"Delete the key \""+k.name+"\"?")));
+    row.style.cssText="display:flex;gap:6px;align-items:center;padding:4px 0";
+    return row;
+  }));
+  if(!d.keys.length)keyRows.textContent="No keys yet.";
+}
+async function keyAction(fields,question){
+  if(question&&!confirm(question))return false;
+  keyMsg.textContent="Saving...";
+  const r=await call("/api/lua/keys",{method:"POST",body:new URLSearchParams(fields)});
+  const t=await r.text();
+  if(r.ok)await loadKeys();
+  keyMsg.textContent=t;
+  return r.ok;
+}
+async function saveKey(){
+  // a pasted address: keep the host name only
+  const host=keyHost.value.trim().replace(/^https?:\/\//i,"").replace(/[\/:?#].*$/,"");
+  keyHost.value=host;
+  if(await keyAction({do:"save",name:keyName.value.trim(),host,value:keyValue.value.trim()}))
+    keyValue.value="";
 }
 
 async function loadCa(){

@@ -17,7 +17,7 @@ Open the Update Center (`Gateway Update Center` on the `Gateway` tab) and go to 
 | `ZigBee (zb_storage)` | The Zigbee network, so paired devices stay paired. Not shown on an S3 without the C6 coprocessor. |
 | `Backup All Partitions` | All of the above, one file each |
 
-The files are named after the address you opened the GUI with, for example `192.168.1.20_spiffs_backup.bin`. Keep them somewhere safe. The `spiffs` file holds the AuthKey, which works like a password for the gateway, and the `NVS` file is enough to get past the GUI password.
+The files are named after the address you opened the GUI with, for example `192.168.1.20_spiffs_backup.bin`. Keep them somewhere safe. The `spiffs` file holds the AuthKey, which works like a password for the gateway, and the [keys stored for scripts](lua-api.md#keys-and-tokens-outside-the-script); the `NVS` file is enough to get past the GUI password.
 
 Make a new backup after bigger changes, such as pairing several devices, and before every update. The Update Center offers this by itself: before it installs a file, it asks `Backup & Update` or `Update without Backup`. Updates started from Supla Cloud can't make a backup first; see [Updates](updates.md#update-center).
 
