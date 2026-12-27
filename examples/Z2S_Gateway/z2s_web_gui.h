@@ -83,6 +83,7 @@ enum gui_commands : uint8_t {
   gui_cmd_add_virtual_hvac,
   gui_cmd_add_remote_relay,
   gui_cmd_add_remote_thermometer,
+  gui_cmd_add_suplan_remote,
   gui_cmd_add_virtual_thermhygrometer,
   gui_cmd_add_calculated_thermometer,
   gui_cmd_add_calculated_gpm,

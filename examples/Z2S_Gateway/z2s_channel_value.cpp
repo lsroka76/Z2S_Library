@@ -12,6 +12,7 @@
 
 #include <Z2S_common.h>
 #include <Z2S_control/Z2S_local_action_handlers.h>
+#include <Z2S_control/Z2S_suplan_remote.h>
 #include <Z2S_control/Z2S_trv_interface.h>
 
 #include "z2s_devices_table.h"
@@ -22,16 +23,19 @@ static bool fieldEq(const char* field, const char* literal) {
   return field && (strcmp(field, literal) == 0);
 }
 
-// hue 0..359 / saturation 0..100 of a light channel's colour (black: 0)
-static Z2S_ValSnapshot lightHueSat(const Supla::Channel* ch, bool hue) {
-  ColorRGB rgb = { ch->getValueRed() / 255.0f, ch->getValueGreen() / 255.0f,
-                   ch->getValueBlue() / 255.0f };
+// hue 0..359 / saturation 0..100 of a colour (black: 0)
+static Z2S_ValSnapshot hueSat(uint8_t r, uint8_t g, uint8_t b, bool hue) {
+  ColorRGB rgb = { r / 255.0f, g / 255.0f, b / 255.0f };
   ColorHSV hsv = rgbToHsv(rgb);
   if (hue) {
     return Z2S_ValSnapshot::makeInt(
       hsv.m_s > 0.0f ? (static_cast<int32_t>(lroundf(hsv.m_h * 360)) % 360) : 0);
   }
   return Z2S_ValSnapshot::makeInt(static_cast<int32_t>(lroundf(hsv.m_s * 100)));
+}
+
+static Z2S_ValSnapshot lightHueSat(const Supla::Channel* ch, bool hue) {
+  return hueSat(ch->getValueRed(), ch->getValueGreen(), ch->getValueBlue(), hue);
 }
 
 // After a restart the channel says "not heating" until the real state is
@@ -65,6 +69,31 @@ static Z2S_ValSnapshot controllerSetpoint(Supla::Sensor::CalculatedGPM* c) {
   return sp == INT16_MIN ? Z2S_ValSnapshot::makeNil() : Z2S_ValSnapshot::makeNum(sp * 0.01);
 }
 
+#if Z2S_SDK_HAS_SUPLAN
+static Z2S_ValSnapshot remoteValue(const Z2S_Remote::Snapshot& s,
+                                   const char* field) {
+  if (fieldEq(field, "online")) return Z2S_ValSnapshot::makeBool(s.available);
+  if (fieldEq(field, "battery") || fieldEq(field, "rssi")) return Z2S_ValSnapshot::makeNil();
+
+  using Value = Z2S_Remote::Value;
+  if (fieldEq(field, "hue") || fieldEq(field, "sat")) {
+    const Value r = read(s, "r"), g = read(s, "g"), b = read(s, "b");
+    if (!r || (s.type != Z2S_Remote::T_RGB && s.type != Z2S_Remote::T_DIMMER_RGB)) {
+      return Z2S_ValSnapshot::makeNil();
+    }
+    return hueSat(r.v, g.v, b.v, fieldEq(field, "hue"));
+  }
+
+  const Value value = read(s, field);
+  switch (value.kind) {
+    case Value::BOOL:   return Z2S_ValSnapshot::makeBool(value.v != 0);
+    case Value::INT:    return Z2S_ValSnapshot::makeInt(static_cast<int32_t>(value.v));
+    case Value::NUMBER: return Z2S_ValSnapshot::makeNum(value.v);
+    default:            return Z2S_ValSnapshot::makeNil();
+  }
+}
+#endif
+
 Z2S_ValSnapshot Z2S_readChannelValue(
     uint8_t ch_num, const char* field, int32_t phase_arg) {
 
@@ -80,6 +109,12 @@ Z2S_ValSnapshot Z2S_readChannelValue(
   if (!el) {
     return Z2S_ValSnapshot::makeNil();
   }
+
+#if Z2S_SDK_HAS_SUPLAN
+  if (auto* remote = getSupLanRemotePtr(ch_num)) {
+    return remoteValue(remote->snapshot(), field);
+  }
+#endif
 
   Supla::Channel* ch = el->getChannel();
 

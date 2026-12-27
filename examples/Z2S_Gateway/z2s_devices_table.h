@@ -35,6 +35,7 @@
 #include "z2s_web_gui.h"
 
 #include <Z2S_control/Z2S_local_action_handlers.h>
+#include <Z2S_control/Z2S_suplan_remote.h>
 
 #define Z2S_ACTIONS_MAX_NUMBER                                  0x100 //256
 #define Z2S_PUSHOVER_MESSAGES_MAX_NUMBER                        0x100 //256
@@ -694,6 +695,11 @@ void updateSuplaBatteryLevel(
   bool restore = false);
 
 Supla::LocalAction *getLocalActionPtr(uint8_t Supla_channel_number);
+
+#if Z2S_SDK_HAS_SUPLAN
+// Channel of another SUPLA device; nullptr for any other channel
+Supla::Z2S_SupLanRemote *getSupLanRemotePtr(uint8_t Supla_channel_number);
+#endif
 
 Supla::ElementWithChannelActions *getElementWithChannelActionsPtr(
   uint8_t Supla_channel_number);

@@ -772,6 +772,29 @@ constexpr LocalChannelDescriptor LOCAL_CHANNEL_REGISTRY[] = {
       });
     }
   },
+#if Z2S_SDK_HAS_SUPLAN
+  {
+    LOCAL_CHANNEL_TYPE_SUPLAN_REMOTE,
+    "Remote SUPLA channel",
+    "REMOTE SUPLA CHANNEL",
+    SUPLA_CHANNELFNC_NONE,
+    false,
+    [](uint16_t idx, z2s_device_params_t* ch, Supla::Element* el) {
+      initOrCastLocalElement<Supla::Z2S_SupLanRemote>(
+        idx, ch, el, false)->applySettings();
+    },
+    [](uint8_t slot, const LocalChannelDescriptor& d, uint32_t func, uint8_t) {
+      // no Supla channel: a number above them, like a logic gate
+      uint8_t free_id = Z2S_findFirstFreeLocalActionHandlerId();
+      auto* remote = new Supla::Z2S_SupLanRemote();
+      Z2S_setLocalChannelData(
+        remote->getZ2SCorePtr(), slot, free_id, NO_CUSTOM_CMD_SID,
+        d.default_caption, SUPLA_CHANNELFNC_NONE, 0xFF, d.type,
+        func ? func : Supla::Z2S_SupLanRemote::SOURCE_LAN, 0xFF, true);
+      remote->applySettings();
+    }
+  },
+#endif
   {
     LOCAL_CHANNEL_TYPE_GATEWAY_EVENTS,
     "Gateway events",

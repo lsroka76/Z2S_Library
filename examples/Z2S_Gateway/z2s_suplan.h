@@ -31,6 +31,10 @@ bool Z2S_suplanRunning();
 // One line of plain text for the GUI and telnet; any task.
 void Z2S_suplanStatusText(char *buf, size_t size);
 
+// State of a remote SUPLA channel (local channel type) with its value, one
+// line of plain text; any task. False = not such a channel.
+bool Z2S_suplanRemoteText(uint8_t channel, char *buf, size_t size);
+
 #endif
 
 // Instead of SuplaDevice.begin(): with SupLAN when it is switched on. If it

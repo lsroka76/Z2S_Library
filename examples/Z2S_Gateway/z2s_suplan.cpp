@@ -12,12 +12,17 @@ static constexpr uint8_t PROTO_VERSION = 28;
 #include <esp_system.h>
 
 #include <Z2S_log.h>
+#include <Z2S_control/Z2S_suplan_remote.h>
 #include <supla/protocol/protocol_layer.h>
 #include <supla/protocol/suplan_protocol.h>
 #include <supla/storage/config.h>
 #include <supla/storage/storage.h>
 #include <supla/suplan/suplan_server_identity.h>
 #include <suplan/suplan_config.h>
+#include <supla/auto_lock.h>
+
+#include "z2s_channel_value.h"
+#include "z2s_devices_table.h"
 
 // The SDK's default on the ESP32: 32 devices, 64 access entries. Memory use
 // was estimated for this one.
@@ -129,6 +134,88 @@ void Z2S_suplanStatusText(char *buf, size_t size) {
            s_socket_open ? "network port open" : "network port closed",
            (unsigned)s_remote, (unsigned)s_available,
            enabled ? "" : " (off after a restart)");
+}
+
+static void formatValue(char *buf, size_t size, const Z2S_ValSnapshot &v) {
+  switch (v.kind) {
+    case Z2S_ValKind::BOOL:
+      snprintf(buf, size, "%s", v.u.b ? "true" : "false");
+      break;
+    case Z2S_ValKind::INT:
+      snprintf(buf, size, "%ld", (long)v.u.i);
+      break;
+    case Z2S_ValKind::NUMBER:
+      snprintf(buf, size, "%.2f", v.u.f);
+      break;
+    default:
+      snprintf(buf, size, "none");
+  }
+}
+
+bool Z2S_suplanRemoteText(uint8_t channel, char *buf, size_t size) {
+
+  uint32_t cloud_id;
+  uint32_t type;
+  bool     server, available;
+  auto     status = Supla::ChannelAccessStatus::INVALID;
+  {
+    Supla::AutoLock lock(SuplaDevice.getTimerAccessMutex());
+    auto *remote = getSupLanRemotePtr(channel);
+    if (!remote) return false;
+    cloud_id  = remote->getCloudId();
+    server    = remote->isServerSource();
+    status    = remote->accessStatus();
+    type      = remote->snapshot().type;
+    available = remote->snapshot().usable();
+  }
+
+  char value[40] = "";
+  if (available) {
+    const bool energy = type == Z2S_Remote::T_EM;
+    formatValue(value, sizeof(value),
+                Z2S_readChannelValue(channel, energy ? "energy" : nullptr, 0));
+    if (type == Z2S_Remote::T_TEMP_HUMI) {
+      const size_t used = strlen(value);
+      snprintf(value + used, sizeof(value) - used, " / ");
+      formatValue(value + used + 3, sizeof(value) - used - 3,
+                  Z2S_readChannelValue(channel, "humi", 0));
+    }
+  }
+
+  using Status = Supla::ChannelAccessStatus;
+  const char *text = "access granted, no value now";
+
+  if (!cloud_id)
+    text = "enter the channel's Cloud ID";
+  else if (!s_running)
+    text = "SupLAN is off";
+  else if (available)
+    text = value;
+  else switch (status) {
+    case Status::INVALID:
+      text = "wrong ID, or a channel of this gateway";
+      break;
+    case Status::IDENTITY_UNRESOLVED:
+      text = "waiting for the server";
+      break;
+    case Status::RESOURCE_LIMIT:
+      text = "too many remote channels";
+      break;
+    case Status::PENDING_APPROVAL:
+      text = "approve it in Cloud";
+      break;
+    case Status::REJECTED:
+      text = "access rejected in Cloud";
+      break;
+    case Status::PROVISIONING:
+      text = "waiting for access";
+      break;
+    default:
+      break;
+  }
+  snprintf(buf, size, "ID %lu, %s: %s", (unsigned long)cloud_id,
+           server ? "server" : "LAN", text);
+  return true;
 }
 
 /*****************************************************************************/

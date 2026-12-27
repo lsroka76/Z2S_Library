@@ -25,6 +25,39 @@ You make links in Supla Cloud, in the settings of the channel that uses the othe
 
 The [PI/PID and linear map functions](local-channels.md#calculated-gpm) with a thermostat as the source also use its remote sensor.
 
+## Remote SUPLA channel
+
+From firmware 1.9.70, the gateway can read any channel of your Supla account for its own use: in [local actions](local-actions.md), [Lua scripts](lua-api.md#reading-channels), notifications and on the TFT display. The remote channel is not a channel in Supla, like a logic gate, and it is read only: you can't switch the other device with it.
+
+1. In Supla Cloud, open the channel you want to read and note its ID.
+2. On the gateway's `Supla channels` tab, click `Add remote SUPLA channel` and select the new channel.
+3. In `PARAM(1)`, enter the ID and click `Save`.
+4. Choose the source in the function list:
+
+    | Source | What it reads | What it needs |
+    | --- | --- | --- |
+    | `LAN` | A channel of another device with SupLAN on, directly | Both devices in the same network. Works without the internet once access is granted |
+    | `Server` | Any other channel of your account, also of devices without SupLAN | An internet connection |
+
+    SupLAN must be on in this gateway for both.
+
+5. If the status says `approve it in Cloud`, open the device in Supla Cloud, tab `Local communication`, and approve the request. Each source needs its own access.
+
+The status and the value are in the channel's information panel, after `Remote SUPLA channel`. Select the channel again to refresh it. The telnet command `SUPLAN` lists all remote channels.
+
+| Status | Meaning |
+| --- | --- |
+| A value | The channel works |
+| `access granted, no value now` | The other device is offline, or its last value expired |
+| `approve it in Cloud`, `access rejected in Cloud` | Your decision in Supla Cloud |
+| `waiting for access`, `waiting for the server` | Usually passes in a moment. If it stays with the source `LAN`, check that the other device has SupLAN on |
+| `wrong ID, or a channel of this gateway` | Use the gateway's own channels directly |
+| `SupLAN is off` | Turn it on and restart |
+
+**In actions**, it can be the source of events such as a change, turn on and turn off, and of conditions, such as above 25°. A condition uses the main value; for humidity, use the conditions with `(2ND VALUE)`. The first value after a restart or a break doesn't start any action, so a condition that already holds then works only after the value has crossed the limit again.
+
+**In Lua**, `z2s.get()` returns `nil` when there is no valid value, and `z2s.get(ch, "online")` tells whether there is one. There is no room temperature for a remote thermostat (add its thermometer instead), and no power for a remote electricity meter, only `"energy"`.
+
 ## When the other device is missing
 
 A value from another device expires after about 3 minutes. The thermostat then shows a sensor error in Supla. It doesn't show the temperature of the Zigbee valve instead, as it does with a sensor on the same gateway.

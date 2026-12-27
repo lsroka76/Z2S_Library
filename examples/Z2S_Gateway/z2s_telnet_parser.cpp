@@ -597,6 +597,10 @@ void cmdSuplan(const Args &a) {
   char status[160];
   Z2S_suplanStatusText(status, sizeof(status));
   TOUT("\n\rSupLAN: %s", status);
+  for (uint16_t ch = Z2S_CHANNELS_MAX_NUMBER;
+       ch < GATEWAY_EVENTS_CHANNEL_NUMBER; ch++)
+    if (Z2S_suplanRemoteText(ch, status, sizeof(status)))
+      TOUT("\n\r  channel %u: %s", ch, status);
 }
 #endif
 

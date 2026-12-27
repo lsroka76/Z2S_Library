@@ -10126,7 +10126,28 @@ class Z2S_Condition : public Supla::Condition {
 
 /*****************************************************************************/
 
+#if Z2S_SDK_HAS_SUPLAN
+Supla::Z2S_SupLanRemote *getSupLanRemotePtr(uint8_t Supla_channel_number) {
+
+  auto z2s_core = Z2S_Core::getZ2SCoreByChannelNumber(Supla_channel_number);
+
+  if (!z2s_core || (z2s_core->getZ2SLocalChannelType() !=
+      LOCAL_CHANNEL_TYPE_SUPLAN_REMOTE))
+    return nullptr;
+
+  return static_cast<Supla::Z2S_SupLanRemote *>(z2s_core->getZ2SElementPtr());
+}
+
+/*****************************************************************************/
+#endif
+
 Supla::LocalAction *getLocalActionPtr(uint8_t Supla_channel_number) {
+
+#if Z2S_SDK_HAS_SUPLAN
+  // the SDK sends the events of a remote channel from its handle
+  if (auto remote = getSupLanRemotePtr(Supla_channel_number))
+    return remote->getHandle();
+#endif
 
   auto Supla_element = Z2S_Core::getSuplaElementByChannelNumber(
     Supla_channel_number);
@@ -10165,6 +10186,11 @@ Supla::ElementWithChannelActions *getElementWithChannelActionsPtr(
 /*****************************************************************************/
 
 Supla::ActionHandler *getActionHandlerPtr(uint8_t Supla_channel_number) {
+
+#if Z2S_SDK_HAS_SUPLAN
+  if (getSupLanRemotePtr(Supla_channel_number))
+    return nullptr;   // read only
+#endif
 
   auto *Supla_element = Z2S_Core::getSuplaElementByChannelNumber(
     Supla_channel_number);
@@ -10423,6 +10449,30 @@ bool Z2S_add_action(
       local_action_ptr, action_handler_ptr);
     return false;
   }
+
+#if Z2S_SDK_HAS_SUPLAN
+  if (condition) {
+
+    if (auto remote = getSupLanRemotePtr(src_channel_id)) {
+
+      // The channel's type is known only when its first value arrives, and the
+      // SDK reads the value by itself then. This type gives a condition
+      // without a getter that keeps the choice of the second value.
+      Supla::Condition *Supla_condition = getSuplaCondition(
+        Supla_event, SUPLA_CHANNELTYPE_HUMIDITYANDTEMPSENSOR, threshold_1,
+        threshold_2, action_index);
+
+      if (!Supla_condition) {
+
+        log_e("unknown Supla condition (%u)- adding failed!", Supla_event);
+        return false;
+      }
+      remote->getHandle()->addAction(
+        Supla_action, action_handler_ptr, Supla::ON_CHANGE, Supla_condition);
+      return true;
+    }
+  }
+#endif
 
   if (condition) {
 
