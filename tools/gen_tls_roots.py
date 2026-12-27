@@ -103,12 +103,12 @@ def main() -> None:
         if isinstance(key, rsa.RSAPublicKey):
             pub = key.public_numbers()
             n, e = int_bytes(pub.n), int_bytes(pub.e)
-            arrays.append(c_bytes(f"N{k}", n))
-            arrays.append(c_bytes(f"E{k}", e))
+            # e right after n: the linker puts arrays of up to 8 bytes in RAM
+            arrays.append(c_bytes(f"N{k}", n + e))
             size += len(n) + len(e)
             anchors.append(
                 f"  {{{dn_ref}, BR_X509_TA_CA, {{BR_KEYTYPE_RSA, {{.rsa = "
-                f"{{(unsigned char *)N{k}, sizeof(N{k}), (unsigned char *)E{k}, sizeof(E{k})}}}}}}}},")
+                f"{{(unsigned char *)N{k}, {len(n)}, (unsigned char *)N{k} + {len(n)}, {len(e)}}}}}}}}},")
         elif isinstance(key, ec.EllipticCurvePublicKey):
             from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
             q = key.public_bytes(Encoding.X962, PublicFormat.UncompressedPoint)
