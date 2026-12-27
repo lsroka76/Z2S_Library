@@ -185,7 +185,8 @@ z2s.http(url | {url=, method=, headers={}, body=, json={paths}, keep_body=, time
   Texts cut at 512 B S3 / 256 C6. Max 8 requests pending, C6 4 ("busy"),
   timeout 1..30 s (default 10), body max 2 KB C6 / 8 KB S3, JSON answer max 8 KB C6 / 48 KB S3. verify=true checks the
   certificate and host name and never falls back (1.9.67+, older firmware ignores it; https:// only, r.err
-  "verify: ..."): use it with every token or API key. Never call it on every tick1.
+  "verify: ..."): use it with every token or API key.
+  Keys: {{name}} in headers or url = key stored on the Lua tab for that host (1.9.67+; forces verify, not in body). Never call it on every tick1.
 z2s.urlencode(s) -> string     percent-encodes a value for a URL query
 z2s.send(to, name, value [, cb(ok, err)]) -> true | nil, err   message to another Z2S gateway in
   the local network; to = IP or mDNS name, name 1..31 B, value number/string (128 B)/bool/nil.

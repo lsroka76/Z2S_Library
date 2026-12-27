@@ -19,7 +19,7 @@ BSSL_DEF=""
 SOAK=${1:-50}
 mkdir -p "$W/obj/lua" "$W/srv" "$W/src"
 cp "$HERE"/src/* "$W/src/"
-cp "$G"/z2s_http.cpp "$G"/z2s_http.h "$G"/z2s_http_core.h "$G"/z2s_lua_http.cpp "$G"/z2s_lua_http.h "$G"/z2s_tls_*.h "$G"/z2s_tls_verify.cpp "$W/src/"
+cp "$G"/z2s_http.cpp "$G"/z2s_http.h "$G"/z2s_http_core.h "$G"/z2s_lua_http.cpp "$G"/z2s_lua_http.h "$G"/z2s_tls_*.h "$G"/z2s_tls_verify.cpp "$G"/z2s_secrets* "$W/src/"
 SAN="-O1 -g -fsanitize=address,undefined"
 
 if [ ! -f "$W/obj/libbssl.a" ]; then
@@ -39,10 +39,10 @@ if [ ! -f "$W/obj/liblua.a" ]; then
 fi
 INC="-I$W/src -I$HERE/shim -I$R/src -I$L/supla-device/src -I$L/ArduinoJson/src -I$L/ESP_SSLClient/src"
 DEF="-DESP32 -DZ2S_ENABLE_LUA=1 -DZ2S_LUA_LEAN=1"
-g++ -std=gnu++17 $SAN -w $DEF $INC "$W/src/sim.cpp" "$W/src/z2s_http.cpp" "$W/src/z2s_tls_verify.cpp" "$W/obj/libbssl.a" -lpthread -o "$W/sim"
-g++ -std=gnu++17 $SAN -w $DEF $INC "$W/src/luasim.cpp" "$W/src/z2s_lua_http.cpp" "$W/src/z2s_http.cpp" "$W/src/z2s_tls_verify.cpp" \
+g++ -std=gnu++17 $SAN -w $DEF $INC "$W/src/sim.cpp" "$W/src/z2s_http.cpp" "$W/src/z2s_tls_verify.cpp" "$W/src/z2s_secrets.cpp" "$W/obj/libbssl.a" -lpthread -o "$W/sim"
+g++ -std=gnu++17 $SAN -w $DEF $INC "$W/src/luasim.cpp" "$W/src/z2s_lua_http.cpp" "$W/src/z2s_http.cpp" "$W/src/z2s_tls_verify.cpp" "$W/src/z2s_secrets.cpp" \
   "$W/obj/liblua.a" "$W/obj/libbssl.a" -lpthread -o "$W/luasim"
-g++ -std=gnu++17 $SAN -w $DEF $INC "$W/src/verify.cpp" "$W/src/z2s_http.cpp" "$W/src/z2s_tls_verify.cpp" "$W/obj/libbssl.a" -lpthread -o "$W/verify"
+g++ -std=gnu++17 $SAN -w $DEF $INC "$W/src/verify.cpp" "$W/src/z2s_http.cpp" "$W/src/z2s_tls_verify.cpp" "$W/src/z2s_secrets.cpp" "$W/obj/libbssl.a" -lpthread -o "$W/verify"
 
 cd "$W/srv"
 [ -f rsa.crt ] || openssl req -x509 -newkey rsa:2048 -nodes -keyout rsa.key -out rsa.crt -days 30 -subj "/CN=localhost" 2>/dev/null

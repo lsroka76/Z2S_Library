@@ -188,6 +188,8 @@ int main(int argc, char **argv) {
     assert(bad({url=S, verify="false"}):find("true or false"))
     assert(bad({url=S, verify=1}):find("true or false"))
     assert(bad({url=P, verify=true}):find("https"))
+    assert(bad({url=P, headers={A="{{k}}"}}):find("stored key"))
+    assert(bad({url=P.."/?k={{k}}"}):find("stored key"))
     assert(bad({url=P, body={}}):find("body"))
     assert(bad({url=P, body=string.rep("x", 3000)}):find("body longer"))
     assert(bad({url=P.."/"..string.rep("a", 400)}):find("URL longer"))
