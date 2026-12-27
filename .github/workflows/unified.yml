@@ -287,12 +287,20 @@ jobs:
             LIB_ARGS=(--library=.)
           fi
 
+          # Gateway builds with logs: short log lines in the core and the
+          # libraries too, and no SuplaDevice debug texts. C and C++ only, the
+          # assembler can't read a C header.
+          LOGS_INCLUDE=""
+          if [ "$SKETCH" = "Z2S_Gateway" ] && [[ "$FQBN" == *DebugLevel=* ]]; then
+            LOGS_INCLUDE=" -include '$PWD/src/z2s_logs_build.h'"
+          fi
+
           # Same defines for C, C++ and assembler: a define that changes a
           # struct shared by .c and .cpp files (TsrpcParams, Lua config) must
           # be seen by both, or their layouts differ.
           arduino-cli compile "./examples/$SKETCH" -b "$FQBN" -e "${LIB_ARGS[@]}" \
-            --build-property "compiler.cpp.extra_flags=$FLAGS" \
-            --build-property "compiler.c.extra_flags=$FLAGS" \
+            --build-property "compiler.cpp.extra_flags=$FLAGS$LOGS_INCLUDE" \
+            --build-property "compiler.c.extra_flags=$FLAGS$LOGS_INCLUDE" \
             --build-property "compiler.S.extra_flags=$FLAGS"
 
           OUT="./examples/$SKETCH/build/esp32.esp32.$CHIP"

@@ -15,7 +15,8 @@
 //
 // Applies to every file that includes this header (directly or through
 // ZigbeeGateway.h, Z2S_common.h or Z2S_ESPUI.h). Other libraries and the
-// core keep their own format. The log level still comes from
+// core keep their own format, except in the gateway builds with logs made by
+// the workflow (z2s_logs_build.h). The log level still comes from
 // CORE_DEBUG_LEVEL (the DebugLevel board option): below a level the macros
 // stay as the core defines them (empty).
 // Define Z2S_LOG_CORE_FORMAT to get the core's format back.
