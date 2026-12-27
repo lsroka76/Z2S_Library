@@ -112,6 +112,7 @@ class Stream : public Print {
   virtual int read() = 0;
   virtual int peek() = 0;
   void setTimeout(unsigned long ms) { _timeout = ms; }
+  size_t readBytes(char *b, size_t n) { return readBytes((uint8_t *)b, n); }
   size_t readBytes(uint8_t *b, size_t n) { size_t k = 0; while (k < n) { int c = read(); if (c < 0) break; b[k++] = (uint8_t)c; } return k; }
  protected:
   unsigned long _timeout = 1000;

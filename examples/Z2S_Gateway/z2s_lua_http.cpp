@@ -102,6 +102,15 @@ int Z2S_luaHttp(lua_State* L) {
     spec.keep_body = lua_toboolean(L, -1);
     lua_pop(L, 1);
 
+    // only true/false: verify = "false" or 0 would count as true in Lua, and
+    // a typo here must never turn the check off
+    if (lua_getfield(L, 1, "verify") != LUA_TNIL) {
+      if (!lua_isboolean(L, -1))
+        return luaL_error(L, "z2s.http: verify must be true or false");
+      spec.verify = lua_toboolean(L, -1);
+    }
+    lua_pop(L, 1);
+
     if (lua_getfield(L, 1, "headers") != LUA_TNIL) {
       if (!lua_istable(L, -1)) return luaL_error(L, "z2s.http: headers must be a table");
       lua_pushnil(L);
@@ -171,6 +180,8 @@ int Z2S_luaHttp(lua_State* L) {
       return luaL_error(L, "z2s.http: URL longer than %d B", (int)Z2S_HTTP_URL_MAX - 1);
     if (!z2s_http::parseUrl(spec.url, u, &uerr))
       return luaL_error(L, "z2s.http: %s", uerr);
+    if (spec.verify && !u.tls)
+      return luaL_error(L, "z2s.http: verify needs an https:// URL");
   }
 
   // callbacks of requests that will never be delivered (dropped results)

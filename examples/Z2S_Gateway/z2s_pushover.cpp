@@ -7,11 +7,7 @@
 
 #include <WiFi.h>
 
-// Must match Z2S_local_action_handlers.cpp: these macros change the layout of
-// ESP_SSLClient's classes, and two layouts in one program corrupt memory.
-#define SSLCLIENT_INSECURE_ONLY
-#define SSLCLIENT_HALF_DUPLEX
-#include <ESP_SSLClient.h>
+#include <Z2S_ssl_client.h>
 #include <supla/network/network.h>
 
 #include "z2s_devices_table.h"

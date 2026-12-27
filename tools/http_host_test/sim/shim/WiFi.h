@@ -18,6 +18,7 @@ class WiFiClient : public Client {
   ~WiFiClient() override { stop(); }
   int connect(IPAddress ip, uint16_t port) override { return connect(ip.toString().c_str(), port, 5000); }
   int connect(const char *host, uint16_t port) override { return connect(host, port, 5000); }
+  int connect(IPAddress ip, uint16_t port, int32_t ms) { return connect(ip.toString().c_str(), port, ms); }
   int connect(const char *host, uint16_t port, int32_t timeout_ms) {
     stop();
     addrinfo hints{}, *res = nullptr;

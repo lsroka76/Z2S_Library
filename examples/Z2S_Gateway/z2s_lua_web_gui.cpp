@@ -13,6 +13,7 @@
 #include "Z2S_ESPUI.h"
 #include "z2s_lua_engine.h"
 #include "z2s_lua_library.h"
+#include "z2s_tls_verify.h"
 #include "z2s_web_assets.h"
 
 namespace {
@@ -554,11 +555,74 @@ void Z2S_buildLuaWebGUI() {
   Z2S_loopLuaWebGUI(true);
 }
 
+namespace {
+
+// The user's own CA certificates for z2s.http({verify = true}).
+// The body is collected in _tempObject, which the request frees.
+void handleCaSave(AsyncWebServerRequest* request) {
+  const char* pem = static_cast<const char*>(request->_tempObject);
+  const size_t len = request->contentLength();
+  size_t count = 0;
+  Z2S_CaResult r;
+  if (len > Z2S_CA_FILE_MAX) r = Z2S_CaResult::TOO_BIG;
+  else if (len && !pem)      r = Z2S_CaResult::NO_MEMORY;
+  else                       r = Z2S_caSave(pem ? pem : "", len, &count);
+
+  char msg[96];
+  int  code = 400;
+  switch (r) {
+    case Z2S_CaResult::OK:
+      code = 200;
+      if (len) snprintf(msg, sizeof(msg), "Saved, certificates: %u", (unsigned)count);
+      else     snprintf(msg, sizeof(msg), "Removed");
+      break;
+    case Z2S_CaResult::TOO_BIG:
+      code = 413;
+      snprintf(msg, sizeof(msg), "Not saved: longer than %u B", (unsigned)Z2S_CA_FILE_MAX);
+      break;
+    case Z2S_CaResult::NOT_A_CA:
+      snprintf(msg, sizeof(msg), "Not saved: this is not a CA certificate in PEM format");
+      break;
+    case Z2S_CaResult::NO_MEMORY:
+      code = 503;
+      snprintf(msg, sizeof(msg), "Not saved: not enough free gateway memory");
+      break;
+    default:
+      code = 500;
+      snprintf(msg, sizeof(msg), "Not saved: the file system refused");
+      break;
+  }
+  request->send(code, "text/plain", msg);
+}
+
+void handleCaBody(AsyncWebServerRequest* request, uint8_t* data, size_t len,
+                  size_t index, size_t total) {
+  if (total > Z2S_CA_FILE_MAX) return;                 // answered with 413
+  if (index == 0 && !request->_tempObject)
+    request->_tempObject = calloc(1, total + 1);
+  if (!request->_tempObject || index + len > total) return;
+  memcpy(static_cast<char*>(request->_tempObject) + index, data, len);
+}
+
+}  // namespace
+
 void Z2S_registerLuaHttpEndpoints() {
   AsyncWebServer* srv = ESPUI.WebServer();
   if (s_routes_registered || !srv) {
     return;
   }
+
+  // GET /api/lua/ca - the own CA certificates (PEM, empty when there are none)
+  srv->on("/api/lua/ca", HTTP_GET, [](AsyncWebServerRequest* request) {
+    size_t      len = 0;
+    const char* err = nullptr;
+    char*       pem = Z2S_caLoad(len, &err);
+    if (err) request->send(500, "text/plain", err);
+    else     request->send(200, "text/plain", pem ? pem : "");   // copies the text
+    free(pem);
+  });
+  // POST /api/lua/ca - replaces them, an empty body removes them
+  srv->on("/api/lua/ca", HTTP_POST, handleCaSave, nullptr, handleCaBody);
 
   // The script list and editor of the Lua tab
   srv->on("/lua_library.js", HTTP_GET, [](AsyncWebServerRequest* request) {
