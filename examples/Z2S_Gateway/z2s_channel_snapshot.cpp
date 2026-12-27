@@ -15,6 +15,9 @@
 #include <Z2S_common.h>
 #include <Z2S_control/Z2S_local_action_handlers.h>
 #include <Z2S_control/Z2S_rgbcct_interface.h>
+#include <Z2S_control/Z2S_suplan_remote.h>
+
+#include "z2s_devices_table.h"
 
 static constexpr uint8_t NO_CHANNEL = 0xFF;
 
@@ -82,6 +85,77 @@ static uint8_t styleFromFunction(uint32_t fnc) {
   }
 }
 
+#if Z2S_SDK_HAS_SUPLAN
+// Channel of another SUPLA device: only shown, never switched from here
+static void readRemote(TftChSnap& s, const Z2S_Remote::Snapshot& r) {
+  using namespace Z2S_Remote;
+
+  s.kind     = TFT_CK_OTHER;   // no value yet: the type is not known
+  s.readonly = true;
+  s.online   = r.usable();
+  if (!s.online) return;
+
+  s.style = styleFromFunction(r.function);
+  auto set = [&](uint8_t i, const char* field) {
+    const Value v = read(r, field);
+    if (v) setV(s, i, v.v);
+    return v && v.v > 0;
+  };
+
+  switch (r.type) {
+    case T_RELAY:
+      s.kind = isShutter(r) ? TFT_CK_SHUTTER : TFT_CK_RELAY;
+      if (s.kind == TFT_CK_SHUTTER) {
+        set(0, nullptr);
+        s.on = (s.v_valid & 1) && s.v[0] < 100;   // "on" = not fully closed
+      } else {
+        s.on = r.value[0] != 0;
+      }
+      break;
+    case T_VALVE:       s.kind = TFT_CK_VALVE;  s.on = r.value[0] == 0; break;
+    case T_BINARY:      s.kind = TFT_CK_BINARY; s.on = r.value[0] != 0; break;
+    case T_THERMOMETER: s.kind = TFT_CK_THERMOMETER; set(0, nullptr);   break;
+    case T_TEMP_HUMI:
+      s.kind = TFT_CK_TEMP_HUMI;
+      set(0, nullptr);
+      set(1, "humi");
+      break;
+    case T_PRESSURE:    s.kind = TFT_CK_PRESSURE; set(0, nullptr); break;
+    case T_DIMMER:      s.kind = TFT_CK_DIMMER; s.on = set(0, nullptr); break;
+    case T_RGB:         s.kind = TFT_CK_RGB;    s.on = set(0, nullptr); break;
+    case T_DIMMER_RGB:
+      s.kind = TFT_CK_DIMMER_RGB;
+      s.on   = set(0, nullptr);
+      s.on   = set(1, "color") || s.on;
+      break;
+    case T_HVAC:
+      s.kind = TFT_CK_HVAC;
+      set(1, nullptr);
+      set(2, "cool");
+      s.hvac_mode     = r.value[1];
+      s.on            = s.hvac_mode != SUPLA_HVAC_MODE_OFF &&
+                        s.hvac_mode != SUPLA_HVAC_MODE_NOT_SET;
+      s.hvac_heating  = read(r, "heating").v != 0;
+      s.hvac_cooling  = read(r, "cooling").v != 0;
+      s.hvac_schedule = load<uint16_t>(r, 6) & HVAC_SCHEDULE;
+      break;
+    default: {
+      // the rest as a plain number; its unit is only in Cloud
+      const bool energy = r.type == T_EM;
+      const Value v = read(r, energy ? "energy" : nullptr);
+      if (!v) break;
+      s.kind = TFT_CK_GPM;
+      setV(s, 0, v.v);
+      s.precision = v.kind == Value::INT || r.type == T_COUNTER ? 0 : 2;
+      if (energy) strlcpy(s.unit_after, "kWh", sizeof(s.unit_after));
+      if (r.type == T_HUMIDITY || r.type == T_CONTAINER) {
+        strlcpy(s.unit_after, "%", sizeof(s.unit_after));
+      }
+    }
+  }
+}
+#endif
+
 // ----------------------------------------------------------------------------
 // channel snapshot (caller holds the TimerAccessMutex)
 // ----------------------------------------------------------------------------
@@ -101,6 +175,13 @@ static bool readChannelLocked(uint8_t ch_num, TftChSnap& s) {
   }
 
   Supla::Channel* ch = el ? el->getChannel() : nullptr;
+
+#if Z2S_SDK_HAS_SUPLAN
+  if (auto* remote = getSupLanRemotePtr(ch_num)) {
+    readRemote(s, remote->snapshot());
+    return true;
+  }
+#endif
 
   // Logic gate: local element without a Supla channel
   if (!ch) {

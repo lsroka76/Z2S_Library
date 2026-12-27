@@ -96,6 +96,7 @@ The `Download channels list (CSV)` link on the `Supla channels` tab lists every 
 | Dimmer + RGB (RGBCCT) | Brightness | `"color"`, `"cct"`, `"r"`, `"g"`, `"b"`, `"hue"` (0–359), `"sat"` (0–100), `"mode"` |
 | Thermostat | Heating setpoint, °C | `"temperature"` (or `"temp"`): measured room temperature (since 1.9.62; older versions return the setpoint); `"cool"`: cooling setpoint; `"mode"`: mode number; `"heating"`, `"cooling"`: `true` while it heats or cools (since 1.9.55); `"valve"`: valve opening 0–100 % (since 1.9.56) |
 | Electricity meter | Power, W | `"voltage"` (V), `"current"` (A), `"freq"` (Hz), `"energy"` or `"fwd_energy"` (kWh), `"rvr_energy"` (kWh, returned) |
+| Remote SUPLA channel (since 1.9.70) | As the same kind of channel above; see [its limits](suplan.md#remote-supla-channel) | |
 | Logic gate | Output, boolean | `"mask"` or `"value"`: input bits; `"pins"`: number of inputs |
 
 `"mode"` of a light: `0` = off, `1` = white on, `2` = colour on (white and colour are never on together).

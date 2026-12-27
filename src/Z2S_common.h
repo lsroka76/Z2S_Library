@@ -94,6 +94,8 @@
 
 #define LOCAL_CHANNEL_TYPE_REMOTE_RELAY                         0x10
 #define LOCAL_CHANNEL_TYPE_REMOTE_THERMOMETER                   0x11
+// channel of another SUPLA device, by its Cloud ID (Z2S_suplan_remote.h)
+#define LOCAL_CHANNEL_TYPE_SUPLAN_REMOTE                        0x12
 
 #define LOCAL_CHANNEL_TYPE_VIRTUAL_BUTTON                       0x20
 

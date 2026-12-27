@@ -1,0 +1,64 @@
+#ifndef Z2S_SUPLAN_REMOTE_H_
+#define Z2S_SUPLAN_REMOTE_H_
+
+#include <Z2S_sdk_features.h>
+
+#if Z2S_SDK_HAS_SUPLAN
+
+#include <supla/channels/remote_channel.h>
+
+#include "Z2S_local_action_handlers.h"
+#include "Z2S_remote_value.h"
+
+namespace Supla {
+
+// Local element that reads a channel of another SUPLA device by its Cloud ID.
+// Not a channel in Supla, like a logic gate: usable in actions, Lua,
+// notifications and on the display. Read only.
+//
+// Everything here runs in the loop task, except snapshot() and
+// accessStatus(): the SDK's view of a remote channel must not be read from
+// another task, so each loop pass copies it.
+class Z2S_SupLanRemote : public LocalActionHandler, public Z2S_Core {
+
+ public:
+
+  // saved as the local channel function
+  enum Source : uint8_t { SOURCE_LAN = 1, SOURCE_SERVER = 2 };
+
+  Z2S_SupLanRemote();
+  ~Z2S_SupLanRemote();
+
+  uint32_t getCloudId() { return getZ2SChannel()->user_data_1; }
+  bool isServerSource() { return getZ2SLocalChannelFunc() == SOURCE_SERVER; }
+
+  // Saves and uses it. false = not a possible ID (0 = none).
+  bool setCloudId(uint32_t cloud_id);
+
+  // After the ID or the source changed. Actions stay.
+  void applySettings();
+
+  // Sends the events; conditions are added to it too.
+  ChannelHandle *getHandle();
+
+  // Caller holds SuplaDevice's TimerAccessMutex, or is the loop task.
+  const Z2S_Remote::Snapshot &snapshot() const { return _snapshot; }
+
+  ChannelAccessStatus accessStatus() const { return _status; }
+
+  void iterateAlways() override;
+  void handleAction(int event, int action) override;
+
+ private:
+  void replaceHandle(ChannelHandle *handle);
+
+  ChannelHandle *_handle = nullptr;
+  Z2S_Remote::Snapshot _snapshot;
+  volatile ChannelAccessStatus _status = ChannelAccessStatus::INVALID;
+  uint32_t _status_ms = 0;
+};
+
+}  // namespace Supla
+
+#endif  // Z2S_SDK_HAS_SUPLAN
+#endif  // Z2S_SUPLAN_REMOTE_H_

@@ -58,7 +58,7 @@ Telnet itself is not encrypted – use it only in your own network.
 | `STATE-STORAGE` | | Were the saved channel states restored at the last boot? |
 | `RESET-STATE-STORAGE` | `CONFIRM` | Clear the saved channel states at the next boot and restart – all channels start from defaults once, and the last sensor readings are not kept over this restart |
 | `TRV-RESTORE` | `[ON\|OFF]` | Keep the heating state and valve opening of Zigbee thermostats over a planned restart (on by default, since 1.9.56). `OFF` works from the next restart |
-| `SUPLAN` | `[ON\|OFF]` | Direct links to other Supla devices in the local network (experimental, off by default, since 1.9.69): show the status, or switch it for the next restart |
+| `SUPLAN` | `[ON\|OFF]` | Direct links to other Supla devices in the local network (experimental, off by default, since 1.9.69): show the status and the remote SUPLA channels, or switch it for the next restart |
 | `CONFIG-INFO` | | Size of the Supla settings file (and what it is made of) and the state of the gateway's identity |
 | `CONFIG-RESTORE-IDENTITY` | `guid authkey CONFIRM` | Write a GUID and AuthKey (32 hex digits each, e.g. from a backup) and restart |
 | `CONFIG-NEW-IDENTITY` | `CONFIRM` | Only when the identity is locked: make a new one – the gateway registers as a new device in Supla Cloud |

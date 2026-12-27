@@ -3178,6 +3178,13 @@ void buildChannelsTabGUI() {
 	  Control::Color::Dark, lah_panel, addLocalChannelCallback,
 	  (void *)gui_cmd_add_remote_thermometer);
 
+#if Z2S_ENABLE_SUPLAN
+	ESPUI.addControl(
+	  Control::Type::Button, empty_str, "Add remote SUPLA channel",
+	  Control::Color::Dark, lah_panel, addLocalChannelCallback,
+	  (void *)gui_cmd_add_suplan_remote);
+#endif
+
 	ESPUI.addControl(
 	  Control::Type::Button, empty_str, "Add virtual thermhygrometer",
 	  Control::Color::Dark, lah_panel, addLocalChannelCallback,
@@ -5379,6 +5386,24 @@ bool buildRemoteThermometerLocalFunctionsSelectJsonPayload(
 	  });
 }
 /*****************************************************************************/
+
+#if Z2S_ENABLE_SUPLAN
+bool buildSupLanRemoteSourceSelectJsonPayload(
+  int32_t selected_value, uint16_t selector_id) {
+
+	return buildSelectJsonPayloadGeneric(
+	  selected_value, 1, &selector_id,
+	  "Select the source...", [&](auto add_function_option) {
+		  return add_function_option(
+							Supla::Z2S_SupLanRemote::SOURCE_LAN, 
+							"LAN: directly from the device") &&
+						 add_function_option(
+							Supla::Z2S_SupLanRemote::SOURCE_SERVER, 
+							"Server: any channel of the account");
+	  });
+}
+/*****************************************************************************/
+#endif
 
 bool buildCalculatedThermometerLocalFunctionsSelectJsonPayload(
   int32_t selected_value, uint16_t selector_id) {
@@ -7681,6 +7706,28 @@ void Z2S_loopWebGUI() {
 				break;
 
 
+#if Z2S_ENABLE_SUPLAN
+			case gui_cmd_add_suplan_remote: {
+
+				int16_t new_channel_slot = addZ2SDeviceLocalActionHandler(
+					LOCAL_CHANNEL_TYPE_SUPLAN_REMOTE,
+					Supla::Z2S_SupLanRemote::SOURCE_LAN);
+
+				if (new_channel_slot >= 0) {
+
+					ESPUI.updateLabel(
+						lah_status_label, Z2S_suplanRunning() ?
+						"The remote SUPLA channel has been added. Select it above and "
+						"enter its Cloud ID." :
+						"The remote SUPLA channel has been added. It works only with "
+						"SupLAN on (Gateway tab).");
+
+					addGUICommand(gui_cmd_sort_channels_selectors, new_channel_slot);
+				}
+			} break;
+#endif
+
+
 			case gui_cmd_add_virtual_hvac:
 				{
 
@@ -8961,7 +9008,7 @@ void updateChannelInfoLabel(
 
 	log_i("z2s_channel ieee addr %s", ieee_addr_str);
 
-	char logic_operator_desc[64] = "No special functions";
+	char logic_operator_desc[80] = "No special functions";
 	
 	if (z2s_channel.local_channel_type == LOCAL_CHANNEL_TYPE_ACTION_HANDLER) {
 		
@@ -8983,6 +9030,15 @@ void updateChannelInfoLabel(
 				vrelay->getFunctionName());
 		}
 	}
+#if Z2S_ENABLE_SUPLAN
+	else if (z2s_channel.local_channel_type ==
+					 LOCAL_CHANNEL_TYPE_SUPLAN_REMOTE) {
+
+		Z2S_suplanRemoteText(
+			z2s_channel.Supla_channel, logic_operator_desc,
+			sizeof(logic_operator_desc));
+	}
+#endif
 
 	snprintf_P(
 	  general_purpose_gui_buffer, 896, 
@@ -9062,6 +9118,31 @@ void updateChannelInfoLabel(
 					ESPUI.updateControlLabel(param_2_text, working_str_ptr);
 					ESPUI.updateNumber(param_2_text, z2s_core->getLogicPinsNumber());
 				}
+
+#if Z2S_ENABLE_SUPLAN
+				if (z2s_channel.local_channel_type == 
+						LOCAL_CHANNEL_TYPE_SUPLAN_REMOTE) {
+
+					enableChannelTimings(0);
+					enableControlStyle(local_channel_function_selector, true);
+
+					if (sort_local_function_selector) {
+
+						buildSupLanRemoteSourceSelectJsonPayload(
+							z2s_channel.local_channel_func, 
+							local_channel_function_selector);
+					}
+					ESPUI.updateSelect(
+						local_channel_function_selector, z2s_channel.local_channel_func);
+
+					enableChannelParams(1);
+
+					char *working_str_ptr = 
+						"Enter the ID of the channel in Supla Cloud (0 = none)";
+					ESPUI.updateControlLabel(param_1_text, working_str_ptr);
+					ESPUI.updateNumber(param_1_text, z2s_channel.user_data_1);
+				}
+#endif
 
 				if (z2s_channel.local_channel_type == LOCAL_CHANNEL_TYPE_REMOTE_RELAY) {
 
@@ -11553,6 +11634,17 @@ void editChannelMain(uint32_t update_channel_flag) {
 						}
 						updateChannelInfoLabel(channel_slot, false);
 					} 
+#if Z2S_ENABLE_SUPLAN
+					else if (z2s_core->getZ2SLocalChannelType() ==
+					         LOCAL_CHANNEL_TYPE_SUPLAN_REMOTE) {
+
+						z2s_core->setZ2SLocalChannelFunc(local_channel_function);
+						if (auto *remote = getSupLanRemotePtr(
+								z2s_core->getZ2SChannelNumber()))
+							remote->applySettings();
+						updateChannelInfoLabel(channel_slot, false);
+					}
+#endif
 					else {
 						z2s_core->setZ2SLocalChannelFunc(local_channel_function);
 					}
@@ -11606,6 +11698,22 @@ void editChannelMain(uint32_t update_channel_flag) {
 
 								saveRemoteAddressData(channel_slot);
 							break;
+
+
+#if Z2S_ENABLE_SUPLAN
+							case LOCAL_CHANNEL_TYPE_SUPLAN_REMOTE: {
+
+								auto *remote = getSupLanRemotePtr(
+									z2s_core->getZ2SChannelNumber());
+								const char *id_cstr = 
+									ESPUI.getControl(param_1_text)->getValueCstr();
+
+								if (remote && id_cstr)
+									remote->setCloudId(strtoul(id_cstr, nullptr, 10));
+
+								updateChannelInfoLabel(channel_slot, false);
+							} break;
+#endif
 
 
 							case LOCAL_CHANNEL_TYPE_HTTP_BINARY: {

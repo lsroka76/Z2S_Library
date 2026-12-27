@@ -11,6 +11,7 @@
 #include <supla/sensor/virtual_binary.h>
 #include <Z2S_control/Z2S_local_action_handlers.h>
 #include <Z2S_control/Z2S_remote_relay.h>
+#include <Z2S_control/Z2S_suplan_remote.h>
 #include <Z2S_control/Z2S_virtual_relay.h>
 #include <Z2S_control/virtual_output_interface.h>
 #include <Z2S_sensor/Z2S_remote_thermometer.h>
