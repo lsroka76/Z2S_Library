@@ -1253,6 +1253,8 @@ bool isNumber(String &str) {
 
 /*****************************************************************************/
 
+static const char local_channel_text[] = "Local channel";
+
 const char *getSuplaChannelTypeName(int32_t channelType) {
 
 	switch (channelType) {
@@ -1289,6 +1291,8 @@ const char *getSuplaChannelTypeName(int32_t channelType) {
 			return "General Purpose Meter";
 		case SUPLA_CHANNELTYPE_ACTIONTRIGGER:
 			return "Action Trigger";
+		case SUPLA_CHANNELTYPE_LOCALCHANNEL:
+			return local_channel_text;
 		case -1:
 			return "Undefined Supla channel type";
 		default:
@@ -9046,6 +9050,10 @@ void updateChannelInfoLabel(
 	}
 #endif
 
+	// not from a Zigbee device
+	const bool is_local = (z2s_channel.local_channel_type != 0) &&
+		!z2s_core->hasZbDevice();
+
 	snprintf_P(
 	  general_purpose_gui_buffer, 896, 
 		"<meta charset=\"UTF-8\">"
@@ -9060,7 +9068,8 @@ void updateChannelInfoLabel(
 		"<b><i>ZB device</b></i> %s (%s::%s)<br>"
 		"<b><i>%s</b></i> %u <b>| <i>dc</b></i> 0x%016llX (%s) [[%u]]",
 	  ieee_addr_str, z2s_channel.short_addr, z2s_channel.endpoint,
-	  z2s_channel.cluster_id, getZ2SDeviceDescName(z2s_channel.model_id),
+	  z2s_channel.cluster_id, is_local ?
+			local_channel_text : getZ2SDeviceDescName(z2s_channel.model_id),
 	  z2s_channel.model_id, z2s_channel.Supla_channel,
 	  z2s_channel.Supla_secondary_channel, 
 		getSuplaChannelTypeName(z2s_channel.Supla_channel_type), 
@@ -9070,7 +9079,8 @@ void updateChannelInfoLabel(
 	  z2s_channel.user_data_flags, z2s_channel.user_data_1,
 	  z2s_channel.user_data_2, z2s_channel.user_data_3, z2s_channel.user_data_4,
 	  z2s_channel.extended_data_type, 
-		z2s_core->getZbDeviceLocalName(), (z2s_channel.local_channel_type == 0) ? 
+		is_local ? local_channel_text : z2s_core->getZbDeviceLocalName(),
+		(z2s_channel.local_channel_type == 0) ?
 			z2s_core->getZbDeviceManufacturerName() : 
 			getZ2SDeviceLocalActionHandlerTypeName(&z2s_channel),
 	  (z2s_channel.local_channel_type == 0) ? z2s_core->getZbDeviceModelName() : 

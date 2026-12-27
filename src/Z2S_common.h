@@ -2716,6 +2716,8 @@ uint16_t getRollerShutterPostCmdPingDelayS() {
       return 0xFF;
   }
   
+  bool hasZbDevice() const { return _z2s_device != nullptr; }
+
   const char *getZbDeviceManufacturerName() {
 
     if (_z2s_device)
