@@ -24,6 +24,15 @@ The workflow passes the same flags to `compiler.cpp.extra_flags`, `compiler.c.ex
 - `Z2S_Lua_Unity.c` is C, so `-DZ2S_ENABLE_LUA=1` given to C++ only fails at link time.
 - `SUPLA_DISABLE_LOGS` changes the size of the SRPC parameters in `srpc.c` (C). Given to C++ only, as in 1.8.36 and 1.8.37, the two halves disagree and the gateway can't talk to Supla. `src/z2s_srpc_layout_check.*` now stops such a build at link time.
 
+### Shorter logs in the builds with logs
+
+In the gateway builds with logs the workflow also adds `-include src/z2s_logs_build.h` (with its full path) to the C and C++ flags, to save flash:
+
+- The ESP32 core and the libraries print their log lines in the short format of `src/Z2S_log.h`, without the function name. Only errors show the line number. While diagnostic mode records, it saves these lines too.
+- The debug and verbose messages of the Supla library are left out. With `DebugLevel=info` they were never printed, but their texts took up flash. With `DebugLevel=debug` or `verbose` they stay in.
+
+The TFT builds don't get this flag: they have flash to spare, and a C file of LovyanGFX doesn't compile with it. A build without the flag, such as one from the Arduino IDE, works the same, but is bigger.
+
 ### Generated headers
 
 Two headers are made from other files, and the workflow checks that they are up to date before compiling:
