@@ -2451,6 +2451,28 @@ void Supla::Control::Z2S_TRVInterface::iterateAlways() {
           if (_trv_external_sensor_changed)
             _trv_last_external_sent = INT32_MIN;
 
+          //sensor on another device (SupLAN): no channel number here
+          switch (_remote_sensor.update(
+                    millis_ms, _trv_hvac->getMainThermometerChannelNo() < 0,
+                    hvacLastTemperature != INT16_MIN)) {
+
+            case Z2S_TRVRemoteSensor::INPUT_OFF:
+
+              log_w("TRV 0x%04X: no value from the remote sensor - "
+                    "the valve uses its own", _short_addr);
+              sendTRVExternalSensorInput(false);
+            break;
+
+            case Z2S_TRVRemoteSensor::INPUT_ON:
+
+              log_i("TRV 0x%04X: external sensor is back", _short_addr);
+              sendTRVExternalSensorInput(true);
+              _trv_last_external_sent = INT32_MIN;
+            break;
+
+            default: break;
+          }
+
           if ((hvacLastTemperature != INT16_MIN) &&
               ((_trv_last_external_sent == INT32_MIN) ||
                (abs(hvacLastTemperature - _trv_last_external_sent) >= 10) ||
@@ -2470,6 +2492,8 @@ void Supla::Control::Z2S_TRVInterface::iterateAlways() {
       }
     } else {
       
+      _remote_sensor.clear();
+
       log_i("\n\r_trv_fixed_temperature_calibration %ld"
             "\n\r_trv_temperature_calibration %ld"
             "\n\r_trv_fixed_temperature_calibration_updated %u",

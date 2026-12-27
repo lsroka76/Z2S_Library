@@ -27,7 +27,13 @@ The [PI/PID and linear map functions](local-channels.md#calculated-gpm) with a t
 
 ## When the other device is missing
 
-A value from another device expires after about 3 minutes. The thermostat then shows a sensor error. It doesn't switch to the temperature of the Zigbee valve by itself, as it does with a sensor on the same gateway.
+A value from another device expires after about 3 minutes. The thermostat then shows a sensor error in Supla. It doesn't show the temperature of the Zigbee valve instead, as it does with a sensor on the same gateway.
+
+A Zigbee valve keeps its mode and setpoint, and heats by its own sensor until the value returns:
+
+- Valves that the gateway calibrates with the external sensor get their calibration cleared.
+- Sonoff and Aqara valves are switched to their own sensor after 5 minutes without a value, and back when it returns.
+- Bosch and Danfoss valves can't be switched this way. The gateway stops sending the temperature, and the valve decides when to use its own sensor.
 
 ## Status
 
