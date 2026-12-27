@@ -646,6 +646,10 @@ void Supla::Control::Z2S_RollerShutter::handleAction(int event, int action) {
       close();
     } break;
   }
+
+  if ((action >= Z2S_SUPLA_ACTION_SET_POSITION_FIRST_ACTION) &&
+      (action <= Z2S_SUPLA_ACTION_SET_POSITION_LAST_ACTION))
+    setTargetPosition(action - Z2S_SUPLA_ACTION_SET_POSITION_FIRST_ACTION);
 }
 
 /*****************************************************************************/

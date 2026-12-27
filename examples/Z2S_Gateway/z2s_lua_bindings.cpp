@@ -20,6 +20,7 @@
 #include <Z2S_custom_actions_events.h>
 #include <Z2S_control/Z2S_local_action_handlers.h>
 #include <Z2S_control/Z2S_rgbcct_interface.h>
+#include <Z2S_control/Z2S_remote_action.h>
 #include <Z2S_solar.h>
 
 #include "z2s_devices_table.h"
@@ -347,6 +348,18 @@ void Z2S_LuaBridge::drainCommands() {
   }
 }
 
+// Channel of another SUPLA device (SupLAN). false = ch is not one.
+static bool setRemote(uint8_t ch, Z2S_Remote::Op op, int32_t a, int16_t b = 0) {
+#if Z2S_SDK_HAS_SUPLAN
+  if (auto* remote = getSupLanRemotePtr(ch)) {
+    if (!remote->send(op, a, b))
+      log_w("[LUA] remote ch %u: not possible with its source", ch);
+    return true;
+  }
+#endif
+  return false;
+}
+
 void Z2S_LuaBridge::execAction(uint8_t ch, uint32_t native_action_id) {
   Supla::ActionHandler* handler = getActionHandlerPtr(ch);
   if (!handler) {
@@ -376,6 +389,7 @@ void Z2S_LuaBridge::execSetPin(uint8_t gate_ch, uint8_t pin, uint8_t sub_op) {
 
 void Z2S_LuaBridge::execSetBrightness(uint8_t ch, uint8_t pct) {
   if (pct > 100) pct = 100;
+  if (setRemote(ch, Z2S_Remote::OP_BRIGHTNESS, pct)) return;
 
   Supla::Element* el   = Z2S_Core::getSuplaElementByChannelNumber(ch);
   Z2S_Core*       core = Z2S_Core::getZ2SCoreByChannelNumber(ch);
@@ -420,6 +434,7 @@ static Supla::Control::Z2S_RGBCCTInterface* luaLightElement(
 }
 
 void Z2S_LuaBridge::execSetRGB(uint8_t ch, uint32_t rgb, uint8_t color_pct) {
+  if (setRemote(ch, Z2S_Remote::OP_RGB, rgb, color_pct)) return;
   auto* light = luaLightElement(ch, false);
   if (!light) {
     log_w("[LUA] set_rgb ignored: ch %u is not a Zigbee RGB light", ch);
@@ -430,6 +445,7 @@ void Z2S_LuaBridge::execSetRGB(uint8_t ch, uint32_t rgb, uint8_t color_pct) {
 }
 
 void Z2S_LuaBridge::execSetColorBrightness(uint8_t ch, uint8_t pct) {
+  if (setRemote(ch, Z2S_Remote::OP_COLOR_BRIGHTNESS, pct)) return;
   auto* light = luaLightElement(ch, false);
   if (!light) {
     log_w("[LUA] set_color_brightness ignored: ch %u is not a Zigbee RGB light",
@@ -440,6 +456,7 @@ void Z2S_LuaBridge::execSetColorBrightness(uint8_t ch, uint8_t pct) {
 }
 
 void Z2S_LuaBridge::execSetCCT(uint8_t ch, uint8_t pct) {
+  if (setRemote(ch, Z2S_Remote::OP_CCT, pct)) return;
   auto* light = luaLightElement(ch, true);
   if (!light) {
     log_w("[LUA] set_cct ignored: ch %u is not a Zigbee light", ch);
@@ -500,6 +517,7 @@ void Z2S_LuaBridge::execSetHumidity(uint8_t ch, uint32_t float_bits) {
 
 void Z2S_LuaBridge::execSetPosition(uint8_t ch, uint8_t pct) {
   if (pct > 100) pct = 100;
+  if (setRemote(ch, Z2S_Remote::OP_POSITION, pct)) return;
 
   Supla::Element* el = Z2S_Core::getSuplaElementByChannelNumber(ch);
   if (!el || !el->getChannel()) return;
@@ -524,6 +542,9 @@ void Z2S_LuaBridge::execSetPosition(uint8_t ch, uint8_t pct) {
 //    to store a manual setpoint without switching on, so nothing is stored.
 void Z2S_LuaBridge::execSetTemperature(uint8_t ch, int16_t heat, int16_t cool,
                                        bool keep_off, bool setpoint_only) {
+  if (setRemote(ch, keep_off ? Z2S_Remote::OP_SETPOINT_KEEP_OFF
+                             : Z2S_Remote::OP_SETPOINT, heat, cool)) return;
+
   // z2s.set_temperature(): a local virtual thermhygrometer without a source
   auto* vth = setpoint_only ? nullptr : luaFreeVirtualTH(ch);
   if (vth) {

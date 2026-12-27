@@ -638,6 +638,15 @@ inline constexpr Supla_action_type_t Supla_actions [] PROGMEM = {
 		.Supla_action_name = "SET BLUE (CLEAR RED AND GREEN)",
 		.max_subactions_number = 0 },
 
+	{ .Supla_action_id = (Supla::Action)Z2S_SUPLA_ACTION_SET_BRIGHTNESS_FIRST_ACTION,
+		.Supla_action_name = "SET WHITE BRIGHTNESS (USE SUBACTION 0-100)",
+		.max_subactions_number = 101 },
+
+	{ .Supla_action_id = (Supla::Action)Z2S_SUPLA_ACTION_SET_POSITION_FIRST_ACTION,
+		.Supla_action_name = "SET SHUTTER POSITION (USE SUBACTION 0-100, "
+		  "100 = CLOSED)",
+		.max_subactions_number = 101 },
+
 	{ .Supla_action_id = (Supla::Action)Z2S_SUPLA_ACTION_WARMER_WITH_STEP_FIRST_ACTION,
 		.Supla_action_name = "WARMER WHITE WITH STEP (USE SUBACTION 0-100)",
 		.max_subactions_number = 101 },

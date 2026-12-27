@@ -55,19 +55,31 @@ class Z2S_SupLanRemote : public LocalActionHandler, public Z2S_Core {
   bool checking() const { return _status_ms == 0; }
 
   void iterateAlways() override;
-  // From any task: the command is sent in the next loop pass
+  // From any task: the command is sent in the next loop pass. a, b: see Op.
+  // false = not with this source, or too many commands.
+  bool send(Z2S_Remote::Op op, int32_t a = 0, int16_t b = 0);
   void handleAction(int event, int action) override;
 
  private:
   void replaceHandle(ChannelHandle *handle);
-  void sendCommand(Z2S_Remote::Op op);
 
-  static constexpr uint8_t QUEUE_SIZE = 4;
-  Z2S_Remote::Op _queue[QUEUE_SIZE] = {};
+  struct Request {
+    Z2S_Remote::Op op;
+    int16_t        b;
+    int32_t        a;
+  };
+  void sendCommand(const Request &request);
+
+  static constexpr uint8_t QUEUE_SIZE = 8;
+  Request _queue[QUEUE_SIZE] = {};
   volatile uint8_t _queued = 0;
 
   ChannelHandle *_handle = nullptr;
   Z2S_Remote::Snapshot _snapshot;
+  // the value after the last command, for the next relative one
+  static constexpr uint32_t EXPECTED_MS = 1500;
+  Z2S_Remote::Snapshot _expected;
+  uint32_t _expected_ms = 0;
   volatile ChannelAccessStatus _status = ChannelAccessStatus::INVALID;
   volatile uint32_t _status_ms = 0;
 };

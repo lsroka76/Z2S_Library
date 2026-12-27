@@ -41,6 +41,7 @@ CHECK_ACTION(OPEN, OPEN);
 CHECK_ACTION(CLOSE, CLOSE);
 CHECK_ACTION(SHUT, SHUT);
 CHECK_ACTION(REVEAL, REVEAL);
+CHECK_ACTION(SHUT_PARTIALLY, SHUT_PARTIALLY);
 CHECK_ACTION(TURN_ON, TURN_ON);
 CHECK_ACTION(TURN_OFF, TURN_OFF);
 CHECK_ACTION(SET_RGBW, SET_RGBW_PARAMETERS);
@@ -58,15 +59,26 @@ CHECK_ACTION(HVAC_SET, HVAC_SET_PARAMETERS);
 
 static_assert(Z2S_Remote::M_NOT_SET == SUPLA_HVAC_MODE_NOT_SET &&
               Z2S_Remote::M_OFF == SUPLA_HVAC_MODE_OFF &&
-              Z2S_Remote::M_CMD_TURN_ON == SUPLA_HVAC_MODE_CMD_TURN_ON,
+              Z2S_Remote::M_CMD_TURN_ON == SUPLA_HVAC_MODE_CMD_TURN_ON &&
+              Z2S_Remote::M_CMD_SCHEDULE ==
+                SUPLA_HVAC_MODE_CMD_WEEKLY_SCHEDULE &&
+              Z2S_Remote::M_CMD_MANUAL ==
+                SUPLA_HVAC_MODE_CMD_SWITCH_TO_MANUAL,
               "hvac modes");
 
-static_assert(sizeof(TAction_RGBW_Parameters) == 16 &&
+static_assert(Z2S_Remote::RGBW_CMD_CCT ==
+              RGBW_COMMAND_SET_WHITE_TEMPERATURE_WITHOUT_TURN_ON, "cct");
+
+static_assert(sizeof(TAction_ShadingSystem_Parameters) == 16 &&
+              offsetof(TAction_ShadingSystem_Parameters, Tilt) == 2 &&
+              sizeof(TAction_RGBW_Parameters) == 16 &&
               offsetof(TAction_RGBW_Parameters, Color) == 2 &&
               offsetof(TAction_RGBW_Parameters, OnOff) == 7 &&
               offsetof(TAction_RGBW_Parameters, WhiteTemperature) == 9 &&
               sizeof(TAction_HVAC_Parameters) == 11 &&
-              offsetof(TAction_HVAC_Parameters, Mode) == 4,
+              offsetof(TAction_HVAC_Parameters, Mode) == 4 &&
+              offsetof(TAction_HVAC_Parameters, SetpointTemperatureHeat) == 5 &&
+              offsetof(TAction_HVAC_Parameters, Flags) == 9,
               "action parameters");
 
 static_assert(
@@ -96,8 +108,38 @@ static_assert(offsetof(THVACValue, SetpointTemperatureHeat) == 2 &&
 
 portMUX_TYPE s_queue_lock = portMUX_INITIALIZER_UNLOCKED;
 
-Z2S_Remote::Op opFromAction(int action) {
+// a = the number that comes with the action
+Z2S_Remote::Op opFromAction(int action, int32_t &a) {
   using namespace Z2S_Remote;
+
+  static const struct {
+    uint16_t first;
+    Op       op;
+    int8_t   sign;
+  } WITH_NUMBER[] = {       // 101 subactions each
+    {Z2S_SUPLA_ACTION_BRIGHTEN_W_WITH_STEP_FIRST_ACTION, OP_BRIGHTNESS_BY, 1},
+    {Z2S_SUPLA_ACTION_DIM_W_WITH_STEP_FIRST_ACTION, OP_BRIGHTNESS_BY, -1},
+    {Z2S_SUPLA_ACTION_BRIGHTEN_RGB_WITH_STEP_FIRST_ACTION,
+      OP_COLOR_BRIGHTNESS_BY, 1},
+    {Z2S_SUPLA_ACTION_DIM_RGB_WITH_STEP_FIRST_ACTION,
+      OP_COLOR_BRIGHTNESS_BY, -1},
+    {Z2S_SUPLA_ACTION_BRIGHTEN_ACTIVE_WITH_STEP_FIRST_ACTION,
+      OP_ACTIVE_BRIGHTNESS_BY, 1},
+    {Z2S_SUPLA_ACTION_DIM_ACTIVE_WITH_STEP_FIRST_ACTION,
+      OP_ACTIVE_BRIGHTNESS_BY, -1},
+    {Z2S_SUPLA_ACTION_WARMER_WITH_STEP_FIRST_ACTION, OP_CCT_BY, -1},
+    {Z2S_SUPLA_ACTION_COOLER_WITH_STEP_FIRST_ACTION, OP_CCT_BY, 1},
+    {Z2S_SUPLA_ACTION_SET_COLOR_TEMPERATURE_FIRST_ACTION, OP_CCT, 1},
+    {Z2S_SUPLA_ACTION_SET_BRIGHTNESS_FIRST_ACTION, OP_BRIGHTNESS, 1},
+    {Z2S_SUPLA_ACTION_SET_POSITION_FIRST_ACTION, OP_POSITION, 1},
+  };
+  for (const auto &entry : WITH_NUMBER) {
+    if ((action >= entry.first) && (action <= entry.first + 100)) {
+      a = entry.sign * (action - entry.first);
+      return entry.op;
+    }
+  }
+
   switch (action) {
     case Supla::TURN_ON:           return OP_ON;
     case Supla::TURN_OFF:          return OP_OFF;
@@ -112,6 +154,18 @@ Z2S_Remote::Op opFromAction(int action) {
     case Supla::MOVE_DOWN_OR_STOP:
     case Supla::CLOSE_OR_STOP:     return OP_CLOSE_OR_STOP;
     case Supla::STEP_BY_STEP:      return OP_STEP;
+    case Supla::BRIGHTEN_W:        a = 10;  return OP_BRIGHTNESS_BY;
+    case Supla::DIM_W:             a = -10; return OP_BRIGHTNESS_BY;
+    case Supla::BRIGHTEN_RGB:      a = 10;  return OP_COLOR_BRIGHTNESS_BY;
+    case Supla::DIM_RGB:           a = -10; return OP_COLOR_BRIGHTNESS_BY;
+    case Supla::BRIGHTEN_ALL:      a = 10;  return OP_ACTIVE_BRIGHTNESS_BY;
+    case Supla::DIM_ALL:           a = -10; return OP_ACTIVE_BRIGHTNESS_BY;
+    // 0.5 °C, as a thermostat of the SDK
+    case Supla::INCREASE_TEMPERATURE: a = 50;  return OP_SETPOINT_BY;
+    case Supla::DECREASE_TEMPERATURE: a = -50; return OP_SETPOINT_BY;
+    case Supla::SWITCH_TO_MANUAL_MODE:          return OP_MANUAL;
+    case Supla::SWITCH_TO_WEEKLY_SCHEDULE_MODE: return OP_SCHEDULE;
+    case Supla::TOGGLE_MANUAL_WEEKLY_SCHEDULE_MODES: return OP_TOGGLE_SCHEDULE;
     default:                       return OP_NONE;
   }
 }
@@ -173,6 +227,7 @@ void Supla::Z2S_SupLanRemote::applySettings() {
     _handle->deactivate();
 
   _status_ms = 0;
+  _expected_ms = 0;
 }
 
 /*****************************************************************************/
@@ -229,11 +284,11 @@ void Supla::Z2S_SupLanRemote::iterateAlways() {
 
   while (_queued) {
     portENTER_CRITICAL(&s_queue_lock);
-    const Z2S_Remote::Op op = _queue[0];
+    const Request request = _queue[0];
     _queued = _queued - 1;
     memmove(_queue, _queue + 1, sizeof(_queue) - sizeof(_queue[0]));
     portEXIT_CRITICAL(&s_queue_lock);
-    sendCommand(op);
+    sendCommand(request);
   }
 
   if (!_status_ms || (millis() - _status_ms >= 1000)) {
@@ -252,40 +307,58 @@ void Supla::Z2S_SupLanRemote::iterateAlways() {
 
 void Supla::Z2S_SupLanRemote::handleAction(int event, int action) {
 
-  const Z2S_Remote::Op op = opFromAction(action);
+  int32_t a = 0;
+  const Z2S_Remote::Op op = opFromAction(action, a);
 
-  if (!canControl() || (op == Z2S_Remote::OP_NONE)) {
+  if (!send(op, a))
     log_w("remote channel %u: action %d not possible", getZ2SChannelNumber(),
           action);
-    return;
-  }
+}
+
+/*****************************************************************************/
+
+bool Supla::Z2S_SupLanRemote::send(Z2S_Remote::Op op, int32_t a, int16_t b) {
+
+  if (!canControl() || (op == Z2S_Remote::OP_NONE)) return false;
 
   // Zigbee events come in their own task, and the SDK wants its commands in
   // the loop task
   portENTER_CRITICAL(&s_queue_lock);
   const bool full = _queued >= QUEUE_SIZE;
   if (!full) {
-    _queue[_queued] = op;
+    _queue[_queued] = {op, b, a};
     _queued = _queued + 1;
   }
   portEXIT_CRITICAL(&s_queue_lock);
-  if (full) log_w("remote channel %u: too many actions", getZ2SChannelNumber());
+  return !full;
 }
 
 /*****************************************************************************/
 
-void Supla::Z2S_SupLanRemote::sendCommand(Z2S_Remote::Op op) {
+void Supla::Z2S_SupLanRemote::sendCommand(const Request &request) {
+
+  // several steps in a row, e.g. from a knob: the other device hasn't
+  // reported the first one yet
+  const bool expected = Z2S_Remote::isRelative(request.op) && _expected_ms &&
+    _snapshot.usable() && (millis() - _expected_ms < EXPECTED_MS);
+  Z2S_Remote::Snapshot base = expected ? _expected : _snapshot;
 
   const Z2S_Remote::Command command = Z2S_Remote::makeCommand(
-    _snapshot, op, Channel::isImpulseFunction(_snapshot.function));
+    base, request.op, Channel::isImpulseFunction(base.function), request.a,
+    request.b);
 
   // true = sent, not done: the new value tells that
   const bool sent = canControl() && command.id && _handle->executeAction(
     command.id, command.length ? command.params : nullptr, command.length);
 
-  if (!sent)
+  if (!sent) {
     log_w("remote channel %u: command %u/%u not sent", getZ2SChannelNumber(),
-          op, command.id);
+          request.op, command.id);
+    return;
+  }
+  Z2S_Remote::applyCommand(base, command);
+  _expected = base;
+  _expected_ms = millis() | 1;
 }
 
 #endif  // Z2S_SDK_HAS_SUPLAN
