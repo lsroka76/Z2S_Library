@@ -17,9 +17,9 @@ namespace Supla {
 // notifications and on the display. The source says what it may do: read,
 // control over the LAN, or receive the events of a button.
 //
-// Everything here runs in the loop task, except snapshot(),
-// accessStatus() and handleAction(): the SDK's view of a remote channel must not be read from
-// another task, so each loop pass copies it.
+// Everything here runs in the loop task, except snapshot(), accessStatus(),
+// checking() and handleAction(): the SDK's view of a remote channel must not
+// be read from another task, so each loop pass copies it.
 class Z2S_SupLanRemote : public LocalActionHandler, public Z2S_Core {
 
  public:
@@ -51,6 +51,9 @@ class Z2S_SupLanRemote : public LocalActionHandler, public Z2S_Core {
 
   ChannelAccessStatus accessStatus() const { return _status; }
 
+  // New ID or source: the status and the value are still of the old one
+  bool checking() const { return _status_ms == 0; }
+
   void iterateAlways() override;
   // From any task: the command is sent in the next loop pass
   void handleAction(int event, int action) override;
@@ -66,7 +69,7 @@ class Z2S_SupLanRemote : public LocalActionHandler, public Z2S_Core {
   ChannelHandle *_handle = nullptr;
   Z2S_Remote::Snapshot _snapshot;
   volatile ChannelAccessStatus _status = ChannelAccessStatus::INVALID;
-  uint32_t _status_ms = 0;
+  volatile uint32_t _status_ms = 0;
 };
 
 }  // namespace Supla

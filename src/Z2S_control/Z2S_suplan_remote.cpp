@@ -238,13 +238,13 @@ void Supla::Z2S_SupLanRemote::iterateAlways() {
 
   if (!_status_ms || (millis() - _status_ms >= 1000)) {
 
-    _status_ms = millis() | 1;
     const ChannelAccessStatus status = _handle->accessStatus();
     if (status != _status) {
       log_i("remote channel %u (Cloud ID %lu): %s", getZ2SChannelNumber(),
             (unsigned long)getCloudId(), channelAccessStatusName(status));
       _status = status;
     }
+    _status_ms = millis() | 1;
   }
 }
 

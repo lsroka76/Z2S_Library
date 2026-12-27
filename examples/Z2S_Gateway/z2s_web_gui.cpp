@@ -7112,7 +7112,31 @@ void clusterCallbackCmd() {
 
 /*****************************************************************************/
 
+#if Z2S_ENABLE_SUPLAN
+// After a new ID or source, the server needs a moment to answer: show the
+// status once more then
+static int16_t  suplan_refresh_slot = -1;
+static uint32_t suplan_refresh_ms   = 0;
+
+static void showSupLanRemoteStatus(int16_t channel_slot) {
+
+	updateChannelInfoLabel(channel_slot, false);
+	suplan_refresh_ms   = millis();
+	suplan_refresh_slot = channel_slot;
+}
+#endif
+
 void Z2S_loopWebGUI() {
+
+#if Z2S_ENABLE_SUPLAN
+	if ((suplan_refresh_slot >= 0) && (millis() - suplan_refresh_ms >= 4000)) {
+
+		const int16_t slot = suplan_refresh_slot;
+		suplan_refresh_slot = -1;
+		if (ESPUI.getControl(channel_selector)->getValueInt() == slot)
+			updateChannelInfoLabel(slot, false);
+	}
+#endif
 
 	// The status panel is built before the clock is synced and refreshed only
 	// every 60 s - refresh it once as soon as the time is valid (local time,
@@ -11658,7 +11682,7 @@ void editChannelMain(uint32_t update_channel_flag) {
 						if (auto *remote = getSupLanRemotePtr(
 								z2s_core->getZ2SChannelNumber()))
 							remote->applySettings();
-						updateChannelInfoLabel(channel_slot, false);
+						showSupLanRemoteStatus(channel_slot);
 					}
 #endif
 					else {
@@ -11727,7 +11751,7 @@ void editChannelMain(uint32_t update_channel_flag) {
 								if (remote && id_cstr)
 									remote->setCloudId(strtoul(id_cstr, nullptr, 10));
 
-								updateChannelInfoLabel(channel_slot, false);
+								showSupLanRemoteStatus(channel_slot);
 							} break;
 #endif
 
