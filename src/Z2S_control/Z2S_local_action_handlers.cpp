@@ -18,6 +18,7 @@
 #include "Z2S_solar.h"
 
 #include "Z2S_local_action_handlers.h"
+#include "Z2S_remote_action.h"
 
 #include <Z2S_ssl_client.h>
 #include <WiFi.h>
@@ -1532,6 +1533,29 @@ int32_t Supla::Control::LocalPWM::handleNewValueFromServer(
 }
 
 /*****************************************************************************/
+
+#if Z2S_SDK_HAS_SUPLAN
+uint8_t Supla::Control::LocalPWM::handleRemoteAction(
+  uint32_t actionId, const uint8_t *params, size_t length) {
+
+  if (actionId != ACTION_SET_RGBW_PARAMETERS)
+    return SUPLA_RESULTCODE_ACTION_UNSUPPORTED;
+
+  const auto c = Z2S_Remote::parseLight(params, length, RGBW_COMMAND_NOT_SET);
+
+  if (!c.valid) return SUPLA_RESULTCODE_INCORRECT_PARAMETERS;
+
+  if (c.brightness >= 0) setBrightness(c.brightness);
+  if (c.on_off == 0)
+    turnOff();
+  else if ((c.on_off == 1) && !isOn())
+    turnOn();
+
+  return SUPLA_RESULTCODE_TRUE;
+}
+
+/*****************************************************************************/
+#endif
 
 void Supla::Control::LocalPWM::turnOff() {
 

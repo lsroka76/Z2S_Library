@@ -8,29 +8,34 @@
 #include <supla/channels/remote_channel.h>
 
 #include "Z2S_local_action_handlers.h"
-#include "Z2S_remote_value.h"
+#include "Z2S_remote_action.h"
 
 namespace Supla {
 
-// Local element that reads a channel of another SUPLA device by its Cloud ID.
+// Local element for a channel of another SUPLA device, by its Cloud ID.
 // Not a channel in Supla, like a logic gate: usable in actions, Lua,
-// notifications and on the display. Read only.
+// notifications and on the display. The source says what it may do: read,
+// control over the LAN, or receive the events of a button.
 //
-// Everything here runs in the loop task, except snapshot() and
-// accessStatus(): the SDK's view of a remote channel must not be read from
+// Everything here runs in the loop task, except snapshot(),
+// accessStatus() and handleAction(): the SDK's view of a remote channel must not be read from
 // another task, so each loop pass copies it.
 class Z2S_SupLanRemote : public LocalActionHandler, public Z2S_Core {
 
  public:
 
   // saved as the local channel function
-  enum Source : uint8_t { SOURCE_LAN = 1, SOURCE_SERVER = 2 };
+  enum Source : uint8_t { SOURCE_LAN = 1, SOURCE_SERVER = 2,
+                          SOURCE_LAN_CONTROL = 3, SOURCE_LAN_BUTTON = 4 };
 
   Z2S_SupLanRemote();
   ~Z2S_SupLanRemote();
 
   uint32_t getCloudId() { return getZ2SChannel()->user_data_1; }
   bool isServerSource() { return getZ2SLocalChannelFunc() == SOURCE_SERVER; }
+
+  bool canControl() { return getZ2SLocalChannelFunc() == SOURCE_LAN_CONTROL; }
+  bool isButton() { return getZ2SLocalChannelFunc() == SOURCE_LAN_BUTTON; }
 
   // Saves and uses it. false = not a possible ID (0 = none).
   bool setCloudId(uint32_t cloud_id);
@@ -47,10 +52,16 @@ class Z2S_SupLanRemote : public LocalActionHandler, public Z2S_Core {
   ChannelAccessStatus accessStatus() const { return _status; }
 
   void iterateAlways() override;
+  // From any task: the command is sent in the next loop pass
   void handleAction(int event, int action) override;
 
  private:
   void replaceHandle(ChannelHandle *handle);
+  void sendCommand(Z2S_Remote::Op op);
+
+  static constexpr uint8_t QUEUE_SIZE = 4;
+  Z2S_Remote::Op _queue[QUEUE_SIZE] = {};
+  volatile uint8_t _queued = 0;
 
   ChannelHandle *_handle = nullptr;
   Z2S_Remote::Snapshot _snapshot;

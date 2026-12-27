@@ -46,6 +46,7 @@
 #include "TuyaDatapoints.h"
 #include "Z2S_common.h"
 #include "Z2S_light_defs.h"
+#include "Z2S_sdk_features.h"
 
 /*****************************************************************************/
 
@@ -133,6 +134,12 @@ public:
 
   int32_t handleNewValueFromServer(
     TSD_SuplaChannelNewValue *newValue) override;
+
+#if Z2S_SDK_HAS_SUPLAN
+  // from another device over SupLAN
+  uint8_t handleRemoteAction(
+    uint32_t actionId, const uint8_t *params, size_t length) override;
+#endif
 
   void onInit() override;
   void onRegistered(Supla::Protocol::SuplaSrpc *suplaSrpc) override;

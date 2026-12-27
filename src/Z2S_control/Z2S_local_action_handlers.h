@@ -48,6 +48,7 @@
 
 #include "Z2S_common.h"
 #include "Z2S_custom_actions_events.h"
+#include "Z2S_sdk_features.h"
 
 #include "Z2S_sensor/virtual_general_purpose_measurement.h"
 #include "Z2S_sensor/virtual_thermometer_with_actions.h"
@@ -442,6 +443,11 @@ class LocalPWM : public ChannelElement, public ActionHandler, public Z2S_Core {
 
     int32_t handleNewValueFromServer(
       TSD_SuplaChannelNewValue *newValue) override;
+#if Z2S_SDK_HAS_SUPLAN
+    // from another device over SupLAN
+    uint8_t handleRemoteAction(
+      uint32_t actionId, const uint8_t *params, size_t length) override;
+#endif
     void handleAction(int event, int action) override;
 
     void setupPWM();

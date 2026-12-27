@@ -156,14 +156,18 @@ bool Z2S_suplanRemoteText(uint8_t channel, char *buf, size_t size) {
 
   uint32_t cloud_id;
   uint32_t type;
-  bool     server, available;
+  bool     button, available;
+  const char *source;
   auto     status = Supla::ChannelAccessStatus::INVALID;
   {
     Supla::AutoLock lock(SuplaDevice.getTimerAccessMutex());
     auto *remote = getSupLanRemotePtr(channel);
     if (!remote) return false;
     cloud_id  = remote->getCloudId();
-    server    = remote->isServerSource();
+    button    = remote->isButton();
+    source    = remote->isServerSource() ? "server" :
+                remote->canControl() ? "LAN control" :
+                button ? "LAN button" : "LAN";
     status    = remote->accessStatus();
     type      = remote->snapshot().type;
     available = remote->snapshot().usable();
@@ -183,7 +187,8 @@ bool Z2S_suplanRemoteText(uint8_t channel, char *buf, size_t size) {
   }
 
   using Status = Supla::ChannelAccessStatus;
-  const char *text = "access granted, no value now";
+  const char *text = button ? "access granted" :
+                              "access granted, no value now";
 
   if (!cloud_id)
     text = "enter the channel's Cloud ID";
@@ -214,7 +219,7 @@ bool Z2S_suplanRemoteText(uint8_t channel, char *buf, size_t size) {
       break;
   }
   snprintf(buf, size, "ID %lu, %s: %s", (unsigned long)cloud_id,
-           server ? "server" : "LAN", text);
+           source, text);
   return true;
 }
 

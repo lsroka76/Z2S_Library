@@ -34,6 +34,41 @@ CHECK_TYPE(T_GP_METER, GENERAL_PURPOSE_METER);
 
 #undef CHECK_TYPE
 
+#define CHECK_ACTION(ours, sdk) \
+  static_assert(Z2S_Remote::A_##ours == ACTION_##sdk, #sdk)
+
+CHECK_ACTION(OPEN, OPEN);
+CHECK_ACTION(CLOSE, CLOSE);
+CHECK_ACTION(SHUT, SHUT);
+CHECK_ACTION(REVEAL, REVEAL);
+CHECK_ACTION(TURN_ON, TURN_ON);
+CHECK_ACTION(TURN_OFF, TURN_OFF);
+CHECK_ACTION(SET_RGBW, SET_RGBW_PARAMETERS);
+CHECK_ACTION(OPEN_CLOSE, OPEN_CLOSE);
+CHECK_ACTION(STOP, STOP);
+CHECK_ACTION(TOGGLE, TOGGLE);
+CHECK_ACTION(UP_OR_STOP, UP_OR_STOP);
+CHECK_ACTION(DOWN_OR_STOP, DOWN_OR_STOP);
+CHECK_ACTION(STEP_BY_STEP, STEP_BY_STEP);
+CHECK_ACTION(UP, UP);
+CHECK_ACTION(DOWN, DOWN);
+CHECK_ACTION(HVAC_SET, HVAC_SET_PARAMETERS);
+
+#undef CHECK_ACTION
+
+static_assert(Z2S_Remote::M_NOT_SET == SUPLA_HVAC_MODE_NOT_SET &&
+              Z2S_Remote::M_OFF == SUPLA_HVAC_MODE_OFF &&
+              Z2S_Remote::M_CMD_TURN_ON == SUPLA_HVAC_MODE_CMD_TURN_ON,
+              "hvac modes");
+
+static_assert(sizeof(TAction_RGBW_Parameters) == 16 &&
+              offsetof(TAction_RGBW_Parameters, Color) == 2 &&
+              offsetof(TAction_RGBW_Parameters, OnOff) == 7 &&
+              offsetof(TAction_RGBW_Parameters, WhiteTemperature) == 9 &&
+              sizeof(TAction_HVAC_Parameters) == 11 &&
+              offsetof(TAction_HVAC_Parameters, Mode) == 4,
+              "action parameters");
+
 static_assert(
   SUPLA_CHANNELFNC_CONTROLLINGTHEROLLERSHUTTER == 110 &&
   SUPLA_CHANNELFNC_CONTROLLINGTHEROOFWINDOW == 115 &&
@@ -58,6 +93,28 @@ static_assert(offsetof(THVACValue, SetpointTemperatureHeat) == 2 &&
               offsetof(TRGBW_Value, whiteTemperature) == 7 &&
               offsetof(TElectricityMeter_Value,
                        total_forward_active_energy) == 1, "value layout");
+
+portMUX_TYPE s_queue_lock = portMUX_INITIALIZER_UNLOCKED;
+
+Z2S_Remote::Op opFromAction(int action) {
+  using namespace Z2S_Remote;
+  switch (action) {
+    case Supla::TURN_ON:           return OP_ON;
+    case Supla::TURN_OFF:          return OP_OFF;
+    case Supla::TOGGLE:            return OP_TOGGLE;
+    case Supla::OPEN:              return OP_OPEN;
+    case Supla::CLOSE:             return OP_CLOSE;
+    case Supla::MOVE_UP:           return OP_UP;
+    case Supla::MOVE_DOWN:         return OP_DOWN;
+    case Supla::STOP:              return OP_STOP;
+    case Supla::MOVE_UP_OR_STOP:
+    case Supla::OPEN_OR_STOP:      return OP_OPEN_OR_STOP;
+    case Supla::MOVE_DOWN_OR_STOP:
+    case Supla::CLOSE_OR_STOP:     return OP_CLOSE_OR_STOP;
+    case Supla::STEP_BY_STEP:      return OP_STEP;
+    default:                       return OP_NONE;
+  }
+}
 
 }  // namespace
 
@@ -100,15 +157,19 @@ void Supla::Z2S_SupLanRemote::applySettings() {
   const RemoteDelivery delivery = isServerSource() ?
     RemoteDelivery::ServerStream : RemoteDelivery::SupLanPeer;
 
+  // CONTROL includes reading. A button has no value, only events.
+  const uint8_t permissions =
+    canControl() ? CONTROL : isButton() ? ACTION_TRIGGER : READ;
+
   // the SDK fixes the source when the handle is made
   if (!_handle || (_handle->delivery() != delivery)) {
     if (isServerSource())
       replaceHandle(new ServerRemoteChannel(cloud_id));
     else
-      replaceHandle(new RemoteChannel(cloud_id, READ));
+      replaceHandle(new RemoteChannel(cloud_id, permissions));
   }
 
-  if (!cloud_id || !_handle->configure(cloud_id, READ))
+  if (!cloud_id || !_handle->configure(cloud_id, permissions))
     _handle->deactivate();
 
   _status_ms = 0;
@@ -166,6 +227,15 @@ void Supla::Z2S_SupLanRemote::iterateAlways() {
     _snapshot = now;
   }
 
+  while (_queued) {
+    portENTER_CRITICAL(&s_queue_lock);
+    const Z2S_Remote::Op op = _queue[0];
+    _queued = _queued - 1;
+    memmove(_queue, _queue + 1, sizeof(_queue) - sizeof(_queue[0]));
+    portEXIT_CRITICAL(&s_queue_lock);
+    sendCommand(op);
+  }
+
   if (!_status_ms || (millis() - _status_ms >= 1000)) {
 
     _status_ms = millis() | 1;
@@ -182,8 +252,40 @@ void Supla::Z2S_SupLanRemote::iterateAlways() {
 
 void Supla::Z2S_SupLanRemote::handleAction(int event, int action) {
 
-  log_w("remote channel %u is read only: action %d ignored",
-        getZ2SChannelNumber(), action);
+  const Z2S_Remote::Op op = opFromAction(action);
+
+  if (!canControl() || (op == Z2S_Remote::OP_NONE)) {
+    log_w("remote channel %u: action %d not possible", getZ2SChannelNumber(),
+          action);
+    return;
+  }
+
+  // Zigbee events come in their own task, and the SDK wants its commands in
+  // the loop task
+  portENTER_CRITICAL(&s_queue_lock);
+  const bool full = _queued >= QUEUE_SIZE;
+  if (!full) {
+    _queue[_queued] = op;
+    _queued = _queued + 1;
+  }
+  portEXIT_CRITICAL(&s_queue_lock);
+  if (full) log_w("remote channel %u: too many actions", getZ2SChannelNumber());
+}
+
+/*****************************************************************************/
+
+void Supla::Z2S_SupLanRemote::sendCommand(Z2S_Remote::Op op) {
+
+  const Z2S_Remote::Command command = Z2S_Remote::makeCommand(
+    _snapshot, op, Channel::isImpulseFunction(_snapshot.function));
+
+  // true = sent, not done: the new value tells that
+  const bool sent = canControl() && command.id && _handle->executeAction(
+    command.id, command.length ? command.params : nullptr, command.length);
+
+  if (!sent)
+    log_w("remote channel %u: command %u/%u not sent", getZ2SChannelNumber(),
+          op, command.id);
 }
 
 #endif  // Z2S_SDK_HAS_SUPLAN

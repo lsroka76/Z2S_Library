@@ -10188,8 +10188,10 @@ Supla::ElementWithChannelActions *getElementWithChannelActionsPtr(
 Supla::ActionHandler *getActionHandlerPtr(uint8_t Supla_channel_number) {
 
 #if Z2S_SDK_HAS_SUPLAN
-  if (getSupLanRemotePtr(Supla_channel_number))
-    return nullptr;   // read only
+  // also when its source is read only, or saved actions would be removed at
+  // the next start; it refuses them itself
+  if (auto remote = getSupLanRemotePtr(Supla_channel_number))
+    return remote;
 #endif
 
   auto *Supla_element = Z2S_Core::getSuplaElementByChannelNumber(
