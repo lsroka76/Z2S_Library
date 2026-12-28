@@ -261,6 +261,12 @@ union {
       uint32_t        remote_ip_address;
     } remote_channel_data;
     struct {
+      uint32_t        cloud_id;
+      uint8_t         forward_channel;           // valid if forward_enabled
+      uint8_t         forward_enabled : 1;
+      uint8_t         forward_second_source : 1; // display with 2 sources
+    } suplan_remote_data;
+    struct {
       int32_t         gpio_pin;
       uint32_t        high_is_on : 1;
     } local_relay_data;

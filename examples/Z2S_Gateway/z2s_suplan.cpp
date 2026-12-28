@@ -159,6 +159,7 @@ bool Z2S_suplanRemoteText(uint8_t channel, char *buf, size_t size) {
   bool     button, available, checking;
   const char *source;
   auto     status = Supla::ChannelAccessStatus::INVALID;
+  char     forward[48] = "";
   {
     Supla::AutoLock lock(SuplaDevice.getTimerAccessMutex());
     auto *remote = getSupLanRemotePtr(channel);
@@ -172,6 +173,14 @@ bool Z2S_suplanRemoteText(uint8_t channel, char *buf, size_t size) {
     status    = remote->accessStatus();
     type      = remote->snapshot().type;
     available = remote->snapshot().usable();
+
+    using Forward = Supla::Z2S_SupLanRemote::Forward;
+    const Forward state = remote->forwardStatus();
+    if (!button && (state != Forward::OFF))
+      snprintf(forward, sizeof(forward), ", to #%d%s",
+               remote->getSupLanRemoteForwardChannel(),
+               state == Forward::WRONG_TARGET ? " (can't take T/H)" :
+               state == Forward::NO_REFRESH ? " (set its refresh time)" : "");
   }
 
   char value[40] = "";
@@ -221,8 +230,8 @@ bool Z2S_suplanRemoteText(uint8_t channel, char *buf, size_t size) {
     default:
       break;
   }
-  snprintf(buf, size, "ID %lu, %s: %s", (unsigned long)cloud_id,
-           source, text);
+  snprintf(buf, size, "ID %lu, %s: %s%s", (unsigned long)cloud_id,
+           source, text, forward);
   return true;
 }
 

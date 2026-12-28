@@ -2120,6 +2120,54 @@ public:
 
 /*****************************************************************************/
 
+  uint32_t getSupLanRemoteCloudId() {
+
+    return _z2s_channel.suplan_remote_data.cloud_id;
+  }
+
+  void setSupLanRemoteCloudId(uint32_t cloud_id, bool save = false) {
+
+    _z2s_channel.suplan_remote_data.cloud_id = cloud_id;
+    if (save)
+      saveChannelData();
+  }
+
+  // -1 = the value isn't forwarded
+  int16_t getSupLanRemoteForwardChannel() {
+
+    return _z2s_channel.suplan_remote_data.forward_enabled ?
+      _z2s_channel.suplan_remote_data.forward_channel : -1;
+  }
+
+  // anything but a Supla channel number turns forwarding off
+  void setSupLanRemoteForwardChannel(
+    int32_t forward_channel, bool save = false) {
+
+    const bool enabled = (forward_channel >= 0) &&
+      (forward_channel < Z2S_CHANNELS_MAX_NUMBER);
+
+    _z2s_channel.suplan_remote_data.forward_channel = 
+      enabled ? forward_channel : 0;
+    _z2s_channel.suplan_remote_data.forward_enabled = enabled;
+    if (save)
+      saveChannelData();
+  }
+
+  bool getSupLanRemoteForwardSecondSource() {
+
+    return _z2s_channel.suplan_remote_data.forward_second_source;
+  }
+
+  void setSupLanRemoteForwardSecondSource(
+    bool second_source, bool save = false) {
+
+    _z2s_channel.suplan_remote_data.forward_second_source = second_source;
+    if (save)
+      saveChannelData();
+  }
+
+/*****************************************************************************/
+
   uint32_t getFwdEnergyBuffer() {
   
     return _z2s_channel.fwd_energy_buffer;

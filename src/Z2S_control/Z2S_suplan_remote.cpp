@@ -106,6 +106,18 @@ static_assert(offsetof(THVACValue, SetpointTemperatureHeat) == 2 &&
               offsetof(TElectricityMeter_Value,
                        total_forward_active_energy) == 1, "value layout");
 
+// Channel that shows the values of other sensors
+bool isDisplay(Z2S_Core *core) {
+  const uint32_t model = core ? core->getZbDeviceModelId() : 0;
+  return (model == Z2S_DEVICE_DESC_TEMPHUMIDITY_SENSOR_POLL_EXT) ||
+         (model == Z2S_DEVICE_DESC_TEMPHUMIDITY_SENSOR_POLL_EXT2);
+}
+
+bool hasTwoSources(Z2S_Core *core) {
+  return core && (core->getZbDeviceModelId() ==
+                  Z2S_DEVICE_DESC_TEMPHUMIDITY_SENSOR_POLL_EXT);
+}
+
 portMUX_TYPE s_queue_lock = portMUX_INITIALIZER_UNLOCKED;
 
 // a = the number that comes with the action
@@ -180,6 +192,7 @@ Supla::Z2S_SupLanRemote::Z2S_SupLanRemote() : Z2S_Core(this) {}
 
 Supla::Z2S_SupLanRemote::~Z2S_SupLanRemote() {
 
+  stopForward();
   delete _handle;   // with its actions
 }
 
@@ -197,8 +210,7 @@ bool Supla::Z2S_SupLanRemote::setCloudId(uint32_t cloud_id) {
 
   if (cloud_id > INT32_MAX) return false;
 
-  getZ2SChannel()->user_data_1 = cloud_id;
-  saveChannelData();
+  setSupLanRemoteCloudId(cloud_id, true);
   applySettings();
   return true;
 }
@@ -281,6 +293,7 @@ void Supla::Z2S_SupLanRemote::iterateAlways() {
     AutoLock lock(SuplaDevice.getTimerAccessMutex());
     _snapshot = now;
   }
+  forwardValue();
 
   while (_queued) {
     portENTER_CRITICAL(&s_queue_lock);
@@ -301,6 +314,96 @@ void Supla::Z2S_SupLanRemote::iterateAlways() {
     }
     _status_ms = millis() | 1;
   }
+}
+
+/*****************************************************************************/
+
+Supla::Z2S_SupLanRemote::Forward Supla::Z2S_SupLanRemote::forwardStatus() {
+
+  const int16_t channel = getSupLanRemoteForwardChannel();
+  if (channel < 0) return Forward::OFF;
+
+  Z2S_Core *target = Z2S_Core::getZ2SCoreByChannelNumber(channel);
+
+  if (isDisplay(target))
+    return target->getResentMs() ? Forward::ON : Forward::NO_REFRESH;
+
+  return (target && (target->isRemoteThermometer() ||
+                     target->isVirtualThermHygroMeter())) ?
+    Forward::ON : Forward::WRONG_TARGET;
+}
+
+/*****************************************************************************/
+
+void Supla::Z2S_SupLanRemote::forwardValue() {
+
+  // looked up each time: the target can be changed or removed at any time
+  int16_t target = getSupLanRemoteForwardChannel();
+  Z2S_Core *core =
+    (target < 0) ? nullptr : Z2S_Core::getZ2SCoreByChannelNumber(target);
+
+  if (!core)
+    target = -1;
+  else if (getSupLanRemoteForwardSecondSource() && hasTwoSources(core))
+    target += 0x80;
+
+  if (target != _forward_target) {
+    stopForward();
+    _forward_target = target;
+  }
+  if (target < 0) return;
+
+  const Z2S_Remote::Climate now = Z2S_Remote::readClimate(_snapshot);
+  const bool changed = !(now == _forwarded);
+  if (!changed && now.empty()) return;
+
+  const bool display = isDisplay(core);
+  const uint32_t wait_ms =
+    (display && !changed) ? FORWARD_DISPLAY_MS : FORWARD_MS;
+  if (_forward_ms && (millis() - _forward_ms < wait_ms)) return;
+
+  sendForward(now, display);
+  _forward_ms = millis() | 1;
+}
+
+/*****************************************************************************/
+
+// A lost value is cleared on a display only. A remote thermometer drops it
+// after its own timeout, and a virtual T/H keeps it, as with T/H resend.
+void Supla::Z2S_SupLanRemote::sendForward(
+  const Z2S_Remote::Climate &climate, bool display) {
+
+  using Z2S_Remote::Climate;
+
+  // Not a real address, and a number below 0x7F: a remote thermometer tells
+  // its sources apart by both and skips the numbers above
+  const uint32_t source_ip = IPAddress(127, 0, 0, 1);
+  const uint8_t  source    = getZ2SChannelNumber() & 0x7F;
+
+  if ((climate.temperature != Climate::NO_TEMPERATURE) ||
+      (display && (_forwarded.temperature != Climate::NO_TEMPERATURE)))
+    updateRemoteThermometer(_forward_target, source_ip, source,
+                            RTH_VALUE_TYPE_TEMPERATURE, climate.temperature);
+
+  if ((climate.humidity != Climate::NO_HUMIDITY) ||
+      (display && (_forwarded.humidity != Climate::NO_HUMIDITY)))
+    updateRemoteThermometer(_forward_target, source_ip, source,
+                            RTH_VALUE_TYPE_HUMIDITY, climate.humidity);
+
+  _forwarded = climate;
+}
+
+/*****************************************************************************/
+
+void Supla::Z2S_SupLanRemote::stopForward() {
+
+  if ((_forward_target >= 0) && isDisplay(
+        Z2S_Core::getZ2SCoreByChannelNumber(_forward_target & 0x7F)))
+    sendForward({}, true);
+
+  _forwarded = {};
+  _forward_target = -1;
+  _forward_ms = 0;
 }
 
 /*****************************************************************************/

@@ -31,7 +31,7 @@ class Z2S_SupLanRemote : public LocalActionHandler, public Z2S_Core {
   Z2S_SupLanRemote();
   ~Z2S_SupLanRemote();
 
-  uint32_t getCloudId() { return getZ2SChannel()->user_data_1; }
+  uint32_t getCloudId() { return getSupLanRemoteCloudId(); }
   bool isServerSource() { return getZ2SLocalChannelFunc() == SOURCE_SERVER; }
 
   bool canControl() { return getZ2SLocalChannelFunc() == SOURCE_LAN_CONTROL; }
@@ -54,6 +54,16 @@ class Z2S_SupLanRemote : public LocalActionHandler, public Z2S_Core {
   // New ID or source: the status and the value are still of the old one
   bool checking() const { return _status_ms == 0; }
 
+  // Temperature and humidity can be passed on to a channel of this gateway,
+  // as T/H resend does: a Sonoff display, a remote thermometer or a virtual
+  // T/H. See setSupLanRemoteForwardChannel().
+  enum class Forward : uint8_t {
+    OFF, ON,
+    WRONG_TARGET,     // the channel can't take them
+    NO_REFRESH        // the display's refresh time is 0: it sends nothing
+  };
+  Forward forwardStatus();
+
   void iterateAlways() override;
   // From any task: the command is sent in the next loop pass. a, b: see Op.
   // false = not with this source, or too many commands.
@@ -62,6 +72,10 @@ class Z2S_SupLanRemote : public LocalActionHandler, public Z2S_Core {
 
  private:
   void replaceHandle(ChannelHandle *handle);
+
+  void forwardValue();
+  void sendForward(const Z2S_Remote::Climate &climate, bool display);
+  void stopForward();
 
   struct Request {
     Z2S_Remote::Op op;
@@ -82,6 +96,14 @@ class Z2S_SupLanRemote : public LocalActionHandler, public Z2S_Core {
   uint32_t _expected_ms = 0;
   volatile ChannelAccessStatus _status = ChannelAccessStatus::INVALID;
   volatile uint32_t _status_ms = 0;
+
+  // A remote thermometer drops a source after 30 s by default. A display gets
+  // new values only, and all again every minute; each one is a ZigBee write.
+  static constexpr uint32_t FORWARD_MS         = 10000;
+  static constexpr uint32_t FORWARD_DISPLAY_MS = 60000;
+  Z2S_Remote::Climate _forwarded;
+  int16_t  _forward_target = -1;  // channel, +0x80 = source 2 of a display
+  uint32_t _forward_ms = 0;       // 0 = nothing sent to this target yet
 };
 
 }  // namespace Supla

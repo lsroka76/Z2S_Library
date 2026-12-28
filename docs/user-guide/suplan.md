@@ -82,6 +82,27 @@ Choose the source `LAN: read and control`. The remote channel can then be the ta
 - A command is sent once. When the other device has no valid value here, for example because it is offline, the command is dropped, not sent later.
 - When the other device is also a Z2S gateway, its lights need firmware 1.9.71 or newer to be switched this way.
 
+### Forward temperature and humidity
+
+From firmware 1.9.73, a remote channel can pass its temperature and humidity on to a channel of this gateway, for example to a Sonoff thermometer with a display. It works with a remote thermometer, humidity sensor or both in one, and with every source except `LAN: button events`. With the source `Server: read any channel`, any thermometer of your Supla account can be shown on the display.
+
+1. In `PARAM(2)`, enter the number of the channel that should get the values, and click `Save`. `-1` turns forwarding off.
+2. For a SNZB-02DR2, choose in `PARAM(3)` which external source of the display to use: `1` or `2`. Other channels ignore it.
+3. For a Sonoff display, set the refresh time of **the display's channel** (`Channel timings panel`), for example to 60. With 0, nothing is sent to the display.
+
+| Target channel | What it takes | When the remote value is lost |
+| --- | --- | --- |
+| Sonoff SNZB-02DR2 | Temperature and humidity, two sources | The source is cleared on the display |
+| Sonoff SNZB-02UL | Temperature and humidity, one source | The display is no longer updated and may keep the last value |
+| Remote thermometer | Temperature | The value is dropped after the remote thermometer's refresh time (default 30 seconds) |
+| Virtual thermhygrometer | Temperature and humidity | The last value stays |
+
+- The number of the target is shown in the information panel, for example `to #12`. `can't take T/H` means that the channel is of another type.
+- A display gets new values at most every 10 seconds, and unchanged ones once a minute. Other channels get them every 10 seconds.
+- A virtual thermhygrometer must have no source channel of its own (its `PARAM(3)` = `255`), or that source overwrites the value.
+- Use a source of a display for one sensor only: either forwarding or the resending of temperature from another channel.
+- Sonoff valves don't need this. Choose the other device's thermometer as the main thermometer in Supla Cloud, see [Link channels](#link-channels).
+
 ### Buttons of another gateway
 
 Choose the source `LAN: button events` and use the remote channel as the source of actions with the events `ON CLICK 1` to `ON CLICK 5` and `ON HOLD`. SupLAN doesn't tell a long click from a short one, so both arrive as `ON CLICK`. Rotation events don't arrive.

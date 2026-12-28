@@ -170,6 +170,37 @@ inline Value read(const Snapshot& s, const char* field = nullptr) {
   return Value::nil();
 }
 
+// Temperature and humidity in 0.01, as T/H resend sends them. "None" is what
+// a Sonoff display takes as no value.
+struct Climate {
+  static constexpr int32_t NO_TEMPERATURE = INT16_MIN;
+  static constexpr int32_t NO_HUMIDITY    = UINT16_MAX;
+
+  int32_t temperature = NO_TEMPERATURE;
+  int32_t humidity    = NO_HUMIDITY;
+
+  bool empty() const {
+    return temperature == NO_TEMPERATURE && humidity == NO_HUMIDITY;
+  }
+  bool operator==(const Climate& other) const {
+    return temperature == other.temperature && humidity == other.humidity;
+  }
+};
+
+// Empty for all but thermometers and humidity sensors
+inline Climate readClimate(const Snapshot& s) {
+  Climate climate;
+  if (s.type == T_THERMOMETER || s.type == T_TEMP_HUMI) {
+    // the displays take 16 bits
+    const Value t = read(s, "temp");
+    if (t && t.v < 327) climate.temperature = lround(t.v * 100);
+  }
+  if (s.type == T_HUMIDITY || s.type == T_TEMP_HUMI) {
+    if (const Value h = read(s, "humi")) climate.humidity = lround(h.v * 100);
+  }
+  return climate;
+}
+
 }  // namespace Z2S_Remote
 
 #endif  // Z2S_REMOTE_VALUE_H_

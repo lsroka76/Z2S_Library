@@ -103,5 +103,23 @@ int main() {
   CHECK(isNum(read(em, "energy"), 123.45));
   CHECK(isNum(read(with(T_COUNTER, (uint64_t)5000000000ULL)), 5e9));
 
+  Climate c = readClimate(tempHumi(21456, 45678));
+  CHECK(c.temperature == 2146 && c.humidity == 4568);
+  c = readClimate(tempHumi(-5250, -1000));          // no humidity
+  CHECK(c.temperature == -525 && c.humidity == Climate::NO_HUMIDITY);
+  c = readClimate(tempHumi(0, 50000, T_HUMIDITY));  // humidity only
+  CHECK(c.temperature == Climate::NO_TEMPERATURE && c.humidity == 5000);
+  c = readClimate(with(T_THERMOMETER, -3.21));
+  CHECK(c.temperature == -321 && c.humidity == Climate::NO_HUMIDITY);
+  CHECK(readClimate(with(T_THERMOMETER, 400.0)).empty());
+  CHECK(readClimate(with(T_THERMOMETER, -275.0)).empty());
+  CHECK(readClimate(with(T_GPM, 21.5)).empty());
+  CHECK(readClimate(hvac).empty());
+  CHECK(readClimate(raw(T_RELAY, {1})).empty());
+  Snapshot offline = tempHumi(21456, 45678);
+  offline.available = false;
+  CHECK(readClimate(offline).empty());
+  CHECK(readClimate(offline) == Climate());
+
   printf("remote channel values: OK\n");
 }
