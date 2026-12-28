@@ -17,6 +17,7 @@
 #include "z2s_values_snapshot.h"
 #include "z2s_diag.h"
 #include "z2s_suplan.h"
+#include "z2s_restart_info.h"
 
 namespace {
 
@@ -431,6 +432,16 @@ void cmdMemory(const Args &) {
 
 void cmdStateStorage(const Args &) {
   TOUT("\n\rSaved channel states at boot: %s", Z2S_stateRestoreStatusText());
+}
+
+void cmdRestartInfo(const Args &a) {
+  if (a.has(0) && !(a.is(0, "CLEAR") && Z2S_restartInfoClear())) {
+    TOUT("\n\rNot cleared. Usage: RESTART-INFO [CLEAR]");
+    return;
+  }
+  char buf[96];
+  Z2S_restartInfoText(buf, sizeof(buf), false);
+  TOUT("\n\rLast restart: %s", buf);
 }
 
 static bool parseHex16(const char *s, uint8_t out[16]) {
@@ -1357,6 +1368,8 @@ const TelnetCommand TELNET_COMMANDS[] = {
   {"REPORT", nullptr, 0, 0, 0, cmdReport, "",
    "Print the report of the last recording"},
 #endif
+  {"RESTART-INFO", nullptr, 0, 1, 0, cmdRestartInfo, "[CLEAR]",
+   "Why the gateway restarted, brownout and crash counters"},
   {"RESTART", nullptr, 0, 1, 0, cmdRestart, "[delay_ms]", "Restart gateway"},
   {"START-GUI", nullptr, 0, 2, 0, cmdStartGui, "[mode] [flags]",
    "Start web GUI"},

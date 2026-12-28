@@ -45,6 +45,7 @@
 #include "z2s_channels_export.h"
 #include "z2s_diag.h"
 #include "z2s_suplan.h"
+#include "z2s_restart_info.h"
 
 #if defined(USE_TFT_DISPLAY)
 #include "src/tft/tft_web.h"   // TFT: "TFT Display" tab + /tft editor routes
@@ -93,7 +94,7 @@ uint16_t gui_cmd_hidden_response_number;
 
 uint16_t gateway_general_info;
 uint16_t gateway_memory_info;
-#define GATEWAY_STATUS_SIZE 1200  // "Status" panel text
+#define GATEWAY_STATUS_SIZE 1344  // "Status" panel text
 uint16_t enable_gui_switcher;
 uint16_t force_config_switcher;
 uint16_t gui_start_delay_number;
@@ -1626,6 +1627,9 @@ void fillMemoryUptimeInformation(char *buf, uint16_t buf_max_len) {
 		char config_usage_buf[192] = {};
 		Z2S_configUsageHtml(config_usage_buf, sizeof(config_usage_buf));
 
+		char restart_buf[128];
+		Z2S_restartInfoText(restart_buf, sizeof(restart_buf), true);
+
 		// only when it is in use, so the status looks the same without it
 		char suplan_buf[200] = {};
 #if Z2S_ENABLE_SUPLAN
@@ -1663,6 +1667,7 @@ void fillMemoryUptimeInformation(char *buf, uint16_t buf_max_len) {
 		  "<br><b><i>Supla uptime:</i></b> "
 		  "%lu dni %02lu:%02lu:%02lu (%lu seconds)"
 		  "%s"
+		  "<br><b><i>Last restart:</i></b> %s"
 		  "<br><b><i>Saved channel states:</i></b> %s"
 		  "<br><b><i>Supla config:</i></b> %s%s"
 		  "<br><b><i>GUI:</i></b> %u window(s) open (max %u) <b>|</b> "
@@ -1673,6 +1678,7 @@ void fillMemoryUptimeInformation(char *buf, uint16_t buf_max_len) {
 		  current_time_buffer, solar_info_buffer,
 		  Supla_uptime_d, Supla_uptime_h, Supla_uptime_m, Supla_uptime_ss,
 		  Supla_uptime_s, ncp_status_buf
+		  , restart_buf
 		  , Z2S_stateRestoreStatusText()
 		  , config_usage_buf
 		  , suplan_buf
