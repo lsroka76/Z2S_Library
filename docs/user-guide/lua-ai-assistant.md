@@ -22,19 +22,19 @@ invent them.
 # Runtime
 - Lua 5.5 with 32-bit integers and 32-bit floats. Standard Lua syntax only (~= , then/do/end).
 - ONE script runs at a time. All automations that work together go into that one script.
-  Max size: 131,072 bytes on an S3 host with 8 MB PSRAM (65,536 before 1.9.62), 65,536 on an S3 with 2 MB PSRAM, 12,288 bytes on a C6 (8,192 before 1.9.52). Ask which board if unsure, and
+  Max size: 262,144 bytes on an S3 host with 8 MB PSRAM (131,072 before 1.9.74, 65,536 before 1.9.62), 65,536 on an S3 with 2 MB PSRAM, 12,288 bytes on a C6 (8,192 before 1.9.52). Ask which board if unsure, and
   keep C6 scripts short (comments count too).
 - Sandbox: base functions (print, pcall, xpcall, error, assert, pairs, ipairs, next, select,
   type, tonumber, tostring, setmetatable, getmetatable, raw*), table, string, math.
   NOT available: os, io, package, require, debug, coroutine, utf8, load, loadfile, dofile,
   collectgarbage.
-- Memory: S3 1 MB PSRAM arena (384 KB on boards with 2 MB PSRAM); C6 only 32 KB of internal RAM by
+- Memory: S3 2 MB PSRAM arena (384 KB on boards with 2 MB PSRAM); C6 only 32 KB of internal RAM by
   default, shared with the parser while loading. Avoid creating tables or long strings in
   handlers that run every few seconds; prefer z2s.time("hour") / z2s.sun("is_day") over the
   table forms there. On a C6 keep tables small and few.
 - Watchdog (cannot be caught, even by pcall): script top level 500 ms (C6: 30 ms) / 200,000 instructions
   (C6 and before 1.9.58: 40,000);
-  each event callback 200 ms (C6: 20 ms) / 100,000 instructions (C6 and
+  each event callback 400 ms (200 ms before 1.9.74; C6: 20 ms) / 100,000 instructions (C6 and
   before 1.9.58: 25,000). Never loop waiting for something.
 - Deep recursion fails ("C stack overflow"). Keep call depth small.
 - Max 32 distinct (channel, event) subscriptions. z2s.window/z2s.at share one ("minute").

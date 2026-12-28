@@ -29,7 +29,8 @@ constexpr const char* RUNNING_BAK  = "lua_script_v1.bak";
 
 constexpr uint8_t SLOTS    = Z2S_LUA_LEAN ? 8 : 16;
 constexpr size_t  NAME_CAP = 32;                     // 31 bytes + NUL
-// a save into the library leaves at least this much of the file system free
+// a save into the library leaves at least this much of the file system free;
+// more on a board with bigger scripts, see fsReserve()
 constexpr size_t  FS_RESERVE = (Z2S_LUA_LEAN ? 100 : 256) * 1024;
 
 enum class Res : uint8_t {
@@ -79,6 +80,7 @@ void begin(size_t max_script_bytes);
 bool   entry(uint8_t slot, Entry& out);         // false: BUSY / not started
 bool   running(Running& out);
 size_t fsFree();                                // walks the file system: slow
+size_t fsReserve();                             // enough to start the largest script
 
 bool validName(const char* name);
 
