@@ -30,6 +30,7 @@
 #include "z2s_devices_table.h"
 #include "z2s_diag_core.h"
 #include "z2s_little_fs.h"
+#include "z2s_memcheck.h"
 #include "z2s_telnet_server.h"
 #include "z2s_version_info.h"
 
@@ -587,6 +588,13 @@ class Writer {
 #endif
     put("\r\n====\r\n");
     append(buf.get(), len, nullptr, 0);
+
+#if Z2S_MEMCHECK_ENABLED
+    constexpr size_t kEvidence = 2560;
+    buf.reset(new (std::nothrow) char[kEvidence]);
+    if (buf && (len = Z2S_memcheckCrashText(buf.get(), kEvidence)))
+      append(buf.get(), len, nullptr, 0);
+#endif
 #endif
   }
 };
@@ -662,6 +670,9 @@ void putDevices(TextWriter &w) {
 bool writeHeader() {
 
   size_t size = 2048 + Z2S_Devices.size() * 160;
+#if Z2S_MEMCHECK_ENABLED
+  size += Z2S_memcheckReportSize();
+#endif
   std::unique_ptr<char[]> buf(new (std::nothrow) char[size]);
   std::unique_ptr<Secrets> secrets(new (std::nothrow) Secrets());
   if (!buf || !secrets) return false;
@@ -713,6 +724,9 @@ bool writeHeader() {
   w.put("\r\n");
 
   putDevices(w);
+#if Z2S_MEMCHECK_ENABLED
+  w.len += Z2S_memcheckReport(w.buf + w.len, w.size - w.len);
+#endif
 
   w.put("\r\nLog, oldest lines first. [ms since start][level][source]. Supla "
         "keys, e-mail, Wi-Fi names and script output are hidden.\r\n\r\n");

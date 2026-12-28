@@ -87,6 +87,7 @@
 #include <Z2S_control/Z2S_trv_interface.h>
 #endif
 #include "z2s_diag.h"
+#include "z2s_memcheck.h"
 #include "z2s_device_tuya_custom_cluster.h"
 #include "SalusIt600.h"
 #include "task_info.h"
@@ -1074,6 +1075,10 @@ void setup() {
   // before the first log line: a recording goes on after a restart
   Z2S_diagEarlyBegin();
 #endif
+#if Z2S_MEMCHECK_ENABLED
+  // before the first Supla element of setup()
+  Z2S_memcheckBegin();
+#endif
 
   // before Wi-Fi and the first TLS connection
   Z2S_tlsUsePsram();
@@ -2024,6 +2029,9 @@ void loop() {
 #if Z2S_DIAG_ENABLED
   if (Z2S_diagLoop() && Z2S_isGUIStarted())
     Z2S_updateDiagGUI();
+#endif
+#if Z2S_MEMCHECK_ENABLED
+  Z2S_memcheckLoop();
 #endif
 
 
