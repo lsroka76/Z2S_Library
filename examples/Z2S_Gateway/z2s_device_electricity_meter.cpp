@@ -1,4 +1,5 @@
 #include "z2s_device_electricity_meter.h"
+#include <Z2S_new_element.h>
 
 /*****************************************************************************/
 
@@ -127,7 +128,8 @@ void addZ2SDeviceElectricityMeter(
   ZigbeeGateway *gateway, zbg_device_params_t *device, bool isTuya, 
   bool active_query, uint8_t free_slot, int8_t sub_id, bool one_phase) {
 
-  auto Supla_Z2S_ElectricityMeter = new Supla::Sensor::Z2S_ElectricityMeter(
+  auto Supla_Z2S_ElectricityMeter =
+    Z2S_newElement<Supla::Sensor::Z2S_ElectricityMeter>(
     active_query, one_phase);
 
   Z2S_setChannelData(

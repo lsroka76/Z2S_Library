@@ -1,4 +1,5 @@
 #include "z2s_device_pressure.h"
+#include <Z2S_new_element.h>
 
 /*****************************************************************************/
 
@@ -38,7 +39,8 @@ void initZ2SDevicePressure(
 void addZ2SDevicePressure(
   zbg_device_params_t *device, uint8_t free_slot, int8_t sub_id) {
 
-  auto Supla_Z2S_VirtualPressure = new Supla::Sensor::Z2S_VirtualPressure();
+  auto Supla_Z2S_VirtualPressure =
+    Z2S_newElement<Supla::Sensor::Z2S_VirtualPressure>();
   
   Z2S_setChannelData(
     Supla_Z2S_VirtualPressure->getZ2SCorePtr(), device, free_slot,

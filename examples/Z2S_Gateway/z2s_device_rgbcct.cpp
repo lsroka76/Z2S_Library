@@ -1,4 +1,5 @@
 #include "z2s_device_rgbcct.h"
+#include <Z2S_new_element.h>
 
 /*****************************************************************************/
 
@@ -200,7 +201,8 @@ void addZ2SDeviceRGBCCT(
   if (name == nullptr)
     name = "LIGHT";
 
-  auto Supla_Z2S_RGBCCTInterface = new Supla::Control::Z2S_RGBCCTInterface(
+  auto Supla_Z2S_RGBCCTInterface =
+    Z2S_newElement<Supla::Control::Z2S_RGBCCTInterface>(
     func);
 
   if (Supla_Z2S_RGBCCTInterface) {

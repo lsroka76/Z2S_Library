@@ -1,4 +1,5 @@
 #include "z2s_device_local_action_handler.h"
+#include <Z2S_new_element.h>
 #include <utility>
 
 /*****************************************************************************/
@@ -124,7 +125,7 @@ void defaultInitFn(uint16_t idx, z2s_device_params_t* ch, Supla::Element* el) {
 template <typename T>
 void defaultAddFn(uint8_t slot, const LocalChannelDescriptor& desc,
                   uint32_t func, uint8_t) {
-  registerNewLocalChannel(new T(), slot, desc, func);
+  registerNewLocalChannel(Z2S_newElement<T>(), slot, desc, func);
 }
 
 /*****************************************************************************/
@@ -146,7 +147,7 @@ void addLocalI2CGroup(
   uint8_t group_id = Z2S_Core::findFreeLocalGroupId();
   uint8_t sensor_type = desc.type;
 
-  auto* main_el = new MainT();
+  auto* main_el = Z2S_newElement<MainT>();
   registerNewLocalChannel(main_el, slot, desc, func, nullptr,
     [group_id, sensor_type, default_address](auto* m) {
       m->setChannelSubId(LOCAL_I2C_GROUP_SID_MAIN);
@@ -174,7 +175,7 @@ void addLocalI2CGroup(
       break;
     }
 
-    auto* gpm = new Supla::Sensor::LocalI2CGroupGPM();
+    auto* gpm = Z2S_newElement<Supla::Sensor::LocalI2CGroupGPM>();
     int8_t sub_id = gpm_ch.sub_id;
     registerNewLocalChannel(gpm, gpm_slot, *gpm_desc, 0, gpm_ch.caption,
       [group_id, sensor_type, sub_id](auto* g) {
@@ -209,7 +210,8 @@ void addLocalAHTx0(uint8_t slot, const LocalChannelDescriptor& desc,
 
   uint8_t sensor_type = desc.type;
 
-  registerNewLocalChannel(new Supla::Sensor::LocalI2CGroupTH(), slot, desc,
+  registerNewLocalChannel(Z2S_newElement<Supla::Sensor::LocalI2CGroupTH>(),
+  slot, desc,
     func, nullptr, [sensor_type](auto* m) {
       m->setChannelSubId(LOCAL_I2C_GROUP_SID_MAIN);
       m->setLocalI2CGroupSensorType(sensor_type);
@@ -238,7 +240,7 @@ constexpr LocalChannelDescriptor LOCAL_CHANNEL_REGISTRY[] = {
     [](uint8_t slot, const LocalChannelDescriptor& d, uint32_t func, 
        uint8_t op) {
       uint8_t free_id = Z2S_findFirstFreeLocalActionHandlerId();
-      auto* lah = new Supla::LocalActionHandlerWithTrigger(op);
+      auto* lah = Z2S_newElement<Supla::LocalActionHandlerWithTrigger>(op);
       Z2S_setLocalChannelData(
         lah->getZ2SCorePtr(), slot, free_id, NO_CUSTOM_CMD_SID,
         "LOGIC GATE", SUPLA_CHANNELFNC_NONE,
@@ -265,7 +267,8 @@ constexpr LocalChannelDescriptor LOCAL_CHANNEL_REGISTRY[] = {
       uint32_t init_func = (func == 0)
         ? LOCAL_VIRTUAL_RELAY_FUNC_SWITCH_RESTORE : func;
       registerNewLocalChannel(
-        new Supla::Control::LocalVirtualRelay(RELAY_FLAGS), slot, d, init_func);
+        Z2S_newElement<Supla::Control::LocalVirtualRelay>(RELAY_FLAGS),
+        slot, d, init_func);
     }
   },
   {
@@ -283,7 +286,8 @@ constexpr LocalChannelDescriptor LOCAL_CHANNEL_REGISTRY[] = {
       r->setDefaultStateRestore();
     },
     [](uint8_t slot, const LocalChannelDescriptor& d, uint32_t func, uint8_t) {
-      auto* r = new Supla::Control::LocalRelay(-1, true, RELAY_FLAGS);
+      auto* r =
+        Z2S_newElement<Supla::Control::LocalRelay>(-1, true, RELAY_FLAGS);
       registerNewLocalChannel(r, slot, d, func, nullptr, [](auto* r) {
         r->setLocalRelayGpioPin(-1);
         r->setLocalRelayHighIsOn(true);
@@ -302,7 +306,7 @@ constexpr LocalChannelDescriptor LOCAL_CHANNEL_REGISTRY[] = {
       b->updateLocalBinaryParams();
     },
     [](uint8_t slot, const LocalChannelDescriptor& d, uint32_t func, uint8_t) {
-      auto* b = new Supla::Sensor::LocalBinary();
+      auto* b = Z2S_newElement<Supla::Sensor::LocalBinary>();
       registerNewLocalChannel(b, slot, d, func, nullptr, [](auto* b) {
         b->setLocalBinaryGpioPin(-1);
         b->setLocalBinaryInvertLogic(false);
@@ -325,7 +329,7 @@ constexpr LocalChannelDescriptor LOCAL_CHANNEL_REGISTRY[] = {
       h->enableDomesticHotWaterFunctionSupport();
     },
     [](uint8_t slot, const LocalChannelDescriptor& d, uint32_t func, uint8_t) {
-      auto* h = new Supla::Control::LocalHvac(-1, true);
+      auto* h = Z2S_newElement<Supla::Control::LocalHvac>(-1, true);
       registerNewLocalChannel(h, slot, d, func, nullptr, [](auto* h) {
         h->setLocalHvacGpioPin(-1);
         h->setLocalHvacHighIsOn(true);
@@ -344,7 +348,7 @@ constexpr LocalChannelDescriptor LOCAL_CHANNEL_REGISTRY[] = {
           ch->local_ds18b20_data.sensor_address);
     },
     [](uint8_t slot, const LocalChannelDescriptor& d, uint32_t func, uint8_t) {
-      auto* ds = new Supla::Sensor::LocalDS18B20(4, nullptr);
+      auto* ds = Z2S_newElement<Supla::Sensor::LocalDS18B20>(4, nullptr);
       registerNewLocalChannel(ds, slot, d, func, nullptr, [](auto* ds) {
         ds->setLocalDS18B20GpioPin(4);
       });
@@ -362,7 +366,7 @@ constexpr LocalChannelDescriptor LOCAL_CHANNEL_REGISTRY[] = {
       hc->updateLocalHcsr04Params();
     },
     [](uint8_t slot, const LocalChannelDescriptor& d, uint32_t func, uint8_t) {
-      auto* hc = new Supla::Sensor::LocalHCSR04();
+      auto* hc = Z2S_newElement<Supla::Sensor::LocalHCSR04>();
       registerNewLocalChannel(hc, slot, d, func, nullptr, [](auto* hc) {
         hc->setLocalHCSR04TrigPin(5);
         hc->setLocalHCSR04EchoPin(6);
@@ -385,7 +389,7 @@ constexpr LocalChannelDescriptor LOCAL_CHANNEL_REGISTRY[] = {
       sht->updateLocalSHT3xParams();
     },
     [](uint8_t slot, const LocalChannelDescriptor& d, uint32_t func, uint8_t) {
-      auto* sht = new Supla::Sensor::LocalSHT3x();
+      auto* sht = Z2S_newElement<Supla::Sensor::LocalSHT3x>();
       registerNewLocalChannel(sht, slot, d, func, nullptr, [](auto* sht) {
         sht->setLocalSHT3xSdaPin(0);
         sht->setLocalSHT3xSclPin(0);
@@ -405,7 +409,7 @@ constexpr LocalChannelDescriptor LOCAL_CHANNEL_REGISTRY[] = {
       sht4->updateLocalSHT4xParams();
     },
     [](uint8_t slot, const LocalChannelDescriptor& d, uint32_t func, uint8_t) {
-      auto* sht4 = new Supla::Sensor::LocalSHT4x();
+      auto* sht4 = Z2S_newElement<Supla::Sensor::LocalSHT4x>();
       registerNewLocalChannel(sht4, slot, d, func, nullptr, [](auto* sht4) {
         sht4->setLocalSHT4xSdaPin(0);
         sht4->setLocalSHT4xSclPin(0);
@@ -425,7 +429,7 @@ constexpr LocalChannelDescriptor LOCAL_CHANNEL_REGISTRY[] = {
       bh->updateLocalBH1750Params();
     },
     [](uint8_t slot, const LocalChannelDescriptor& d, uint32_t func, uint8_t) {
-      auto* bh = new Supla::Sensor::LocalBH1750();
+      auto* bh = Z2S_newElement<Supla::Sensor::LocalBH1750>();
       registerNewLocalChannel(bh, slot, d, func, nullptr, [](auto* bh) {
         bh->setLocalBH1750SdaPin(0);
         bh->setLocalBH1750SclPin(0);
@@ -445,7 +449,7 @@ constexpr LocalChannelDescriptor LOCAL_CHANNEL_REGISTRY[] = {
       mx->updateLocalMAX44009Params();
     },
     [](uint8_t slot, const LocalChannelDescriptor& d, uint32_t func, uint8_t) {
-      auto* mx = new Supla::Sensor::LocalMAX44009();
+      auto* mx = Z2S_newElement<Supla::Sensor::LocalMAX44009>();
       registerNewLocalChannel(mx, slot, d, func, nullptr, [](auto* mx) {
         mx->setLocalMAX44009SdaPin(0);
         mx->setLocalMAX44009SclPin(0);
@@ -554,7 +558,7 @@ constexpr LocalChannelDescriptor LOCAL_CHANNEL_REGISTRY[] = {
       adc->updateLocalAdcParams();
     },
     [](uint8_t slot, const LocalChannelDescriptor& d, uint32_t func, uint8_t) {
-      auto* adc = new Supla::Sensor::LocalADC();
+      auto* adc = Z2S_newElement<Supla::Sensor::LocalADC>();
       registerNewLocalChannel(adc, slot, d, func, nullptr, [](auto* adc) {
         adc->setLocalAdcPin(34);
         adc->setLocalAdcAttenuation(3);
@@ -573,7 +577,7 @@ constexpr LocalChannelDescriptor LOCAL_CHANNEL_REGISTRY[] = {
       pwm->updateLocalPwmParams();
     },
     [](uint8_t slot, const LocalChannelDescriptor& d, uint32_t func, uint8_t) {
-      auto* pwm = new Supla::Control::LocalPWM();
+      auto* pwm = Z2S_newElement<Supla::Control::LocalPWM>();
       registerNewLocalChannel(pwm, slot, d, func, nullptr, [](auto* pwm) {
         pwm->setLocalPwmGpioPin(-1);
         pwm->setLocalPwmFreqHz(5000);
@@ -609,7 +613,7 @@ constexpr LocalChannelDescriptor LOCAL_CHANNEL_REGISTRY[] = {
       }
     },
     [](uint8_t slot, const LocalChannelDescriptor& d, uint32_t func, uint8_t) {
-      auto* sb = new Supla::Control::SwitchBotRelay(func);
+      auto* sb = Z2S_newElement<Supla::Control::SwitchBotRelay>(func);
       registerNewLocalChannel(
           sb, slot, d, func,
           Supla::Control::SwitchBotRelay::getSwitchBotChannelName(func));
@@ -637,7 +641,7 @@ constexpr LocalChannelDescriptor LOCAL_CHANNEL_REGISTRY[] = {
     },
     [](uint8_t slot, const LocalChannelDescriptor& d, uint32_t func, uint8_t) {
       auto* voi = new Supla::Control::VirtualOutputInterface();
-      auto* vh = new Supla::Control::LocalVirtualHvac(voi);
+      auto* vh = Z2S_newElement<Supla::Control::LocalVirtualHvac>(voi);
       registerNewLocalChannel(vh, slot, d, func);
     }
   },
@@ -659,7 +663,8 @@ constexpr LocalChannelDescriptor LOCAL_CHANNEL_REGISTRY[] = {
     },
     [](uint8_t slot, const LocalChannelDescriptor& d, uint32_t func, uint8_t) {
       registerNewLocalChannel(
-          new Supla::Sensor::LocalVirtualBinary(true), slot, d, func);
+          Z2S_newElement<Supla::Sensor::LocalVirtualBinary>(true),
+          slot, d, func);
     }
   },
   {
@@ -690,7 +695,8 @@ constexpr LocalChannelDescriptor LOCAL_CHANNEL_REGISTRY[] = {
       rr->setDefaultStateRestore();
     },
     [](uint8_t slot, const LocalChannelDescriptor& d, uint32_t func, uint8_t) {
-      auto* rr = new Supla::Control::Z2S_RemoteRelay(&Z2S_NetworkClient, 0xFF);
+      auto* rr =
+        Z2S_newElement<Supla::Control::Z2S_RemoteRelay>(&Z2S_NetworkClient, 0xFF);
       rr->setDefaultStateRestore();
       registerNewLocalChannel(rr, slot, d, func);
     }
@@ -716,7 +722,8 @@ constexpr LocalChannelDescriptor LOCAL_CHANNEL_REGISTRY[] = {
       // would otherwise copy channel 0 if that is a T/H channel. Without a
       // source the values come from Lua (z2s.set_temperature/set_humidity).
       registerNewLocalChannel(
-        new Supla::Sensor::LocalVirtualThermHygroMeter(), slot, d, func,
+        Z2S_newElement<Supla::Sensor::LocalVirtualThermHygroMeter>(),
+        slot, d, func,
         nullptr, [](auto* vth) { vth->setSourceChannel(0xFF); });
     }
   },
@@ -744,7 +751,7 @@ constexpr LocalChannelDescriptor LOCAL_CHANNEL_REGISTRY[] = {
       // No destination until the user enters one: the zeroed channel record
       // would otherwise point a controller function at channel 0
       registerNewLocalChannel(
-        new Supla::Sensor::CalculatedGPM(), slot, d, func, nullptr,
+        Z2S_newElement<Supla::Sensor::CalculatedGPM>(), slot, d, func, nullptr,
         [](auto* cgpm) { cgpm->setDestinationChannel(0xFF); });
     }
   },
@@ -760,7 +767,7 @@ constexpr LocalChannelDescriptor LOCAL_CHANNEL_REGISTRY[] = {
       hb->setDefaultFunction(SUPLA_CHANNELFNC_BINARY_SENSOR);
     },
     [](uint8_t slot, const LocalChannelDescriptor& d, uint32_t func, uint8_t) {
-      auto* hb = new Supla::Sensor::HttpBinary(true);
+      auto* hb = Z2S_newElement<Supla::Sensor::HttpBinary>(true);
       registerNewLocalChannel(hb, slot, d, func, nullptr, [slot](auto* hb) {
         hb->setRefreshValue(30);
         hb->setExtendedDataType(CHANNEL_EXTENDED_DATA_TYPE_HTTP_BINARY);
@@ -786,7 +793,7 @@ constexpr LocalChannelDescriptor LOCAL_CHANNEL_REGISTRY[] = {
     [](uint8_t slot, const LocalChannelDescriptor& d, uint32_t func, uint8_t) {
       // no Supla channel: a number above them, like a logic gate
       uint8_t free_id = Z2S_findFirstFreeLocalActionHandlerId();
-      auto* remote = new Supla::Z2S_SupLanRemote();
+      auto* remote = Z2S_newElement<Supla::Z2S_SupLanRemote>();
       Z2S_setLocalChannelData(
         remote->getZ2SCorePtr(), slot, free_id, NO_CUSTOM_CMD_SID,
         d.default_caption, SUPLA_CHANNELFNC_NONE, 0xFF, d.type,
