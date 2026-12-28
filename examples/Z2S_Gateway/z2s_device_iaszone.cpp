@@ -1,4 +1,5 @@
 #include "z2s_device_iaszone.h"
+#include <Z2S_new_element.h>
 #include <supla/device/notifications.h>
 #include <supla/storage/config.h>
 #include <supla/storage/storage.h>
@@ -112,7 +113,8 @@ void addZ2SDeviceIASzone(
   zbg_device_params_t *device, uint8_t free_slot, int8_t sub_id, 
   const char *name, uint32_t func) {
 
-  auto Supla_Z2S_VirtualBinary = new Supla::Sensor::Z2S_VirtualBinary(true);
+  auto Supla_Z2S_VirtualBinary =
+    Z2S_newElement<Supla::Sensor::Z2S_VirtualBinary>(true);
 
   if (name == nullptr)
     name = (char*)default_vb_name;

@@ -1,4 +1,5 @@
 #include "z2s_device_general_purpose_measurement.h"
+#include <Z2S_new_element.h>
 #include <math.h>
 
 /*****************************************************************************/
@@ -155,7 +156,7 @@ void addZ2SDeviceGeneralPurposeMeasurement(
   const char *name, uint32_t func, const char *unit) {
 
   auto Supla_Z2S_GeneralPurposeMeasurement = 
-    new Supla::Sensor::Z2S_GeneralPurposeMeasurement();
+    Z2S_newElement<Supla::Sensor::Z2S_GeneralPurposeMeasurement>();
   
   if (name == nullptr)
     name = (char*)default_gpm_name;

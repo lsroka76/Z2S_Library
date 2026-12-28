@@ -1,4 +1,5 @@
 #include "z2s_device_virtual_valve.h"
+#include <Z2S_new_element.h>
 
 /*****************************************************************************/
 
@@ -49,7 +50,8 @@ void addZ2SDeviceVirtualValve(
   ZigbeeGateway *gateway, zbg_device_params_t *device, uint8_t free_slot, 
   int8_t sub_id, const char *name, uint32_t func) {
 
-  auto Supla_Z2S_VirtualValve = new Supla::Control::Z2S_VirtualValve(true);
+  auto Supla_Z2S_VirtualValve =
+    Z2S_newElement<Supla::Control::Z2S_VirtualValve>(true);
 
   if (name) 
     Supla_Z2S_VirtualValve->setInitialCaption(name);

@@ -1,4 +1,5 @@
 #include "z2s_device_action_trigger.h"
+#include <Z2S_new_element.h>
 
 extern uint8_t _use_new_at_model;
 
@@ -97,7 +98,8 @@ void addZ2SDeviceActionTrigger(
     return;
   }
 
-  auto Supla_Z2S_ActionTrigger = new Supla::Control::VirtualRelaySceneSwitch(
+  auto Supla_Z2S_ActionTrigger =
+    Z2S_newElement<Supla::Control::VirtualRelaySceneSwitch>(
     0xFF ^ SUPLA_BIT_FUNC_CONTROLLINGTHEROLLERSHUTTER);
 
   if (name == nullptr)
@@ -186,7 +188,8 @@ void addZ2SDeviceActionTriggerV2(
   log_i("no AT channel found - registering new one!");
 
   virtual_button_data_t virtual_button_data = {};
-  auto Supla_Z2S_ActionTrigger = new Supla::Control::LocalActionTrigger();
+  auto Supla_Z2S_ActionTrigger =
+    Z2S_newElement<Supla::Control::LocalActionTrigger>();
 
   if (getVirtualButtonNumber(
         virtual_button_data, device->endpoint, device->cluster_id,

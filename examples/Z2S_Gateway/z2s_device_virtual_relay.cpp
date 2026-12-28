@@ -1,4 +1,5 @@
 #include "z2s_device_virtual_relay.h"
+#include <Z2S_new_element.h>
 #include "TuyaDatapoints.h"
 //#include "z2s_device_tuya_custom_cluster.h"
 
@@ -534,7 +535,8 @@ void addZ2SDeviceVirtualRelay(
   
   if (func == SUPLA_CHANNELFNC_CONTROLLINGTHEROLLERSHUTTER) {
 
-    auto Supla_Z2S_RollerShutter = new Supla::Control::Z2S_RollerShutter();
+    auto Supla_Z2S_RollerShutter =
+      Z2S_newElement<Supla::Control::Z2S_RollerShutter>();
 
     if (name == nullptr)
       name = (char*)default_rs_name;
@@ -566,7 +568,8 @@ void addZ2SDeviceVirtualRelay(
   } 
   else {
 
-    auto Supla_Z2S_VirtualRelay = new Supla::Control::Z2S_VirtualRelay();
+    auto Supla_Z2S_VirtualRelay =
+      Z2S_newElement<Supla::Control::Z2S_VirtualRelay>();
 
     if (name == nullptr)
       name = (char*)default_relay_name;

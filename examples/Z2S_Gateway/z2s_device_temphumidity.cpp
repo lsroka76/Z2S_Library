@@ -1,4 +1,5 @@
 #include <NetworkClient.h>
+#include <Z2S_new_element.h>
 #include <ESPmDNS.h>
 
 #include "z2s_device_temphumidity.h"
@@ -111,8 +112,8 @@ void addZ2SDeviceTempHumidity(
 
 
     auto Supla_Z2S_VirtualThermHygroMeter = isSNZB02DR2 ?
-        new Supla::Sensor::Z2S_SNZB02DR2ThermHygroMeter :
-        new Supla::Sensor::Z2S_VirtualThermHygroMeter;
+        Z2S_newElement<Supla::Sensor::Z2S_SNZB02DR2ThermHygroMeter>() :
+        Z2S_newElement<Supla::Sensor::Z2S_VirtualThermHygroMeter>();
   
     if (name == nullptr)
       name = (char*)default_temphumi_name;
@@ -147,7 +148,8 @@ void addZ2SDeviceTempHumidity(
       
   } else {
 
-    auto Z2S_VirtualThermometer = new Supla::Sensor::Z2S_VirtualThermometer();
+    auto Z2S_VirtualThermometer =
+      Z2S_newElement<Supla::Sensor::Z2S_VirtualThermometer>();
   
     if (name == nullptr)
       name = (char*)default_temp_name;

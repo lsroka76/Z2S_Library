@@ -1,4 +1,5 @@
 #include "z2s_device_hvac.h"
+#include <Z2S_new_element.h>
 
 /*****************************************************************************/
 
@@ -346,10 +347,10 @@ void initZ2SDeviceHvacExt(
 
   if (device) {
 
-    Supla_Z2S_TRVInterface = new Supla::Control::Z2S_TRVInterface(
+    Supla_Z2S_TRVInterface = Z2S_newElement<Supla::Control::Z2S_TRVInterface>(
       trv_commands_set, onOffOnly);
     
-    Supla_Z2S_HvacBase = new Supla::Control::HvacBaseEE(
+    Supla_Z2S_HvacBase = Z2S_newElement<Supla::Control::HvacBaseEE>(
       Supla_Z2S_TRVInterface);
 
     Z2S_setChannelData(

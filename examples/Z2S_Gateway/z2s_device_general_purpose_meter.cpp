@@ -1,4 +1,5 @@
 #include "z2s_device_general_purpose_meter.h"
+#include <Z2S_new_element.h>
 
 /*****************************************************************************/
 
@@ -55,7 +56,7 @@ void addZ2SDeviceGeneralPurposeMeter(
   const char *name, uint32_t func, const char *unit, uint8_t precision) {
 
   auto Supla_Z2S_GeneralPurposeMeter =
-    new Supla::Sensor::Z2S_GeneralPurposeMeter();
+    Z2S_newElement<Supla::Sensor::Z2S_GeneralPurposeMeter>();
 
   if (name == nullptr)
     name = default_gp_meter_name;
