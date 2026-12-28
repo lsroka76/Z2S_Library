@@ -41,7 +41,7 @@ The label of each field tells you what it means for the selected channel. To del
 Two Z2S gateways in the same local network can share relay states and temperatures directly, without the Supla server.
 
 - **Remote relay:** add one on both gateways. In each, enter the other gateway's IP address or its mDNS name with the prefix `mdns://` (`mdns://upstairs`), and the number of the remote relay there. Switching one then switches the other. To drive a real relay, connect it to the remote relay with [local actions](local-actions.md).
-- **Remote thermometer:** turn on resending of the temperature in the flags of the source channel, and give it the address of the other gateway and the number of the remote thermometer (or virtual thermhygrometer) there.
+- **Remote thermometer:** turn on resending of the temperature in the flags of the source channel, and give it the address of the other gateway and the number of the remote thermometer (or virtual thermhygrometer) there. With [SupLAN](suplan.md#forward-temperature-and-humidity), values of any Supla device can be forwarded too.
 
 ### Gateway link
 

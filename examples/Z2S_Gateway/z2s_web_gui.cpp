@@ -9042,7 +9042,7 @@ void updateChannelInfoLabel(
 
 	log_i("z2s_channel ieee addr %s", ieee_addr_str);
 
-	char logic_operator_desc[80] = "No special functions";
+	char logic_operator_desc[112] = "No special functions";
 	
 	if (z2s_channel.local_channel_type == LOCAL_CHANNEL_TYPE_ACTION_HANDLER) {
 		
@@ -9175,12 +9175,30 @@ void updateChannelInfoLabel(
 					ESPUI.updateSelect(
 						local_channel_function_selector, z2s_channel.local_channel_func);
 
-					enableChannelParams(1);
+					// a button has no value to forward
+					const bool can_forward = z2s_channel.local_channel_func !=
+						Supla::Z2S_SupLanRemote::SOURCE_LAN_BUTTON;
+					enableChannelParams(can_forward ? 7 : 1);
 
 					char *working_str_ptr = 
 						"Enter the ID of the channel in Supla Cloud (0 = none)";
 					ESPUI.updateControlLabel(param_1_text, working_str_ptr);
-					ESPUI.updateNumber(param_1_text, z2s_channel.user_data_1);
+					ESPUI.updateNumber(
+						param_1_text, z2s_core->getSupLanRemoteCloudId());
+
+					if (can_forward) {
+
+						working_str_ptr = "Forward T/H to channel # (-1 = off)";
+						ESPUI.updateControlLabel(param_2_text, working_str_ptr);
+						ESPUI.updateNumber(
+							param_2_text, z2s_core->getSupLanRemoteForwardChannel());
+
+						working_str_ptr = "Source on a Sonoff display (1 or 2)";
+						ESPUI.updateControlLabel(param_3_number, working_str_ptr);
+						ESPUI.updateNumber(
+							param_3_number, 
+							z2s_core->getSupLanRemoteForwardSecondSource() ? 2 : 1);
+					}
 				}
 #endif
 
@@ -12070,6 +12088,23 @@ void editChannelMain(uint32_t update_channel_flag) {
 							break;
 
 
+#if Z2S_ENABLE_SUPLAN
+							case LOCAL_CHANNEL_TYPE_SUPLAN_REMOTE: {
+
+								// an empty field is off, not channel 0
+								const char *channel_cstr =
+									ESPUI.getControl(param_2_text)->getValueCstr();
+								char *end = nullptr;
+								const long forward_channel = 
+									channel_cstr ? strtol(channel_cstr, &end, 10) : -1;
+
+								z2s_core->setSupLanRemoteForwardChannel(
+									(end == channel_cstr) ? -1 : forward_channel, true);
+								updateChannelInfoLabel(channel_slot, false);
+							} break;
+#endif
+
+
 							case LOCAL_CHANNEL_TYPE_GPIO_RELAY: {
 
 								z2s_core->setLocalRelayHighIsOn(getParam2Int(), true);
@@ -12247,6 +12282,16 @@ void editChannelMain(uint32_t update_channel_flag) {
 									}
 								}
 							break;
+
+
+#if Z2S_ENABLE_SUPLAN
+							case LOCAL_CHANNEL_TYPE_SUPLAN_REMOTE:
+
+								z2s_core->setSupLanRemoteForwardSecondSource(
+									ESPUI.getControl(param_3_number)->getValueInt() == 2, true);
+								updateChannelInfoLabel(channel_slot, false);
+							break;
+#endif
 
 
 							case LOCAL_CHANNEL_TYPE_GPIO_BINARY: {
