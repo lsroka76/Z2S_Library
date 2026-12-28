@@ -65,6 +65,9 @@ bool Z2S_saveFileWithCRCAndBackup(
 
 // The same file, put together from several pieces in RAM (a header and a long
 // text, for example), so they don't have to be copied into one buffer first.
+// A file over 64 KB (here and in the two functions above) is written in steps
+// of 32 KB that let others use the file system in between; two tasks must not
+// save the same big file at the same time.
 struct Z2S_FsPart {
   const void *data;
   size_t      size;

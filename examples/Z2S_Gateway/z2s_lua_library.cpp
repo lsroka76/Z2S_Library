@@ -220,7 +220,7 @@ struct Impl {
     const size_t old_size = has_old ? blocks(old_len + sizeof(LibHeader)) : 0;
     if (free_now < need + 2 * FS_BLOCK) return Res::NO_SPACE;
     if (has_old && need <= old_size) return Res::OK;
-    return (free_now + old_size >= need + FS_RESERVE) ? Res::OK : Res::NO_SPACE;
+    return (free_now + old_size >= need + fsReserve()) ? Res::OK : Res::NO_SPACE;
   }
 
   static uint8_t findName(const char* name) {
@@ -442,6 +442,12 @@ size_t fsFree() {
   const size_t total = LittleFS.totalBytes(), used = LittleFS.usedBytes();
   Z2S_unlockFs();
   return total > used ? total - used : 0;
+}
+
+size_t fsReserve() {
+  // the running copy is written next to the old one
+  const size_t run = s ? blocks(s->max_script) + 2 * RUN_MARGIN : 0;
+  return run > FS_RESERVE ? run : FS_RESERVE;
 }
 
 void begin(size_t max_script_bytes) {

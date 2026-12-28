@@ -317,7 +317,7 @@ void sendScriptList(AsyncWebServerRequest* request) {
       static_cast<unsigned>(Z2S_LuaLib::SLOTS),
       static_cast<unsigned>(Z2S_LuaEngine::maxScriptBytes()),
       static_cast<unsigned>(Z2S_LuaLib::fsFree()),
-      static_cast<unsigned>(Z2S_LuaLib::FS_RESERVE));
+      static_cast<unsigned>(Z2S_LuaLib::fsReserve()));
   // size of a running script that is not in the library, 0 = it is (or none)
   put(",\"other\":%u,\"scripts\":[",
       static_cast<unsigned>(run.exists && run.slot == 0 ? run.len : 0));

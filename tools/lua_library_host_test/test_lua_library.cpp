@@ -1,4 +1,5 @@
 #include <LittleFS.h>
+#include <esp_task_wdt.h>
 #include <functional>
 #include "z2s_lua_library.cpp"   // the test resets its state for a "restart"
 
@@ -15,7 +16,7 @@ static int g_checks = 0;
   printf("FAILED line %d: %s\n", __LINE__, #c); exit(1); } } while (0)
 
 static const Str DIR = "/z2s_gateway/";
-static const size_t MAX = Z2S_LUA_LEAN ? 12 * 1024 : 128 * 1024;
+static const size_t MAX = Z2S_LUA_LEAN ? 12 * 1024 : 256 * 1024;
 
 static void restart() {
   g_cut = -1;
@@ -163,7 +164,7 @@ static void namesAndLimits() {
   wipe();
   Str t(8000, 'y');
   uint8_t a = put("a", t);
-  g_total = fsUsed() + FS_RESERVE + 4096;
+  g_total = fsUsed() + fsReserve() + 4096;
   CHECK(add("b", t.data(), t.size(), id) == Res::NO_SPACE);
   CHECK(add("c", "x=1", 3, id) == Res::OK);
   CHECK(save(a, t.data(), 7990) == Res::OK);
@@ -224,6 +225,61 @@ static void otherFirmwareAndDamage() {
   restart();
   CHECK(runs() == "a()");
 }
+
+#if !Z2S_LUA_LEAN
+// Files over 64 KB are written in steps, with the file system free in between.
+static int  g_pauses = 0;
+static bool g_stop   = false;                  // a restart begins in the first pause
+static void otherTask() {
+  ++g_pauses;
+  CHECK(!s_fs_mtx.taken);
+  const uint8_t n = static_cast<uint8_t>(g_pauses);
+  CHECK(Z2S_saveFileWithCRC("other.z2s", &n, 1));
+  if (g_stop) g_files.erase(DIR + SlotFile(1).name + ".tmp");
+}
+
+static void bigScripts() {
+  wipe();
+  Str A(MAX, 'a'), B(MAX - 5000, 'b');
+  for (size_t i = 0; i < MAX; i += 7) A[i] = static_cast<char>('0' + i % 10);
+  g_other_task = otherTask;
+  g_pauses     = 0;
+  const long fed = g_wdt_resets;
+  uint8_t a = put("A", A);
+  CHECK(a == 1 && text(a) == A && g_pauses == 8 && g_wdt_resets - fed == 9);
+  CHECK(setRunning(a) == Res::OK && runs() == A);
+  CHECK(readCrc("other.z2s") == Str(1, static_cast<char>(g_pauses)));
+  const int before = g_pauses;
+  CHECK(put("limit", Str(64 * 1024 - 48, 'x')) && g_pauses == before);   // not a big file
+
+  // the .tmp is gone after the pause: the save fails, the old file stays
+  g_stop = true;
+  CHECK(save(a, B.data(), B.size()) == Res::IO_ERROR && text(a) == A && runs() == A);
+  g_stop = false;
+  g_other_task = nullptr;
+
+  cuts("Save & Run, big script", [&] {
+    CHECK(save(a, B.data(), B.size()) == Res::OK && setRunning(a) == Res::OK);
+  }, [&] {
+    CHECK(text(a) == A || text(a) == B);
+    CHECK((runs() == A || (runs() == B && text(a) == B)) && now().slot == a);
+  });
+
+  // 1.5 MB of LittleFS (8 MB flash) with 200 KB of other files: one script of
+  // the full size can be added, run and saved again, with its .bak and bytecode
+  wipe();
+  g_total = 0x180000;
+  g_files[DIR + "devices"] = Bytes(200 * 1024);
+  uint8_t id = 0;
+  CHECK(add("A", A.data(), A.size(), a) == Res::OK && setRunning(a) == Res::OK);
+  g_files[DIR + "lua_script_v1.bc"] = Bytes(200 * 1024);
+  for (int i = 0; i < 3; ++i) {
+    A[0] ^= 1;
+    CHECK(save(a, A.data(), A.size()) == Res::OK && setRunning(a) == Res::OK && runs() == A);
+  }
+  CHECK(add("second", A.data(), A.size(), id) == Res::NO_SPACE);
+}
+#endif
 
 static void powerCuts() {
   wipe();
@@ -321,6 +377,9 @@ int main() {
   namesAndLimits();
   otherFirmwareAndDamage();
   powerCuts();
+#if !Z2S_LUA_LEAN
+  bigScripts();
+#endif
   free(s);
   printf("OK, %d checks\n", g_checks);
   return 0;

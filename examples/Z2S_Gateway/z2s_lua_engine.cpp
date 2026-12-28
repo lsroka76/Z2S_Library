@@ -19,6 +19,7 @@
 #include <Z2S_custom_actions_events.h>
 #include <Z2S_control/Z2S_local_action_handlers.h>  // GATEWAY_EVENTS_CHANNEL_NUMBER
 #include "z2s_little_fs.h"
+#include "z2s_task_wdt.h"
 #include "z2s_http.h"
 #include "z2s_lua_http.h"
 #include "z2s_lua_link.h"
@@ -846,15 +847,18 @@ bool Z2S_LuaEngine::validateSyntax(
   }
 
   bool finished = false;
-  const uint32_t wait_ms =
-      (len > MAX_SCRIPT_BYTES_SMALL) ? SYNTAX_WAIT_BIG_MS : SYNTAX_WAIT_MS;
+  const uint32_t wait_ms = (len > 2 * MAX_SCRIPT_BYTES_SMALL) ? SYNTAX_WAIT_HUGE_MS :
+                           (len > MAX_SCRIPT_BYTES_SMALL)     ? SYNTAX_WAIT_BIG_MS :
+                                                                SYNTAX_WAIT_MS;
   const uint32_t wait_start = millis();
   for (;;) {
     const uint32_t waited = millis() - wait_start;
-    if (waited >= wait_ms ||
-        xSemaphoreTake(_syntax_done_sem, pdMS_TO_TICKS(wait_ms - waited)) != pdTRUE) {
-      break;
-    }
+    if (waited >= wait_ms) break;
+    // in slices: the web server's task is watched, 5 s would restart the gateway
+    const uint32_t slice = (wait_ms - waited < 1000) ? (wait_ms - waited) : 1000;
+    const bool     done  = xSemaphoreTake(_syntax_done_sem, pdMS_TO_TICKS(slice)) == pdTRUE;
+    Z2S_feedTaskWatchdog();
+    if (!done) continue;
     taskENTER_CRITICAL(&_stats_mux);
     finished = !_syntax_busy;
     taskEXIT_CRITICAL(&_stats_mux);
@@ -2055,6 +2059,33 @@ int bcDumpWriter(lua_State* L, const void* p, size_t size, void* ud) {
   return s->write(s->wctx, p, size) ? 0 : 1;
 }
 
+#if !Z2S_LUA_LEAN
+// S3: the bytecode is put together in PSRAM and then saved like any other
+// file. Streamed to flash, its header is written last, for which LittleFS
+// copies the whole file once more, all of it with the file system locked:
+// several seconds for a big script.
+struct BcRamBuf {
+  uint8_t* data = nullptr;
+  size_t   len = 0, cap = 0;
+  ~BcRamBuf() { heap_caps_free(data); }
+};
+
+bool bcRamWrite(void* wctx, const void* p, size_t n) {
+  BcRamBuf* b = static_cast<BcRamBuf*>(wctx);
+  if (n == 0) return true;
+  if (b->len + n > b->cap) {
+    const size_t cap = b->len + n + 64 * 1024;
+    uint8_t* d = static_cast<uint8_t*>(heap_caps_realloc(b->data, cap, Z2S_LUA_MALLOC_CAPS));
+    if (!d) return false;
+    b->data = d;
+    b->cap  = cap;
+  }
+  memcpy(b->data + b->len, p, n);
+  b->len += n;
+  return true;
+}
+#endif
+
 struct BcDumpCall {
   BcDumpSink sink;
   int        status;  // lua_dump result (writer error)
@@ -2090,6 +2121,16 @@ bool bcProducer(void* ctx, Z2S_FsWriteFn write, void* wctx) {
     return false;
   }
   return d.status == 0;
+}
+
+bool saveBytecode(BcSaveCtx& save) {
+#if Z2S_LUA_LEAN
+  return Z2S_saveFileWithCRCStream(kBytecodeCacheFile, bcProducer, &save);
+#else
+  BcRamBuf buf;
+  return bcProducer(&save, bcRamWrite, &buf) &&
+         Z2S_saveFileWithCRC(kBytecodeCacheFile, buf.data, buf.len);
+#endif
 }
 
 }  // namespace
@@ -2184,7 +2225,7 @@ int Z2S_LuaEngine::compileScript(const char* name) {
 #if Z2S_LUA_BYTECODE_CACHE
   if (status == LUA_OK && !_bc_skip_save) {
     BcSaveCtx save = {_lua, makeBcHeader(_src_len, _src_fnv), false};
-    bool saved = Z2S_saveFileWithCRCStream(kBytecodeCacheFile, bcProducer, &save);
+    bool saved = saveBytecode(save);
     if (!saved && save.mem_fail) {
       // The parser left the arena fragmented and lua_dump wants one block
       // for its string table (24 B per string, rounded up to a power of
@@ -2197,7 +2238,7 @@ int Z2S_LuaEngine::compileScript(const char* name) {
       save.mem_fail     = false;
       _ctx.spill_peak   = 0;
       _ctx.spill_ok     = true;
-      saved = Z2S_saveFileWithCRCStream(kBytecodeCacheFile, bcProducer, &save);
+      saved = saveBytecode(save);
       _ctx.spill_ok     = false;
       lua_gc(_lua, LUA_GCCOLLECT);  // the dump's table: spilled blocks go back now
       log_i("[LUA] bytecode cache retry %s (borrowed %u B from the gateway heap, %u B still out)",

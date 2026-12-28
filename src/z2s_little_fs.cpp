@@ -9,6 +9,7 @@
 #include <string.h>
 
 #include "z2s_little_fs.h"
+#include "z2s_task_wdt.h"
 
 /*****************************************************************************/
 
@@ -26,6 +27,13 @@ static_assert(sizeof(FileHeader) == 16,
 static constexpr uint32_t FILE_MAGIC              = 0x5344425A; // "ZBDS"
 static constexpr uint32_t Z2S_FS_MUTEX_TIMEOUT_MS = 2000;
 static constexpr size_t   Z2S_FS_PATH_MAX         = 96;
+
+// Flash takes about 50 ms per 4 KB, so a 256 KB Lua script more than 3 s. Files
+// over BIG are written in steps with a pause after each: others get the FS mutex
+// (they give up after Z2S_FS_MUTEX_TIMEOUT_MS) and the task watchdog is reset.
+static constexpr size_t   Z2S_FS_BIG_FILE         = 64 * 1024;
+static constexpr size_t   Z2S_FS_BIG_STEP         = 32 * 1024;
+static constexpr uint32_t Z2S_FS_BIG_PAUSE_MS     = 10;
 
 /*****************************************************************************/
 
@@ -68,6 +76,28 @@ public:
   }
 
   bool locked() const { return _locked; }
+
+  // Lets others have the mutex for a moment. false = not locked any more
+  // (timeout, or a shutdown has begun).
+  bool pause() {
+    if (!_locked) {
+      return false;
+    }
+    if (_has_mutex) {
+      _locked    = false;
+      _has_mutex = false;
+      xSemaphoreGive(saveMutex);
+      // a delay, not just a yield: the waiting task may have a lower priority
+      vTaskDelay(pdMS_TO_TICKS(Z2S_FS_BIG_PAUSE_MS));
+      if (s_fs_shutdown ||
+          xSemaphoreTake(saveMutex, pdMS_TO_TICKS(Z2S_FS_MUTEX_TIMEOUT_MS)) != pdTRUE) {
+        return false;
+      }
+      _locked    = true;
+      _has_mutex = true;
+    }
+    return !s_fs_shutdown;
+  }
 
   FsMutexGuard(const FsMutexGuard &)            = delete;
   FsMutexGuard &operator=(const FsMutexGuard &) = delete;
@@ -461,17 +491,48 @@ bool Z2S_saveFilePartsWithCRC(
                                   sizeof(hdr));
   size_t data_written = 0;
   if (hdr_written == sizeof(hdr)) {
-    for (size_t i = 0; i < parts_count; i++) {
-      if (parts[i].size == 0) continue;
-      size_t n = file.write(
-        static_cast<const uint8_t *>(parts[i].data), parts[i].size);
-      data_written += n;
-      if (n != parts[i].size) break;
+    const bool big       = z2s_file_size > Z2S_FS_BIG_FILE;
+    size_t     step_left = Z2S_FS_BIG_STEP;
+    bool       ok        = true;
+    for (size_t i = 0; ok && i < parts_count; i++) {
+      const uint8_t *data = static_cast<const uint8_t *>(parts[i].data);
+      size_t         left = parts[i].size;
+      while (ok && left > 0) {
+        if (big && step_left == 0) {
+          // closed during the pause: the file system may be unmounted then
+          file.flush();
+          file.close();
+          Z2S_feedTaskWatchdog();
+          if (!guard.pause() || !ensureMountedLocked(false)) {
+            // the old file is untouched, the next save overwrites the .tmp
+            log_e("Z2S LittleFs: saving \"%s\" interrupted", z2s_file_name);
+            return false;
+          }
+          file = LittleFS.open(tmp_name, "a");
+          if (!file || file.size() != sizeof(hdr) + data_written) {
+            log_e("Z2S LittleFs: \"%s\" changed while saving", tmp_name);
+            if (file) file.close();
+            LittleFS.remove(tmp_name);
+            return false;
+          }
+          step_left = Z2S_FS_BIG_STEP;
+        }
+        const size_t want = (big && left > step_left) ? step_left : left;
+        const size_t n    = file.write(data, want);
+        data_written += n;
+        ok = (n == want);
+        data += n;
+        left -= n;
+        if (big) step_left -= n;
+      }
     }
   }
 
   file.flush();
   file.close();
+  if (z2s_file_size > Z2S_FS_BIG_FILE) {
+    Z2S_feedTaskWatchdog();
+  }
 
   if (hdr_written != sizeof(hdr) || data_written != z2s_file_size) {
     log_e("Z2S LittleFs: write error for \"%s\" (hdr %u/%u, data %u/%u)",

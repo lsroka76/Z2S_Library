@@ -75,7 +75,7 @@ A syntax error is shown with its line number, and then nothing is saved. On an S
 - If the new script stops with an error at its start, nothing runs. The list shows the error; click `Run` on another script to go back.
 - Safe mode ends.
 
-**Limits:** 16 scripts on an S3, 8 on a C6. They share the gateway's file system with its settings and the TFT's pictures. A save is refused when it would leave less than 256 KB free (100 KB on a C6).
+**Limits:** 16 scripts on an S3, 8 on a C6. They share the gateway's file system with its settings and the TFT's pictures. A save is refused when it would leave less than 256 KB free (about 290 KB on an S3 with 8 MB of PSRAM from firmware 1.9.74, 100 KB on a C6). A script of 200 KB or more takes up to four times its size there (library, running copy, the version before the last save, compiled copy), so a board with 8 MB of flash has room for one script that big; a board with 16 MB for several.
 
 **After the update** to 1.9.64 your script is in the library as `My script` and runs as before. Older firmware runs the script that ran last, but doesn't show the others. If you change the script there, the list shows it as `(not in the library)` after the next update; `Add to library` gives it a name. If you start another script first, the gateway adds it by itself.
 
@@ -91,15 +91,15 @@ The other buttons in the panel:
 ## How the engine keeps the gateway safe
 
 - **One running script.** Put all automations that have to work at the same time into one script. The gateway runs a copy of it (`lua_script_v1.z2s` in its file system, with a checksum); the saved scripts are in `lua_lib_01.z2s` and so on. If the copy is damaged, the gateway restores it from the library when it starts.
-- **Size:** at most **128 KB** (131,072 bytes) on an S3 with 8 MB of PSRAM (64 KB before firmware 1.9.62), **64 KB** (65,536 bytes) on an S3 with 2 MB of PSRAM, **12 KB** (12,288 bytes) on a C6 (8 KB before firmware 1.9.52). The built-in helpers (`z2s.on`, `z2s.window`, `z2s.at`) are stored in the firmware and don't count towards this limit.
+- **Size:** at most **256 KB** (262,144 bytes) on an S3 with 8 MB of PSRAM (128 KB before firmware 1.9.74, 64 KB before 1.9.62), **64 KB** (65,536 bytes) on an S3 with 2 MB of PSRAM, **12 KB** (12,288 bytes) on a C6 (8 KB before firmware 1.9.52). The built-in helpers (`z2s.on`, `z2s.window`, `z2s.at`) are stored in the firmware and don't count towards this limit.
 - **Compiled copy:** after a script has started once, the gateway keeps a compiled copy (`lua_script_v1.bc`). Later starts load that copy instead of compiling the script again, which is faster and needs less memory. Saving a new script or installing new firmware makes a fresh copy by itself.
 - **Own memory:** the engine runs in a separate block of memory, its *arena*. A script that runs out of memory gets an error; the gateway keeps working.
-    - S3: 1 MB of PSRAM, or 384 KB on a board with 2 MB of PSRAM (512 KB on the bigger boards before firmware 1.9.62). The last 16 KB are kept free. It never takes the internal RAM that Wi-Fi, Supla, Zigbee and TLS need.
+    - S3: 2 MB of PSRAM, or 384 KB on a board with 2 MB of PSRAM (on the bigger boards 1 MB before firmware 1.9.74, 512 KB before 1.9.62). The last 16 KB are kept free. It never takes the internal RAM that Wi-Fi, Supla, Zigbee and TLS need.
     - C6: 32 KB of internal RAM by default (24–48 KB), taken only while a script is loaded. A guard stops the script when the gateway itself runs short of memory; see [Limits on a C6](#limits-on-a-c6).
 - **Own task:** scripts run in their own low-priority task, on the S3's second core (the C6 has only one core). Together with the time limits below, a script can't hold up the gateway for long.
 - **Time limits:**
     - Running the script's top level (on load or reload) may take at most **500 ms on an S3 (30 ms on a C6 and before firmware 1.9.37) or 200,000 Lua instructions (40,000 on a C6 and before firmware 1.9.58)**.
-    - Each event callback, and the window check after loading, may take at most **200 ms on an S3 (20 ms on a C6 and before firmware 1.9.42) or 100,000 instructions (25,000 on a C6 and before firmware 1.9.58)**.
+    - Each event callback, and the window check after loading, may take at most **400 ms on an S3 (200 ms before firmware 1.9.74; 20 ms on a C6 and before firmware 1.9.42) or 100,000 instructions (25,000 on a C6 and before firmware 1.9.58)**.
     - `Lua VM Telemetry` shows how close the script comes (from 1.9.58): `Load` is the last start, `Most` the event that used the most instructions and the one that took the longest, with their names.
     - When a limit is exceeded, the code is stopped with an error, even inside `pcall()`, so an endless loop can't hang the gateway. `Lua VM Telemetry` counts these as watchdog trips.
 - **Crash guard (safe mode):**
@@ -123,8 +123,8 @@ A C6 has 512 KB of RAM in total, and no PSRAM. It holds everything: Wi-Fi, the S
 
 | | S3 host | C6 |
 | --- | --- | --- |
-| Script size | 128 KB (64 KB on a board with 2 MB of PSRAM) | 12 KB |
-| Engine memory (arena) | 1 MB of PSRAM (384 KB on a board with 2 MB), always reserved | 32 KB of internal RAM (24–48 KB), only while a script is loaded |
+| Script size | 256 KB (64 KB on a board with 2 MB of PSRAM) | 12 KB |
+| Engine memory (arena) | 2 MB of PSRAM (384 KB on a board with 2 MB), always reserved | 32 KB of internal RAM (24–48 KB), only while a script is loaded |
 | Events waiting for the script | 32 | 16 |
 | Console | 1 KB | 768 bytes |
 | Web GUI windows at the same time | 5 | 1 while a script is loaded, otherwise 2 |
