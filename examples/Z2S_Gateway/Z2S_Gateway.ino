@@ -69,6 +69,7 @@
 #include "z2s_remote_link.h"
 #include "z2s_auth.h"
 #include "z2s_suplan.h"
+#include "z2s_restart_info.h"
 
 #include "z2s_devices_database.h"
 #include "z2s_devices_table.h"
@@ -1074,6 +1075,8 @@ void setup() {
   // before the first log line: a recording goes on after a restart
   Z2S_diagEarlyBegin();
 #endif
+
+  Z2S_restartInfoBegin();
 
   // before Wi-Fi and the first TLS connection
   Z2S_tlsUsePsram();

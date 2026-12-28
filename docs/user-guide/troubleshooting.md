@@ -17,6 +17,16 @@ If the GUI doesn't open by name, use the IP address from your router: the `.loca
 
 Since 1.8.28 the last readings are kept over a planned restart, such as an update or `Restart gateway`. After a power cut or a crash, sensors show no value until they report again. See [What a restart keeps](updates.md#what-a-restart-keeps).
 
+## The gateway restarts by itself
+
+Since 1.9.74 the `Last restart` line in the [status panel](web-gui.md#general-information-and-status) tells you why the gateway started last time. The counters of brownouts and crashes appear after the first one and are kept over restarts, updates and power cuts.
+
+- **`BROWNOUT (supply voltage too low)`**, in orange: the voltage dropped for a moment, usually when Wi-Fi starts to send. Try another 5 V power supply (2 A or more) and a short, good USB cable, and check that the plug sits firmly. The gateway can't warn you before it happens, because the drop is too short.
+- **`CRASH`**: [send a report](#sending-a-report-of-a-problem). If there are brownouts too, change the power supply first: a weak supply can also cause crashes.
+- **`power on`**: the power was off. A deep voltage drop or a loose plug can look the same.
+
+On an S3 gateway this is about the S3 only, not the C6. To start counting again, for example after changing the power supply, use `RESTART-INFO CLEAR` in the [telnet console](../reference/telnet.md).
+
 ## The GUI says "Opened in another window"
 
 The gateway allows only a few GUI windows at a time, and opening another one disconnects the oldest. Click `Use this window` to continue there. See [Opening the GUI from more than one device](web-gui.md#opening-the-gui-from-more-than-one-device).

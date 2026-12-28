@@ -58,6 +58,7 @@ The top of the `Gateway` tab shows two panels.
 | Line | What it tells you |
 | --- | --- |
 | `FreeHeap`, `MinimalFreeHeap`, `MaxAllocHeap` | Free internal RAM now, the lowest it has been since the start, and the largest free block. The encrypted Supla connection needs a block of about 17 KB each time it reconnects, so on a C6 `MaxAllocHeap` should stay well above 17,000 B. |
+| `Last restart` | Why the gateway started last time, and how many restarts were caused by a supply voltage that was too low (brownouts) or by a crash (since 1.9.74). See [The gateway restarts by itself](troubleshooting.md#the-gateway-restarts-by-itself) |
 | `Saved channel states` | Whether the channel states saved by Supla (relay states, counters, thermostat settings) were restored at the last start, and how much of their storage they use |
 | `Supla config` | How big the gateway's Supla settings file is; see [The Supla settings file](backup-identity.md#the-supla-settings-file) |
 | `SupLAN` | Shown when [SupLAN](suplan.md) is on: whether the server accepted the gateway, and the channels of other devices it uses |

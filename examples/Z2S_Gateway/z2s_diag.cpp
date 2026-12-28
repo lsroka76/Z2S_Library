@@ -30,6 +30,7 @@
 #include "z2s_devices_table.h"
 #include "z2s_diag_core.h"
 #include "z2s_little_fs.h"
+#include "z2s_restart_info.h"
 #include "z2s_telnet_server.h"
 #include "z2s_version_info.h"
 
@@ -313,28 +314,6 @@ void freeContext() {
   xSemaphoreGive(s_mutex);
   if (c) memset(&c->secrets, 0, sizeof(c->secrets));
   delete c;
-}
-
-/*****************************************************************************/
-
-const char *resetReasonText(esp_reset_reason_t reason) {
-  switch (reason) {
-    case ESP_RST_POWERON:  return "power on";
-    case ESP_RST_EXT:      return "reset pin";
-    case ESP_RST_SW:       return "software restart";
-    case ESP_RST_PANIC:    return "CRASH (panic)";
-    case ESP_RST_INT_WDT:  return "CRASH (interrupt watchdog)";
-    case ESP_RST_TASK_WDT: return "CRASH (task watchdog)";
-    case ESP_RST_WDT:      return "CRASH (watchdog)";
-    case ESP_RST_BROWNOUT: return "BROWNOUT (supply voltage too low)";
-    case ESP_RST_USB:      return "USB";
-    default:               return "other";
-  }
-}
-
-bool isCrash(esp_reset_reason_t reason) {
-  return (reason == ESP_RST_PANIC) || (reason == ESP_RST_INT_WDT) ||
-         (reason == ESP_RST_TASK_WDT) || (reason == ESP_RST_WDT);
 }
 
 /*****************************************************************************/
@@ -696,11 +675,13 @@ bool writeHeader() {
         reasonText(s_reason), (unsigned long)(s_ring.h.elapsed_s / 60),
         (unsigned long)s_saved_bytes, (unsigned long)s_lost_lines);
 
+  char restart[96];
+  Z2S_restartInfoText(restart, sizeof(restart), false);
   w.put("state when the recording ended:\r\n"
         "  local time: %s, uptime %lu s, last restart: %s\r\n"
         "  heap: free %u, largest block %u, lowest free %u B\r\n",
         when, (unsigned long)(esp_timer_get_time() / 1000000ULL),
-        resetReasonText(esp_reset_reason()), (unsigned)ESP.getFreeHeap(),
+        restart, (unsigned)ESP.getFreeHeap(),
         (unsigned)ESP.getMaxAllocHeap(), (unsigned)ESP.getMinFreeHeap());
 
   w.put("  Supla status: %d, last states:", (int)SuplaDevice.getCurrentStatus());
@@ -767,7 +748,7 @@ void Z2S_diagEarlyBegin() {
 
   if (ringValid(s_ring)) {
     ran_s = s_ring.h.uptime_s;
-    s_ring.h.crashes = (isCrash(reset) && (ran_s < CRASH_LOOP_S))
+    s_ring.h.crashes = (Z2S_isCrashReset(reset) && (ran_s < CRASH_LOOP_S))
                        ? s_ring.h.crashes + 1 : 0;
   } else {
     // power loss: count a minute, so that many short runs reach the limit
@@ -782,14 +763,14 @@ void Z2S_diagEarlyBegin() {
     return;
   }
   s_resumed       = true;
-  s_crash_details = isCrash(reset);
+  s_crash_details = Z2S_isCrashReset(reset);
   s_state         = RECORDING;
 
   if (ran_s)
     mark("GATEWAY STARTED: %s, it ran for about %lu s before",
-         resetReasonText(reset), (unsigned long)ran_s);
+         Z2S_resetReasonText(reset), (unsigned long)ran_s);
   else
-    mark("GATEWAY STARTED: %s", resetReasonText(reset));
+    mark("GATEWAY STARTED: %s", Z2S_resetReasonText(reset));
   hooksOn();
 }
 
@@ -907,7 +888,7 @@ const char *Z2S_diagStart(uint32_t hours) {
 
   mark("RECORDING STARTED for %lu h: %s, uptime %lu s, last restart: %s",
        (unsigned long)hours, Z2S_VERSION, (unsigned long)s_ring.h.uptime_s,
-       resetReasonText(esp_reset_reason()));
+       Z2S_resetReasonText(esp_reset_reason()));
   hooksOn();
 
   saveSettings(true);  // first: the writer may end the recording at once

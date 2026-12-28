@@ -55,6 +55,7 @@ Telnet itself is not encrypted – use it only in your own network.
 | `DIR` | | List LittleFS files |
 | `DIAG` | `[START\|BOOT\|STOP\|STATUS\|DELETE] [hours]` | `logs` builds only: record the log to flash for a problem report. `START` records for 2 hours or the given time (1..24), `BOOT` does the same and restarts the gateway, `DELETE` removes the report |
 | `REPORT` | | `logs` builds only: print the report of the last recording |
+| `RESTART-INFO` | `[CLEAR]` | Why the gateway started last time, and how many restarts were caused by a low supply voltage or a crash (since 1.9.74). `CLEAR` sets the counters to 0 |
 | `STATE-STORAGE` | | Were the saved channel states restored at the last boot? |
 | `RESET-STATE-STORAGE` | `CONFIRM` | Clear the saved channel states at the next boot and restart – all channels start from defaults once, and the last sensor readings are not kept over this restart |
 | `TRV-RESTORE` | `[ON\|OFF]` | Keep the heating state and valve opening of Zigbee thermostats over a planned restart (on by default, since 1.9.56). `OFF` works from the next restart |
