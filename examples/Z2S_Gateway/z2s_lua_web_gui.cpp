@@ -13,6 +13,7 @@
 #include "Z2S_ESPUI.h"
 #include "z2s_lua_engine.h"
 #include "z2s_lua_library.h"
+#include "z2s_lua_storage.h"
 #include "z2s_tls_verify.h"
 #include "z2s_secrets.h"
 #include "z2s_secrets_core.h"
@@ -318,6 +319,9 @@ void sendScriptList(AsyncWebServerRequest* request) {
       static_cast<unsigned>(Z2S_LuaEngine::maxScriptBytes()),
       static_cast<unsigned>(Z2S_LuaLib::fsFree()),
       static_cast<unsigned>(Z2S_LuaLib::fsReserve()));
+#if !Z2S_LUA_LEAN
+  put(",\"otherdata\":%u", static_cast<unsigned>(Z2S_LuaStorage::used(0)));
+#endif
   // size of a running script that is not in the library, 0 = it is (or none)
   put(",\"other\":%u,\"scripts\":[",
       static_cast<unsigned>(run.exists && run.slot == 0 ? run.len : 0));
@@ -332,6 +336,9 @@ void sendScriptList(AsyncWebServerRequest* request) {
         static_cast<unsigned>(i), name, static_cast<unsigned>(e.len));
     if (e.damaged) put(",\"damaged\":1");
     if (active)    put(",\"active\":1");
+#if !Z2S_LUA_LEAN
+    if (const size_t n = Z2S_LuaStorage::used(i)) put(",\"data\":%u", static_cast<unsigned>(n));
+#endif
     // saved without Run: the gateway still runs the version before
     if (active && (e.len != run.len || e.fnv != run.fnv)) put(",\"newer\":1");
     put("}");
@@ -365,6 +372,12 @@ void handleScriptAction(AsyncWebServerRequest* request) {
   } else if (what == "copy") {
     uint8_t new_slot = 0;
     r = Z2S_LuaLib::copy(slot, name.c_str(), new_slot);
+#if !Z2S_LUA_LEAN
+  } else if (what == "cleardata") {
+    // what the script stored with z2s.storage; one that runs goes on running
+    if (!Z2S_LuaStorage::used(slot))         r = Res::OK;
+    else if (!Z2S_LuaStorage::clear(slot))   r = Res::BUSY;
+#endif
   } else if (what == "delete") {
     Z2S_LuaLib::Running run;
     if (!Z2S_LuaLib::running(run)) {
@@ -691,7 +704,7 @@ void Z2S_registerLuaHttpEndpoints() {
   // GET /api/lua/scripts - the library as JSON
   srv->on("/api/lua/scripts", HTTP_GET, sendScriptList);
 
-  // POST /api/lua/scripts?do=run|rename|copy|delete&id=N[&name=...]
+  // POST /api/lua/scripts?do=run|rename|copy|delete|cleardata&id=N[&name=...]
   // id=0: the running script while it is not in the library
   srv->on("/api/lua/scripts", HTTP_POST, handleScriptAction);
 

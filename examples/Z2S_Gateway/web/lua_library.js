@@ -133,6 +133,9 @@ async function refreshAfterStart(){await refresh();await wait(1500);await refres
 function draw(){
   const all=list.scripts.map(s=>({...s}));
   if(list.other)all.unshift({id:0,name:"(not in the library)",size:list.other,active:1});
+<!--Z2S:S3_ONLY-->
+  if(list.other)all[0].data=list.otherdata;
+<!--Z2S:END_S3_ONLY-->
   listMsg.textContent="";
   rows.replaceChildren(...all.map(s=>{
     const name=el("b",{textContent:s.name});
@@ -145,6 +148,9 @@ function draw(){
       color=list.state==="RUNNING"?"#34d399":list.state==="STOPPED"?"#fbbf24":"#f87171";
       if(list.error&&list.state!=="RUNNING")listMsg.textContent=s.name+": "+list.error;
     }
+<!--Z2S:S3_ONLY-->
+    if(s.data)t+=" - "+kb(s.data)+" of stored data";
+<!--Z2S:END_S3_ONLY-->
     state.textContent=t;
     state.style.cssText="font-size:12px;color:"+color;
     const text=el("div",{},name,el("br"),state);
@@ -156,6 +162,9 @@ function draw(){
       if(s.id)row.append(button("Rename","",()=>rename(s)));
       row.append(button(s.id?"Copy":"Add to library","",()=>copy(s)));
     }
+<!--Z2S:S3_ONLY-->
+    if(s.data)row.append(button("Clear data","",()=>clearData(s)));
+<!--Z2S:END_S3_ONLY-->
     row.append(button("Delete","alizarin",()=>remove(s)));
     row.style.cssText="display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:6px 8px;"+
       "border-radius:4px;background:rgba(0,0,0,.22);border-left:3px solid "+(s.active?color:"transparent");
@@ -219,6 +228,14 @@ async function copy(s){
     if(a){open={id:a.id,name:n};showTitle();}
   }
 }
+<!--Z2S:S3_ONLY-->
+async function clearData(s){
+  if(!confirm("Delete the values that \""+s.name+"\" stored with z2s.storage?"+
+    (s.active?"\n\nThe script goes on with the values in its variables. Restart it to start without them.":"")))return;
+  await action("cleardata",s);
+  await refresh();
+}
+<!--Z2S:END_S3_ONLY-->
 async function remove(s){
   if(!confirm("Delete \""+s.name+"\"?"+(s.active?"\n\nThis script is the running one: it will be stopped.":"")))return;
   await action("delete",s);

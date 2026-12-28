@@ -9,7 +9,7 @@
 #include <cstdint>
 #include <Z2S_Lua_API.h>
 
-// z2s.http(url | {url, method, headers, body, timeout, json, keep_body}, [callback])
+// z2s.http(url | {url, method, headers, body, timeout, json, keep_body, max_body}, [callback])
 //   -> id | nil, err
 int Z2S_luaHttp(lua_State* L);
 

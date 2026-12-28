@@ -9,8 +9,8 @@
 #include "z2s_secrets_core.h"
 
 /*****************************************************************************/
-// z2s.http(url | {url=, method=, headers=, body=, timeout=, json=, keep_body=},
-//          [callback]) -> id | nil, err
+// z2s.http(url | {url=, method=, headers=, body=, timeout=, json=, keep_body=,
+//           max_body=}, [callback]) -> id | nil, err
 //
 // Queues the request and returns at once; callback(r) runs later as an
 // event with r = {id, status, ok, err, body, truncated, values, ms, tls}.
@@ -98,6 +98,15 @@ int Z2S_luaHttp(lua_State* L) {
       spec.timeout_s = static_cast<uint16_t>(t);
     }
     lua_pop(L, 1);
+
+#if Z2S_HTTP_BIG
+    if (lua_getfield(L, 1, "max_body") != LUA_TNIL) {
+      const lua_Integer n = lua_tointeger(L, -1);
+      if (n < 1) return luaL_error(L, "z2s.http: max_body must be a number of bytes");
+      spec.max_body = static_cast<uint32_t>(n);   // more than the board can: its limit
+    }
+    lua_pop(L, 1);
+#endif
 
     lua_getfield(L, 1, "keep_body");
     spec.keep_body = lua_toboolean(L, -1);
@@ -221,8 +230,8 @@ int Z2S_luaHttp(lua_State* L) {
   return 1;
 }
 
-// r.body is the one big allocation of a result (up to 2 KB on C6, 16 KB on
-// S3). Pushed in a protected call: if it doesn't fit (fragmented lean arena)
+// r.body is the one big allocation of a result (up to 2 KB on C6, 16 or
+// 64 KB on S3). Pushed in a protected call: if it doesn't fit (fragmented lean arena)
 // the callback still runs, with ok = false and err saying why.
 static int pushBodyP(lua_State* L) {
   auto* r = static_cast<Z2S_HttpResult*>(lua_touserdata(L, 1));

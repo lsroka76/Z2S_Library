@@ -51,6 +51,10 @@ struct Req {
   bool     keep_body;
   bool     verify;
   bool     keys;        // {{name}} in the URL or a header: verify is set too
+#if Z2S_HTTP_BIG
+  uint32_t max_body;    // limits of this request: what is received,
+  uint32_t keep_max;    // and how much of it r.body gets
+#endif
   uint16_t timeout_s;
   uint16_t url_len, headers_len, body_len, paths_len;
   char     data[1];   // url \0 headers body paths (allocated longer)
@@ -90,9 +94,25 @@ void *bigAlloc(size_t n) {
 #if CONFIG_SPIRAM
   void *p = heap_caps_malloc(n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
   if (p) return p;
+  if (n > 16384) return nullptr;   // the gateway needs its internal RAM itself
 #endif
   return malloc(n);
 }
+
+#if Z2S_HTTP_BIG
+constexpr size_t PSRAM_KEEP_FREE = 256 * 1024;   // for the gateway, during a big answer
+
+bool psramFor(size_t n) {
+  return heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) >= n &&
+         heap_caps_get_free_size(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) >= n + PSRAM_KEEP_FREE;
+}
+
+uint16_t arrayMax() {
+  return Z2S_LuaEngine::smallPsram() ? Z2S_HTTP_ARRAY_MAX : Z2S_HTTP_ARRAY_TOP;
+}
+#else
+constexpr uint16_t arrayMax() { return Z2S_HTTP_ARRAY_MAX; }
+#endif
 
 void *bigRealloc(void *old, size_t n) {
 #if CONFIG_SPIRAM
@@ -107,9 +127,17 @@ void *bigRealloc(void *old, size_t n) {
 
 #if CONFIG_SPIRAM
 struct PsramAllocator : ArduinoJson::Allocator {
-  void *allocate(size_t n) override { return bigAlloc(n); }
+  // A big answer can become a document of megabytes, in many small blocks: on
+  // a big board none of them may come from the internal RAM.
+  static bool mayTake(size_t n) {
+    return Z2S_LuaEngine::smallPsram() ||
+           heap_caps_get_free_size(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) >= n + PSRAM_KEEP_FREE;
+  }
+  void *allocate(size_t n) override { return mayTake(n) ? bigAlloc(n) : nullptr; }
   void deallocate(void *p) override { free(p); }
-  void *reallocate(void *p, size_t n) override { return bigRealloc(p, n); }
+  // PSRAM only as well. Not refused here: ArduinoJson also shrinks blocks with
+  // it and does not expect that to fail.
+  void *reallocate(void *p, size_t n) override { return p ? bigRealloc(p, n) : allocate(n); }
   static Allocator *instance() { static PsramAllocator a; return &a; }
 };
 #define Z2S_JSON_ALLOC PsramAllocator::instance()
@@ -236,13 +264,14 @@ void extractJson(const Req &q, const char *src, size_t len, Z2S_HttpResult *r) {
   }
 
   // pass 1: size of the strings and arrays
+  const uint16_t array_max = arrayMax();
   size_t str_bytes = 0;
   size_t nitems = 0;
   p = q.paths();
   for (uint8_t k = 0; k < q.npaths; k++) {
     uint16_t n = 0;
     if (!jsonEach(doc.as<JsonVariantConst>(), p, [&](JsonVariantConst e) {
-          if (n++ >= Z2S_HTTP_ARRAY_MAX) return false;
+          if (n++ >= array_max) return false;
           nitems++;
           str_bytes += jsonStrBytes(e);
           return true;
@@ -265,7 +294,7 @@ void extractJson(const Req &q, const char *src, size_t len, Z2S_HttpResult *r) {
     Z2S_HttpVal &o = vals[k];
     const Z2S_HttpItem *first = items;
     const bool list = jsonEach(doc.as<JsonVariantConst>(), p, [&](JsonVariantConst e) {
-      if (o.n >= Z2S_HTTP_ARRAY_MAX) return false;
+      if (o.n >= array_max) return false;
       Z2S_HttpItem &t = *items++;
       o.n++;
       if (e.is<bool>())              { t.type = Z2S_HttpValType::BOOL;   t.b = e.as<bool>(); }
@@ -663,7 +692,13 @@ void runRequest(const Req &q, Z2S_HttpResult *r) {
   }
 
   const bool want_json = q.npaths > 0;
+#if Z2S_HTTP_BIG
+  const size_t cap = q.max_body, keep_max = q.keep_max;
+  const bool big_body = cap > (want_json ? Z2S_HTTP_JSON_SRC_MAX : Z2S_HTTP_BODY_MAX);
+#else
   const size_t cap = want_json ? Z2S_HTTP_JSON_SRC_MAX : Z2S_HTTP_BODY_MAX;
+  constexpr size_t keep_max = Z2S_HTTP_BODY_MAX;
+#endif
   uint8_t method = q.method;
 
   Url first;
@@ -699,6 +734,15 @@ void runRequest(const Req &q, Z2S_HttpResult *r) {
       parser = new (std::nothrow) ResponseParser(method == HEAD);
       bodyp  = new (std::nothrow) BodyBuffer(cap, bigRealloc);
       if (!parser || !bodyp) { setErr(r, "low memory"); o = Outcome::FAILED; break; }
+#if Z2S_HTTP_BIG
+      // all of it before the request goes out, not halfway through the answer
+      if (big_body && (!psramFor(cap + 1) || !bodyp->reserveAll())) {
+        setErr(r, "low memory (max_body %u, largest free block %u)", (unsigned)cap,
+               (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+        o = Outcome::FAILED;
+        break;
+      }
+#endif
       o = exchange(q, headers, headers_len, method, same_origin, u, deadline, big || attempt > 0, *bodyp, *parser, r);
       if (attempt > 0 && o == Outcome::OK) bigHostAdd(u);
     }
@@ -731,17 +775,22 @@ void runRequest(const Req &q, Z2S_HttpResult *r) {
       r->body_total = (uint32_t)body.total();
       if (want_json && o == Outcome::OK) {
         if (body.truncated())
+#if Z2S_HTTP_BIG
+          setErr(r, "json: response larger than %u B%s", (unsigned)cap,
+                 cap < Z2S_httpBodyTop(true) ? ", set max_body" : "");
+#else
           setErr(r, "json: response larger than %u B", (unsigned)Z2S_HTTP_JSON_SRC_MAX);
+#endif
         else
           extractJson(q, body.data(), body.size(), r);
       }
       if (!want_json || q.keep_body) {
-        size_t keep = body.size() < Z2S_HTTP_BODY_MAX ? body.size() : Z2S_HTTP_BODY_MAX;
+        size_t keep = body.size() < keep_max ? body.size() : keep_max;
         r->truncated = body.truncated() || keep < body.size();
         char *b = body.release();
         if (b) {
           b[keep] = '\0';   // keep <= size, the buffer has size + 1
-          if (keep < body.size()) {   // json source buffer: give back the rest
+          if (Z2S_HTTP_BIG) {         // give back what the body didn't need
             char *s2 = static_cast<char *>(bigRealloc(b, keep + 1));
             if (s2) b = s2;
           }
@@ -917,6 +966,13 @@ bool startWorker() {
 /*****************************************************************************/
 // Public API
 
+#if Z2S_HTTP_BIG
+size_t Z2S_httpBodyTop(bool json) {
+  if (Z2S_LuaEngine::smallPsram()) return json ? Z2S_HTTP_JSON_SRC_MAX : Z2S_HTTP_BODY_MAX;
+  return json ? Z2S_HTTP_JSON_SRC_TOP : Z2S_HTTP_BODY_TOP;
+}
+#endif
+
 uint8_t Z2S_httpSubmit(const Z2S_HttpSpec &s, const char **err) {
 
   *err = nullptr;
@@ -943,6 +999,14 @@ uint8_t Z2S_httpSubmit(const Z2S_HttpSpec &s, const char **err) {
   q->verify      = s.verify || keys;
   q->keys        = keys;
   q->timeout_s   = s.timeout_s;
+#if Z2S_HTTP_BIG
+  const bool   json = s.npaths > 0;
+  const size_t top  = Z2S_httpBodyTop(json), body_top = Z2S_httpBodyTop(false);
+  q->max_body = !s.max_body ? (json ? Z2S_HTTP_JSON_SRC_MAX : Z2S_HTTP_BODY_MAX)
+                            : s.max_body < top ? s.max_body : top;
+  q->keep_max = !s.max_body ? Z2S_HTTP_BODY_MAX
+                            : s.max_body < body_top ? s.max_body : body_top;
+#endif
   q->url_len     = (uint16_t)url_len;
   q->headers_len = (uint16_t)s.headers_len;
   q->body_len    = (uint16_t)s.body_len;

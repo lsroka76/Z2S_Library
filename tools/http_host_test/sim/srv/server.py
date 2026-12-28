@@ -20,6 +20,10 @@ NEWS = json.dumps({"news": [
     {"title": "B" * 700, "url": None},
     {"url": "https://x/3"}] + [{"title": "t%d" % k, "url": k} for k in range(4, 80)]})
 
+# about 660 KB, like the channel list of a big SUPLA account
+CHANNELS = json.dumps([{"id": 1000 + k, "caption": "Kana\u0142 %d" % k, "filler": ["x" * 70] * 20,
+                        "state": {"connected": k % 7 != 0, "value": k / 8}} for k in range(400)])
+
 class H(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     def log_message(self, *a): pass
@@ -79,6 +83,7 @@ class H(BaseHTTPRequestHandler):
                 except Exception: pass
             self.close_connection = True; return
         if p == "/big": return self.send(200, BIG, "text/plain")
+        if p == "/channels": return self.send(200, CHANNELS)
         if p == "/html": return self.send(200, "<html><body>hi</body></html>", "text/html")
         if p == "/redirect": return self.send(302, "", extra={"Location": "/json"})
         if p == "/redirect-abs":

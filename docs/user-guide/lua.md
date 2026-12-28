@@ -58,7 +58,8 @@ Each script has these buttons:
 - `Run`: stops the running script and starts this one. On the running script the button says `Restart`.
 - `Edit`: opens the script in the editor below the list. Clicking into an empty editor opens the running script.
 - `Rename`, `Copy`: names have up to 31 bytes; letters such as `ą` or `ż` take 2.
-- `Delete`: deletes the script after a question. Deleting the running script also stops it.
+- `Clear data` (S3): deletes the values the script stored with [`z2s.storage`](lua-api.md#stored-values). You see it only when there are some.
+- `Delete`: deletes the script, with its stored values, after a question. Deleting the running script also stops it.
 
 Below the editor:
 
@@ -70,7 +71,7 @@ A syntax error is shown with its line number, and then nothing is saved. On an S
 **What to expect when you switch scripts:**
 
 - Devices keep the state the last script left them in. Its timers are gone: a light it was going to turn off in 5 minutes stays on.
-- Variables are lost, as with every reload.
+- Variables are lost, as with every reload. What a script put into [`z2s.storage`](lua-api.md#stored-values) stays (S3).
 - The Lua pages of the TFT are cleared. A page the new script doesn't draw stays empty.
 - If the new script stops with an error at its start, nothing runs. The list shows the error; click `Run` on another script to go back.
 - Safe mode ends.
@@ -129,7 +130,7 @@ A C6 has 512 KB of RAM in total, and no PSRAM. It holds everything: Wi-Fi, the S
 | Console | 1 KB | 768 bytes |
 | Web GUI windows at the same time | 5 | 1 while a script is loaded, otherwise 2 |
 
-The language, the `z2s.*` functions and the time limits are the same on both, so a script that fits a C6 runs on either.
+The language and most `z2s.*` functions are the same on both, so a script that fits a C6 runs on either. Only the S3 has `z2s.storage` and `z2s.json` (firmware 1.9.75 and newer) and the functions for the TFT.
 
 On a C6 the arena usually runs out before the 12 KB do. As a guide, a script of 8 KB with few comments needs an arena of about 44 KB, and one of 11–12 KB needs the full 48 KB and may still not fit. Comments and indentation count towards the script size, but take almost no engine memory.
 

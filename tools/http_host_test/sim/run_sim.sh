@@ -43,6 +43,9 @@ g++ -std=gnu++17 $SAN -w $DEF $INC "$W/src/sim.cpp" "$W/src/z2s_http.cpp" "$W/sr
 g++ -std=gnu++17 $SAN -w $DEF $INC "$W/src/luasim.cpp" "$W/src/z2s_lua_http.cpp" "$W/src/z2s_http.cpp" "$W/src/z2s_tls_verify.cpp" "$W/src/z2s_secrets.cpp" \
   "$W/obj/liblua.a" "$W/obj/libbssl.a" -lpthread -o "$W/luasim"
 g++ -std=gnu++17 $SAN -w $DEF $INC "$W/src/verify.cpp" "$W/src/z2s_http.cpp" "$W/src/z2s_tls_verify.cpp" "$W/src/z2s_secrets.cpp" "$W/obj/libbssl.a" -lpthread -o "$W/verify"
+# S3 (PSRAM): bigger answers with max_body
+g++ -std=gnu++17 $SAN -w -DESP32 -DZ2S_ENABLE_LUA=1 -DZ2S_LUA_LEAN=0 -DCONFIG_SPIRAM=1 $INC "$W/src/bigsim.cpp" "$W/src/z2s_lua_http.cpp" "$W/src/z2s_http.cpp" "$W/src/z2s_tls_verify.cpp" "$W/src/z2s_secrets.cpp" \
+  "$W/obj/liblua.a" "$W/obj/libbssl.a" -lpthread -o "$W/bigsim"
 
 cd "$W/srv"
 [ -f rsa.crt ] || openssl req -x509 -newkey rsa:2048 -nodes -keyout rsa.key -out rsa.crt -days 30 -subj "/CN=localhost" 2>/dev/null
@@ -89,3 +92,5 @@ echo "== transport (sim)"
 "$W/sim" 18080 18443 18445 18444 "$SOAK"
 echo "== Lua API (luasim)"
 "$W/luasim" 18080 18443
+echo "== big answers (bigsim)"
+"$W/bigsim" 18080 18443 18445
