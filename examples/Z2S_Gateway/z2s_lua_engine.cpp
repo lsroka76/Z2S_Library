@@ -183,7 +183,7 @@ static int syncWindowsTrampoline(lua_State* L) {
 
 // Auto-loaded into every fresh VM from Flash DROM (0 B user script budget, 0 B DRAM).
 // Exposes z2s.on(), z2s.window(), and z2s.at() backed by C++ z2s.sun() & "minute".
-#include "z2s_lua_prelude.h"     // Z2S_LUA_PRELUDE (source, fallback)
+#include "z2s_lua_prelude.h"     // Z2S_LUA_PRELUDE (source, fallback on the S3)
 #include "z2s_lua_prelude_bc.h"  // Z2S_LUA_PRELUDE_BC (precompiled, generated)
 
 constexpr uint32_t preludeFnv1a(const char* s, size_t n) {
@@ -1749,6 +1749,7 @@ bool Z2S_LuaEngine::resetVM() {
   int st = luaL_loadbufferx(
       _lua, reinterpret_cast<const char*>(Z2S_LUA_PRELUDE_BC),
       sizeof(Z2S_LUA_PRELUDE_BC), "=z2s_prelude", "B");
+#if !Z2S_LUA_LEAN     // no source on the C6: 7 KB of flash for a case the build checks
   if (st != LUA_OK) {
     // bytecode rejected (Lua build mismatch?): fall back to the source
     log_w("[LUA] prelude bytecode rejected (%s) - using source",
@@ -1761,6 +1762,7 @@ bool Z2S_LuaEngine::resetVM() {
       z2s_lua_strip_debug_top(_lua);
     }
   }
+#endif
   if (st == LUA_OK) {
     st = lua_pcall(_lua, 0, 0, 0);
   }
