@@ -37,6 +37,8 @@ Everything the gateway adds to Lua lives in the `z2s` table. Channel numbers (`c
 | [`z2s.after(ms, fn)`, `z2s.cancel(id)`](#timers) | timer id, or `nil, error`; `boolean` |
 | [`z2s.http(request [, callback])`](#http-requests) | request id, or `nil, error` |
 | [`z2s.urlencode(text)`](#http-requests) | string |
+| [`z2s.storage.get(key [, default])`, `z2s.storage.set(key, value)`, `z2s.storage.save()`](#stored-values) (S3) | value; `true`, or `false, error`; `true` |
+| [`z2s.json.decode(text)`, `z2s.json.encode(value)`, `z2s.json.array([table])`](#json) (S3) | value, or `nil, error`; text, or `nil, error`; table |
 | [`z2s.send(to, name, value [, callback])`](#messages-between-gateways) | `true`, or `nil, error` |
 | [`z2s.on_message([name,] fn)`](#messages-between-gateways) | `true`, or `false, error` |
 | `print(...)` | Writes to the `Lua Console Output` and the gateway log |
@@ -568,6 +570,7 @@ Sends an HTTP or HTTPS request and returns at once with the request's id. When t
 | `body` | String sent as the request body. Up to 2 KB (C6) or 8 KB (S3). Set `Content-Type` in `headers` yourself. |
 | `json` | A path or a list of up to 16 paths (8 on a C6) to read from a JSON answer, e.g. `{"main.temp", "weather.0.main"}`. A number in a path is an array index, counted from 0. A `*` takes every element: `"news.*.title"` is the list of all titles. One `*` per path. |
 | `keep_body` | With `json`: also return the raw body. |
+| `max_body` | S3 with 8 MB of PSRAM: accept a bigger answer, in bytes. With `json` up to 786432 (768 KB, default 48 KB), for `r.body` up to 65536 (64 KB, default 16 KB). See [Big answers](#big-answers). From 1.9.75. |
 | `timeout` | Seconds for the whole request, 1–30 (default 10). |
 | `verify` | `true`: check the server's certificate and host name, see [Checking the server's certificate](#checking-the-servers-certificate). Default `false`. From 1.9.67; older firmware ignores it and checks nothing. |
 
@@ -578,8 +581,8 @@ The callback gets one table:
 | `r.ok` | `true` for an HTTP 2xx answer with no error. |
 | `r.status` | HTTP status code, `0` if there was no answer. |
 | `r.err` | Error text, or `nil`: `"timeout"`, `"no Wi-Fi"`, `"connect to host:port failed"`, `"TLS handshake with host failed"`, `"TLS handshake with host timed out (N s)"`, `"low memory (...)"`, `"json: ..."`, `"bad response: ..."`, `"verify: ..."`, `"key: ..."`. |
-| `r.values` | With `json`: table of path → value (number, string, boolean, or a list). A missing value, `null` or an object gives `nil`. A path to an array gives a Lua list, counted from 1: `r.values["hourly.temperature_2m"][1]`. A `null`, object or array inside the list becomes `false`, so the positions stay right. Longer lists are cut at 384 elements (S3) or 64 (C6), texts at 512 bytes (S3) or 256 (C6). |
-| `r.body` | The body (not with `json` unless `keep_body`). Up to 2 KB (C6) or 16 KB (S3). If the Lua memory has no free block that big (C6 with a full arena), `r.body` is `nil`, `r.ok` is `false` and `r.err` says "low Lua memory: body (N B) dropped". On C6 prefer `json` paths: their values are small. |
+| `r.values` | With `json`: table of path → value (number, string, boolean, or a list). A missing value, `null` or an object gives `nil`. A path to an array gives a Lua list, counted from 1: `r.values["hourly.temperature_2m"][1]`. A `null`, object or array inside the list becomes `false`, so the positions stay right. Longer lists are cut at 1024 elements (S3 with 8 MB of PSRAM; 384 with 2 MB and before firmware 1.9.75) or 64 (C6), texts at 512 bytes (S3) or 256 (C6). |
+| `r.body` | The body (not with `json` unless `keep_body`). Up to 2 KB (C6) or 16 KB (S3, more with `max_body`). If the Lua memory has no free block that big (C6 with a full arena), `r.body` is `nil`, `r.ok` is `false` and `r.err` says "low Lua memory: body (N B) dropped". On C6 prefer `json` paths: their values are small. |
 | `r.truncated` | `true` if the body was longer than that. |
 | `r.ms`, `r.tls`, `r.id` | Duration, `true` for HTTPS, the request's id. |
 
@@ -629,6 +632,28 @@ Good to know:
 - An argument error (bad URL, unknown method, bad header) stops the script with an error, like any other wrong call. Network problems never do: they come back in `r.err`.
 - The gateway log shows each request with its host and path, without the query string (it often holds API keys), e.g. `HTTP #3 GET api.open-meteo.com/v1/forecast -> 200 (412 B, 820 ms, tls 1024, stack min 2900)`.
 
+### Big answers
+
+On an S3 with 8 MB of PSRAM a request can accept an answer of up to 768 KB, for example the channel list of a big Supla account. Set `max_body` to a bit more than the answer needs:
+
+```lua
+-- id and state of all channels of the account (up to 1024)
+z2s.http({url = "https://svr1.supla.org/api/v3/channels?include=state", timeout = 30,
+          headers = {Authorization = "Bearer {{supla}}"},
+          json = {"*.id", "*.state.connected"}, max_body = 700000}, function(r)
+  if not r.ok then print(r.err or r.status) return end
+  local ids, connected = r.values["*.id"], r.values["*.state.connected"]
+  for i, id in ipairs(ids) do
+    if not connected[i] then print("offline: " .. id) end
+  end
+end)
+```
+
+- Without `max_body` a longer answer ends with `r.err` `"json: response larger than 49152 B, set max_body"`.
+- The gateway takes this memory before it sends the request. If there isn't enough, `r.err` is `"low memory (max_body ...)"`. Only one request runs at a time, so it is needed once.
+- Set `timeout` to 30: a big answer takes several seconds, and other requests wait until it is there.
+- A board has its own limit: a higher `max_body` is cut to it. On an S3 with 2 MB of PSRAM that is still 48 KB with `json` and 16 KB for `r.body`. A C6 ignores `max_body`.
+
 ### Checking the server's certificate
 
 ```lua
@@ -672,6 +697,79 @@ end)
 - **The file with the keys is not encrypted.** A partition backup contains it, and so does the gateway's flash. Don't share a backup, use a token with only the rights the script needs, and delete the token at the service if the gateway gets lost.
 - Set a [gateway password](web-gui.md) too: without one, anyone in your network can change the script.
 - From 1.9.67. Older firmware would send the text `{{supla}}` itself.
+
+## Stored values
+
+```lua
+z2s.storage.get(key [, default]) -> value
+z2s.storage.set(key, value) -> true | false, error
+z2s.storage.save() -> true
+```
+
+Variables of a script are lost with every reload and restart. Values in `z2s.storage` stay. S3 only, from firmware 1.9.75.
+
+```lua
+local limit = z2s.storage.get("limit", 20)      -- 20 when nothing is stored yet
+
+-- the highest temperature of today, also after a restart
+z2s.on(12, "change", function()
+  local t = z2s.get(12)
+  local day = z2s.time("day")
+  if not t or not day then return end
+  local max = z2s.storage.get("max", {})
+  if max.day ~= day or t > max.t then
+    z2s.storage.set("max", {day = day, t = t})
+  end
+end)
+```
+
+- `key` is a text of 1–32 bytes.
+- `value` is a number, a text, `true`, `false` or a table. `nil` deletes the key.
+- **Tables** follow the rules of [JSON](#json): a list `{1, 2, 3}` or named fields `{a = 1}`, not both in one table. `get()` returns a copy. After you change it, store it again with `set()`.
+- **When it is written:** `set()` changes the value at once, but the gateway writes to its flash 10 seconds after the last change, or after 1 minute if the values keep changing. It writes at most once a minute. Storing the same value again costs nothing. This way the flash lasts, also for a script that changes a value every second.
+- **What can get lost:** nothing with a reload, `Stop VM`, a restart from the GUI or the app, or a firmware update. A power cut or a crash can lose about the last minute. `z2s.storage.save()` shortens that for an important value: the gateway then writes as soon as the handler ends, but not more often than every 10 seconds.
+- **Limits:** 64 keys and 8 KB per script, keys included. When it is full, `set()` returns `false` and an error text, and the old value stays.
+- **Every script has its own values.** Another script can't read them, and a copy of a script starts without them. Saving or renaming the script keeps them, deleting it deletes them.
+- The `Lua` tab shows how much a script has stored. `Clear data` deletes it. A running script still has its variables, so click `Restart` to start it without the old values.
+- The values are not encrypted, so don't store passwords in them. For keys and tokens use [this](#keys-and-tokens-outside-the-script).
+
+On a C6 `z2s.storage` and `z2s.json` are `nil`. A script for both can check with `if z2s.storage then`.
+
+## JSON
+
+```lua
+z2s.json.decode(text) -> value | nil, error
+z2s.json.encode(value) -> text | nil, error
+z2s.json.array([table]) -> table
+z2s.json.null
+```
+
+Turns JSON text into Lua values and back. S3 only, from firmware 1.9.75.
+
+```lua
+z2s.http("http://192.168.1.50/rpc/Shelly.GetStatus", function(r)
+  local t, err = z2s.json.decode(r.body)
+  if not t then print(r.err or err) return end
+  print(t["switch:0"].output, t["switch:0"].apower)
+end)
+
+local body = z2s.json.encode({cmd = "on", channels = {5, 6}})   -- {"cmd":"on","channels":[5,6]}
+```
+
+| Case | What happens |
+| --- | --- |
+| `null` in an object | The field is missing, so it reads as `nil`. |
+| `null` in a list | `z2s.json.null`, so that the positions stay right. Compare with `v == z2s.json.null`: in an `if` it counts as true. |
+| Table with the keys 1, 2, 3… | A list: `[...]` |
+| Table with text keys | An object: `{...}`. The order of the fields is not fixed. |
+| Empty table | `{}`. For `[]` use `z2s.json.array()`. A list from `decode()` stays a list, also when it is empty. |
+| List with gaps, or list items and named fields in one table | Error. If the keys are channel numbers, use texts: `t[tostring(ch)]`. |
+| Function, table inside itself, infinite number | Error |
+
+- Tables can be nested up to 16 levels.
+- Numbers are 32-bit, as everywhere in the gateway's Lua: decimals keep about 7 digits. A whole number above 2147483647, for example a time in milliseconds, becomes a decimal and loses its last digits.
+- `encode()` gives up to 64 KB of text. `decode()` needs the whole text, so for a big answer from the internet the `json` paths of [`z2s.http`](#http-requests) are better: they use less memory and time.
+- `decode(nil)` returns `nil, "json: no text"`, so you can give it the `r.body` of a request that failed.
 
 ## Messages between gateways
 

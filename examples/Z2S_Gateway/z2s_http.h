@@ -34,6 +34,13 @@ constexpr size_t   Z2S_HTTP_BODY_MAX      = Z2S_HTTP_BIG ? 16384 : 2048;   // r.
 constexpr size_t   Z2S_HTTP_JSON_SRC_MAX  = Z2S_HTTP_BIG ? 49152 : 8192;   // parsed for json
 constexpr size_t   Z2S_HTTP_STR_VALUE_MAX = Z2S_HTTP_BIG ? 512 : 256;  // string values in r.values
 constexpr uint16_t Z2S_HTTP_ARRAY_MAX     = Z2S_HTTP_BIG ? 384 : 64;  // elements of an array value
+#if Z2S_HTTP_BIG
+// S3 with 8 MB of PSRAM: a request can ask for more with max_body
+constexpr size_t   Z2S_HTTP_BODY_TOP      = 64 * 1024;    // r.body
+constexpr size_t   Z2S_HTTP_JSON_SRC_TOP  = 768 * 1024;   // parsed for json
+constexpr uint16_t Z2S_HTTP_ARRAY_TOP     = 1024;         // for every request there
+size_t Z2S_httpBodyTop(bool json);   // the limits of this board
+#endif
 constexpr uint16_t Z2S_HTTP_TIMEOUT_DEF_S = 10;
 constexpr uint16_t Z2S_HTTP_TIMEOUT_MAX_S = 30;
 constexpr uint32_t Z2S_HTTP_RESULT_TTL_MS = 60000; // undelivered results are dropped
@@ -51,6 +58,9 @@ struct Z2S_HttpSpec {
   uint8_t     npaths;
   bool        keep_body;     // with json paths: also return r.body
   bool        verify;        // check the server's certificate and host name
+#if Z2S_HTTP_BIG
+  uint32_t    max_body;      // 0 = the usual limit; cut to Z2S_httpBodyTop()
+#endif
 };
 
 enum class Z2S_HttpValType : uint8_t { NIL = 0, BOOL, INT, NUMBER, STRING, ARRAY };
@@ -79,7 +89,7 @@ struct Z2S_HttpVal {
 struct Z2S_HttpResult {
   uint8_t      id;
   int16_t      status;       // 0 = no HTTP response
-  bool         truncated;    // body cut at Z2S_HTTP_BODY_MAX
+  bool         truncated;    // body cut at the limit
   bool         tls;
   uint16_t     tls_rx;       // 0, 1024 or 16384
   uint32_t     ms;           // duration

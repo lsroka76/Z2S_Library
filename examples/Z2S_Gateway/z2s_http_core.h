@@ -490,6 +490,16 @@ class BodyBuffer : public BodySink {
     _buf[_len] = '\0';
   }
 
+  // Takes the memory for a full body at once. false: there is no such block.
+  bool reserveAll() {
+    void *p = _realloc(_buf, _cap + 1);
+    if (!p) return false;
+    _buf = (char *)p;
+    _buf[_len] = '\0';
+    _alloc = _cap + 1;
+    return true;
+  }
+
   const char *data() const { return _buf ? _buf : ""; }
   size_t size() const { return _len; }
   size_t total() const { return _total; }     // bytes received, also past cap

@@ -175,10 +175,10 @@ z2s.on_swipe([page,] fn(page, "left"|"right"|"up"|"down", id))  (1.9.58+)
 z2s.on_set([page, [id,]] fn(value, id, page))   (1.9.61+) knob, slider, button changed by the user, once per
   change; value = number, button: true|false or the text of the option. The display keeps the value itself
 z2s.after(ms, fn) -> id | nil, err   one-shot timer, 50 ms..24 h, max 16 (C6 8); z2s.cancel(id) (1.9.58+)
-z2s.http(url | {url=, method=, headers={}, body=, json={paths}, keep_body=, timeout=, verify=}, [cb])
+z2s.http(url | {url=, method=, headers={}, body=, json={paths}, keep_body=, max_body=, timeout=, verify=}, [cb])
   -> id | nil, err. Async: cb(r) runs later as an event. r.ok (2xx, no error), r.status
   (0 = no answer), r.err, r.values (json paths -> number/string/bool, nil if missing;
-  path to an array -> Lua list from 1, null inside = false, max 384 S3 / 64 C6),
+  path to an array -> Lua list from 1, null inside = false, max 1024 S3 / 384 S3 with 2 MB PSRAM / 64 C6),
   r.body (not with json unless keep_body; C6 2 KB, S3 16 KB), r.truncated, r.ms.
   json paths like "main.temp", "list.0.dt" (array index from 0), max 16, C6 8;
   "news.*.title" -> list with that field of every element (false = missing), one * per path.
@@ -187,7 +187,14 @@ z2s.http(url | {url=, method=, headers={}, body=, json={paths}, keep_body=, time
   certificate and host name and never falls back (1.9.67+, older firmware ignores it; https:// only, r.err
   "verify: ..."): use it with every token or API key.
   Keys: {{name}} in headers or url = key stored on the Lua tab for that host (1.9.67+; forces verify, not in body). Never call it on every tick1.
+  max_body = bytes (1.9.75+, only S3 with 8 MB PSRAM): JSON answer up to 768 KB, r.body up to 64 KB; use timeout=30.
 z2s.urlencode(s) -> string     percent-encodes a value for a URL query
+z2s.storage.get(key [, default]); z2s.storage.set(key, value|nil) -> true | false, err; z2s.storage.save()
+  (1.9.75+, S3 only, nil on C6) values that survive reload and restart, own set per script; number, string,
+  bool or table (list or named fields, get() returns a copy: set() it again after a change); key 1..32 B,
+  64 keys, 8 KB. Written to flash by itself at most once a minute, so set() may be called often.
+z2s.json.decode(text) -> value | nil, err; z2s.json.encode(value) -> text | nil, err   (1.9.75+, S3 only)
+  null: missing field, in a list z2s.json.null; empty list: z2s.json.array(). Lists without gaps, no mixed tables.
 z2s.send(to, name, value [, cb(ok, err)]) -> true | nil, err   message to another Z2S gateway in
   the local network; to = IP or mDNS name, name 1..31 B, value number/string (128 B)/bool/nil.
   Not stored when it can't be delivered: send states, and repeat important ones. Max 8 waiting.

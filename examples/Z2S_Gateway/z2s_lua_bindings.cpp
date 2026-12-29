@@ -29,6 +29,7 @@
 #include "z2s_clock.h"
 #include "z2s_pushover.h"
 #include "z2s_http.h"
+#include "z2s_lua_data.h"
 #include "z2s_lua_http.h"
 #include "z2s_lua_link.h"
 #include "z2s_lua_engine.h"
@@ -1416,7 +1417,7 @@ void Z2S_LuaBridge::registerBindings(lua_State* L) {
 #if Z2S_LUA_LAZY_LIBS
   // functions looked up in 'funcs' (flash) on use; GATEWAY + the prelude's
   // z2s.on/window/at are stored in the table
-  z2s_lua_lazy_newlib(L, funcs, 4);
+  z2s_lua_lazy_newlib(L, funcs, Z2S_LUA_LEAN ? 4 : 6);
 #else
   size_t nfuncs = 0;
   while (funcs[nfuncs].name) nfuncs++;
@@ -1427,6 +1428,9 @@ void Z2S_LuaBridge::registerBindings(lua_State* L) {
 
   lua_pushinteger(L, GATEWAY_EVENTS_CHANNEL_NUMBER);
   lua_setfield(L, -2, "GATEWAY");
+#if !Z2S_LUA_LEAN
+  Z2S_luaAddDataLibs(L);     // z2s.json, z2s.storage
+#endif
 
   lua_setglobal(L, "z2s");
 }

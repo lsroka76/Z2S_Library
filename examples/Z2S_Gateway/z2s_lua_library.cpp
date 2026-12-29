@@ -11,6 +11,7 @@
 #include <freertos/semphr.h>
 
 #include <z2s_little_fs.h>
+#include "z2s_lua_storage.h"
 
 namespace Z2S_LuaLib {
 
@@ -109,6 +110,15 @@ bool drop(const char* name) {
   if (there == 0) return true;
   return there > 0 && Z2S_deleteFile(name);
 }
+
+// The values a script stored (z2s.storage, S3 only) go with its place
+#if Z2S_LUA_LEAN
+void storageForget(uint8_t) {}
+void storageMove(uint8_t, uint8_t) {}
+#else
+void storageForget(uint8_t slot) { Z2S_LuaStorage::forget(slot); }
+void storageMove(uint8_t from, uint8_t to) { Z2S_LuaStorage::move(from, to); }
+#endif
 
 /*****************************************************************************/
 // Hash of a text file read in pieces
@@ -247,6 +257,7 @@ struct Impl {
     }
     if (!free_slot) return Res::FULL;
     Res r = roomFor(len, 0, false);
+    if (r == Res::OK) storageForget(free_slot);       // nothing from an earlier script
     if (r == Res::OK) r = writeSlot(free_slot, name, text, len);
     if (r == Res::OK) slot = free_slot;
     return r;
@@ -296,6 +307,7 @@ struct Impl {
     if (r != Res::OK) return r;
     s->run.slot = slot;
     writeActive(slot);
+    storageMove(0, slot);
     log_i("[LUA] running script added to the library as \"%s\"", name);
     return Res::OK;
   }
@@ -463,6 +475,11 @@ void begin(size_t max_script_bytes) {
     log_e("[LUA] script library not available: file system busy");
     return;
   }
+#if !Z2S_LUA_LEAN
+  uint32_t used_slots = 0;
+  for (uint8_t i = 1; i <= SLOTS; ++i) if (at(i).used) used_slots |= 1UL << i;
+  Z2S_LuaStorage::begin(used_slots, s->run.exists, s->run.slot);
+#endif
   bool empty = true;
   for (const Entry& e : s->slots) empty = empty && !e.used;
   if (empty && s->run.exists && Z2S_fileExists(RUNNING_FILE) > 0) {
@@ -537,6 +554,7 @@ Res copy(uint8_t slot, const char* name, uint8_t& new_slot) {
   if (r == Res::OK && slot == 0 && s->run.slot == 0) {
     s->run.slot = new_slot;                           // now it is in the library
     Impl::writeActive(new_slot);
+    storageMove(0, new_slot);
   }
   return r;
 }
@@ -548,6 +566,7 @@ Res remove(uint8_t slot) {
   if (s->run.exists && s->run.slot == slot) return Res::IS_RUNNING;
   if (!drop(SlotFile(slot).name)) return Res::IO_ERROR;
   at(slot) = {};
+  storageForget(slot);
   return Res::OK;
 }
 
@@ -602,7 +621,10 @@ bool deleteRunning() {
   if (!lock) return false;
   // The record goes last: until then a power cut leaves the script as it was
   const bool ok = drop(RUNNING_BAK) && drop(RUNNING_FILE) && drop(ACTIVE_FILE);
-  if (ok) s->run = {};
+  if (ok) {
+    if (s->run.slot == 0) storageForget(0);           // no library entry keeps it
+    s->run = {};
+  }
   return ok;
 }
 

@@ -1,7 +1,10 @@
 #include <LittleFS.h>
 #include <esp_task_wdt.h>
 #include <functional>
+#include "z2s_lua_storage.h"
 #include "z2s_lua_library.cpp"   // the test resets its state for a "restart"
+
+extern "C" void z2s_lua_write(const char*, size_t) {}   // the Lua console
 
 SemaphoreHandle_t saveMutex = nullptr;
 static StaticSemaphore_t s_fs_mtx;
@@ -341,6 +344,31 @@ static void powerCuts() {
     CHECK(byName("A") ? text(a) == A : runs().empty());
     CHECK(runs() == A || (runs().empty() && !now().exists));
   });
+
+#if !Z2S_LUA_LEAN
+  // what the running script stored goes into the library with it, whole or not at all
+  const Str V = "stored values";
+  auto stored = [](uint8_t slot) { return readCrc(Str("lua_st_0") + char('0' + slot) + ".z2s"); };
+  auto store  = [&](uint8_t slot) {
+    CHECK(Z2S_saveFileWithCRC((Str("lua_st_0") + char('0' + slot) + ".z2s").c_str(),
+                              (const uint8_t*)V.data(), V.size()));
+  };
+  g_files = base;
+  oldFirmwareSave(A2);
+  restart();
+  store(0);
+  store(a);
+  cuts("switch, with stored values", [&] { CHECK(setRunning(b) == Res::OK); }, [&] {
+    const uint8_t mine = byName("My script");
+    CHECK(stored(a) == V && stored(mine) == V);           // mine = 0: not in the library yet
+    CHECK(!mine || stored(0).empty());
+  });
+  g_files = base; restart();
+  store(a); store(b);
+  cuts("delete, with stored values", [&] { CHECK(remove(b) == Res::OK); }, [&] {
+    CHECK(stored(a) == V && stored(b) == (byName("B") ? V : ""));
+  });
+#endif
 
   g_files = base;
   oldFirmwareSave(A2);

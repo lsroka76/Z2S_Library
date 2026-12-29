@@ -23,4 +23,6 @@ class Z2S_LuaEngine {
   std::mutex m;
   std::vector<Z2S_LuaEvent> events;
   bool refuse = false;
+  inline static bool small = false;      // S3 with 2 MB of PSRAM
+  static bool smallPsram() { return small; }
 };

@@ -23,6 +23,7 @@
 #include "z2s_http.h"
 #include "z2s_lua_http.h"
 #include "z2s_lua_link.h"
+#include "z2s_lua_storage.h"
 #include "z2s_lua_tft.h"
 #include "z2s_lua_timers.h"
 
@@ -1259,6 +1260,10 @@ void Z2S_LuaEngine::requestStop(uint32_t wait_ms) {
   while (!_worker_stopped && (millis() - start) < wait_ms) {
     vTaskDelay(pdMS_TO_TICKS(5));
   }
+#if !Z2S_LUA_LEAN
+  // the worker does this when it stops; here in case it didn't get to it
+  Z2S_LuaStorage::flush();
+#endif
 }
 
 /*****************************************************************************/
@@ -1552,6 +1557,9 @@ void Z2S_LuaEngine::workerLoop() {
 
   for (;;) {
     runTimer();
+#if !Z2S_LUA_LEAN
+    Z2S_LuaStorage::tick(millis());
+#endif
     const bool running = _lua && _state == Z2S_LuaState::RUNNING;
     const uint32_t wait = running ? Z2S_luaTimerWait(1000) : 1000;
     if (xQueueReceive(_msg_queue, &msg, pdMS_TO_TICKS(wait)) != pdTRUE) {
@@ -1640,6 +1648,9 @@ void Z2S_LuaEngine::closeVM(bool keep_arena) {
     Z2S_luaLinkVmClosed();     // so are its gateway link messages and callbacks
     Z2S_luaTimersVmClosed();
     Z2S_luaTftVmClosed();      // the TFT keeps the pages but takes no more taps
+#if !Z2S_LUA_LEAN
+    Z2S_LuaStorage::close();   // writes what z2s.storage has not saved yet
+#endif
   }
   _ctx.heap       = nullptr;
   _ctx.used_bytes = 0;
@@ -2308,6 +2319,21 @@ bool Z2S_LuaEngine::loadScriptChunk(const char* name) {
     }
     return false;
   }
+
+#if !Z2S_LUA_LEAN
+  // z2s.storage of this script. If another one was started meanwhile, its
+  // reload is on the way: this one must not get the other one's values.
+  {
+    Z2S_LuaLib::Running run;
+    const bool known = Z2S_LuaLib::running(run) && run.exists &&
+                       run.len == _src_len && run.fnv == _src_fnv;
+    if (!known || !Z2S_LuaStorage::open(run.slot)) {
+      static constexpr char kMsg[] =
+          "[LUA] z2s.storage: the stored values can't be read now, reload the script\n";
+      appendConsole(kMsg, sizeof(kMsg) - 1);
+    }
+  }
+#endif
 
   // 1. Execute user script top-level chunk
   armWatchdog(_lua, _ctx, INIT_MAX_INSTR, INIT_MAX_WALL_US);

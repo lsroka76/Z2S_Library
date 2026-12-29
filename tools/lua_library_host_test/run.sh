@@ -11,7 +11,7 @@ for lean in 0 1; do
     -fsanitize=address,undefined -fno-sanitize-recover=undefined \
     -DZ2S_LOG_CORE_FORMAT -DZ2S_ENABLE_LUA=1 -DZ2S_LUA_LEAN=$lean \
     -I"$HERE/shim" -I"$R/src" -I"$R/examples/Z2S_Gateway" \
-    "$HERE/test_lua_library.cpp" "$R/src/z2s_little_fs.cpp" -o "$OUT"
+    "$HERE/test_lua_library.cpp" "$R/examples/Z2S_Gateway/z2s_lua_storage.cpp" "$R/src/z2s_little_fs.cpp" -o "$OUT"
   echo "== Z2S_LUA_LEAN=$lean"
   "$OUT"
 done
