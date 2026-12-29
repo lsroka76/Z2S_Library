@@ -15,7 +15,7 @@
 */
 
 #include "Z2S_remote_relay.h"
-#include "Z2S_remote_link.h"
+#include "Z2S_link_hook.h"
 
 #include <supla/log_wrapper.h>
 #include <supla/storage/storage.h>

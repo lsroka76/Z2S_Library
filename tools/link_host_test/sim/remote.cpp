@@ -3,7 +3,7 @@
 // the checks. An older gateway is simulated by old_gateway.py.
 #include <Arduino.h>
 #include <Preferences.h>
-#include <Z2S_remote_link.h>
+#include <Z2S_link_hook.h>
 #include <lwip/sockets.h>
 #include <map>
 #include "z2s_link.h"

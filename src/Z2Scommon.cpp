@@ -20,7 +20,7 @@
 #include <Z2S_control/Z2S_trv_interface.h>
 #include <Z2S_sensor/Z2S_virtual_therm_hygro_meter.h>
 #include <Z2S_sensor/Z2S_virtual_thermometer.h>
-#include <Z2S_remote_link.h>
+#include <Z2S_link_hook.h>
 
 
 /*****************************************************************************/
