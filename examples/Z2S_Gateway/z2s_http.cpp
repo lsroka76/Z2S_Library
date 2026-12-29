@@ -54,6 +54,7 @@ struct Req {
 #if Z2S_HTTP_BIG
   uint32_t max_body;    // limits of this request: what is received,
   uint32_t keep_max;    // and how much of it r.body gets
+  bool     json_null;
 #endif
   uint16_t timeout_s;
   uint16_t url_len, headers_len, body_len, paths_len;
@@ -773,6 +774,9 @@ void runRequest(const Req &q, Z2S_HttpResult *r) {
 
     if (o == Outcome::OK || body.size()) {
       r->body_total = (uint32_t)body.total();
+#if Z2S_HTTP_BIG
+      r->json_null = q.json_null;
+#endif
       if (want_json && o == Outcome::OK) {
         if (body.truncated())
 #if Z2S_HTTP_BIG
@@ -967,6 +971,10 @@ bool startWorker() {
 // Public API
 
 #if Z2S_HTTP_BIG
+uint8_t Z2S_httpPathsTop() {
+  return Z2S_LuaEngine::smallPsram() ? 16 : Z2S_HTTP_MAX_PATHS;
+}
+
 size_t Z2S_httpBodyTop(bool json) {
   if (Z2S_LuaEngine::smallPsram()) return json ? Z2S_HTTP_JSON_SRC_MAX : Z2S_HTTP_BODY_MAX;
   return json ? Z2S_HTTP_JSON_SRC_TOP : Z2S_HTTP_BODY_TOP;
@@ -1006,6 +1014,7 @@ uint8_t Z2S_httpSubmit(const Z2S_HttpSpec &s, const char **err) {
                             : s.max_body < top ? s.max_body : top;
   q->keep_max = !s.max_body ? Z2S_HTTP_BODY_MAX
                             : s.max_body < body_top ? s.max_body : body_top;
+  q->json_null = s.json_null;
 #endif
   q->url_len     = (uint16_t)url_len;
   q->headers_len = (uint16_t)s.headers_len;

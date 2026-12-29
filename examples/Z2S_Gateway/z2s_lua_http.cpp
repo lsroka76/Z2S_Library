@@ -6,14 +6,15 @@
 
 #include "z2s_http.h"
 #include "z2s_http_core.h"
+#include "z2s_lua_data.h"
 #include "z2s_secrets_core.h"
 
 /*****************************************************************************/
 // z2s.http(url | {url=, method=, headers=, body=, timeout=, json=, keep_body=,
-//           max_body=}, [callback]) -> id | nil, err
+//           max_body=, json_null=}, [callback]) -> id | nil, err
 //
 // Queues the request and returns at once; callback(r) runs later as an
-// event with r = {id, status, ok, err, body, truncated, values, ms, tls}.
+// event with r = {id, status, ok, err, body, truncated, body_total, values, ms, tls}.
 // See docs/user-guide/lua-api.md.
 
 namespace {
@@ -106,6 +107,10 @@ int Z2S_luaHttp(lua_State* L) {
       spec.max_body = static_cast<uint32_t>(n);   // more than the board can: its limit
     }
     lua_pop(L, 1);
+
+    lua_getfield(L, 1, "json_null");
+    spec.json_null = lua_toboolean(L, -1);
+    lua_pop(L, 1);
 #endif
 
     lua_getfield(L, 1, "keep_body");
@@ -159,8 +164,13 @@ int Z2S_luaHttp(lua_State* L) {
     }
     if (jt == LUA_TTABLE) {
       lua_Integer n = luaL_len(L, -1);
-      if (n < 1 || n > Z2S_HTTP_MAX_PATHS)
-        return luaL_error(L, "z2s.http: json must list 1..%d paths", (int)Z2S_HTTP_MAX_PATHS);
+#if Z2S_HTTP_BIG
+      const int max_paths = Z2S_httpPathsTop();
+#else
+      constexpr int max_paths = Z2S_HTTP_MAX_PATHS;
+#endif
+      if (n < 1 || n > max_paths)
+        return luaL_error(L, "z2s.http: json must list 1..%d paths", max_paths);
       for (lua_Integer k = 1; k <= n; k++) {
         lua_rawgeti(L, -1, k);
         size_t l;
@@ -277,7 +287,7 @@ bool Z2S_luaHttpDispatch(lua_State* L, uint8_t id, Z2S_HttpResult** result) {
     return false;
   }
 
-  lua_createtable(L, 0, 9);
+  lua_createtable(L, 0, 10);
   lua_pushinteger(L, r->id);        lua_setfield(L, -2, "id");
   lua_pushinteger(L, r->status);    lua_setfield(L, -2, "status");
   bool ok = !r->err[0] && r->status >= 200 && r->status < 300;
@@ -285,6 +295,9 @@ bool Z2S_luaHttpDispatch(lua_State* L, uint8_t id, Z2S_HttpResult** result) {
   if (r->err[0]) { lua_pushstring(L, r->err); lua_setfield(L, -2, "err"); }
   lua_pushinteger(L, (lua_Integer)r->ms); lua_setfield(L, -2, "ms");
   lua_pushboolean(L, r->tls);       lua_setfield(L, -2, "tls");
+#if Z2S_HTTP_BIG
+  lua_pushinteger(L, (lua_Integer)r->body_total); lua_setfield(L, -2, "body_total");
+#endif
   if (r->body) {
     if (pushBody(L, r)) {
       lua_setfield(L, -2, "body");
@@ -315,7 +328,11 @@ bool Z2S_luaHttpDispatch(lua_State* L, uint8_t id, Z2S_HttpResult** result) {
               case Z2S_HttpValType::NUMBER: lua_pushnumber(L, (lua_Number)t.f); break;
               case Z2S_HttpValType::STRING: lua_pushstring(L, t.s); break;
               // null: false, so the list has no holes and #list is right
-              default:                      lua_pushboolean(L, 0); break;
+              default:
+#if Z2S_HTTP_BIG
+                if (r->json_null) { Z2S_luaPushJsonNull(L); break; }
+#endif
+                lua_pushboolean(L, 0); break;
             }
             lua_rawseti(L, -2, m + 1);
           }

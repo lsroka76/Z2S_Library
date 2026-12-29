@@ -83,6 +83,7 @@ class H(BaseHTTPRequestHandler):
                 except Exception: pass
             self.close_connection = True; return
         if p == "/big": return self.send(200, BIG, "text/plain")
+        if p == "/nulls": return self.send(200, '[{"on":true,"a":1},{"on":false,"a":null},{"on":null,"a":"x"},{"a":{"b":1}},{"on":true,"a":[1]}]')
         if p == "/channels": return self.send(200, CHANNELS)
         if p == "/html": return self.send(200, "<html><body>hi</body></html>", "text/html")
         if p == "/redirect": return self.send(302, "", extra={"Location": "/json"})

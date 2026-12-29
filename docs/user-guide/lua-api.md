@@ -568,9 +568,10 @@ Sends an HTTP or HTTPS request and returns at once with the request's id. When t
 | `method` | `"GET"` (default), `"POST"` (default when `body` is set), `"PUT"`, `"PATCH"`, `"DELETE"` or `"HEAD"`. |
 | `headers` | Table of `name = value`, e.g. `{Authorization = "Bearer abc"}`. Up to 768 bytes. `Host`, `Content-Length`, `Connection` and similar are set by the gateway. |
 | `body` | String sent as the request body. Up to 2 KB (C6) or 8 KB (S3). Set `Content-Type` in `headers` yourself. |
-| `json` | A path or a list of up to 16 paths (8 on a C6) to read from a JSON answer, e.g. `{"main.temp", "weather.0.main"}`. A number in a path is an array index, counted from 0. A `*` takes every element: `"news.*.title"` is the list of all titles. One `*` per path. |
+| `json` | A path or a list of up to 64 paths (16 on an S3 with 2 MB of PSRAM and before firmware 1.9.76, 8 on a C6) to read from a JSON answer, e.g. `{"main.temp", "weather.0.main"}`. A number in a path is an array index, counted from 0. A `*` takes every element: `"news.*.title"` is the list of all titles. One `*` per path. |
 | `keep_body` | With `json`: also return the raw body. |
 | `max_body` | S3 with 8 MB of PSRAM: accept a bigger answer, in bytes. With `json` up to 786432 (768 KB, default 48 KB), for `r.body` up to 65536 (64 KB, default 16 KB). See [Big answers](#big-answers). From 1.9.75. |
+| `json_null` | S3, with `json`: `true` puts [`z2s.json.null`](#json) instead of `false` into a list where a value is missing, so that you can tell it from a real `false`. See [False or no data](#false-or-no-data). From 1.9.76. |
 | `timeout` | Seconds for the whole request, 1–30 (default 10). |
 | `verify` | `true`: check the server's certificate and host name, see [Checking the server's certificate](#checking-the-servers-certificate). Default `false`. From 1.9.67; older firmware ignores it and checks nothing. |
 
@@ -581,9 +582,10 @@ The callback gets one table:
 | `r.ok` | `true` for an HTTP 2xx answer with no error. |
 | `r.status` | HTTP status code, `0` if there was no answer. |
 | `r.err` | Error text, or `nil`: `"timeout"`, `"no Wi-Fi"`, `"connect to host:port failed"`, `"TLS handshake with host failed"`, `"TLS handshake with host timed out (N s)"`, `"low memory (...)"`, `"json: ..."`, `"bad response: ..."`, `"verify: ..."`, `"key: ..."`. |
-| `r.values` | With `json`: table of path → value (number, string, boolean, or a list). A missing value, `null` or an object gives `nil`. A path to an array gives a Lua list, counted from 1: `r.values["hourly.temperature_2m"][1]`. A `null`, object or array inside the list becomes `false`, so the positions stay right. Longer lists are cut at 1024 elements (S3 with 8 MB of PSRAM; 384 with 2 MB and before firmware 1.9.75) or 64 (C6), texts at 512 bytes (S3) or 256 (C6). |
+| `r.values` | With `json`: table of path → value (number, string, boolean, or a list). A missing value, `null` or an object gives `nil`. A path to an array gives a Lua list, counted from 1: `r.values["hourly.temperature_2m"][1]`. A `null`, object or array inside the list, and a field an element does not have, becomes `false` (or `z2s.json.null` with `json_null`), so the positions stay right. Longer lists are cut at 1024 elements (S3 with 8 MB of PSRAM; 384 with 2 MB and before firmware 1.9.75) or 64 (C6), texts at 512 bytes (S3) or 256 (C6). |
 | `r.body` | The body (not with `json` unless `keep_body`). Up to 2 KB (C6) or 16 KB (S3, more with `max_body`). If the Lua memory has no free block that big (C6 with a full arena), `r.body` is `nil`, `r.ok` is `false` and `r.err` says "low Lua memory: body (N B) dropped". On C6 prefer `json` paths: their values are small. |
 | `r.truncated` | `true` if the body was longer than that. |
+| `r.body_total` | S3: size of the whole answer in bytes, also when it was cut, longer than `max_body` or only read with `json`. `0` without an answer. From 1.9.76. |
 | `r.ms`, `r.tls`, `r.id` | Duration, `true` for HTTPS, the request's id. |
 
 ```lua
@@ -631,6 +633,26 @@ Good to know:
 - Lua numbers on the gateway are 32-bit: about 7 significant digits, integers up to ±2147483647.
 - An argument error (bad URL, unknown method, bad header) stops the script with an error, like any other wrong call. Network problems never do: they come back in `r.err`.
 - The gateway log shows each request with its host and path, without the query string (it often holds API keys), e.g. `HTTP #3 GET api.open-meteo.com/v1/forecast -> 200 (412 B, 820 ms, tls 1024, stack min 2900)`.
+
+### False or no data
+
+A list from a path with `*` has `false` where an element has no such field. For fields that are `true` or `false` themselves, such as the state of a relay, ask for `json_null` (S3, from 1.9.76):
+
+```lua
+z2s.http({url = "https://svr1.supla.org/api/v3/channels?include=state", timeout = 30,
+          headers = {Authorization = "Bearer {{supla}}"},
+          json = {"*.id", "*.state.on"}, json_null = true, max_body = 700000}, function(r)
+  if not r.ok then print(r.err or r.status) return end
+  local ids, on = r.values["*.id"], r.values["*.state.on"]
+  for i, id in ipairs(ids) do
+    if on[i] == true then print(id .. " on")
+    elseif on[i] == false then print(id .. " off")
+    end                                   -- z2s.json.null: not a relay, or no data
+  end
+end)
+```
+
+`z2s.json.null` counts as true in an `if`, so compare with `== true`, `== false` or `== z2s.json.null`. A single value (a path without a list) is still `nil` when it is missing.
 
 ### Big answers
 
