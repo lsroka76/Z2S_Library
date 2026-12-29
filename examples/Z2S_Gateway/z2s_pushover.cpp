@@ -13,6 +13,7 @@
 #include "z2s_devices_table.h"
 #include "z2s_channel_value.h"
 #include "z2s_pushover_format.h"
+#include "z2s_task_end.h"
 
 /*****************************************************************************/
 
@@ -263,7 +264,7 @@ void worker(void *) {
       log_e("Pushover: no Wi-Fi, notification dropped");
     free(item);
   }
-  vTaskDelete(nullptr);
+  Z2S_endTask();
 }
 
 void startWorkerIfNeeded() {

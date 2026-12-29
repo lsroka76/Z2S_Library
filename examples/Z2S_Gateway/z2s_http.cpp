@@ -21,6 +21,7 @@
 
 #include "z2s_http_core.h"
 #include "z2s_lua_engine.h"
+#include "z2s_task_end.h"
 #include "z2s_tls_verify.h"
 #include "z2s_secrets.h"
 #include "z2s_secrets_core.h"
@@ -76,11 +77,9 @@ uint32_t        s_result_ms[Z2S_HTTP_MAX_PENDING];
 uint8_t         s_result_gen[Z2S_HTTP_MAX_PENDING];
 bool            s_worker_running = false;
 #if Z2S_HTTP_BIG
-// The S3 keeps the task once it was started. A task that ends is cleaned up by
-// the idle task, on a stack of only ~1 KB. A script that answers one response
-// with the next request did that every time, and started a new task right
-// then. Six crash dumps of 24 Dec 2026 show the idle task out of stack just
-// after such a response.
+// The S3 keeps the task once it was started: a script that answers one response
+// with the next request would end and start a task every time (see also
+// z2s_task_end.h).
 TaskHandle_t    s_worker = nullptr;
 #endif
 uint8_t         s_next_id = 1;
@@ -948,7 +947,7 @@ void worker(void *) {
   }
 #else
   runQueue();
-  vTaskDelete(nullptr);   // 8 KB of internal RAM the C6 needs back
+  Z2S_endTask();   // 8 KB of internal RAM the C6 needs back
 #endif
 }
 
@@ -961,6 +960,7 @@ bool startWorker() {
   }
   return xTaskCreate(worker, "z2s_http", WORKER_STACK, nullptr, 1, &s_worker) == pdPASS;
 #else
+  Z2S_deleteEndedTasks();   // the 8 KB of the last one, if loop() was busy
   return xTaskCreate(worker, "z2s_http", WORKER_STACK, nullptr, 1, nullptr) == pdPASS;
 #endif
 }

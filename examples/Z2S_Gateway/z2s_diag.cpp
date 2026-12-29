@@ -31,6 +31,7 @@
 #include "z2s_diag_core.h"
 #include "z2s_little_fs.h"
 #include "z2s_restart_info.h"
+#include "z2s_task_end.h"
 #include "z2s_telnet_server.h"
 #include "z2s_version_info.h"
 
@@ -576,7 +577,7 @@ void writerTask(void *) {
     writer.run();
   }
   s_state = HEADER;
-  vTaskDelete(nullptr);
+  Z2S_endTask();
 }
 
 bool startWriterTask() {
