@@ -29,7 +29,7 @@ const area=el("textarea",{rows:24,spellcheck:false,
   placeholder:"Click Edit next to a script, or write a new one here."});
 rows.style.cssText="display:flex;flex-direction:column;gap:6px";
 info.style.cssText="color:var(--muted);margin:8px 0";
-listMsg.style.cssText="white-space:pre-wrap;color:#f87171;margin:4px 0";
+listMsg.style.cssText="white-space:pre-wrap;color:var(--bad);margin:4px 0";
 title.style.cssText="font-weight:700;margin:14px 0 6px";
 edMsg.style.cssText="font:12px monospace;white-space:pre-wrap";
 const bar=el("div",{},
@@ -142,10 +142,10 @@ function draw(){
     name.style.cssText="overflow-wrap:anywhere";
     const state=el("span");
     let t=kb(s.size),color="var(--muted)";
-    if(s.damaged){t="damaged";color="#f87171";}
+    if(s.damaged){t="damaged";color="var(--bad)";}
     else if(s.active){
       t+=" - "+list.state.toLowerCase()+(s.newer?" (an older version, Run starts the saved one)":"");
-      color=list.state==="RUNNING"?"#34d399":list.state==="STOPPED"?"#fbbf24":"#f87171";
+      color=list.state==="RUNNING"?"var(--ok)":list.state==="STOPPED"?"var(--warn)":"var(--bad)";
       if(list.error&&list.state!=="RUNNING")listMsg.textContent=s.name+": "+list.error;
     }
 <!--Z2S:S3_ONLY-->
@@ -167,7 +167,7 @@ function draw(){
 <!--Z2S:END_S3_ONLY-->
     row.append(button("Delete","alizarin",()=>remove(s)));
     row.style.cssText="display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:6px 8px;"+
-      "border-radius:4px;background:rgba(0,0,0,.22);border-left:3px solid "+(s.active?color:"transparent");
+      "border-radius:4px;background:var(--shade);border-left:3px solid "+(s.active?color:"transparent");
     return row;
   }));
   if(!all.length)rows.textContent="No scripts yet.";
