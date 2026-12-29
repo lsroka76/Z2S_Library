@@ -19,6 +19,7 @@
 #include <Z2S_Lua_Config.h>
 #if Z2S_ENABLE_LUA
 #include "z2s_lua_engine.h"
+#include "z2s_task_end.h"
 #endif
 
 // GeminiProtocol.h defines USE_GEMINI_PROTOCOL_HOST on S3 - include it
@@ -801,7 +802,7 @@ static void otaWorkerTask(void *param) {
 
   s_worker = nullptr;
   s_worker_busy.store(false);
-  vTaskDelete(nullptr);
+  Z2S_endTask();
 }
 
 static bool startWorker(OtaJob job, const char *msg) {

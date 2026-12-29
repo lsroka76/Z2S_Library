@@ -71,6 +71,7 @@
 #include "z2s_auth.h"
 #include "z2s_suplan.h"
 #include "z2s_restart_info.h"
+#include "z2s_task_end.h"
 
 #include "z2s_devices_database.h"
 #include "z2s_devices_table.h"
@@ -1907,6 +1908,8 @@ void loop() {
 
   uint8_t  write_mask     = 0x00;
   uint16_t write_mask_16  = 0x0000;
+
+  Z2S_deleteEndedTasks();
 
   if (_force_config_on_start == 1) {
     

@@ -19,6 +19,7 @@
 #include <Z2S_custom_actions_events.h>
 #include <Z2S_control/Z2S_local_action_handlers.h>  // GATEWAY_EVENTS_CHANNEL_NUMBER
 #include "z2s_little_fs.h"
+#include "z2s_task_end.h"
 #include "z2s_task_wdt.h"
 #include "z2s_http.h"
 #include "z2s_lua_http.h"
@@ -1377,7 +1378,7 @@ void Z2S_LuaEngine::clearConsoleLog() {
 
 void Z2S_LuaEngine::workerEntry(void* arg) {
   static_cast<Z2S_LuaEngine*>(arg)->workerLoop();
-  vTaskDelete(nullptr);
+  Z2S_endTask();
 }
 
 // Lean: stop Lua and give its arena back when the gateway's own heap stays
