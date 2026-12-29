@@ -68,6 +68,7 @@
 #endif
 #include "z2s_link.h"
 #include "z2s_remote_link.h"
+#include "z2s_config_exit.h"
 #include "z2s_auth.h"
 #include "z2s_suplan.h"
 #include "z2s_restart_info.h"
@@ -198,6 +199,22 @@ Z2S_StateRestoreStatus Z2S_stateRestoreStatus = Z2S_StateRestoreStatus::UNKNOWN;
 uint32_t Z2S_stateStorageNeededBytes = 0;
 uint32_t Z2S_stateStorageAvailableBytes = 0;
 static bool _forced_config = false;
+
+// The BOOT button's 10th click: config mode follows, the button is up again
+static bool _config_by_clicks = false;
+
+// Why Supla entered config mode, for the restart that follows
+static uint8_t configModeReason(Supla::Config *cfg) {
+
+  if (!cfg->isMinimalConfigReady(false)) return Z2S_CONFIG_REASON_NO_SETTINGS;
+  if (_config_by_clicks || (digitalRead(CFG_BUTTON_PIN) == LOW))
+    return Z2S_CONFIG_REASON_BUTTON;
+  // EnterCfgModeAfterPowerCycle: 3 is stored until 10 s after the third start
+  uint32_t short_starts = 0;
+  cfg->getUInt32("power_cycle", &short_starts);
+  return (short_starts >= 3) ? Z2S_CONFIG_REASON_SHORT_STARTS :
+                               Z2S_CONFIG_REASON_REQUEST;
+}
 static bool _start_Zigbee = true;
 static bool _zigbee_post_init_done = false;
 #if defined(USE_GEMINI_PROTOCOL_HOST)
@@ -485,8 +502,9 @@ void supla_callback_bridge(int event, int action) {
 
         if (!_forced_config) {
           Z2S_initLittleFs(); // Ensure LittleFS is mounted before saving config!
-          if (Supla::Storage::ConfigInstance()->setUInt8(
-                Z2S_FORCE_CONFIG_ON_START, 1)) {
+          auto *config = Supla::Storage::ConfigInstance();
+          if (config->setUInt8(
+                Z2S_FORCE_CONFIG_ON_START, configModeReason(config))) {
       	  
             log_i("Supla config mode detected - "
                   "setting Z2S_FORCE_CONFIG_ON_START flag and restarting!");
@@ -521,6 +539,13 @@ void supla_callback_bridge(int event, int action) {
 
       initGUI();
     } break; 
+
+
+    // SuplaDevice enters config mode by itself, in its next iterate()
+    case Supla::ON_CLICK_10:
+
+      _config_by_clicks = true;
+    break;
 
 
     // free gateway button clicks -> gateway events (GUI rules and Lua)
@@ -1348,7 +1373,7 @@ void setup() {
     }
     else {
 
-      _force_config_on_start = 1;
+      _force_config_on_start = Z2S_CONFIG_REASON_DEVICE_TABLE;
       _forced_config = true;
     }
   }
@@ -1686,6 +1711,9 @@ void setup() {
 
   if (_force_config_on_start) {
 
+    const bool restart_helps = Z2S_configModeStarted(_force_config_on_start);
+    _force_config_on_start = 1;  // from here on only a flag, see loop()
+
     log_i("starting Supla WebServer");
     _start_Zigbee = false;
 
@@ -1697,6 +1725,9 @@ void setup() {
     new Supla::Html::ProtocolParameters;
     new Supla::Html::StatusLedParameters;
     new Supla::Html::ButtonUpdate(suplaServer);
+
+    if (restart_helps)
+      Z2S_configExitBegin(suplaServer->getServerPtr());
 
     auto selectGUIMode = new Supla::Html::SelectInputParameter(
       Z2S_ENABLE_GUI_ON_START_V2, "SELECT GUI START MODE");
@@ -1974,6 +2005,10 @@ void loop() {
   }
  
   SuplaDevice.iterate();
+  if (Z2S_configExitDue()) {
+    log_i("config mode not used - restarting");
+    SuplaDevice.scheduleSoftRestart(0);
+  }
   Z2S_suplanLoop();
 
   if (_pairing_reconnect_pending &&

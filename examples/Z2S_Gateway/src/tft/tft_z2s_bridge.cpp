@@ -42,6 +42,7 @@
 
 #include "../../z2s_channel_control.h"
 #include "../../z2s_devices_table.h"
+#include "../../z2s_restart_info.h"
 #include "../../z2s_version_info.h"
 
 #include "tft_z2s_bridge.h"
@@ -655,7 +656,8 @@ void tftBridgeExecute(const TftUiCommand& cmd) {
     // sensor values, and the next start goes to config mode.
     case TFT_ACT_CONFIG_MODE: {
       auto* cfg = Supla::Storage::ConfigInstance();
-      if (identityLocked() || !cfg || !cfg->setUInt8(Z2S_FORCE_CONFIG_ON_START, 1)) {
+      if (identityLocked() || !cfg || 
+          !cfg->setUInt8(Z2S_FORCE_CONFIG_ON_START, Z2S_CONFIG_REASON_DISPLAY)) {
         log_w("[TFT] config mode not entered: the config can't be saved");
         break;
       }

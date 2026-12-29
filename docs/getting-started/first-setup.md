@@ -61,4 +61,6 @@ Which tabs you see depends on the GUI start mode; see [Web GUI](../user-guide/we
 
 You can also enter configuration mode without the button: switch the power off and on 4 times in a row, each time within 10 seconds of switching it on. On the touch display, open `System`, then `Actions`, and tap `Config mode` twice; `Exit (reboot)` on the configuration mode screen restarts the gateway.
 
+Since 1.9.78 configuration mode ends by itself on a gateway that already has its Wi-Fi and Supla settings: the gateway restarts after 5 minutes if nobody opened the configuration page or touched the display, or 15 minutes after the last use. So a gateway that got there by accident, for example after a few short power cuts, comes back online. A gateway without these settings waits for you.
+
 Next: [Pair a device](pairing.md).

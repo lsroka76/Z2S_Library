@@ -94,7 +94,7 @@ uint16_t gui_cmd_hidden_response_number;
 
 uint16_t gateway_general_info;
 uint16_t gateway_memory_info;
-#define GATEWAY_STATUS_SIZE 1344  // "Status" panel text
+#define GATEWAY_STATUS_SIZE 1472  // "Status" panel text
 uint16_t enable_gui_switcher;
 uint16_t force_config_switcher;
 uint16_t gui_start_delay_number;
@@ -1630,6 +1630,15 @@ void fillMemoryUptimeInformation(char *buf, uint16_t buf_max_len) {
 		char restart_buf[128];
 		Z2S_restartInfoText(restart_buf, sizeof(restart_buf), true);
 
+		// only for some starts after the gateway was in config mode
+		char config_mode_buf[128] = {};
+		{
+			char text[80];
+			if (Z2S_configModeText(text, sizeof(text)))
+				snprintf(config_mode_buf, sizeof(config_mode_buf),
+				         "<br><b><i>Last config mode:</i></b> %s", text);
+		}
+
 		// only when it is in use, so the status looks the same without it
 		char suplan_buf[200] = {};
 #if Z2S_ENABLE_SUPLAN
@@ -1667,7 +1676,7 @@ void fillMemoryUptimeInformation(char *buf, uint16_t buf_max_len) {
 		  "<br><b><i>Supla uptime:</i></b> "
 		  "%lu dni %02lu:%02lu:%02lu (%lu seconds)"
 		  "%s"
-		  "<br><b><i>Last restart:</i></b> %s"
+		  "<br><b><i>Last restart:</i></b> %s%s"
 		  "<br><b><i>Saved channel states:</i></b> %s"
 		  "<br><b><i>Supla config:</i></b> %s%s"
 		  "<br><b><i>GUI:</i></b> %u window(s) open (max %u) <b>|</b> "
@@ -1678,7 +1687,7 @@ void fillMemoryUptimeInformation(char *buf, uint16_t buf_max_len) {
 		  current_time_buffer, solar_info_buffer,
 		  Supla_uptime_d, Supla_uptime_h, Supla_uptime_m, Supla_uptime_ss,
 		  Supla_uptime_s, ncp_status_buf
-		  , restart_buf
+		  , restart_buf, config_mode_buf
 		  , Z2S_stateRestoreStatusText()
 		  , config_usage_buf
 		  , suplan_buf

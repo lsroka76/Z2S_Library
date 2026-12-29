@@ -13,6 +13,17 @@ Open the web GUI by the gateway's IP address and look at `General information` o
 
 If the GUI doesn't open by name, use the IP address from your router: the `.local` name only works once the gateway is connected to Wi-Fi, and older versions started it only after connecting to Supla. The [telnet console](../reference/telnet.md) starts after a minute even when Supla can't be reached, and at once when the identity is locked.
 
+## The LED blinks very fast and the gateway is offline
+
+About 5 blinks a second mean **configuration mode**: the gateway has left your network and opened its own, `SUPLA-ZIGBEE-GATE-...`. Click the BOOT button once, or switch the power off and on once, and it comes back. Don't hold the button: 5 seconds in configuration mode reset the gateway to factory settings.
+
+Since 1.9.78 a gateway with Wi-Fi and Supla settings comes back by itself, after 5 minutes if nobody uses the configuration page or the display. The `Last config mode` line in the [status panel](web-gui.md#general-information-and-status) then tells you why it was there:
+
+- **`4 starts in a row shorter than 10 s`**: the power came and went a few times, or the gateway restarted several times soon after starting. Every kind of restart counts, also a crash.
+- **`BOOT button`**, **`"Force config mode" switch`**, **`requested on the display`**: someone asked for it. The switch on the `Gateway` tab acts at the next restart, also one after an update.
+- **`requested by Supla or an action`**: from Supla Cloud, the Supla app, or an action set up on the gateway.
+- **`device table can't be read`**: the gateway's list of ZigBee devices can't be loaded. It restarts by itself only once for this reason, then stays in configuration mode. Update the firmware from the configuration page, or ask on the forum.
+
 ## Sensors show no value after a restart
 
 Since 1.8.28 the last readings are kept over a planned restart, such as an update or `Restart gateway`. After a power cut or a crash, sensors show no value until they report again. See [What a restart keeps](updates.md#what-a-restart-keeps).
