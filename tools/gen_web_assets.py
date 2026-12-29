@@ -70,12 +70,18 @@ def c_array(name: str, data: bytes, source: str, raw_len: int) -> str:
             f"inline constexpr size_t {name}_LEN = sizeof({name});\n")
 
 
+def read_text(path: str) -> str:
+    """A text file with LF line ends, also when git on Windows checked it out
+    with CRLF: the pages must come out the same on every system."""
+    with open(path, encoding="utf-8", newline=None) as f:
+        return f.read()
+
+
 def page_variants():
     """(C name, condition, source description, page bytes) for every array."""
     result = []
     for source, name in ASSETS:
-        text = open(os.path.join(WEB, source), encoding="utf-8",
-                    newline="").read()
+        text = read_text(os.path.join(WEB, source))
         if S3_RE.search(text):
             s3 = S3_RE.sub(lambda m: m.group(1), text).encode("utf-8")
             other = S3_RE.sub("", text).encode("utf-8")
@@ -133,8 +139,8 @@ def build() -> str:
 
 def core_header():
     """(current text, text with the current page, up to date?) of CORE_OUT."""
-    page = open(CONFIG_PAGE, "rb").read()
-    current = open(CORE_OUT, encoding="utf-8", newline="").read()
+    page = read_text(CONFIG_PAGE).encode("utf-8")
+    current = read_text(CORE_OUT)
     m = CORE_RE.search(current)
     if not m:
         sys.exit("core/HTTPUpdateServer.h: no GENERATED BEGIN/END")
@@ -160,7 +166,7 @@ def main():
     args = ap.parse_args()
 
     header = build()
-    current = open(OUT, encoding="utf-8").read() if os.path.exists(OUT) else ""
+    current = read_text(OUT) if os.path.exists(OUT) else ""
     core_current, core_new, core_same = core_header()
 
     if args.check:
