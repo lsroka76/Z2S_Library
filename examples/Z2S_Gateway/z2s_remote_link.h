@@ -2,7 +2,7 @@
 
 // Remote relays and resent temperature/humidity over the gateway link
 // (rules: z2s_remote_core.h). Used by the channels through Z2S_remoteLink
-// (src/Z2S_remote_link.h) as soon as the link has a key; without a key they
+// (src/Z2S_link_hook.h) as soon as the link has a key; without a key they
 // send the old TCP commands themselves.
 
 #include <cstdint>

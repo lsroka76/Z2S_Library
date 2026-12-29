@@ -11,7 +11,7 @@
 #include <time.h>
 
 #include <Z2S_log.h>
-#include <Z2S_remote_link.h>
+#include <Z2S_link_hook.h>
 
 #include "z2s_link.h"
 #include "z2s_remote_core.h"
