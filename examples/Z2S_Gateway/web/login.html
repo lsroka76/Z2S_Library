@@ -4,17 +4,26 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Z2S Gateway - log in</title>
+<script>
+// theme picked in the control panel, or the one of the system
+(d=>{
+  let t;
+  try{t=localStorage.getItem("z2sTheme");}catch(e){}
+  d.classList.toggle("light",t?t==="light":matchMedia("(prefers-color-scheme:light)").matches);
+})(document.documentElement);
+</script>
 <style>
+.light{color-scheme:light;--bg:#eef2f7;--card:#fff;--text:#1e293b;--muted:#475569;--border:#cbd5e1;--edge:#b6c2d1;--field:#fff;--strong:#0f172a;--field-b:#94a3b8;--bad:#b91c1c}
 *{box-sizing:border-box}
-body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:16px;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;background:#181b20;color:#f1f5f9;font-size:14px;line-height:1.45}
-form{background:#252a32;border:1px solid #374151;border-bottom:3px solid #111317;border-radius:6px;padding:20px;width:100%;max-width:340px}
+body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:16px;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;background:var(--bg,#181b20);color:var(--text,#f1f5f9);font-size:14px;line-height:1.45}
+form{background:var(--card,#252a32);border:1px solid var(--border,#374151);border-bottom:3px solid var(--edge,#111317);border-radius:6px;padding:20px;width:100%;max-width:340px}
 h1{margin:0 0 14px;font-size:17px}
-label{display:block;color:#cbd5e1;font-size:13px;margin-bottom:4px}
-input{width:100%;height:38px;background:#14171c;color:#fff;border:1px solid #4b5563;border-radius:4px;padding:6px 10px;font-size:16px}
+label{display:block;color:var(--muted,#cbd5e1);font-size:13px;margin-bottom:4px}
+input{width:100%;height:38px;background:var(--field,#14171c);color:var(--strong,#fff);border:1px solid var(--field-b,#4b5563);border-radius:4px;padding:6px 10px;font-size:16px}
 button{width:100%;height:38px;margin-top:12px;background:#2563eb;color:#fff;border:1px solid #3b82f6;border-radius:4px;font-size:14px;font-weight:600;cursor:pointer}
 button:disabled{opacity:.6}
-#st{color:#f87171;min-height:20px;margin-top:10px}
-details{color:#cbd5e1;font-size:13px}
+#st{color:var(--bad,#f87171);min-height:20px;margin-top:10px}
+details{color:var(--muted,#cbd5e1);font-size:13px}
 summary{cursor:pointer}
 .u{display:none}
 </style>

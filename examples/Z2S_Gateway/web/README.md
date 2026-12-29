@@ -24,3 +24,14 @@ The build checks that the header matches the pages.
 
 Text between `<!--Z2S:S3_ONLY-->` and `<!--Z2S:END_S3_ONLY-->` is sent only
 by the S3 host build.
+
+## Light and dark theme
+
+`<html class="light">` switches a page to the light theme. A script in the
+head of each page sets it from `localStorage.z2sTheme` (the `Theme` button of the
+main GUI), or from the system's setting while nothing was picked yet.
+Use the variables from `:root` for new colours, or `var(--x,#dark)` with
+`--x` set only in `.light`. Text colours that the firmware writes into its
+messages (`#f87171`, `#fb923c`, `#fbbf24`, `white`) are changed by the rules
+under `.light` in `index.html`; a new one needs a rule there.
+`config_update.html` and the TFT layout editor have one theme.

@@ -26,6 +26,10 @@ The GUI starts on its own after the start delay set in [First setup](../getting-
 
 <!-- TODO(vajera): check the one-line descriptions, especially SwitchBot. -->
 
+## Light and dark theme
+
+The `Theme` button at the top of the page switches between the light and the dark theme. The browser remembers your choice, also for the login page and the Update Center. Until you click it, the GUI follows the light or dark setting of your computer or phone. The TFT layout editor is always dark.
+
 ## Password
 
 Without a password, anyone in your network can open the GUI and change the gateway. An orange bar at the top reminds you until you set one or click `Hide`.
