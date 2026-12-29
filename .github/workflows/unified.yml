@@ -63,7 +63,12 @@ jobs:
           # "Lua scripting" switch on the Gateway tab turns it on (restart).
           # Lua adds ~169 KB flash and ~3.6 KB static RAM when off.
           # Z2S_Lua_Unity.c is C: the define reaches C via the compile step.
-          C6_FLAGS = GW_FLAGS + " -DCONFIG_ASYNC_TCP_STACK_SIZE=6144 -DZ2S_ENABLE_LUA=1"
+          # -msave-restore: functions share one copy of the code that saves and
+          # restores registers: 55 KB less flash, a few cycles more per call.
+          # The shared code is in IRAM (sections.ld of the core), so IRAM_ATTR
+          # functions stay safe. RISC-V only, so it can't go into build_opt.h,
+          # which the S3 builds read too.
+          C6_FLAGS = GW_FLAGS + " -DCONFIG_ASYNC_TCP_STACK_SIZE=6144 -DZ2S_ENABLE_LUA=1 -msave-restore"
           # no_logs gateway builds: compile SuplaDevice's own SUPLA_LOG_xxx out too
           # (it has a run-time level of its own, not tied to DebugLevel).
           # FLAGS must reach C as well as C++ (see the compile step): srpc.c is C

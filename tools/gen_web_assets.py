@@ -22,6 +22,10 @@ Parts of a page that only the S3 host gets are marked in the page source:
 
 Such a page gets two arrays, one with and one without those parts, chosen
 by CONFIG_IDF_TARGET_ESP32S3 at compile time.
+
+web/config_update.html, the update page of the config mode, goes into
+core/HTTPUpdateServer.h instead, which the build copies over the file of the
+ESP32 core.
 """
 
 import argparse
@@ -43,6 +47,10 @@ ASSETS = [
     ("login.html", "Z2S_LOGIN_HTML_GZ"),
     ("lua_library.js", "Z2S_LUA_LIBRARY_JS_GZ"),
 ]
+
+CONFIG_PAGE = os.path.join(WEB, "config_update.html")
+CORE_OUT = os.path.join(ROOT, "core", "HTTPUpdateServer.h")
+CORE_RE = re.compile(r"(// GENERATED BEGIN\n)(.*?)(// GENERATED END\n)", re.S)
 
 S3_RE = re.compile(r"<!--Z2S:S3_ONLY-->(.*?)<!--Z2S:END_S3_ONLY-->", re.S)
 
@@ -123,6 +131,27 @@ def build() -> str:
     return "\n".join(out) + "\n"
 
 
+def core_header():
+    """(current text, text with the current page, up to date?) of CORE_OUT."""
+    page = open(CONFIG_PAGE, "rb").read()
+    current = open(CORE_OUT, encoding="utf-8", newline="").read()
+    m = CORE_RE.search(current)
+    if not m:
+        sys.exit("core/HTTPUpdateServer.h: no GENERATED BEGIN/END")
+    array = c_array("serverIndexGz", gz(page), "config_update.html", len(page))
+    # a plain C++11 array: this header is not part of the sketch
+    array = array.replace("inline constexpr uint8_t", "static const uint8_t")
+    array = re.sub(r"inline constexpr size_t .*\n", "", array)
+    new = current[:m.end(1)] + array + current[m.start(3):]
+    data = bytes(int(x, 16) for x in
+                 re.findall(r"0x([0-9a-fA-F]{2}),", m.group(2)))
+    try:
+        same = gzip.decompress(data) == page
+    except (OSError, EOFError):
+        same = False
+    return current, new, same
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawTextHelpFormatter)
@@ -132,6 +161,7 @@ def main():
 
     header = build()
     current = open(OUT, encoding="utf-8").read() if os.path.exists(OUT) else ""
+    core_current, core_new, core_same = core_header()
 
     if args.check:
         # Compare what the header holds once decompressed, not its bytes:
@@ -142,6 +172,10 @@ def main():
             print(f"{os.path.relpath(OUT, ROOT)} does not match the pages "
                   "in web/ - run tools/gen_web_assets.py and commit it")
             return 1
+        if not core_same:
+            print("core/HTTPUpdateServer.h does not match web/config_update.html"
+                  " - run tools/gen_web_assets.py and commit it")
+            return 1
         print("web assets up to date")
         return 0
 
@@ -151,7 +185,11 @@ def main():
         with open(OUT, "w", encoding="utf-8", newline="\n") as f:
             f.write(header)
         print(f"wrote {os.path.relpath(OUT, ROOT)}")
-    for line in header.splitlines():
+    if core_new != core_current:
+        with open(CORE_OUT, "w", encoding="utf-8", newline="\n") as f:
+            f.write(core_new)
+        print(f"wrote {os.path.relpath(CORE_OUT, ROOT)}")
+    for line in (header + core_new).splitlines():
         if line.startswith("// ") and " -> " in line:
             print("  " + line[3:])
     return 0
