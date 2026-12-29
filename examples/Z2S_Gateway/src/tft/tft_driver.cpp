@@ -15,6 +15,7 @@
 #include <lvgl.h>
 #include "tft_lgfx.h"
 #include "tft_fonts.h"
+#include "../../z2s_config_exit.h"
 
 #if !TFT_BRINGUP_TEST_MODE
   #include "tft_ui.h"
@@ -152,6 +153,7 @@ static void lvTouchReadCb(lv_indev_t* /*indev*/, lv_indev_data_t* data) {
   static uint16_t s_hold_x = 0, s_hold_y = 0;
   static uint8_t  s_miss   = 0;
   if (raw_pressed) {
+    Z2S_configExitNoteUse();   // config mode doesn't end while it is used
     s_miss = 0;
     s_hold_x = tx;
     s_hold_y = ty;

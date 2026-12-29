@@ -8,10 +8,16 @@ namespace {
 constexpr const char NVS_NS[]        = "Z2S_restarts";
 constexpr const char NVS_BROWNOUTS[] = "brownouts";
 constexpr const char NVS_CRASHES[]   = "crashes";
+constexpr const char NVS_CFG_REASON[] = "cfg_reason";
+constexpr const char NVS_CFG_STARTS[] = "cfg_starts";
+
+constexpr uint8_t CFG_SHOWN_STARTS = 10;
 
 // Written in setup() and by CLEAR, read by the GUI and telnet
 uint16_t s_brownouts = 0;
 uint16_t s_crashes   = 0;
+uint8_t  s_cfg_reason = 0;  // last config mode, 0 = none
+uint8_t  s_cfg_starts = 0;  // starts since then, this one included
 
 bool isBrownout(esp_reset_reason_t reason) {
   return (reason == ESP_RST_BROWNOUT) || (reason == ESP_RST_PWR_GLITCH);
@@ -20,6 +26,20 @@ bool isBrownout(esp_reset_reason_t reason) {
 }  // namespace
 
 /*****************************************************************************/
+
+static const char *configReasonText(uint8_t reason) {
+  switch (reason) {
+    case Z2S_CONFIG_REASON_SWITCH:
+      return "\"Force config mode\" switch";
+    case Z2S_CONFIG_REASON_SHORT_STARTS:
+      return "4 starts in a row shorter than 10 s";
+    case Z2S_CONFIG_REASON_BUTTON:       return "BOOT button";
+    case Z2S_CONFIG_REASON_REQUEST:      return "requested by Supla or an action";
+    case Z2S_CONFIG_REASON_DISPLAY:      return "requested on the display";
+    case Z2S_CONFIG_REASON_DEVICE_TABLE: return "device table can't be read";
+    default:                             return "other";
+  }
+}
 
 const char *Z2S_resetReasonText(esp_reset_reason_t reason) {
   switch (reason) {
@@ -53,10 +73,22 @@ void Z2S_restartInfoBegin() {
   const bool crash    = Z2S_isCrashReset(reason);
 
   Preferences prefs;
-  // read only: fails until the first brownout or crash, nothing to read then
+  // read only: fails while nothing was ever written
   if (prefs.begin(NVS_NS, /*readOnly=*/true)) {
     s_brownouts = prefs.getUShort(NVS_BROWNOUTS, 0);
     s_crashes   = prefs.getUShort(NVS_CRASHES, 0);
+    s_cfg_reason = prefs.getUChar(NVS_CFG_REASON, 0);
+    s_cfg_starts = prefs.getUChar(NVS_CFG_STARTS, 0);
+    prefs.end();
+  }
+  if (s_cfg_reason && prefs.begin(NVS_NS, false)) {
+    if (++s_cfg_starts > CFG_SHOWN_STARTS) {
+      s_cfg_reason = 0;
+      prefs.remove(NVS_CFG_REASON);
+      prefs.remove(NVS_CFG_STARTS);
+    } else {
+      prefs.putUChar(NVS_CFG_STARTS, s_cfg_starts);
+    }
     prefs.end();
   }
   if (!brownout && !crash) return;
@@ -72,13 +104,41 @@ void Z2S_restartInfoBegin() {
 
 bool Z2S_restartInfoClear() {
 
-  if (!s_brownouts && !s_crashes) return true;
+  if (!s_brownouts && !s_crashes && !s_cfg_reason) return true;
   Preferences prefs;
   if (!prefs.begin(NVS_NS, false)) return false;
   const bool cleared = prefs.clear();
   prefs.end();
-  if (cleared) s_brownouts = s_crashes = 0;
+  if (cleared) {
+    s_brownouts = s_crashes = 0;
+    s_cfg_reason = 0;
+  }
   return cleared;
+}
+
+bool Z2S_configModeStarted(uint8_t reason) {
+
+  if (reason == Z2S_CONFIG_REASON_NO_SETTINGS) return true;
+  // read by Z2S_restartInfoBegin(): 1 = the previous start was in config mode
+  const bool again = (reason == Z2S_CONFIG_REASON_DEVICE_TABLE) &&
+                     (s_cfg_reason == reason) && (s_cfg_starts == 1);
+  s_cfg_reason = reason;
+  s_cfg_starts = 0;
+  Preferences prefs;
+  if (prefs.begin(NVS_NS, false)) {
+    prefs.putUChar(NVS_CFG_REASON, s_cfg_reason);
+    prefs.putUChar(NVS_CFG_STARTS, s_cfg_starts);
+    prefs.end();
+  }
+  return !again;
+}
+
+bool Z2S_configModeText(char *buf, size_t size) {
+
+  if (!s_cfg_reason || !s_cfg_starts) return false;
+  snprintf(buf, size, "%s (%u %s ago)", configReasonText(s_cfg_reason),
+           s_cfg_starts, s_cfg_starts == 1 ? "restart" : "restarts");
+  return true;
 }
 
 void Z2S_restartInfoText(char *buf, size_t size, bool html) {

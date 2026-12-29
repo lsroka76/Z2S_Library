@@ -442,6 +442,8 @@ void cmdRestartInfo(const Args &a) {
   char buf[96];
   Z2S_restartInfoText(buf, sizeof(buf), false);
   TOUT("\n\rLast restart: %s", buf);
+  if (Z2S_configModeText(buf, sizeof(buf)))
+    TOUT("\n\rLast config mode: %s", buf);
 }
 
 static bool parseHex16(const char *s, uint8_t out[16]) {
