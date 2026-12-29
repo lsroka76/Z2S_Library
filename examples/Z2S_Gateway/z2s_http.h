@@ -26,7 +26,7 @@
 #endif
 
 constexpr uint8_t  Z2S_HTTP_MAX_PENDING   = Z2S_HTTP_BIG ? 8 : 4;    // queued + running + not yet delivered
-constexpr uint8_t  Z2S_HTTP_MAX_PATHS     = Z2S_HTTP_BIG ? 32 : 8;    // json = {...}
+constexpr uint8_t  Z2S_HTTP_MAX_PATHS     = Z2S_HTTP_BIG ? 64 : 8;    // json = {...}
 constexpr size_t   Z2S_HTTP_URL_MAX       = 384;
 constexpr size_t   Z2S_HTTP_HEADERS_MAX   = 768;  // user headers, formatted
 constexpr size_t   Z2S_HTTP_REQ_BODY_MAX  = Z2S_HTTP_BIG ? 8192 : 2048;

@@ -568,7 +568,7 @@ Sends an HTTP or HTTPS request and returns at once with the request's id. When t
 | `method` | `"GET"` (default), `"POST"` (default when `body` is set), `"PUT"`, `"PATCH"`, `"DELETE"` or `"HEAD"`. |
 | `headers` | Table of `name = value`, e.g. `{Authorization = "Bearer abc"}`. Up to 768 bytes. `Host`, `Content-Length`, `Connection` and similar are set by the gateway. |
 | `body` | String sent as the request body. Up to 2 KB (C6) or 8 KB (S3). Set `Content-Type` in `headers` yourself. |
-| `json` | A path or a list of up to 32 paths (16 on an S3 with 2 MB of PSRAM and before firmware 1.9.76, 8 on a C6) to read from a JSON answer, e.g. `{"main.temp", "weather.0.main"}`. A number in a path is an array index, counted from 0. A `*` takes every element: `"news.*.title"` is the list of all titles. One `*` per path. |
+| `json` | A path or a list of up to 64 paths (16 on an S3 with 2 MB of PSRAM and before firmware 1.9.76, 8 on a C6) to read from a JSON answer, e.g. `{"main.temp", "weather.0.main"}`. A number in a path is an array index, counted from 0. A `*` takes every element: `"news.*.title"` is the list of all titles. One `*` per path. |
 | `keep_body` | With `json`: also return the raw body. |
 | `max_body` | S3 with 8 MB of PSRAM: accept a bigger answer, in bytes. With `json` up to 786432 (768 KB, default 48 KB), for `r.body` up to 65536 (64 KB, default 16 KB). See [Big answers](#big-answers). From 1.9.75. |
 | `json_null` | S3, with `json`: `true` puts [`z2s.json.null`](#json) instead of `false` into a list where a value is missing, so that you can tell it from a real `false`. See [False or no data](#false-or-no-data). From 1.9.76. |

@@ -180,7 +180,7 @@ z2s.http(url | {url=, method=, headers={}, body=, json={paths}, keep_body=, max_
   (0 = no answer), r.err, r.values (json paths -> number/string/bool, nil if missing;
   path to an array -> Lua list from 1, null inside = false, max 1024 S3 / 384 S3 with 2 MB PSRAM / 64 C6),
   r.body (not with json unless keep_body; C6 2 KB, S3 16 KB), r.truncated, r.ms, r.body_total (S3 1.9.76+: size of the whole answer, bytes).
-  json paths like "main.temp", "list.0.dt" (array index from 0), max 32 (1.9.76+; 16 before and with 2 MB PSRAM), C6 8;
+  json paths like "main.temp", "list.0.dt" (array index from 0), max 64 (1.9.76+; 16 before and with 2 MB PSRAM), C6 8;
   "news.*.title" -> list with that field of every element (false = missing), one * per path.
   json_null=true (S3 1.9.76+): z2s.json.null instead of false for a missing value in a list; it is truthy, so
   compare with == true / == false / == z2s.json.null.

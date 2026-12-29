@@ -129,7 +129,7 @@ int main(int, char **argv) {
                   "assert(R5.ok and not R5.truncated and R5.body:find('Krak'))"
                   "assert(not pcall(z2s.http, {url=P, max_body=0}) and not pcall(z2s.http, {url=P, max_body='x'}))"));
 
-  // json_null, body_total, up to 32 paths
+  // json_null, body_total, up to 64 paths
   Z2S_luaPushJsonNull(L);
   lua_setglobal(L, "NULL");
   CHECK(runLua(L, R"(
@@ -140,7 +140,7 @@ int main(int, char **argv) {
     z2s.http({url=P..'/channels', json='*.id', max_body=700000}, function(r) R4 = r end)
     z2s.http({url=P..'/big', max_body=100}, function(r) R5 = r end)
     z2s.http({url='http://127.0.0.1:1/'}, function(r) R6 = r end)
-    MANY = {} for i = 1, 32 do MANY[i] = '*.f' .. i end MANY[32] = '*.id'
+    MANY = {} for i = 1, 64 do MANY[i] = '*.f' .. i end MANY[64] = '*.id'
     z2s.http({url=P..'/channels', json=MANY, json_null=true, max_body=700000}, function(r) R7 = r end)
   )"));
   CHECK(pump(L, 30000, 7) == 7);
@@ -154,9 +154,9 @@ int main(int, char **argv) {
     assert(R.body_total == 95, R.body_total)
     assert(not R3.ok and R3.body_total == R4.body_total and R4.ok and R4.body_total > 600000, R3.body_total)
     assert(#R5.body == 100 and R5.truncated and R5.body_total > 65536 and R6.body_total == 0)
-    assert(R7.ok and R7.values["*.id"][400] == 1399 and #R7.values["*.f1"] == 400 and R7.values["*.f31"][400] == NULL)
-    MANY[33] = '*.x'
-    local ok, e = pcall(z2s.http, {url=P, json=MANY}) assert(not ok and e:find("1..32 paths", 1, true), e)
+    assert(R7.ok and R7.values["*.id"][400] == 1399 and #R7.values["*.f1"] == 400 and R7.values["*.f63"][400] == NULL)
+    MANY[65] = '*.x'
+    local ok, e = pcall(z2s.http, {url=P, json=MANY}) assert(not ok and e:find("1..64 paths", 1, true), e)
   )"));
 
   // not enough PSRAM: refused before anything is sent
