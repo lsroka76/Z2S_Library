@@ -5,10 +5,15 @@
 
 #include <Z2S_Lua_Config.h>
 
-#if Z2S_ENABLE_LUA && !Z2S_LUA_LEAN
+#if Z2S_ENABLE_LUA
 
-#include <cstddef>
 #include <Z2S_Lua_API.h>
+
+// z2s.json.null: the address of this byte (z2s.http uses it too)
+inline char Z2S_luaJsonNullKey;
+inline void Z2S_luaPushJsonNull(lua_State* L) { lua_pushlightuserdata(L, &Z2S_luaJsonNullKey); }
+
+#if !Z2S_LUA_LEAN
 
 // z2s.json.encode(v) -> text | nil, err;  z2s.json.decode(text) -> v | nil, err
 // z2s.json.array([t]) -> t, written as [...] also when it is empty
@@ -18,4 +23,5 @@
 // Adds the tables "json" and "storage" to the table on top of the stack.
 void Z2S_luaAddDataLibs(lua_State* L);
 
-#endif
+#endif  // !Z2S_LUA_LEAN
+#endif  // Z2S_ENABLE_LUA

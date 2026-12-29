@@ -26,7 +26,7 @@
 #endif
 
 constexpr uint8_t  Z2S_HTTP_MAX_PENDING   = Z2S_HTTP_BIG ? 8 : 4;    // queued + running + not yet delivered
-constexpr uint8_t  Z2S_HTTP_MAX_PATHS     = Z2S_HTTP_BIG ? 16 : 8;    // json = {...}
+constexpr uint8_t  Z2S_HTTP_MAX_PATHS     = Z2S_HTTP_BIG ? 32 : 8;    // json = {...}
 constexpr size_t   Z2S_HTTP_URL_MAX       = 384;
 constexpr size_t   Z2S_HTTP_HEADERS_MAX   = 768;  // user headers, formatted
 constexpr size_t   Z2S_HTTP_REQ_BODY_MAX  = Z2S_HTTP_BIG ? 8192 : 2048;
@@ -40,6 +40,7 @@ constexpr size_t   Z2S_HTTP_BODY_TOP      = 64 * 1024;    // r.body
 constexpr size_t   Z2S_HTTP_JSON_SRC_TOP  = 768 * 1024;   // parsed for json
 constexpr uint16_t Z2S_HTTP_ARRAY_TOP     = 1024;         // for every request there
 size_t Z2S_httpBodyTop(bool json);   // the limits of this board
+uint8_t Z2S_httpPathsTop();          // 16 with 2 MB of PSRAM
 #endif
 constexpr uint16_t Z2S_HTTP_TIMEOUT_DEF_S = 10;
 constexpr uint16_t Z2S_HTTP_TIMEOUT_MAX_S = 30;
@@ -60,6 +61,7 @@ struct Z2S_HttpSpec {
   bool        verify;        // check the server's certificate and host name
 #if Z2S_HTTP_BIG
   uint32_t    max_body;      // 0 = the usual limit; cut to Z2S_httpBodyTop()
+  bool        json_null;     // z2s.json.null, not false, for null in a list
 #endif
 };
 
@@ -93,7 +95,10 @@ struct Z2S_HttpResult {
   bool         tls;
   uint16_t     tls_rx;       // 0, 1024 or 16384
   uint32_t     ms;           // duration
-  uint32_t     body_total;   // bytes of body received
+  uint32_t     body_total;   // bytes of body received, also past the limit
+#if Z2S_HTTP_BIG
+  bool         json_null;    // copied from the request
+#endif
   char         err[96];      // "" = no error
   char        *body;         // nullptr when not kept
   size_t       body_len;

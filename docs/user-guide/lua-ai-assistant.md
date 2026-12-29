@@ -175,13 +175,15 @@ z2s.on_swipe([page,] fn(page, "left"|"right"|"up"|"down", id))  (1.9.58+)
 z2s.on_set([page, [id,]] fn(value, id, page))   (1.9.61+) knob, slider, button changed by the user, once per
   change; value = number, button: true|false or the text of the option. The display keeps the value itself
 z2s.after(ms, fn) -> id | nil, err   one-shot timer, 50 ms..24 h, max 16 (C6 8); z2s.cancel(id) (1.9.58+)
-z2s.http(url | {url=, method=, headers={}, body=, json={paths}, keep_body=, max_body=, timeout=, verify=}, [cb])
+z2s.http(url | {url=, method=, headers={}, body=, json={paths}, keep_body=, max_body=, json_null=, timeout=, verify=}, [cb])
   -> id | nil, err. Async: cb(r) runs later as an event. r.ok (2xx, no error), r.status
   (0 = no answer), r.err, r.values (json paths -> number/string/bool, nil if missing;
   path to an array -> Lua list from 1, null inside = false, max 1024 S3 / 384 S3 with 2 MB PSRAM / 64 C6),
-  r.body (not with json unless keep_body; C6 2 KB, S3 16 KB), r.truncated, r.ms.
-  json paths like "main.temp", "list.0.dt" (array index from 0), max 16, C6 8;
+  r.body (not with json unless keep_body; C6 2 KB, S3 16 KB), r.truncated, r.ms, r.body_total (S3 1.9.76+: size of the whole answer, bytes).
+  json paths like "main.temp", "list.0.dt" (array index from 0), max 32 (1.9.76+; 16 before and with 2 MB PSRAM), C6 8;
   "news.*.title" -> list with that field of every element (false = missing), one * per path.
+  json_null=true (S3 1.9.76+): z2s.json.null instead of false for a missing value in a list; it is truthy, so
+  compare with == true / == false / == z2s.json.null.
   Texts cut at 512 B S3 / 256 C6. Max 8 requests pending, C6 4 ("busy"),
   timeout 1..30 s (default 10), body max 2 KB C6 / 8 KB S3, JSON answer max 8 KB C6 / 48 KB S3. verify=true checks the
   certificate and host name and never falls back (1.9.67+, older firmware ignores it; https:// only, r.err

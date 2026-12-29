@@ -19,7 +19,7 @@ BSSL_DEF=""
 SOAK=${1:-50}
 mkdir -p "$W/obj/lua" "$W/srv" "$W/src"
 cp "$HERE"/src/* "$W/src/"
-cp "$G"/z2s_http.cpp "$G"/z2s_http.h "$G"/z2s_http_core.h "$G"/z2s_lua_http.cpp "$G"/z2s_lua_http.h "$G"/z2s_tls_*.h "$G"/z2s_tls_verify.cpp "$G"/z2s_secrets* "$W/src/"
+cp "$G"/z2s_http.cpp "$G"/z2s_http.h "$G"/z2s_http_core.h "$G"/z2s_lua_http.cpp "$G"/z2s_lua_http.h "$G"/z2s_lua_data.h "$G"/z2s_tls_*.h "$G"/z2s_tls_verify.cpp "$G"/z2s_secrets* "$W/src/"
 SAN="-O1 -g -fsanitize=address,undefined"
 
 if [ ! -f "$W/obj/libbssl.a" ]; then

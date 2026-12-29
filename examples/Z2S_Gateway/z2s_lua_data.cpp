@@ -23,10 +23,7 @@ namespace {
 constexpr int    MAX_DEPTH  = 16;           // as for the json paths of z2s.http
 constexpr size_t ENCODE_MAX = 64 * 1024;
 
-char s_null;        // its address is z2s.json.null
 char s_array_mt;    // registry key of the metatable that marks an array
-
-void pushNull(lua_State* L) { lua_pushlightuserdata(L, &s_null); }
 
 void pushArrayMt(lua_State* L) {
   if (lua_rawgetp(L, LUA_REGISTRYINDEX, &s_array_mt) == LUA_TTABLE) return;
@@ -216,7 +213,7 @@ struct Decoder {
       if (*p != ':') return fail("expected :");
       ++p;
       if (!value(depth)) return false;
-      if (lua_touserdata(L, -1) == &s_null) {          // null: no such field
+      if (lua_touserdata(L, -1) == &Z2S_luaJsonNullKey) {   // null: no such field
         lua_pop(L, 1);
         lua_pushnil(L);
       }
@@ -241,7 +238,7 @@ struct Decoder {
       case '"': return string();
       case 't': if (!word("true", 4)) return false;  lua_pushboolean(L, 1); return true;
       case 'f': if (!word("false", 5)) return false; lua_pushboolean(L, 0); return true;
-      case 'n': if (!word("null", 4)) return false;  pushNull(L); return true;
+      case 'n': if (!word("null", 4)) return false;  Z2S_luaPushJsonNull(L); return true;
       default:
         return digit(*p) || *p == '-' ? number() : fail("unexpected character");
     }
@@ -405,7 +402,7 @@ struct Encoder {
       case LUA_TTABLE:   return table(idx, depth);
       case LUA_TNIL:     return put("null", 4);
       default:
-        if (lua_touserdata(L, idx) == &s_null) return put("null", 4);
+        if (lua_touserdata(L, idx) == &Z2S_luaJsonNullKey) return put("null", 4);
         return fail("only numbers, texts, true/false and tables can be written");
     }
   }
@@ -588,7 +585,7 @@ void newLib(lua_State* L, const luaL_Reg* funcs) {
 
 void Z2S_luaAddDataLibs(lua_State* L) {
   newLib(L, JSON_FUNCS);
-  pushNull(L);
+  Z2S_luaPushJsonNull(L);
   lua_setfield(L, -2, "null");
   lua_setfield(L, -2, "json");
   newLib(L, STORAGE_FUNCS);
