@@ -36,7 +36,7 @@ Since 1.9.74 the `Last restart` line in the [status panel](web-gui.md#general-in
 - **`CRASH`**: [send a report](#sending-a-report-of-a-problem). If there are brownouts too, change the power supply first: a weak supply can also cause crashes.
 - **`power on`**: the power was off. A deep voltage drop or a loose plug can look the same.
 
-On an S3 gateway this is about the S3 only, not the C6. To start counting again, for example after changing the power supply, use `RESTART-INFO CLEAR` in the [telnet console](../reference/telnet.md).
+On an S3 gateway this is about the S3 only, not the C6. To start counting again, for example after changing the power supply, press `Clear restart counters` on the `Gateway` tab, under `Recovery` (since 1.9.80), or use `RESTART-INFO CLEAR` in the [telnet console](../reference/telnet.md). Both also clear the `Last config mode` line.
 
 ## The GUI says "Opened in another window"
 
