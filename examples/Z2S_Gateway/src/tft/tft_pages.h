@@ -39,6 +39,9 @@ static constexpr uint8_t TFT_LP_GAP        = 8;    // px between blocks, unless 
 static constexpr int     TFT_LP_PAGE_H     = 244;  // px, CONTENT_H of the UI
 static constexpr uint8_t TFT_LP_GAP_MAX    = 16;
 static constexpr uint8_t TFT_LP_BLOCK_MIN_H = 8;   // px, for a page with its own gap
+static constexpr uint8_t TFT_LP_SHAPES     = 180;  // canvas
+static constexpr uint8_t TFT_LP_SHAPES_SMALL = 80; // the same with 2 MB of PSRAM
+static constexpr size_t  TFT_LP_CTEXT      = 1152; // bytes of all its texts and ids
 static constexpr uint8_t TFT_LP_MONTHS     = 4;    // calendar
 static constexpr uint8_t TFT_LP_DATES      = 32;   // holidays, and marked days
 
@@ -53,7 +56,8 @@ enum TftLpType : uint8_t {
   TFT_LP_IMAGE,
   TFT_LP_TABLE,
   TFT_LP_CALENDAR,
-  TFT_LP_KNOB,
+  TFT_LP_CANVAS,
+  TFT_LP_KNOB,                       // from here on: controls
   TFT_LP_SLIDER,
   TFT_LP_GAUGE,
   TFT_LP_BUTTON,
@@ -213,6 +217,37 @@ struct TftLpCalendar {
   uint32_t  mark_colors[TFT_LP_DATES];
 };
 
+enum TftLpShapeKind : uint8_t {
+  TFT_LP_SHAPE_LINE = 0,             // x, y - a, b
+  TFT_LP_SHAPE_RECT,                 // x, y, width a, height b
+  TFT_LP_SHAPE_CIRCLE,               // centre x, y, radius a
+  TFT_LP_SHAPE_ARC,                  // centre x, y, radius a, from b to c degrees (0 = top, clockwise)
+  TFT_LP_SHAPE_TRIANGLE,             // x, y - a, b - c, d
+  TFT_LP_SHAPE_TEXT,                 // x, y, ref = text
+  TFT_LP_SHAPE_ICON                  // centre x, y, ref = icon
+};
+
+// Coordinates in px from the top left corner of the block
+struct TftLpShape {
+  uint8_t  kind;                     // TftLpShapeKind
+  uint8_t  opacity;                  // 0..100 %
+  int16_t  x, y, a, b, c, d;
+  uint16_t color;                    // RGB565
+  uint16_t ref;                      // text: offset in TftLpCanvas::text; icon: its id
+  uint16_t id;                       // offset in TftLpCanvas::text, 0 = takes no taps
+  uint8_t  width;                    // of a line, arc or outline, 0 = filled
+  uint8_t  size;                     // font, icon size, radius of the corners
+  uint8_t  align;                    // text: TftLpAlign, and << 4 the vertical one
+  uint8_t  mono;
+};
+
+struct TftLpCanvas {
+  uint8_t    n;
+  char       text[TFT_LP_CTEXT];     // text[0] = '\0', then the texts and ids
+  TftLpShape shapes[TFT_LP_SHAPES];  // in the order they are drawn. Last: stored blocks
+                                     // end early with 2 MB of PSRAM (tftLpBlockSize)
+};
+
 // Knob, slider, gauge, button, blind and color (value = 0xRRGGBB). With a channel the display reads and sets it
 // itself, otherwise the script gives the value and hears of a new one (on_set).
 static constexpr uint8_t TFT_LP_ZONES   = 4;
@@ -277,6 +312,7 @@ struct TftLpBlock {
     TftLpText  text;
     TftLpTable table;
     TftLpCalendar cal;
+    TftLpCanvas canvas;
     TftLpCtl   ctl;                  // knob, slider, gauge, button, blind, color
   } u;
 };
@@ -294,11 +330,12 @@ struct TftLpPage {
 };
 
 // Bytes of a block in a page: less than sizeof(TftLpBlock) with 2 MB of PSRAM,
-// where tables have at most TFT_LP_TCELLS_SMALL cells. Never copy or clear a
+// where a table or a canvas holds less. Never copy or clear a
 // block of a page by its sizeof.
 size_t tftLpBlockSize();
 struct TftLpTableMax { uint8_t cols, rows; uint16_t cells; };
 TftLpTableMax tftLpTableMax();
+uint8_t tftLpShapesMax();            // of a canvas
 
 inline TftLpBlock& tftLpBlockAt(TftLpPage& p, uint8_t i) {
   return *reinterpret_cast<TftLpBlock*>(reinterpret_cast<uint8_t*>(&p + 1) + i * tftLpBlockSize());
@@ -319,6 +356,8 @@ struct TftLpTap {
   uint8_t item;                      // row / card / headline tapped, 1-based, 0 = none;
                                      // calendar: day of the month
   uint8_t col;                       // table: column, 0 = none
+  bool    has_xy;                    // canvas: where, text = id of the shape there
+  int16_t x, y;
   TftLpDate date;                    // calendar, month 0 = none
   bool    hold;
   char    id[TFT_LP_ID_LEN];

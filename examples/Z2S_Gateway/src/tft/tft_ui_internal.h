@@ -172,6 +172,12 @@ lv_obj_t* lgridCalendar(lv_obj_t* parent, const TftLpBlock& d, const LgridArea& 
                         const TftLpDate& today, int16_t shift);
 bool lgridHit(lv_obj_t* grid, const lv_point_t& p, LgridHit& out);
 
+// Canvas block (tft_ui_canvas.cpp): one object that draws its shapes itself.
+// nullptr when there is no memory.
+lv_obj_t* canvasCreate(lv_obj_t* parent, const TftLpCanvas& c, int32_t w, int32_t h);
+// Fills x, y and the id of the shape at p (or close to it) into t
+void canvasHit(lv_obj_t* canvas, const lv_point_t& p, TftLpTap& t);
+
 // Uploaded picture (tft_ui_image.cpp) as an lv_image that holds on to its
 // pixels; scaled down to fit max_w x max_h. nullptr when PSRAM is short.
 lv_obj_t* pictureCreate(lv_obj_t* parent, const TftImagePtr& img, int32_t max_w, int32_t max_h);

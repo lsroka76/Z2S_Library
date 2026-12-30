@@ -209,7 +209,7 @@ z2s.on_tap([page,] fn)                      -> true | false, error
 ```
 
 - `z2s.tft_page()` describes the page: a title (`title_color` is optional: its colour in the top bar) and up to 12 blocks. Call it once, at the top of the script.
-- `z2s.tft_set()` changes one block. Only the fields you give change; `false` clears a field. Lists (`rows`, `cards`, `items`, `series`, `x`, `icons`, `columns`, `holidays`, `marks`) are always replaced as a whole.
+- `z2s.tft_set()` changes one block. Only the fields you give change; `false` clears a field. Lists (`rows`, `cards`, `items`, `series`, `x`, `icons`, `columns`, `holidays`, `marks`, `shapes`) are always replaced as a whole.
 - `z2s.tft_title()` (from 1.9.58) changes only the title in the top bar; the blocks are not drawn again. Without `color` the colour stays.
 - `z2s.tft_show()` opens a page on the display. With `wake = true` it also wakes a dimmed or sleeping display, if "wake on alert" is set in the TFT settings.
 - Without a display, all of them return `false, "no display"`, so one script runs on every gateway. For a page that isn't set to **Lua page** they return `false` and a hint; the data is kept and shows up when you change the layout.
@@ -234,7 +234,7 @@ Every block has:
 | Field | Meaning |
 | --- | --- |
 | `id` | Your name for the block, up to 15 characters |
-| `type` | `"value"`, `"list"`, `"cards"`, `"chart"`, `"text"`, `"icon"`, `"image"`, `"table"` or `"calendar"`; from 1.9.61 also `"knob"`, `"slider"`, `"gauge"` or `"button"`, from 1.9.62 `"blind"`, from 1.9.63 `"color"` |
+| `type` | `"value"`, `"list"`, `"cards"`, `"chart"`, `"text"`, `"icon"`, `"image"`, `"table"` or `"calendar"`; from 1.9.61 also `"knob"`, `"slider"`, `"gauge"` or `"button"`, from 1.9.62 `"blind"`, from 1.9.63 `"color"`, from 1.9.84 `"canvas"` |
 | `at` | `{column, row, width, height}` on a 4 × 4 grid. `{1, 1, 4, 4}` is the whole page, `{3, 1, 2, 2}` the top right quarter. Blocks can't overlap. For a finer grid see [Grid and colours](#grid-and-colours). |
 | `title` | Optional small heading |
 | `title_color`, `title_font` | Optional: colour of the heading, and its size `12`, `14` (default), `16` or `22` |
@@ -253,6 +253,7 @@ And the fields of its type (all optional):
 | `image` | `src` (name of a picture, see [Images](#images)), `sub` |
 | `table` | `columns`, `rows`, `lines`, see [Tables](#tables) |
 | `calendar` | `months`, `month`, `holidays`, `marks` and more, see [Calendars](#calendars) |
+| `canvas` | `shapes`: lines, circles, texts and more at any place, see [Canvas](#canvas) |
 | `knob`, `slider`, `gauge`, `button`, `blind`, `color` | `value`, `min`, `max`, `ch` and more, see [Controls](#controls) |
 
 - Texts and numbers are both fine as values. Format numbers yourself: `string.format("%.1f°C", t)`.
@@ -338,6 +339,53 @@ z2s.tft_page(2, {title = "Calendar", blocks = {
 - A tap on a day gives the handler the day as `item` and the date (`"2026-12-25"`) as the fifth argument.
 - A [calendar with the Polish holidays](lua-examples.md#calendar-with-holidays) is among the examples.
 
+### Canvas
+
+From 1.9.84. A `canvas` block shows lines, circles, texts and icons exactly where the script puts them: a room plan, a diagram of an installation, your own gauge.
+
+```lua
+local on = z2s.get(5)
+z2s.tft_page(1, {title = "Boiler room", blocks = {
+  {id = "c", type = "canvas", at = {1, 1, 4, 4}, shapes = {
+    {"rect", 20, 60, 90, 120, color = "grey", width = 3, radius = 8},
+    {"text", 65, 80, "Boiler", align = "center"},
+    {"line", 110, 100, 200, 100, 200, 60, 300, 60, color = on and "red" or "blue", width = 4},
+    {"circle", 160, 100, 18, color = on and "green" or "grey", id = "pump"},
+    {"icon", 160, 100, "refresh", size = 16, color = "white"},
+  }},
+}})
+z2s.on_tap(1, function(page, id, item, hold, x, y)
+  if item == "pump" then z2s.action(5, "toggle") end
+end)
+```
+
+| Shape | Its place, in pixels |
+| --- | --- |
+| `{"line", x1, y1, x2, y2, ...}` | Through 2 or more points |
+| `{"rect", x, y, width, height}` | Top left corner and size |
+| `{"circle", x, y, r}` | Centre and radius |
+| `{"arc", x, y, r, from, to}` | Centre, radius, and degrees: 0 is at the top, 90 on the right, -90 on the left. Goes clockwise from `from` to the greater `to`. |
+| `{"triangle", x1, y1, x2, y2, x3, y3}` | Three corners, always filled |
+| `{"text", x, y, "text"}` | One line. `x`, `y` is its top left corner; `align = "center"` or `"right"` and `valign = "center"` or `"bottom"` change that. |
+| `{"icon", x, y, "bulb"}` | Centre. Any icon of the other blocks, but it doesn't move. |
+
+| Field of a shape | Meaning |
+| --- | --- |
+| `color` | White by default |
+| `opacity` | 0–100 % |
+| `width` | Of a line (1 by default) or an arc (4). A `rect` or `circle` with `width` is an outline, without it it's filled. |
+| `radius` | Of the corners of a `rect` |
+| `font`, `font_family` | Of a `text`: `12`, `14`, `16` (default), `22`, `28` or `48`. The same fields of the block apply to all texts without their own. |
+| `size` | Of an `icon`, 12–64 (default 24). Symbols are at most 28 pixels, weather icons 24, 40 or 64: the next smaller size is used. |
+| `id` | Up to 15 characters: a tap on the shape gives it to the handler |
+
+- `0, 0` is the top left corner of the block. A block of the whole page has 464 × 228 pixels, with `gap = 0` for the page 480 × 244. What stands outside isn't drawn.
+- Shapes are drawn in the order of the list, later ones on top. `false` in the list is left out, so `on and {"circle", ...}` works.
+- To change something, send the whole list again with `z2s.tft_set(1, "c", {shapes = {...}})`. It's easiest to build it in a function. The display draws up to 10 times a second and skips the changes in between.
+- Up to 180 shapes (80 on boards with 2 MB of PSRAM); every part of a longer line counts as one. All texts and ids together: 1,151 bytes.
+- `on_tap` gets the `id` of the shape as `item` (`nil` when there is none) and the place as `x` and `y`. A tap up to 12 pixels beside a shape counts too. When shapes with an `id` lie on top of each other, the upper one gets the tap. A `rect` with `opacity = 0` and an `id` is an invisible button, for example a whole room.
+- For a drawn plan upload it as a [picture](#images), set it as the `background` of the page, and give the canvas `opacity = 0` and `border = false`.
+
 ### Grid and colours
 
 From 1.9.58 a page can have a finer grid and its own background:
@@ -362,7 +410,7 @@ z2s.tft_page(1, {title = "Home", grid = 12, background = "photo", background_col
 | `opacity` | Of the panel, 0–100 %. With `0` the text stands right on the background. |
 | `border` | A colour, or `false` for none |
 | `radius` | Of the corners, 0–30 pixels (default 10) |
-| `pad` | Margin at the left and right, 4–30 pixels (default 10); above and below it is about half of that. Not for `cards` and `image`. For a `table` 0–30 (from 1.9.83): with `0` it fills the block, inside its border. |
+| `pad` | Margin at the left and right, 4–30 pixels (default 10); above and below it is about half of that. Not for `cards`, `image` and `canvas`. For a `table` 0–30 (from 1.9.83): with `0` it fills the block, inside its border. |
 
 - For `cards` these fields change every card.
 - A block lower than 44 pixels (two rows of 12) shows one line: icon, heading and value side by side, without `sub` and `change`.
@@ -456,7 +504,7 @@ z2s.on_double_tap([page,] function(page, id, item, extra) ... end)
 z2s.on_swipe([page,] function(page, dir, id) ... end)       -- dir: "left", "right", "up", "down"
 ```
 
-The handler gets the page, the `id` of the block, `item` (number of the row, card or news item under the finger, or `nil`), `hold` (`true` for a long press) and, from 1.9.58, `extra` (the column of a table, the date of a calendar). What happens next is up to the script: refresh, open another page, switch a channel. `z2s.on_tap(nil)` removes the handler.
+The handler gets the page, the `id` of the block, `item` (number of the row, card or news item under the finger, or `nil`), `hold` (`true` for a long press) and, from 1.9.58, `extra` (the column of a table, the date of a calendar). In a [canvas](#canvas) `item` is the `id` of the shape, and `x` and `y` come instead of `extra`. What happens next is up to the script: refresh, open another page, switch a channel. `z2s.on_tap(nil)` removes the handler.
 
 `z2s.on_double_tap()` and `z2s.on_swipe()` came with 1.9.58. On a page with a double tap handler a single tap arrives about a third of a second later, because the gateway waits for the second one. A swipe is a move of at least 50 pixels; `id` is the block under the finger, or `nil`. On a calendar with arrows, swipes to the left and right change the month and don't reach the script.
 

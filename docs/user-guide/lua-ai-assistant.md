@@ -132,7 +132,7 @@ z2s.tft_page(page 1..12, {title=, title_color=, blocks={{id=, type=, at={col,row
   table: align, title_align, valign; calendar, knob, slider, gauge, button, blind, color: title_align.
   1.9.58+: page fields grid=4|8|12 (at counts in these cells; in 12 a text line needs 2 rows),
   gap=0..16 px between blocks (8; 1.9.83+), background="uploaded picture", background_color. Block fields bg, opacity=0..100, border=color|false,
-  radius=0..30, pad=4..30 (not cards, image; table 0..30, 0 = fills the block, 1.9.83+), font_family="mono", sub_font (value, icon, image, cards),
+  radius=0..30, pad=4..30 (not cards, image, canvas; table 0..30, 0 = fills the block, 1.9.83+), font_family="mono", sub_font (value, icon, image, cards),
   label_font (list), fit=true (text, list: largest font that fits, font = upper limit).
   type fields: value: value, change ("+1%"/"-1%"), sub, sub2, icon, anim, color;
   list: rows={{label,value,color=}} (8); cards: cards={{title=,value=,value2=,sub=,icon=,anim=,color=}} (8);
@@ -147,6 +147,12 @@ z2s.tft_page(page 1..12, {title=, title_color=, blocks={{id=, type=, at={col,row
   calendar (1.9.58+, draws itself, marks today): months=1..4, month="YYYY-MM", lang="en"|"pl",
   week_numbers=true, nav=false (no arrows), holidays={"MM-DD"|"YYYY-MM-DD"} (32), marks={date|{date,color=}} (32),
   today_color, sunday_color, saturday_color, holiday_color, font;
+  canvas (1.9.84+): shapes={{"line",x1,y1,x2,y2,...more points},{"rect",x,y,w,h,radius=},{"circle",x,y,r},
+  {"arc",x,y,r,from,to (degrees, 0=top, clockwise, from<to)},{"triangle",x1,y1,x2,y2,x3,y3},
+  {"text",x,y,"..",font=,align=,valign=},{"icon",x,y,"bulb",size=12..64}}; every shape: color, opacity, id="tap name";
+  width=line width, or outline of rect/circle (without: filled). Pixels from the block's top left corner
+  (whole page 464x228, gap=0: 480x244); max 180 (2 MB PSRAM 80), later ones on top, false is skipped.
+  No pad. To change one shape send the whole list again with tft_set, max 10 drawings/s;
   controls (1.9.61+): knob, slider (user sets a number), gauge (shows one), button. Either ch=<channel>: the
   display shows AND sets the channel itself, no code needed (knob/slider: dimmer, Local PWM, shutter level,
   thermostat or PI/PID Calculated GPM setpoint; gauge: any number, field="humidity"|"setpoint"|"cool"|"current"|
@@ -170,7 +176,7 @@ z2s.tft_show(page [, wake]) -> true | false, err            opens the page on th
 z2s.tft_title(page, title [, color])                        top bar only (1.9.58+)
 z2s.tft_text_width(text [, size=16 [, "mono"]]) -> pixels   (1.9.58+)
 z2s.on_tap([page,] fn(page, id, item, hold, extra))   taps on Lua pages; item = row/card number or nil;
-  extra = column of a table, "YYYY-MM-DD" of a calendar
+  extra = column of a table, "YYYY-MM-DD" of a calendar; canvas: fn(page, id, shape id or nil, hold, x, y)
 z2s.on_double_tap([page,] fn(page, id, item, extra))  (1.9.58+; delays single taps by 0.35 s)
 z2s.on_swipe([page,] fn(page, "left"|"right"|"up"|"down", id))  (1.9.58+)
 z2s.on_set([page, [id,]] fn(value, id, page))   (1.9.61+) knob, slider, button changed by the user, once per
