@@ -412,7 +412,7 @@ int tlsError(BSSL_SSLClient *ssl) {
 }
 
 // Not hostByName(): this task runs next to loopTask, and hostByName() can crash
-// the gateway while SuplaDevice looks up its server (see z2s_esp_wifi.h).
+// the gateway while SuplaDevice looks up its server (see z2s_dns_clear.h).
 bool resolveHost(const char *host, IPAddress &ip) {
   addrinfo hints = {};
   hints.ai_family   = AF_INET;
