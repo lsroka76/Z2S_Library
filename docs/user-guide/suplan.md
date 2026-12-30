@@ -64,7 +64,7 @@ The status and the value are in the channel's information panel, after `Remote S
 
 ### Switch a channel of another device
 
-Choose the source `LAN: read and control`. The remote channel can then be the target of local actions, of `z2s.action()` in Lua, and of a tap on the TFT display (relays and valves).
+Choose the source `LAN: read and control`. The remote channel can then be the target of local actions, of `z2s.action()` in Lua, and of a tap on the TFT display (relays, valves and, from 1.9.81, thermostats).
 
 | Remote channel | Actions |
 | --- | --- |
@@ -77,7 +77,8 @@ Choose the source `LAN: read and control`. The remote channel can then be the ta
 
 - **In Lua**, from 1.9.72, these also work on a remote channel: `z2s.set_brightness()`, `z2s.set_rgb()`, `z2s.set_color_brightness()`, `z2s.set_cct()`, `z2s.set_position()` and `z2s.set_setpoint()`.
 - `z2s.set_rgb()` without a brightness turns a colour that is off on at 100 %, because its last brightness isn't known here. Black (0, 0, 0) isn't sent.
-- The tilt of blinds and the values of lights, shutters and thermostats on the TFT display can't be set yet.
+- On the TFT display, the setpoint and the mode (off, manual, schedule) of a remote thermostat can be set from 1.9.81. Its room temperature isn't shown: add its thermometer as another channel. The display doesn't know the temperature range of the other thermostat, which limits the value itself.
+- The tilt of blinds and the values of lights and shutters on the TFT display can't be set yet.
 - A thermostat that follows a master thermostat ignores a new temperature.
 - A command is sent once. When the other device has no valid value here, for example because it is offline, the command is dropped, not sent later.
 - When the other device is also a Z2S gateway, its lights need firmware 1.9.71 or newer to be switched this way.

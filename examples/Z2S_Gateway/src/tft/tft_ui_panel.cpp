@@ -147,7 +147,7 @@ void buttonCb(lv_event_t* e) {
     else        sendCmd(p.ch, TFT_ACT_CTL_MANUAL, manualMinutes());
   } else if (p.tpl == TFT_TPL_PANEL_HVAC) {
     if (s.kind != TFT_CK_HVAC) return;
-    if (s.readonly) { toast("Follows a master thermostat"); return; }
+    if (s.readonly) { toast(s.view_only ? "View only" : "Follows a master thermostat"); return; }
     static constexpr int32_t MODE[3] = {HVAC_OFF, HVAC_CMD_MANUAL, HVAC_CMD_AUTO};
     sendCmd(p.ch, TFT_ACT_SET_HVAC_MODE, MODE[k]);
   } else {
@@ -322,7 +322,7 @@ void refreshHvac(bool first) {
   ctlSetTexts(p.ctl, "Set", now, COL_COOL);
 
   if (p.state) {
-    const char* t = !s.online ? "Offline" : s.readonly ? "Follows master" : off ? "Off"
+    const char* t = !s.online ? "Offline" : s.readonly ? (s.view_only ? "View only" : "Follows master") : off ? "Off"
                   : s.hvac_heating ? "Heating" : s.hvac_cooling ? "Cooling" : "Idle";
     setText(p.state, t);
     setTextColor(p.state, !s.online ? COL_DIM : off ? COL_MUTED : s.hvac_heating ? COL_HEAT : s.hvac_cooling ? COL_COOL : COL_TEXT);

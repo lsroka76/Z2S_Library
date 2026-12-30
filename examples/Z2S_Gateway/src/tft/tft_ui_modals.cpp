@@ -190,7 +190,7 @@ void hvacRefresh(bool force) {
   const char* trouble = s_gw ? tftRemoteTrouble(s_gw) : nullptr;
   if (trouble) snprintf(buf, sizeof(buf), LV_SYMBOL_WARNING " %s", trouble);
   else if (!s.online) snprintf(buf, sizeof(buf), LV_SYMBOL_WARNING " offline");
-  else if (s.readonly) snprintf(buf, sizeof(buf), "follows master thermostat");
+  else if (s.readonly) snprintf(buf, sizeof(buf), "%s", s.view_only ? "view only" : "follows master thermostat");
   setText(s_h_state, buf);
   setTextColor(s_h_state, s.hvac_heating ? COL_HEAT : (s.hvac_cooling ? COL_COOL : COL_MUTED));
   hvacMarkMode(s);
@@ -521,7 +521,7 @@ void channelTap(uint8_t gw, uint8_t ch, const char* title, uint8_t tap_action) {
       // a shutter has no on/off: closed -> open, anything else -> close
       sendChannelCmd(gw, ch, TFT_ACT_SET_VALUE, (s.has(0) && s.v[0] > 50.0f) ? 0 : 100);
     } else if (s.readonly && s.kind == TFT_CK_HVAC) {
-      toast("Follows a master thermostat");
+      toast(s.view_only ? "View only" : "Follows a master thermostat");
     } else {
       sendChannelCmd(gw, ch, TFT_ACT_TOGGLE, 0);
     }
