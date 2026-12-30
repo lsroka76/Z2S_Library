@@ -87,7 +87,7 @@ static uint8_t styleFromFunction(uint32_t fnc) {
 
 #if Z2S_SDK_HAS_SUPLAN
 // Channel of another SUPLA device: shown, and with the source "LAN: read and
-// control" relays and valves can be switched
+// control" relays, valves and thermostats can be controlled
 static void readRemote(TftChSnap& s, const Z2S_Remote::Snapshot& r,
                        bool can_control) {
   using namespace Z2S_Remote;
@@ -99,7 +99,8 @@ static void readRemote(TftChSnap& s, const Z2S_Remote::Snapshot& r,
 
   s.style = styleFromFunction(r.function);
   s.readonly = !(can_control && !isShutter(r) &&
-                 (r.type == T_RELAY || r.type == T_VALVE));
+                 (r.type == T_RELAY || r.type == T_VALVE || r.type == T_HVAC));
+  s.view_only = s.readonly;
   auto set = [&](uint8_t i, const char* field) {
     const Value v = read(r, field);
     if (v) setV(s, i, v.v);
@@ -142,6 +143,11 @@ static void readRemote(TftChSnap& s, const Z2S_Remote::Snapshot& r,
       s.hvac_heating  = read(r, "heating").v != 0;
       s.hvac_cooling  = read(r, "cooling").v != 0;
       s.hvac_schedule = load<uint16_t>(r, 6) & HVAC_SCHEDULE;
+      // The range of the other device isn't known here; it limits what it
+      // gets. Hot water needs more than a room.
+      if (r.function == SUPLA_CHANNELFNC_HVAC_DOMESTIC_HOT_WATER ||
+          (s.has(1) && s.v[1] * 100.0f > s.hvac_max)) s.hvac_max = 10000;
+      if (s.has(1) && s.v[1] * 100.0f < s.hvac_min) s.hvac_min = 0;
       break;
     default: {
       // the rest as a plain number; its unit is only in Cloud

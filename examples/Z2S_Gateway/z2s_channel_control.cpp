@@ -131,9 +131,25 @@ static Supla::Control::HvacBase* freeHvac(uint8_t ch) {
   return hvac->isMasterThermostatSet() ? nullptr : hvac;
 }
 
+#if Z2S_SDK_HAS_SUPLAN
+// Thermostat of another SUPLA device, the same path as the local actions and
+// Lua. Without a present value the type isn't known: nothing is sent.
+static bool sendRemoteHvac(Supla::Z2S_SupLanRemote* remote, Z2S_Remote::Op op,
+                           int32_t temp = 0) {
+  const Z2S_Remote::Snapshot& now = remote->snapshot();
+  return now.usable() && now.type == Z2S_Remote::T_HVAC &&
+         remote->send(op, temp, Z2S_Remote::NO_TEMP);
+}
+#endif
+
 bool Z2S_channelSetHvacTemp(uint8_t ch, int32_t temp) {
+  if (temp <= INT16_MIN || temp > INT16_MAX) return false;
+#if Z2S_SDK_HAS_SUPLAN
+  if (auto* remote = getSupLanRemotePtr(ch))
+    return sendRemoteHvac(remote, Z2S_Remote::OP_SETPOINT, temp);
+#endif
   auto* hvac = freeHvac(ch);
-  if (!hvac || temp <= INT16_MIN || temp > INT16_MAX) return false;
+  if (!hvac) return false;
   const int16_t heat = static_cast<int16_t>(temp);
   // Same path as the Supla app and z2s.set_setpoint()
   if (hvac->applyNewRuntimeSettings(SUPLA_HVAC_MODE_NOT_SET, heat, INT16_MIN, 0)) return true;
@@ -142,6 +158,22 @@ bool Z2S_channelSetHvacTemp(uint8_t ch, int32_t temp) {
 }
 
 bool Z2S_channelSetHvacMode(uint8_t ch, int32_t mode) {
+#if Z2S_SDK_HAS_SUPLAN
+  if (auto* remote = getSupLanRemotePtr(ch)) {
+    switch (mode) {
+      case SUPLA_HVAC_MODE_OFF:
+        return sendRemoteHvac(remote, Z2S_Remote::OP_OFF);
+      case SUPLA_HVAC_MODE_CMD_TURN_ON:
+        return sendRemoteHvac(remote, Z2S_Remote::OP_ON);
+      case SUPLA_HVAC_MODE_CMD_WEEKLY_SCHEDULE:
+        return sendRemoteHvac(remote, Z2S_Remote::OP_SCHEDULE);
+      case SUPLA_HVAC_MODE_CMD_SWITCH_TO_MANUAL:
+        return sendRemoteHvac(remote, Z2S_Remote::OP_MANUAL);
+      default:
+        return false;
+    }
+  }
+#endif
   auto* hvac = freeHvac(ch);
   if (!hvac) return false;
   switch (mode) {
