@@ -9,6 +9,7 @@
 
 #if defined(USE_TFT_DISPLAY)
 
+#include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
 #include <atomic>
@@ -59,9 +60,36 @@ static TftLpBlock*           s_scratch_block = nullptr;
 static inline bool pageOk(uint8_t page) { return page >= 1 && page <= TFT_MAX_PAGES; }
 static inline void changed() { s_changes.fetch_add(1, std::memory_order_release); }
 
+// S3 with 2 MB of PSRAM: small tables, so a page takes half the memory
+static bool smallTables() {
+#if defined(TFT_HOST_SIM)
+  static const bool small = getenv("SIM_SMALL_PSRAM") != nullptr;
+#else
+  static const bool small = heap_caps_get_total_size(MALLOC_CAP_SPIRAM) < 4U * 1024U * 1024U;
+#endif
+  return small;
+}
+
+size_t tftLpBlockSize() {
+  constexpr size_t SMALL = offsetof(TftLpBlock, u) + offsetof(TftLpTable, cells) +
+                           TFT_LP_TCELLS_SMALL * sizeof(TftLpCell);
+  constexpr size_t ALIGNED = (SMALL + alignof(TftLpBlock) - 1) / alignof(TftLpBlock) * alignof(TftLpBlock);
+  constexpr size_t BODY = ALIGNED - offsetof(TftLpBlock, u);
+  static_assert(sizeof(TftLpChart) <= BODY && sizeof(TftLpText) <= BODY && sizeof(TftLpList) <= BODY &&
+                sizeof(TftLpCards) <= BODY && sizeof(TftLpCalendar) <= BODY && sizeof(TftLpCtl) <= BODY &&
+                sizeof(TftLpValue) <= BODY, "only a table may be cut");
+  static_assert(sizeof(TftLpPage) % alignof(TftLpBlock) == 0, "blocks follow the page");
+  return smallTables() ? ALIGNED : sizeof(TftLpBlock);
+}
+
+TftLpTableMax tftLpTableMax() {
+  if (smallTables()) return {TFT_LP_TCOLS_SMALL, TFT_LP_TROWS_SMALL, TFT_LP_TCELLS_SMALL};
+  return {TFT_LP_TCOLS, TFT_LP_TROWS, TFT_LP_TCELLS};
+}
+
 TftLpPage* tftLpScratchPage() {
   if (!s_scratch_page) {
-    s_scratch_page = static_cast<TftLpPage*>(LP_ALLOC(sizeof(TftLpPage)));
+    s_scratch_page = static_cast<TftLpPage*>(LP_ALLOC(tftLpPageSize()));
   }
   return s_scratch_page;
 }
@@ -77,7 +105,7 @@ bool tftLpStorePage(uint8_t page, const TftLpPage& p) {
   if (!pageOk(page)) return false;
   TftLpPage* fresh = nullptr;
   if (!s_pages[page - 1]) {          // only this task sets the pointers
-    fresh = static_cast<TftLpPage*>(LP_ALLOC(sizeof(TftLpPage)));
+    fresh = static_cast<TftLpPage*>(LP_ALLOC(tftLpPageSize()));
     if (!fresh) return false;
   }
   if (!LP_LOCK()) { if (fresh) LP_FREE(fresh); return false; }
@@ -89,12 +117,13 @@ bool tftLpStorePage(uint8_t page, const TftLpPage& p) {
   d.bg = p.bg;
   memcpy(d.background, p.background, sizeof(d.background));
   d.grid = p.grid;
-  memcpy(d.b, p.b, sizeof(TftLpBlock) * n);
+  d.gap = p.gap;
+  memcpy(&tftLpBlockAt(d, 0), &tftLpBlockAt(p, 0), tftLpBlockSize() * n);
   d.n = n;
   const uint32_t now = tftLuaUptimeS();
   for (uint8_t i = 0; i < n; ++i) {
-    d.b[i].rev = ++s_rev;
-    d.b[i].updated_s = now;
+    tftLpBlockAt(d, i).rev = ++s_rev;
+    tftLpBlockAt(d, i).updated_s = now;
   }
   d.layout_rev = ++s_rev;
   LP_UNLOCK();
@@ -106,7 +135,7 @@ static TftLpBlock* findBlock(uint8_t page, const char* id) {
   if (!pageOk(page) || !s_pages[page - 1] || !s_pages[page - 1]->layout_rev) return nullptr;
   TftLpPage& p = *s_pages[page - 1];
   for (uint8_t i = 0; i < p.n; ++i) {
-    if (strcmp(p.b[i].id, id) == 0) return &p.b[i];
+    if (strcmp(tftLpBlockAt(p, i).id, id) == 0) return &tftLpBlockAt(p, i);
   }
   return nullptr;
 }
@@ -114,7 +143,7 @@ static TftLpBlock* findBlock(uint8_t page, const char* id) {
 bool tftLpGetBlock(uint8_t page, const char* id, TftLpBlock& out) {
   if (!LP_LOCK()) return false;
   const TftLpBlock* b = findBlock(page, id);
-  if (b) memcpy(&out, b, sizeof(out));
+  if (b) memcpy(&out, b, tftLpBlockSize());
   LP_UNLOCK();
   return b != nullptr;
 }
@@ -126,7 +155,7 @@ bool tftLpStoreBlock(uint8_t page, const TftLpBlock& in) {
     // the user may have turned the control since the script read the block
     const float value = b->u.ctl.value;
     const bool  has   = b->u.ctl.has_value;
-    memcpy(b, &in, sizeof(*b));
+    memcpy(b, &in, tftLpBlockSize());
     if (in.type >= TFT_LP_KNOB && !in.u.ctl.value_new) {
       b->u.ctl.value     = value;
       b->u.ctl.has_value = has;
@@ -171,11 +200,12 @@ TftLpLook tftLpPageLook(uint8_t page) {
     if (p && p->layout_rev) {
       l.bg = p->bg;
       l.grid = p->grid;
+      l.gap = p->gap ? p->gap - 1 : TFT_LP_GAP;
       memcpy(l.background, p->background, sizeof(l.background));
     }
     LP_UNLOCK();
   }
-  if (!l.grid) l.grid = TFT_LP_GRID;
+  if (!l.grid) { l.grid = TFT_LP_GRID; l.gap = TFT_LP_GAP; }
   return l;
 }
 
@@ -228,9 +258,10 @@ uint32_t tftLpBlockRev(uint8_t page, uint8_t index, uint32_t* age_s, uint16_t* s
   uint32_t r = 0;
   const TftLpPage* p = s_pages[page - 1];
   if (p && p->layout_rev && index < p->n) {
-    r = p->b[index].rev;
-    if (age_s)   *age_s   = tftLuaUptimeS() - p->b[index].updated_s;
-    if (stale_s) *stale_s = p->b[index].stale_s;
+    const TftLpBlock& b = tftLpBlockAt(*p, index);
+    r = b.rev;
+    if (age_s)   *age_s   = tftLuaUptimeS() - b.updated_s;
+    if (stale_s) *stale_s = b.stale_s;
   }
   LP_UNLOCK();
   return r;
@@ -240,7 +271,7 @@ bool tftLpCopyBlock(uint8_t page, uint8_t index, TftLpBlock& out) {
   if (!pageOk(page) || !LP_LOCK()) return false;
   const TftLpPage* p = s_pages[page - 1];
   const bool ok = p && p->layout_rev && index < p->n;
-  if (ok) memcpy(&out, &p->b[index], sizeof(out));
+  if (ok) memcpy(&out, &tftLpBlockAt(*p, index), tftLpBlockSize());
   LP_UNLOCK();
   return ok;
 }

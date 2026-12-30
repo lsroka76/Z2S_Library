@@ -163,7 +163,8 @@ struct LgridHit {
   int8_t    step = 0;                    // -1, +1; 0 = back to the start
 };
 struct LgridArea { int32_t x, y, w, h; };
-lv_obj_t* lgridTable(lv_obj_t* parent, const TftLpBlock& d, const LgridArea& a);
+// fill: a table without texts takes the whole area, to the last pixel
+lv_obj_t* lgridTable(lv_obj_t* parent, const TftLpBlock& d, const LgridArea& a, bool fill_area = false);
 // today: month 0 = clock not set; shift: months the user moved away
 lv_obj_t* lgridCalendar(lv_obj_t* parent, const TftLpBlock& d, const LgridArea& a,
                         const TftLpDate& today, int16_t shift);

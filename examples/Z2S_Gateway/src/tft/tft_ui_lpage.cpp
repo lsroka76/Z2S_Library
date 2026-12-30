@@ -28,7 +28,7 @@ namespace {
 
 // Blocks stand 8 px apart: 4 columns of 110 px and 4 rows of 51 px, or as many
 // narrower ones as the page says
-constexpr int32_t GAP = 8;
+static_assert(CONTENT_H == TFT_LP_PAGE_H, "z2s.tft_page() checks the height of blocks with it");
 constexpr int32_t PAD = 10;
 constexpr int32_t LOW = 44;          // a lower block has room for one line
 constexpr uint32_t DOUBLE_TAP_MS = 350;
@@ -65,6 +65,7 @@ uint32_t    s_layout_rev = 0;
 uint32_t    s_changes    = 0;
 uint32_t    s_img_changes = 0;
 uint8_t     s_grid       = TFT_LP_GRID;
+uint8_t     s_gap        = TFT_LP_GAP;   // px between the blocks and around them
 uint16_t    s_tap_mask   = 0;        // pages with taps or double taps
 bool        s_mono       = false;    // of the block being drawn
 lv_obj_t*   s_parent     = nullptr;  // the whole page
@@ -1209,7 +1210,16 @@ void noRoom(BlockUi& b, const char* msg) {
 void drawTable(BlockUi& b, const TftLpBlock& d) {
   const int32_t y = d.title[0] ? titleLine(b, d) : 4;
   if (!d.u.table.nr && !d.u.table.ncol) return;
-  b.grid = lgridTable(b.obj, d, {4, y, b.w - 8, b.h - 5 - y});
+  if (d.pad && d.pad <= 4) {
+    // pad 0..3: the table fills the block, inside its border. drawBlock() put
+    // the content at -4, -2 and made it 8 and 4 px larger than the block.
+    const int32_t edge = d.no_border ? 0 : 1;
+    const int32_t side = edge, top = LV_MAX(edge, LV_MIN(d.pad - 1, 2));
+    const int32_t from = d.title[0] ? y : top + 2;
+    b.grid = lgridTable(b.obj, d, {4 + side, from, b.w - 8 - 2 * side, b.h - 2 - top - from}, true);
+  } else {
+    b.grid = lgridTable(b.obj, d, {4, y, b.w - 8, b.h - 5 - y});
+  }
   if (!b.grid) noRoom(b, "no room for the table");
 }
 
@@ -1845,10 +1855,11 @@ void drawBlock(uint8_t i) {
     ctl_ok = d.type >= TFT_LP_KNOB && ctlTarget(d, ctl_t);
     b.type = d.type;
     memcpy(b.id, d.id, sizeof(b.id));
-    // cell borders of a grid of 472 x 236 px, GAP included
-    const int32_t x0 = (SCR_W - GAP) * d.col / s_grid, x1 = (SCR_W - GAP) * (d.col + d.w) / s_grid;
-    const int32_t y0 = (CONTENT_H - GAP) * d.row / s_grid, y1 = (CONTENT_H - GAP) * (d.row + d.h) / s_grid;
-    b.obj = mkPanel(s_parent, GAP + x0, GAP + y0, x1 - x0 - GAP, y1 - y0 - GAP);
+    // cell borders of a grid of 472 x 236 px with the default gap, which is included
+    const int32_t gap = s_gap;
+    const int32_t x0 = (SCR_W - gap) * d.col / s_grid, x1 = (SCR_W - gap) * (d.col + d.w) / s_grid;
+    const int32_t y0 = (CONTENT_H - gap) * d.row / s_grid, y1 = (CONTENT_H - gap) * (d.row + d.h) / s_grid;
+    b.obj = mkPanel(s_parent, gap + x0, gap + y0, x1 - x0 - gap, y1 - y0 - gap);
     if (d.type == TFT_LP_CARD_ROW) {                 // the cards are the panels
       lv_obj_set_style_bg_opa(b.obj, LV_OPA_TRANSP, 0);
       lv_obj_set_style_border_width(b.obj, 0, 0);
@@ -1955,6 +1966,7 @@ void buildAll() {
   const bool have = drawTitle(n);
   const TftLpLook look = tftLpPageLook(s_page);
   s_grid = look.grid;
+  s_gap = look.gap;
   lv_obj_set_style_bg_color(s_parent, lv_color_hex(look.bg & 0xFFFFFFUL), 0);
   lv_obj_set_style_bg_opa(s_parent, look.bg ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
   if (have && look.background[0]) {

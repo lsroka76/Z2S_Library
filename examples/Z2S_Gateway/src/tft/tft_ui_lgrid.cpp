@@ -202,9 +202,10 @@ const lv_font_t* lpFont(uint8_t size, bool mono) {
 // ---------------------------------------------------------------------------
 // Table
 // ---------------------------------------------------------------------------
-lv_obj_t* lgridTable(lv_obj_t* parent, const TftLpBlock& d, const LgridArea& a) {
-  constexpr int32_t PAD = 6;                           // left and right in a cell
+lv_obj_t* lgridTable(lv_obj_t* parent, const TftLpBlock& d, const LgridArea& a, bool fill_area) {
   const TftLpTable& t = d.u.table;
+  bool texts = false;                                  // false = coloured cells only
+  for (uint16_t k = 0; k < t.nr * t.nc && !texts; ++k) texts = t.cells[k].text != 0;
   const uint8_t nc = LV_MAX(t.nc, t.ncol);
   const lv_font_t* hf = lpFont(d.font == 12 ? 12 : 14, d.mono);   // of the headings
   bool head = false, shares = false;
@@ -212,6 +213,8 @@ lv_obj_t* lgridTable(lv_obj_t* parent, const TftLpBlock& d, const LgridArea& a) 
     head   |= t.cols[c].title[0] != '\0';
     shares |= t.cols[c].width != 0;
   }
+  texts |= head;
+  const int32_t PAD = texts ? 6 : 0;                   // left and right in a cell
   const uint8_t rows = t.nr + (head ? 1 : 0);
   if (!nc || !rows) return nullptr;
   auto cell = [&](uint8_t r, uint8_t c) -> const TftLpCell* {
@@ -277,18 +280,28 @@ lv_obj_t* lgridTable(lv_obj_t* parent, const TftLpBlock& d, const LgridArea& a) 
   // ---- rows: those that don't fit are left out --------------------------
   // the 12 px lines may stand closer
   const int32_t min_h = lineH(f) - (f == lpFont(12, d.mono) ? 3 : 0);
-  const int32_t n = LV_MIN(static_cast<int32_t>(rows), a.h / min_h);
+  const int32_t n = LV_MIN(static_cast<int32_t>(rows), a.h / (texts ? min_h : 4));
   if (n <= 0) return nullptr;
   const int32_t rh = LV_MIN(a.h / n, LV_MAX(34, min_h + 6));
   const uint8_t valign = d.valign ? d.valign : static_cast<uint8_t>(
                          (d.title[0] || head) ? TFT_LP_ALIGN_START : TFT_LP_ALIGN_CENTER);
-  const int32_t room = a.h - rh * n;
+  // a surface made of cells: heights that differ by 1 px leave nothing over
+  const bool whole = fill_area && !texts;
+  const int32_t room = whole ? 0 : a.h - rh * n;
   const int32_t y0 = (valign == TFT_LP_ALIGN_END) ? room : (valign == TFT_LP_ALIGN_CENTER) ? room / 2 : 0;
+  auto rowY = [&](int32_t r) { return whole ? a.h * r / n : y0 + r * rh; };
 
   size_t bytes = 1;
   for (uint8_t c = 0; c < t.ncol; ++c) bytes += strlen(t.cols[c].title) + 4;
   for (uint16_t k = 0; k < t.nr * t.nc; ++k) bytes += t.cells[k].text ? strlen(t.text + t.cells[k].text) + 4 : 0;
-  Grid* g = gridNew(static_cast<uint16_t>(n * nc + n + nc + 2), static_cast<uint16_t>(bytes + 4));
+  const uint32_t items = n * nc + n + nc + 2;
+  // Many big tables on one page: leave the rest of the display its memory
+  if (items > 150) {
+    lv_mem_monitor_t mon{};
+    lv_mem_monitor(&mon);
+    if (mon.free_biggest_size < items * sizeof(Item) + 32U * 1024U) return nullptr;
+  }
+  Grid* g = gridNew(static_cast<uint16_t>(items), static_cast<uint16_t>(bytes + 4));
   if (!g) return nullptr;
 
   int32_t used = 0;
@@ -297,7 +310,7 @@ lv_obj_t* lgridTable(lv_obj_t* parent, const TftLpBlock& d, const LgridArea& a) 
     const bool title = head && r == 0;
     int32_t x = 0;
     for (uint8_t c = 0; c < nc; ++c) {
-      Item& i = add(*g, x, y0 + r * rh, w[c], rh);
+      Item& i = add(*g, x, rowY(r), w[c], rowY(r + 1) - rowY(r));
       x += w[c];
       const TftLpCol* col = (c < t.ncol) ? &t.cols[c] : nullptr;
       const uint8_t base = (col && col->align) ? col->align : d.align;
@@ -322,10 +335,10 @@ lv_obj_t* lgridTable(lv_obj_t* parent, const TftLpBlock& d, const LgridArea& a) 
   if (t.lines != TFT_LP_LINES_NONE) {
     const bool all = t.lines == TFT_LP_LINES_ALL;
     for (int32_t r = all ? 0 : 1; r < n + (all ? 1 : 0); ++r)
-      fill(add(*g, 0, LV_MIN(y0 + r * rh, a.h - 1), used, 1), COL_BORDER);
+      fill(add(*g, 0, LV_MIN(rowY(r), a.h - 1), used, 1), COL_BORDER);
     int32_t x = 0;
     for (uint8_t c = 0; all && c <= nc; ++c) {
-      fill(add(*g, LV_MIN(x, a.w - 1), y0, 1, rh * n), COL_BORDER);
+      fill(add(*g, LV_MIN(x, a.w - 1), rowY(0), 1, rowY(n) - rowY(0)), COL_BORDER);
       if (c < nc) x += w[c];
     }
   }
