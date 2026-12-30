@@ -1499,6 +1499,15 @@ bool Supla::Control::Z2S_TRVInterface::readTRVRunningState() {
       zbGateway.sendAttributeRead(
         _short_addr, _endpoint, ESP_ZB_ZCL_CLUSTER_ID_THERMOSTAT,
         ESP_ZB_ZCL_ATTR_THERMOSTAT_THERMOSTAT_RUNNING_STATE_ID);
+
+      //older firmware answers "unsupported attribute", which is dropped
+      if (isSonoffTRVZBT()) {
+
+        log_i("TRV 0x%04X: valve opening requested", _short_addr);
+        zbGateway.sendAttributeRead(
+          _short_addr, _endpoint, SONOFF_CUSTOM_CLUSTER,
+          SONOFF_CUSTOM_CLUSTER_VALVE_OPENING_RATIO_ID);
+      }
     return true;
 
 
@@ -1527,6 +1536,19 @@ bool Supla::Control::Z2S_TRVInterface::readTRVRunningState() {
 
 /*****************************************************************************/
 
+//The same command set as TRVZB, which has no valve opening attribute
+
+bool Supla::Control::Z2S_TRVInterface::isSonoffTRVZBT() {
+
+  if (_trv_commands_set != TRVZB_CMD_SET)
+    return false;
+
+  const char *model_name = getZbDeviceModelName();
+  return model_name && (strcmp(model_name, "TRV-ZBT") == 0);
+}
+
+/*****************************************************************************/
+
 //After a restart the heating state is unknown until the TRV reports it.
 //Ask once, as soon as the TRV has been heard (a battery one is then usually
 //still awake). At least 1 s between requests of all TRVs: on S3 hosts the
@@ -1537,7 +1559,12 @@ void Supla::Control::Z2S_TRVInterface::requestRunningStateOnce(
 
   static uint32_t last_request_ms = 0;
 
-  if (_trv_running_state_requested || _trv_running_state_updated)
+  if (_trv_running_state_requested)
+    return;
+
+  //an on/off report doesn't tell the valve opening of a TRV-ZBT
+  if (_trv_running_state_updated && 
+      (_trv_percentage_known || !isSonoffTRVZBT()))
     return;
 
   if (!Zigbee.started() || (millis_ms - last_request_ms < 1000))
@@ -1845,6 +1872,10 @@ void Supla::Control::Z2S_TRVInterface::setTRVOutput(int32_t value) {
 
 void Supla::Control::Z2S_TRVInterface::restoreTRVOutput(
     uint8_t value, uint32_t age_ms) {
+
+  //only a percentage can be between 0 and 100
+  if ((value > 0) && (value < 100))
+    setTRVPercentageReported();
 
   setOutputValueFromRemote(value);
   _restored_output.restore(millis(), age_ms);

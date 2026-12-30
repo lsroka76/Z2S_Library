@@ -2017,6 +2017,19 @@ public Z2S_Core {
       (_restored_output.active && (getOutputValue() > 0)));
   }
 
+  //TRV-ZBT: only newer firmware reports the valve opening. On/off until the
+  //first one arrives, a percentage from then on.
+  bool isOnOffOnly() const override {
+
+    return RemoteOutputInterface::isOnOffOnly() && !_trv_percentage_reported;
+  }
+
+  //call before the first percentage is used
+  void setTRVPercentageReported() {
+
+    _trv_percentage_reported = true;
+  }
+
   void setTRVPercentageKnown() {
 
     _trv_percentage_known = !isOnOffOnly();
@@ -2075,6 +2088,7 @@ protected:
   bool    _trv_running_state_updated = false;
   bool    _trv_running_state_requested = false; //once per restart
   bool    _trv_percentage_known = false;
+  bool    _trv_percentage_reported = false; //by a TRV created as on/off only
 
   Z2S_TRVRestoredOutput _restored_output;
 
@@ -2201,6 +2215,7 @@ protected:
   void sendTRVScheduleMode(uint8_t trv_schedule_mode);
   void sendTRVTemperatureHysteresis(int32_t temperature_hysteresis);
   bool readTRVRunningState();
+  bool isSonoffTRVZBT();
   void requestRunningStateOnce(uint32_t millis_ms);
   void sendTRVPing();
 

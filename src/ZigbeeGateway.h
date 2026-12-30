@@ -111,6 +111,7 @@ typedef struct esp_zb_ota_image_header_s {
 #define SONOFF_CUSTOM_CLUSTER_TEMPERATURE_SENSOR_SELECT       0x600E //U8
 #define SONOFF_CUSTOM_CLUSTER_TEMPERATURE_ACCURACY            0x6011 //S16
 #define SONOFF_CUSTOM_CLUSTER_TRVZB_PID_MODE                  0x6017 //8BITMAP
+#define SONOFF_CUSTOM_CLUSTER_VALVE_OPENING_RATIO_ID          0x6040 //U8 0..100 %, RO, TRV-ZBT (fw >= 1.1.6)
 /*SNZB-04P attributes*/
 #define SONOFF_CUSTOM_CLUSTER_TAMPER_ID                       0x2000 //U8
 /*SNZB-03P attributes*/
