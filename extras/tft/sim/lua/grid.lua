@@ -31,8 +31,8 @@ local function bad(t)
   print(ok and "[ERR] accepted" or err)
 end
 local wide, big = {}, {}
-for k = 1, 13 do wide[k] = k end
-for r = 1, 14 do big[r] = {1, 2, 3, 4, 5, 6, 7, 8, 9} end
+for k = 1, 25 do wide[k] = k end
+for r = 1, 3 do big[r] = wide end
 bad {type = "table", rows = {wide}}
 bad {type = "table", rows = big}
 bad {type = "table", rows = {{{"a", colour = "red"}}}}

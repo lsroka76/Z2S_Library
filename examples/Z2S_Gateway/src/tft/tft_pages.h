@@ -10,8 +10,8 @@
 // Page numbers are the custom page numbers 1..12 of the /tft editor: page n
 // shows what the script sent for page n when its layout is "Lua page".
 //
-// Storage: one TftLpPage (about 30 KB) per used page in PSRAM, allocated on
-// first use and kept. A mutex guards the copies; nothing here calls LVGL.
+// Storage: one TftLpPage and its blocks (about 70 KB, 35 KB with 2 MB of PSRAM)
+// per used page in PSRAM, allocated on first use and kept. A mutex guards the copies; nothing here calls LVGL.
 // ============================================================================
 
 #include "tft_config.h"
@@ -28,10 +28,17 @@ static constexpr uint8_t TFT_LP_ITEMS      = 6;    // text
 static constexpr uint8_t TFT_LP_POINTS     = 96;   // chart
 static constexpr uint8_t TFT_LP_SERIES     = 2;
 static constexpr uint8_t TFT_LP_CICONS     = 48;   // icons above a chart
-static constexpr uint8_t TFT_LP_TCOLS      = 12;   // table
-static constexpr uint8_t TFT_LP_TROWS      = 14;
-static constexpr uint8_t TFT_LP_TCELLS     = 112;  // rows x columns
+static constexpr uint8_t TFT_LP_TCOLS      = 24;   // table
+static constexpr uint8_t TFT_LP_TROWS      = 18;
+static constexpr uint16_t TFT_LP_TCELLS    = 432;  // rows x columns
+static constexpr uint8_t TFT_LP_TCOLS_SMALL  = 12; // the same with 2 MB of PSRAM
+static constexpr uint8_t TFT_LP_TROWS_SMALL  = 14;
+static constexpr uint16_t TFT_LP_TCELLS_SMALL = 112;
 static constexpr size_t  TFT_LP_TTEXT      = 1536; // bytes of all cell texts
+static constexpr uint8_t TFT_LP_GAP        = 8;    // px between blocks, unless the page says
+static constexpr int     TFT_LP_PAGE_H     = 244;  // px, CONTENT_H of the UI
+static constexpr uint8_t TFT_LP_GAP_MAX    = 16;
+static constexpr uint8_t TFT_LP_BLOCK_MIN_H = 8;   // px, for a page with its own gap
 static constexpr uint8_t TFT_LP_MONTHS     = 4;    // calendar
 static constexpr uint8_t TFT_LP_DATES      = 32;   // holidays, and marked days
 
@@ -182,8 +189,9 @@ struct TftLpTable {
   uint8_t   nr, nc;                  // rows, and cells per row
   uint8_t   lines;                   // TftLpLines
   TftLpCol  cols[TFT_LP_TCOLS];
-  TftLpCell cells[TFT_LP_TCELLS];    // row by row, nc per row
   char      text[TFT_LP_TTEXT];      // text[0] = '\0', then the texts
+  TftLpCell cells[TFT_LP_TCELLS];    // row by row, nc per row. Last: stored blocks
+                                     // end early with 2 MB of PSRAM (tftLpBlockSize)
 };
 
 struct TftLpDate {
@@ -255,7 +263,8 @@ struct TftLpBlock {
   bool     no_border;
   uint8_t  opacity;                  // of the panel in % + 1, 0 = default (100 %)
   uint8_t  radius;                   // of its corners in px + 1, 0 = default (10)
-  uint8_t  pad;                      // px left and right of the content + 1, 0 = default (10)
+  uint8_t  pad;                      // px left and right of the content + 1, 0 = default (10);
+                                     // below 4 only for a table: it fills its block
   uint16_t stale_s;                  // greyed when not updated for so long, 0 = never
   uint32_t rev;                      // set by the store, unique per update
   uint32_t updated_s;                // uptime of the last update, set by the store
@@ -279,9 +288,25 @@ struct TftLpPage {
   uint32_t   bg;                     // behind the blocks
   char       background[24];         // name of an uploaded picture there
   uint8_t    grid;                   // 0 = TFT_LP_GRID
+  uint8_t    gap;                    // px between blocks + 1, 0 = TFT_LP_GAP
   uint8_t    n;
-  TftLpBlock b[TFT_LP_BLOCKS];
+  // then TFT_LP_BLOCKS blocks of tftLpBlockSize() bytes, see tftLpBlockAt()
 };
+
+// Bytes of a block in a page: less than sizeof(TftLpBlock) with 2 MB of PSRAM,
+// where tables have at most TFT_LP_TCELLS_SMALL cells. Never copy or clear a
+// block of a page by its sizeof.
+size_t tftLpBlockSize();
+struct TftLpTableMax { uint8_t cols, rows; uint16_t cells; };
+TftLpTableMax tftLpTableMax();
+
+inline TftLpBlock& tftLpBlockAt(TftLpPage& p, uint8_t i) {
+  return *reinterpret_cast<TftLpBlock*>(reinterpret_cast<uint8_t*>(&p + 1) + i * tftLpBlockSize());
+}
+inline const TftLpBlock& tftLpBlockAt(const TftLpPage& p, uint8_t i) {
+  return tftLpBlockAt(const_cast<TftLpPage&>(p), i);
+}
+inline size_t tftLpPageSize() { return sizeof(TftLpPage) + TFT_LP_BLOCKS * tftLpBlockSize(); }
 
 enum TftLpTouch : uint8_t { TFT_LP_TAP = 0, TFT_LP_DOUBLE, TFT_LP_SWIPE, TFT_LP_SET, TFT_LP_TOUCH_COUNT };
 enum TftLpValueKind : uint8_t { TFT_LP_V_NUMBER = 0, TFT_LP_V_WHOLE, TFT_LP_V_BOOL, TFT_LP_V_TEXT };
@@ -349,7 +374,7 @@ uint32_t tftLpLayoutRev(uint8_t page);
 // title and block count; false when the page is empty
 bool     tftLpPageInfo(uint8_t page, char* title, size_t cap, uint8_t& n,
                        uint32_t* title_color = nullptr);
-struct TftLpLook { uint32_t bg; char background[24]; uint8_t grid; };
+struct TftLpLook { uint32_t bg; char background[24]; uint8_t grid; uint8_t gap; };
 TftLpLook tftLpPageLook(uint8_t page);
 uint32_t tftLpBlockRev(uint8_t page, uint8_t index, uint32_t* age_s, uint16_t* stale_s);
 bool     tftLpCopyBlock(uint8_t page, uint8_t index, TftLpBlock& out);

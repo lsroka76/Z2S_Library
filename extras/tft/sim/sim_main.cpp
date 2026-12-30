@@ -12,6 +12,7 @@
 #include <cstdlib>
 #include <ctime>
 #include <string>
+#include <set>
 #include <vector>
 
 #include <lvgl.h>
@@ -907,6 +908,67 @@ static int gridScreens(const char* dir) {
   tap(230, 194); shot(dir, "calendar_example");
   g_now = 0;
   printf("\ngrid errors: %d, Lua errors: %d\n", errors, simLuaErrors());
+  return errors || simLuaErrors() ? 1 : 0;
+}
+
+// Tables as one surface: gap, pad 0, 24 x 18 cells: "./z2s_tft_sim out surface".
+// With SIM_SMALL_PSRAM=1 the board has 2 MB of PSRAM: the big table is refused.
+static int surfaceScreens(const char* dir) {
+  int errors = 0;
+  auto expect = [&](const char* what, bool ok) {
+    printf("  %s: %s\n", ok ? "ok" : "FAILED", what);
+    if (!ok) errors++;
+  };
+  // the page area as drawn, below the top bar
+  auto grab = []() {
+    lv_refr_now(nullptr);
+    return std::vector<uint16_t>(s_fb + 32 * W, s_fb + (32 + 244) * W);
+  };
+  TftConfigFile c;
+  tftConfigSetDefaults(c);
+  for (auto& p : c.pages) p.template_id = TFT_TPL_LUA;
+  tftConfigCommit(c);
+  simLuaLoad("lua/surface.lua");
+  tftLpRequestShow(1, true); run(600);
+  if (getenv("SIM_SMALL_PSRAM")) {
+    TftLpBlock b;
+    expect("2 MB of PSRAM: no big table", !tftLpCopyBlock(1, 0, b));
+    expect("and a page of about 40 KB", tftLpPageSize() < 40000);
+    return errors || simLuaErrors() ? 1 : 0;
+  }
+  auto next = [&]() { simLuaEvent("tick1"); run(600); };
+  auto surface = [&](const std::vector<uint16_t>& px) {   // the three colours of the cells only
+    std::set<uint16_t> seen(px.begin(), px.end());
+    return seen.size();
+  };
+  const auto one = grab(); shot(dir, "surface_one");
+  printf("  colours: %u\n", (unsigned)surface(one));
+  expect("one table covers the page to the last pixel", surface(one) == 3);
+  tap(475, 32 + 240);                                  // the last cell, in the log
+  next();
+  const auto six = grab(); shot(dir, "surface_six");
+  expect("six tables too, without seams", surface(six) == 3);
+  next(); shot(dir, "surface_gap2");
+  next(); shot(dir, "surface_gap16");
+  next(); shot(dir, "surface_twelve");
+  lv_mem_monitor_t m;
+  lv_mem_monitor(&m);
+  expect("twelve big tables leave the display some memory", m.free_biggest_size > 20000);
+  next(); shot(dir, "surface_again");
+  expect("an update moves the cells", grab() != one && surface(grab()) == 3);
+  // a script that sends every 50 ms: drawn about 10 times a second
+  simLuaEvent("tick1");
+  int drawn = 0;
+  auto last = grab();
+  for (int i = 0; i < 200; ++i) {
+    run(10);
+    auto now = grab();
+    if (now != last) ++drawn;
+    last = now;
+  }
+  printf("  drawn in 2 s: %d\n", drawn);
+  expect("up to 10 drawings a second", drawn >= 12 && drawn <= 20);
+  printf("\nsurface errors: %d, Lua errors: %d\n", errors, simLuaErrors());
   return errors || simLuaErrors() ? 1 : 0;
 }
 
@@ -2141,6 +2203,7 @@ int main(int argc, char** argv) {
   if (argc > 2 && strcmp(argv[2], "remote") == 0) return remoteScreens(dir);
   if (argc > 2 && strcmp(argv[2], "anim") == 0) return animScreens(dir);
   if (argc > 2 && strcmp(argv[2], "grid") == 0) return gridScreens(dir);
+  if (argc > 2 && strcmp(argv[2], "surface") == 0) return surfaceScreens(dir);
   if (argc > 2 && strcmp(argv[2], "look") == 0) return lookScreens(dir);
   if (argc > 2 && strcmp(argv[2], "weather") == 0) return weatherScreens(dir, argc > 3);
   if (argc > 2 && strcmp(argv[2], "image") == 0) return imageScreens(dir);

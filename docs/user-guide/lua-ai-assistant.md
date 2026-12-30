@@ -131,8 +131,8 @@ z2s.tft_page(page 1..12, {title=, title_color=, blocks={{id=, type=, at={col,row
   cards: align, title_align; icon, image: align, title_align, sub_align, valign; chart: none;
   table: align, title_align, valign; calendar, knob, slider, gauge, button, blind, color: title_align.
   1.9.58+: page fields grid=4|8|12 (at counts in these cells; in 12 a text line needs 2 rows),
-  background="uploaded picture", background_color. Block fields bg, opacity=0..100, border=color|false,
-  radius=0..30, pad=4..30 (not cards, image), font_family="mono", sub_font (value, icon, image, cards),
+  gap=0..16 px between blocks (8; 1.9.83+), background="uploaded picture", background_color. Block fields bg, opacity=0..100, border=color|false,
+  radius=0..30, pad=4..30 (not cards, image; table 0..30, 0 = fills the block, 1.9.83+), font_family="mono", sub_font (value, icon, image, cards),
   label_font (list), fit=true (text, list: largest font that fits, font = upper limit).
   type fields: value: value, change ("+1%"/"-1%"), sub, sub2, icon, anim, color;
   list: rows={{label,value,color=}} (8); cards: cards={{title=,value=,value2=,sub=,icon=,anim=,color=}} (8);
@@ -142,7 +142,8 @@ z2s.tft_page(page 1..12, {title=, title_color=, blocks={{id=, type=, at={col,row
   (6), font (default 16), gap=0..20 px between items (6);
   text items (1.9.58+): "\n" breaks a line; text={"plain ",{"red",color="red"}} = several colours;
   table (1.9.58+): columns={{title=,width=share 1..100,align=,color=}}, rows={{"a",1,{"b",color=,bg=,align=},
-  color=,bg=}} (12 columns, 14 rows, 112 cells), lines="rows"|"all"|"none", font;
+  color=,bg=}} (1.9.83+: 24 columns, 18 rows, 432 cells; before and with 2 MB PSRAM:
+  12, 14, 112; a row with text needs 14 px), lines="rows"|"all"|"none", font;
   calendar (1.9.58+, draws itself, marks today): months=1..4, month="YYYY-MM", lang="en"|"pl",
   week_numbers=true, nav=false (no arrows), holidays={"MM-DD"|"YYYY-MM-DD"} (32), marks={date|{date,color=}} (32),
   today_color, sunday_color, saturday_color, holiday_color, font;

@@ -332,6 +332,7 @@ make LVGL=/tmp/lvgl
 ./out/z2s_tft_sim out        # out/NN_name.ppm, 480x320
 ./out/z2s_tft_sim out lua    # pages filled by Lua scripts
 ./out/z2s_tft_sim out grid   # tables and calendars, with checks
+./out/z2s_tft_sim out surface # page gap, tables of 24 x 18 cells, with checks (SIM_SMALL_PSRAM=1: 2 MB of PSRAM)
 ./out/z2s_tft_sim out look   # grid of 12, colours, fonts, texts, touch, z2s.after, with checks
 ./out/z2s_tft_sim out anim   # small animations, with checks
 ./out/z2s_tft_sim out weather  # moving weather images, with checks; "weather frames" saves them at 20 fps

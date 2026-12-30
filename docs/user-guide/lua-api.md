@@ -269,7 +269,7 @@ And the fields of its type (all optional):
 
 ### Tables
 
-From 1.9.58. Up to 12 columns and 14 rows, but at most 112 cells, and 1,500 bytes of text together.
+From 1.9.58. Up to 24 columns, 18 rows and 432 cells, and 1,500 bytes of text together. Before 1.9.83, and on boards with 2 MB of PSRAM, up to 12 columns and 14 rows, but at most 112 cells.
 
 ```lua
 z2s.tft_page(1, {title = "Rates", blocks = {
@@ -292,6 +292,23 @@ z2s.tft_page(1, {title = "Rates", blocks = {
 
 - Without `font` the table takes 16, 14 or 12, the largest size at which everything fits. A text that is still too long ends in `...`; rows that don't fit are left out.
 - A tap gives the handler the row as `item` and the column as the fifth argument. The heading row has no `item`.
+- A row with text needs about 14 pixels, so 18 rows fit only in a table without texts and headings (from 1.9.83), made of coloured cells.
+
+**A surface made of cells**, for a plan, a heat map or a game (from 1.9.83): with `pad = 0` a table without texts fills its block to the last pixel, and with `gap = 0` for the page neighbouring blocks touch:
+
+```lua
+local rows = {}
+for y = 1, 18 do
+  rows[y] = {}
+  for x = 1, 24 do rows[y][x] = {"", bg = (x + y) % 2 == 0 and "#1E3A5F" or "#172933"} end
+end
+z2s.tft_page(1, {title = "Surface", grid = 12, gap = 0, blocks = {
+  {id = "s", type = "table", at = {1, 1, 12, 12}, rows = rows,
+   lines = "none", pad = 0, border = false, radius = 0},
+}})
+```
+
+Each `z2s.tft_set()` draws the whole table again, so send it only when something changed. The display draws up to 10 changes per second (4 before 1.9.83); when a script sends more, it skips the ones in between. One page holds several such tables, but not twelve of the largest size: when the display runs short of memory, a table shows *no room for the table*.
 
 ### Calendars
 
@@ -335,6 +352,7 @@ z2s.tft_page(1, {title = "Home", grid = 12, background = "photo", background_col
 | Field of the page | Meaning |
 | --- | --- |
 | `grid` | `4` (default), `8` or `12` columns and rows. In a grid of 12, `{1, 1, 12, 12}` is the whole page and one cell is 31 × 11 pixels, so a line of text needs two rows. |
+| `gap` | From 1.9.83: pixels between the blocks and around them, 0–16 (default 8). A block that would be lower than 8 pixels gives an error. |
 | `background_color` | Colour behind the blocks |
 | `background` | Name of an uploaded [picture](#images) behind the blocks. It isn't scaled; 480 × 244 pixels fill the page. Changing it means calling `z2s.tft_page()` again. |
 
@@ -344,7 +362,7 @@ z2s.tft_page(1, {title = "Home", grid = 12, background = "photo", background_col
 | `opacity` | Of the panel, 0–100 %. With `0` the text stands right on the background. |
 | `border` | A colour, or `false` for none |
 | `radius` | Of the corners, 0–30 pixels (default 10) |
-| `pad` | Margin at the left and right, 4–30 pixels (default 10); above and below it is about half of that. Not for `cards` and `image`. |
+| `pad` | Margin at the left and right, 4–30 pixels (default 10); above and below it is about half of that. Not for `cards` and `image`. For a `table` 0–30 (from 1.9.83): with `0` it fills the block, inside its border. |
 
 - For `cards` these fields change every card.
 - A block lower than 44 pixels (two rows of 12) shows one line: icon, heading and value side by side, without `sub` and `change`.

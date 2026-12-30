@@ -590,6 +590,10 @@ void pagePoll() {
   }
 }
 
+void pageFastPoll() {
+  if (s_lua) lpageChangePoll();
+}
+
 void pageTick1s() {
   if (s_lua) { lpageTick1s(); return; }
   for (uint8_t i = 0; i < s_tile_count; ++i) {

@@ -817,6 +817,8 @@ void tftUiTick50ms() {
     otaGlobalPoll();
     if (modalIsOpen()) modalPoll();
     if (const char* why = tftRemoteMessage()) toast(why);
+  } else if (s_view == VIEW_PAGE && !modalIsOpen()) {
+    pageFastPoll();                     // a script may draw up to 10 times a second
   }
   if (s_tick >= 20U) {                  // 1 s
     s_tick = 0;

@@ -11,6 +11,7 @@
 #   ./out/z2s_tft_sim out anim   (small animations, with checks)
 #   ./out/z2s_tft_sim out image (uploaded pictures: screensaver, image blocks, with checks)
 #   ./out/z2s_tft_sim out grid   (tables and calendars, with checks)
+#   ./out/z2s_tft_sim out surface (page gap, tables of 24 x 18 cells as one surface, with checks)
 #   ./out/z2s_tft_sim out look  (grid of 12, colours, fonts, touch, z2s.after, with checks)
 #   ./out/z2s_tft_sim out remote (tiles with channels of another gateway, with checks)
 #   ./out/z2s_tft_sim out panel (ready-made panels, with checks)

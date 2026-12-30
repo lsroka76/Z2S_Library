@@ -525,6 +525,7 @@ void readCellStyle(lua_State* L, int t, TftLpCell& c) {
 }
 
 void readTable(lua_State* L, int t, TftLpTable& tb) {
+  const TftLpTableMax most = tftLpTableMax();
   if (lua_getfield(L, t, "lines") != LUA_TNIL) {
     const Name* l = (lua_type(L, -1) == LUA_TSTRING) ? find(LINES, lua_tostring(L, -1)) : nullptr;
     if (!l && lua_toboolean(L, -1)) luaL_error(L, "tft: lines must be rows, all or none");
@@ -533,7 +534,7 @@ void readTable(lua_State* L, int t, TftLpTable& tb) {
   lua_pop(L, 1);
 
   int n;
-  if (pushArray(L, t, "columns", TFT_LP_TCOLS, n)) {
+  if (pushArray(L, t, "columns", most.cols, n)) {
     memset(tb.cols, 0, sizeof(tb.cols));
     for (int i = 1; i <= n; ++i) {
       TftLpCol& c = tb.cols[i - 1];
@@ -553,8 +554,8 @@ void readTable(lua_State* L, int t, TftLpTable& tb) {
     lua_pop(L, 1);
   }
 
-  if (!pushArray(L, t, "rows", TFT_LP_TROWS, n)) return;
-  memset(tb.cells, 0, sizeof(tb.cells));
+  if (!pushArray(L, t, "rows", most.rows, n)) return;
+  memset(tb.cells, 0, most.cells * sizeof(tb.cells[0]));   // not sizeof: see tftLpBlockSize()
   size_t nc = 0;
   for (int i = 1; i <= n; ++i) {                       // the longest row
     const int e = pushRow(L, i, "rows");
@@ -563,9 +564,9 @@ void readTable(lua_State* L, int t, TftLpTable& tb) {
     if (len > nc) nc = len;
     lua_pop(L, 1);
   }
-  if (nc > TFT_LP_TCOLS || nc * n > TFT_LP_TCELLS)
+  if (nc > most.cols || nc * n > most.cells)
     luaL_error(L, "tft: a table holds up to %d columns and %d cells",
-               static_cast<int>(TFT_LP_TCOLS), static_cast<int>(TFT_LP_TCELLS));
+               static_cast<int>(most.cols), static_cast<int>(most.cells));
   size_t used = 1;                                     // text[0] = the empty text
   tb.text[0] = '\0';
   for (int i = 1; i <= n; ++i) {
@@ -843,7 +844,7 @@ void readBlock(lua_State* L, int t, TftLpBlock& b) {
   getColor(L, t, b.bg, "bg");
   getNumber(L, t, "opacity", 0, 100, b.opacity);
   getNumber(L, t, "radius", 0, 30, b.radius);
-  getNumber(L, t, "pad", 4, 30, b.pad);
+  getNumber(L, t, "pad", b.type == TFT_LP_TABLE ? 0 : 4, 30, b.pad);
   // false = none, a colour, true = the usual one
   if (lua_getfield(L, t, "border") == LUA_TBOOLEAN) {
     b.no_border = !lua_toboolean(L, -1);
@@ -931,9 +932,9 @@ int Z2S_luaTftPage(lua_State* L) {
   lua_settop(L, 2);
   TftLpPage* p = tftLpScratchPage();
   if (!p) return fail(L, "low memory");
-  memset(p, 0, sizeof(*p));
+  memset(p, 0, tftLpPageSize());
 
-  checkKeys(L, 2, "a page", "title|title_color|blocks|grid|background|background_color");
+  checkKeys(L, 2, "a page", "title|title_color|blocks|grid|gap|background|background_color");
   getText(L, 2, "title", p->title, sizeof(p->title));
   getColor(L, 2, p->title_color, "title_color");
   getColor(L, 2, p->bg, "background_color");
@@ -946,6 +947,7 @@ int Z2S_luaTftPage(lua_State* L) {
   }
   lua_pop(L, 1);
   p->grid = static_cast<uint8_t>(grid);
+  getNumber(L, 2, "gap", 0, TFT_LP_GAP_MAX, p->gap);
   if (lua_getfield(L, 2, "blocks") != LUA_TTABLE)
     return luaL_error(L, "tft: blocks must be a list of tables");
   const lua_Integer n = luaL_len(L, -1);
@@ -953,7 +955,7 @@ int Z2S_luaTftPage(lua_State* L) {
     return luaL_error(L, "tft: a page holds 1..%d blocks", (int)TFT_LP_BLOCKS);
 
   for (int i = 1; i <= n; ++i) {
-    TftLpBlock& b = p->b[i - 1];
+    TftLpBlock& b = tftLpBlockAt(*p, static_cast<uint8_t>(i - 1));
     const int t = pushRow(L, i, "blocks");
 
     if (lua_getfield(L, t, "id") != LUA_TSTRING || !lua_rawlen(L, -1) ||
@@ -963,7 +965,7 @@ int Z2S_luaTftPage(lua_State* L) {
     memcpy(b.id, lua_tostring(L, -1), lua_rawlen(L, -1));
     lua_pop(L, 1);
     for (int k = 0; k < i - 1; ++k) {
-      if (strcmp(p->b[k].id, b.id) == 0) return luaL_error(L, "tft: id '%s' used twice", b.id);
+      if (strcmp(tftLpBlockAt(*p, static_cast<uint8_t>(k)).id, b.id) == 0) return luaL_error(L, "tft: id '%s' used twice", b.id);
     }
 
     lua_getfield(L, t, "type");
@@ -991,9 +993,15 @@ int Z2S_luaTftPage(lua_State* L) {
     b.w   = static_cast<uint8_t>(at[2]);
     b.h   = static_cast<uint8_t>(at[3]);
     for (int k = 0; k < i - 1; ++k) {
-      const TftLpBlock& o = p->b[k];
+      const TftLpBlock& o = tftLpBlockAt(*p, static_cast<uint8_t>(k));
       if (b.col < o.col + o.w && o.col < b.col + b.w && b.row < o.row + o.h && o.row < b.row + b.h)
         return luaL_error(L, "tft: '%s' overlaps another block", b.id);
+    }
+
+    if (p->gap) {
+      const int room = TFT_LP_PAGE_H - (p->gap - 1);
+      if (room * (b.row + b.h) / grid - room * b.row / grid - (p->gap - 1) < TFT_LP_BLOCK_MIN_H)
+        return luaL_error(L, "tft: '%s' is too low for a gap of %d", b.id, p->gap - 1);
     }
 
     readBlock(L, t, b);
