@@ -107,7 +107,7 @@ The `Download channels list (CSV)` link on the `Supla channels` tab lists every 
 
 Since 1.9.56, the last known state of a Zigbee thermostat is also kept over a planned restart, for at most 10 minutes, so these fields work right after it.
 
-`"valve"` works with the Zigbee thermostats that report a percentage: Bosch, Eurotronic, Danfoss, and Tuya TRV602Z, Moes and most ME167 versions. For every other thermostat it's `nil`, and it's also `nil` until the state is known.
+`"valve"` works with the Zigbee thermostats that report a percentage: Bosch, Eurotronic, Danfoss, the Sonoff TRV-ZBT with its firmware 1.1.6 or newer (since 1.9.82), and Tuya TRV602Z, Moes and most ME167 versions. For every other thermostat it's `nil`, and it's also `nil` until the state is known.
 
 For electricity meters, `phase` selects 1–3. Without it, power and energy are the sum of all phases, and voltage, current and frequency come from phase 1.
 

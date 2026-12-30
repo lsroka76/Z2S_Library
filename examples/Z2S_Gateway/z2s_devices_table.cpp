@@ -4090,6 +4090,33 @@ void Z2S_onSonoffCustomClusterReceive(
         element, TRV_CHILD_LOCK_MSG, readAttr<uint8_t>(attribute));
     } break;
 
+    //TRV-ZBT (fw >= 1.1.6): valve opening, 0..100 %, 0xFF = no value
+    case SONOFF_CUSTOM_CLUSTER_VALVE_OPENING_RATIO_ID: {
+
+      if ((attribute->data.type != ESP_ZB_ZCL_ATTR_TYPE_U8) ||
+          (attribute->data.size != 1) || (value > 100)) {
+
+        log_w("0x%04X: valve opening ignored", short_addr);
+        return;
+      }
+
+      Supla::Element* element = Z2S_findZ2SElement(
+        short_addr, endpoint, cluster, SUPLA_CHANNELTYPE_HVAC, 
+        NO_CUSTOM_CMD_SID);
+
+      if (!element) {
+        no_channel_found_error_func(short_addr);
+        return;
+      }
+
+      log_i("0x%04X: valve opening %u%%", short_addr, value);
+
+      //before the message: 35 % must not be taken for "on"
+      static_cast<Supla::Control::Z2S_TRVInterface *>(element)->
+        setTRVPercentageReported();
+      msgZ2SDeviceHvac(element, TRV_RUNNING_STATE_MSG, value);
+    } break;
+
     //TP-WGZBA NTC probe: S16 0.01 C or fault code (z2m 
     //parseSonoffTpWgzbaNtcTemperature)
     case SONOFF_CUSTOM_CLUSTER_TP_NTC_TEMPERATURE_ID: {
