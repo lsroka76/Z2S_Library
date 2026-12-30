@@ -32,6 +32,8 @@ static_assert(CONTENT_H == TFT_LP_PAGE_H, "z2s.tft_page() checks the height of b
 constexpr int32_t PAD = 10;
 constexpr int32_t LOW = 44;          // a lower block has room for one line
 constexpr uint32_t DOUBLE_TAP_MS = 350;
+constexpr uint32_t DRAW_MS = 100;    // at least from one drawing to the next: a whole page takes
+                                     // about 50 ms to send, and touch is read by the same task
 
 struct CtlUi;
 
@@ -63,6 +65,7 @@ uint8_t     s_n          = 0;
 uint8_t     s_page       = 0;        // 1..12
 uint32_t    s_layout_rev = 0;
 uint32_t    s_changes    = 0;
+uint32_t    s_drawn_ms   = 0;        // when a change from the script was last drawn
 uint32_t    s_img_changes = 0;
 uint8_t     s_grid       = TFT_LP_GRID;
 uint8_t     s_gap        = TFT_LP_GAP;   // px between the blocks and around them
@@ -2043,9 +2046,14 @@ void lpagePoll() {
   if (tapMask() != s_tap_mask) applyTapMask();
   pollImages();
   pollControls();
+  lpageChangePoll();
+}
+
+void lpageChangePoll() {
   const uint32_t c = tftLpChangeCount();
-  if (c == s_changes) return;
+  if (c == s_changes || lv_tick_elaps(s_drawn_ms) < DRAW_MS) return;
   s_changes = c;
+  s_drawn_ms = lv_tick_get();
   if (tftLpLayoutRev(s_page) != s_layout_rev) { buildAll(); return; }
   uint8_t n = 0;
   drawTitle(n);

@@ -130,6 +130,7 @@ void navBadge(uint8_t nav_id, uint8_t count, uint32_t color);
 // ---------------------------------------------------------------------------
 void pageBuild(lv_obj_t* parent, uint8_t page_index);
 void pagePoll();
+void pageFastPoll();            // 50 ms, between two pagePoll()
 void pageTick1s();
 void pageListBuild(lv_obj_t* parent, uint8_t current);   // buttons of all enabled pages
 uint8_t enabledPageCount();
@@ -140,6 +141,7 @@ int8_t  nextEnabledPage(int8_t after);       // -1 = none
 // ---------------------------------------------------------------------------
 void lpageBuild(lv_obj_t* parent, uint8_t page_index);
 void lpagePoll();               // 250 ms while the page is shown
+void lpageChangePoll();         // 50 ms: what the script changed
 void lpageTick1s();
 void lpageLeave();              // before it goes: a - / + tap just before counts
 void lpageGlobalPoll();         // 250 ms on every view: z2s.tft_show()

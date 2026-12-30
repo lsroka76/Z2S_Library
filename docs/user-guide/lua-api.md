@@ -308,7 +308,7 @@ z2s.tft_page(1, {title = "Surface", grid = 12, gap = 0, blocks = {
 }})
 ```
 
-Each `z2s.tft_set()` draws the whole table again, so send it only when something changed. One page holds several such tables, but not twelve of the largest size: when the display runs short of memory, a table shows *no room for the table*.
+Each `z2s.tft_set()` draws the whole table again, so send it only when something changed. The display draws up to 10 changes per second (4 before 1.9.83); when a script sends more, it skips the ones in between. One page holds several such tables, but not twelve of the largest size: when the display runs short of memory, a table shows *no room for the table*.
 
 ### Calendars
 

@@ -956,6 +956,18 @@ static int surfaceScreens(const char* dir) {
   expect("twelve big tables leave the display some memory", m.free_biggest_size > 20000);
   next(); shot(dir, "surface_again");
   expect("an update moves the cells", grab() != one && surface(grab()) == 3);
+  // a script that sends every 50 ms: drawn about 10 times a second
+  simLuaEvent("tick1");
+  int drawn = 0;
+  auto last = grab();
+  for (int i = 0; i < 200; ++i) {
+    run(10);
+    auto now = grab();
+    if (now != last) ++drawn;
+    last = now;
+  }
+  printf("  drawn in 2 s: %d\n", drawn);
+  expect("up to 10 drawings a second", drawn >= 12 && drawn <= 20);
   printf("\nsurface errors: %d, Lua errors: %d\n", errors, simLuaErrors());
   return errors || simLuaErrors() ? 1 : 0;
 }

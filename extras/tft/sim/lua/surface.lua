@@ -18,7 +18,12 @@ local function page(t) local ok, e = pcall(z2s.tft_page, 1, t) print("page", ok,
 
 local small = not page{title = "One table", grid = 12, gap = 0, blocks = {tab("a", {1, 1, 12, 12}, W, H)}}
 if small then return end
-local step = 0
+local step, frame = 0, 0
+local function wave()                                  -- every 50 ms for 2 s
+  frame = frame + 1
+  if frame <= 40 then z2s.after(50, wave) end
+  z2s.tft_set(1, "a", {rows = rows(W, H, frame)})
+end
 z2s.on(z2s.GATEWAY, "tick1", function()
   step = step + 1
   if step == 1 then                                    -- the same picture from six blocks
@@ -43,6 +48,8 @@ z2s.on(z2s.GATEWAY, "tick1", function()
     assert(not page{blocks = {{id = "a", type = "text", at = {1, 1, 4, 4}, pad = 0, items = {"x"}}}})
     page{title = "One table", grid = 12, gap = 0, blocks = {tab("a", {1, 1, 12, 12}, W, H)}}
     z2s.tft_set(1, "a", {rows = rows(W, H, 1)})
+  elseif step == 6 then
+    wave()
   end
 end)
 z2s.on_tap(1, function(_, id, row, _, col) print("tap", id, row, col) end)
