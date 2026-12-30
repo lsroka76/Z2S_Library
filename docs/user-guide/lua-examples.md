@@ -635,6 +635,48 @@ end)
 z2s.on(TEMP, "change", drive_fan)
 ```
 
+### Room plan with touchable lamps
+
+From 1.9.83. A [canvas](lua-api.md#canvas) over your own picture: lamps you can tap, and temperatures in the rooms. Upload the plan as a picture of 480 × 244 pixels with the name `plan` first (see [Images](lua-api.md#images)), then put in your channel numbers and places.
+
+```lua
+-- Room plan with lamps on page 1 ("Lua page" in the TFT editor)
+local PAGE = 1
+local LAMPS = {                 -- id = channel, place in pixels
+  salon   = {ch = 0, x = 180, y = 100},
+  kitchen = {ch = 4, x = 215, y = 200},
+}
+local ROOMS = {                 -- thermometer, place in pixels
+  {ch = 2, x = 134, y = 32},
+}
+
+local function shapes()
+  local list = {}
+  for id, d in pairs(LAMPS) do
+    local on = z2s.get(d.ch)
+    list[#list + 1] = {"circle", d.x, d.y, 18, color = on and "amber" or "grey", id = id}
+    list[#list + 1] = {"icon", d.x, d.y, "bulb", size = 22, color = "#101820"}
+  end
+  for _, r in ipairs(ROOMS) do
+    local t = z2s.get(r.ch)
+    list[#list + 1] = {"text", r.x, r.y, t and string.format("%.1f°", t) or "--", color = "amber"}
+  end
+  return list
+end
+
+z2s.tft_page(PAGE, {title = "Home", gap = 0, background = "plan", blocks = {
+  {id = "plan", type = "canvas", at = {1, 1, 4, 4}, opacity = 0, border = false, shapes = shapes()},
+}})
+
+local function draw() z2s.tft_set(PAGE, "plan", {shapes = shapes()}) end
+for _, d in pairs(LAMPS) do z2s.on(d.ch, "change", draw) end
+for _, r in ipairs(ROOMS) do z2s.on(r.ch, "change", draw) end
+
+z2s.on_tap(PAGE, function(page, id, item)
+  if LAMPS[item] then z2s.action(LAMPS[item].ch, "toggle") end
+end)
+```
+
 ## Mixing with local actions
 
 ### Day/night signal for a logic gate

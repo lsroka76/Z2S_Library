@@ -972,6 +972,65 @@ static int surfaceScreens(const char* dir) {
   return errors || simLuaErrors() ? 1 : 0;
 }
 
+// Canvas blocks: "./z2s_tft_sim out canvas". With SIM_SMALL_PSRAM=1 the board has
+// 2 MB of PSRAM: fewer shapes.
+static int canvasScreens(const char* dir) {
+  int errors = 0;
+  auto expect = [&](const char* what, bool ok) {
+    printf("  %s: %s\n", ok ? "ok" : "FAILED", what);
+    if (!ok) errors++;
+  };
+  auto pixel = [](int x, int y) { lv_refr_now(nullptr); return s_fb[y * W + x]; };
+  TftConfigFile c;
+  tftConfigSetDefaults(c);
+  for (auto& p : c.pages) p.template_id = TFT_TPL_LUA;
+  tftConfigCommit(c);
+  simLuaLoad("lua/canvas.lua");
+  tftLpRequestShow(1, true); run(600); shot(dir, "canvas_shapes");
+  expect("0, 0 is the corner of the page", pixel(10, 32 + 10) != pixel(9, 32 + 9) && pixel(9, 32 + 10) == pixel(9, 32 + 9));
+  for (int i = 0; i < 2; ++i) {                        // a double tap, in the log
+    s_tx = 310; s_ty = 32 + 35; s_touch = true; run(60);
+    s_touch = false; run(120);
+  }
+  run(400);
+  auto next = [&]() { simLuaEvent("tick1"); run(600); };
+  const uint16_t before = pixel(20, 32 + 20);
+  next(); expect("wrong shapes change nothing", pixel(20, 32 + 20) == before);
+  next(); shot(dir, "canvas_many");
+  TftLpBlock b;
+  tftLpCopyBlock(1, 0, b);
+  if (getenv("SIM_SMALL_PSRAM")) {
+    expect("2 MB of PSRAM: 80 shapes at most", b.u.canvas.n < 80);
+    expect("and a page of about 40 KB", tftLpPageSize() < 40000);
+    return errors || simLuaErrors() ? 1 : 0;
+  }
+  expect("180 shapes", b.u.canvas.n == 180);
+
+  tftLpRequestShow(2, true); run(600); shot(dir, "canvas_plan");
+  // the block starts at 4 + 119 = 123, 36
+  const uint16_t off = pixel(123 + 215 - 12, 36 + 75);
+  tap(123 + 215, 36 + 75); shot(dir, "canvas_plan_tapped");
+  expect("a tap on a lamp turns it on", pixel(123 + 215 - 12, 36 + 75) != off);
+  tap(123 + 215 + 24, 36 + 75);                        // beside the lamp, near enough
+  expect("and one just beside it", pixel(123 + 215 - 12, 36 + 75) == off);
+  tap(123 + 100, 36 + 40);                             // room1
+  tap(123 + 206, 36 + 180);                            // the pipe
+  tap(123 + 300, 36 + 60);                             // nothing: nil
+  lv_mem_monitor_t m0, m1;
+  lv_mem_monitor(&m0);
+  for (int i = 0; i < 40; ++i) { tftLpRequestShow(1 + i % 2, true); run(400); }
+  lv_mem_monitor(&m1);
+  expect("40 page changes leave no memory behind", m1.free_size + 512 >= m0.free_size);
+  tftLpRequestShow(1, true); run(600);
+  next(); shot(dir, "canvas_empty");
+  next(); shot(dir, "canvas_twelve");
+  lv_mem_monitor(&m0);
+  printf("  LVGL memory: %u of %u B used\n", (unsigned)(m0.total_size - m0.free_size), (unsigned)m0.total_size);
+  expect("twelve full canvases leave the display some memory", m0.free_biggest_size > 20000);
+  printf("\ncanvas errors: %d, Lua errors: %d\n", errors, simLuaErrors());
+  return errors || simLuaErrors() ? 1 : 0;
+}
+
 // Small animations: "./z2s_tft_sim out anim"
 static int animScreens(const char* dir) {
   int errors = 0;
@@ -2204,6 +2263,7 @@ int main(int argc, char** argv) {
   if (argc > 2 && strcmp(argv[2], "anim") == 0) return animScreens(dir);
   if (argc > 2 && strcmp(argv[2], "grid") == 0) return gridScreens(dir);
   if (argc > 2 && strcmp(argv[2], "surface") == 0) return surfaceScreens(dir);
+  if (argc > 2 && strcmp(argv[2], "canvas") == 0) return canvasScreens(dir);
   if (argc > 2 && strcmp(argv[2], "look") == 0) return lookScreens(dir);
   if (argc > 2 && strcmp(argv[2], "weather") == 0) return weatherScreens(dir, argc > 3);
   if (argc > 2 && strcmp(argv[2], "image") == 0) return imageScreens(dir);

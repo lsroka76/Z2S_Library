@@ -77,7 +77,9 @@ size_t tftLpBlockSize() {
   constexpr size_t BODY = ALIGNED - offsetof(TftLpBlock, u);
   static_assert(sizeof(TftLpChart) <= BODY && sizeof(TftLpText) <= BODY && sizeof(TftLpList) <= BODY &&
                 sizeof(TftLpCards) <= BODY && sizeof(TftLpCalendar) <= BODY && sizeof(TftLpCtl) <= BODY &&
-                sizeof(TftLpValue) <= BODY, "only a table may be cut");
+                sizeof(TftLpValue) <= BODY, "only a table or a canvas may be cut");
+  static_assert(offsetof(TftLpCanvas, shapes) + TFT_LP_SHAPES_SMALL * sizeof(TftLpShape) <= BODY &&
+                sizeof(TftLpCanvas) <= sizeof(TftLpTable), "a canvas makes no page bigger");
   static_assert(sizeof(TftLpPage) % alignof(TftLpBlock) == 0, "blocks follow the page");
   return smallTables() ? ALIGNED : sizeof(TftLpBlock);
 }
@@ -86,6 +88,8 @@ TftLpTableMax tftLpTableMax() {
   if (smallTables()) return {TFT_LP_TCOLS_SMALL, TFT_LP_TROWS_SMALL, TFT_LP_TCELLS_SMALL};
   return {TFT_LP_TCOLS, TFT_LP_TROWS, TFT_LP_TCELLS};
 }
+
+uint8_t tftLpShapesMax() { return smallTables() ? TFT_LP_SHAPES_SMALL : TFT_LP_SHAPES; }
 
 TftLpPage* tftLpScratchPage() {
   if (!s_scratch_page) {

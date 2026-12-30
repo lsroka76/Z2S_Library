@@ -54,6 +54,7 @@ constexpr Name TYPES[] = {
   {"value", TFT_LP_VALUE}, {"list", TFT_LP_LIST}, {"cards", TFT_LP_CARD_ROW},
   {"chart", TFT_LP_CHART}, {"text", TFT_LP_TEXT}, {"icon", TFT_LP_ICON},
   {"image", TFT_LP_IMAGE}, {"table", TFT_LP_TABLE}, {"calendar", TFT_LP_CALENDAR},
+  {"canvas", TFT_LP_CANVAS},
   {"knob", TFT_LP_KNOB}, {"slider", TFT_LP_SLIDER}, {"gauge", TFT_LP_GAUGE}, {"button", TFT_LP_BUTTON},
   {"blind", TFT_LP_BLIND}, {"color", TFT_LP_COLOR},
 };
@@ -272,6 +273,7 @@ constexpr const char* FIELDS[TFT_LP_TYPE_COUNT] = {
   Z2S_TFT_COMMON "columns|rows|lines|font|align|title_align|valign|font_family|pad",
   Z2S_TFT_COMMON "months|month|lang|week_numbers|nav|holidays|marks|today_color|sunday_color|"
                  "saturday_color|holiday_color|font|title_align|font_family|pad",
+  Z2S_TFT_COMMON "shapes|title_align|font|font_family",
   Z2S_TFT_COMMON "value|min|max|step|unit|decimals|color|buttons|ch|sub|mark|zones|enabled|title_align",
   Z2S_TFT_COMMON "value|min|max|step|unit|decimals|color|buttons|ch|zones|enabled|title_align|vertical",
   Z2S_TFT_COMMON "value|min|max|unit|decimals|color|ch|field|sub|mark|zones|title_align",
@@ -283,6 +285,7 @@ constexpr const char* FIELDS[TFT_LP_TYPE_COUNT] = {
 constexpr const char* WHAT[TFT_LP_TYPE_COUNT] = {
   "", "a value block", "a list block", "a cards block", "a chart block",
   "a text block", "an icon block", "an image block", "a table block", "a calendar block",
+  "a canvas block",
   "a knob block", "a slider block", "a gauge block", "a button block",
   "a blind block", "a color block",
 };
@@ -824,6 +827,143 @@ void readControl(lua_State* L, int t, uint8_t type, TftLpCtl& c) {
 }
 
 // Reads the fields present in table t into b (b.type is set)
+// ---- canvas ---------------------------------------------------------------
+struct ShapeType { const char* name; uint8_t kind; uint8_t numbers; const char* fields; };
+constexpr ShapeType SHAPES[] = {
+  {"line",     TFT_LP_SHAPE_LINE,     4, "id|color|opacity|width"},
+  {"rect",     TFT_LP_SHAPE_RECT,     4, "id|color|opacity|width|radius"},
+  {"circle",   TFT_LP_SHAPE_CIRCLE,   3, "id|color|opacity|width"},
+  {"arc",      TFT_LP_SHAPE_ARC,      5, "id|color|opacity|width"},
+  {"triangle", TFT_LP_SHAPE_TRIANGLE, 6, "id|color|opacity"},
+  {"text",     TFT_LP_SHAPE_TEXT,     2, "id|color|opacity|font|font_family|align|valign"},
+  {"icon",     TFT_LP_SHAPE_ICON,     2, "id|color|opacity|size"},
+};
+
+// Text or id on top of the stack into the canvas, popped; returns its offset, 0 = empty
+uint16_t popShapeText(lua_State* L, TftLpCanvas& c, size_t& used, int i, const char* what) {
+  const int ty = lua_type(L, -1);
+  if (ty != LUA_TSTRING && ty != LUA_TNUMBER)
+    luaL_error(L, "tft: shapes[%d]: %s must be a string or a number", i, what);
+  size_t len;
+  lua_tolstring(L, -1, &len);
+  if (used + len + 1 > sizeof(c.text))
+    luaL_error(L, "tft: shapes[%d]: all texts and ids of a canvas may take %d bytes", i,
+               static_cast<int>(sizeof(c.text)) - 1);
+  popText(L, what, c.text + used, sizeof(c.text) - used);
+  if (!c.text[used]) return 0;
+  const uint16_t at = static_cast<uint16_t>(used);
+  used += strlen(c.text + used) + 1;
+  return at;
+}
+
+// Element k of the shape at e: px or degrees, rounded
+int16_t shapeNumber(lua_State* L, int e, int k, int i) {
+  lua_rawgeti(L, e, k);
+  const lua_Number v = (lua_type(L, -1) == LUA_TNUMBER) ? lua_tonumber(L, -1) : NAN;
+  if (!(v >= -4000 && v <= 4000)) luaL_error(L, "tft: shapes[%d][%d] must be a number, -4000..4000", i, k);
+  lua_pop(L, 1);
+  return static_cast<int16_t>(lroundf(static_cast<float>(v)));
+}
+
+void readCanvas(lua_State* L, int t, TftLpBlock& b) {
+  TftLpCanvas& c = b.u.canvas;
+  const int ty = lua_getfield(L, t, "shapes");
+  if (ty == LUA_TNIL) { lua_pop(L, 1); return; }
+  if (ty != LUA_TTABLE && lua_toboolean(L, -1)) luaL_error(L, "tft: 'shapes' must be a table");
+  const int most = tftLpShapesMax();
+  const lua_Integer len = (ty == LUA_TTABLE) ? luaL_len(L, -1) : 0;
+  size_t used = 1;                                     // text[0] = none
+  c.text[0] = '\0';
+  c.n = 0;
+  for (int i = 1; i <= len; ++i) {
+    // false is left out: shapes = {..., on and {"circle", ...}, ...}
+    if (lua_rawgeti(L, -1, i) == LUA_TBOOLEAN && !lua_toboolean(L, -1)) { lua_pop(L, 1); continue; }
+    if (lua_type(L, -1) != LUA_TTABLE) luaL_error(L, "tft: shapes[%d] must be a table", i);
+    const int e = lua_gettop(L);
+    const ShapeType* st = nullptr;
+    if (lua_rawgeti(L, e, 1) == LUA_TSTRING)
+      for (const auto& k : SHAPES) if (strcmp(k.name, lua_tostring(L, -1)) == 0) st = &k;
+    if (!st) luaL_error(L, "tft: shapes[%d][1] must be line, rect, circle, arc, triangle, text or icon", i);
+    lua_pop(L, 1);
+    checkKeys(L, e, "a shape", st->fields);
+
+    TftLpShape s = {};
+    s.kind = st->kind;
+    int16_t v[6] = {};
+    for (int k = 0; k < st->numbers; ++k) v[k] = shapeNumber(L, e, k + 2, i);
+    s.x = v[0]; s.y = v[1]; s.a = v[2]; s.b = v[3]; s.c = v[4]; s.d = v[5];
+
+    uint32_t color = 0;
+    getColor(L, e, color);
+    if (!color) color = 0xE6EDF3;                      // as COL_TEXT
+    s.color = static_cast<uint16_t>(((color >> 8) & 0xF800) | ((color >> 5) & 0x07E0) | ((color >> 3) & 0x1F));
+    uint8_t opacity = 0, width = 0;
+    getNumber(L, e, "opacity", 0, 100, opacity);
+    s.opacity = opacity ? opacity - 1 : 100;
+    getNumber(L, e, "width", 1, 100, width);
+    if (width) s.width = width - 1;
+    else if (s.kind == TFT_LP_SHAPE_LINE) s.width = 1;
+    else if (s.kind == TFT_LP_SHAPE_ARC)  s.width = 4;
+    switch (s.kind) {
+      case TFT_LP_SHAPE_RECT: {
+        uint8_t radius = 0;
+        getNumber(L, e, "radius", 0, 200, radius);
+        s.size = radius ? radius - 1 : 0;
+        break;
+      }
+      case TFT_LP_SHAPE_TEXT: {
+        static constexpr uint8_t SIZES[] = {12, 14, 16, 22, 28, 48, 0};
+        s.size = b.font;
+        s.mono = b.mono;
+        getFont(L, e, "font", s.size, SIZES, "12, 14, 16, 22, 28 or 48");
+        if (lua_getfield(L, e, "font_family") != LUA_TNIL) {
+          s.mono = lua_type(L, -1) == LUA_TSTRING && strcmp(lua_tostring(L, -1), "mono") == 0;
+          if (!s.mono && lua_toboolean(L, -1)) luaL_error(L, "tft: font_family must be \"mono\" or false");
+        }
+        lua_pop(L, 1);
+        uint8_t align = 0, valign = 0;
+        getAlign(L, e, "align", align, ALIGNS, "left, center or right");
+        getAlign(L, e, "valign", valign, VALIGNS, "top, center or bottom");
+        s.align = static_cast<uint8_t>(align | valign << 4);
+        lua_rawgeti(L, e, 4);
+        s.ref = popShapeText(L, c, used, i, "text");
+        break;
+      }
+      case TFT_LP_SHAPE_ICON: {
+        uint8_t size = 0;
+        getNumber(L, e, "size", 12, 64, size);
+        s.size = size ? size - 1 : 24;
+        lua_rawgeti(L, e, 4);
+        s.ref = popIcon(L);
+        break;
+      }
+      default: break;
+    }
+    if (lua_getfield(L, e, "id") != LUA_TNIL) {
+      if (lua_type(L, -1) != LUA_TSTRING || !lua_rawlen(L, -1) || lua_rawlen(L, -1) >= sizeof(TftLpTap::text))
+        luaL_error(L, "tft: shapes[%d]: id must be a string of 1..%d characters", i,
+                   static_cast<int>(sizeof(TftLpTap::text)) - 1);
+      s.id = popShapeText(L, c, used, i, "id");
+    } else {
+      lua_pop(L, 1);
+    }
+
+    // a line may go on through more points; each part counts as a shape
+    const int points = (s.kind == TFT_LP_SHAPE_LINE) ? static_cast<int>(lua_rawlen(L, e)) - 1 : 4;
+    if (points % 2) luaL_error(L, "tft: shapes[%d]: a line needs pairs of x, y", i);
+    for (int k = 4;; k += 2) {
+      if (c.n >= most) luaL_error(L, "tft: a canvas holds up to %d shapes", most);
+      c.shapes[c.n++] = s;
+      if (k >= points) break;
+      s.x = s.a; s.y = s.b;
+      s.a = shapeNumber(L, e, k + 2, i);
+      s.b = shapeNumber(L, e, k + 3, i);
+    }
+    lua_pop(L, 1);
+  }
+  lua_pop(L, 1);
+}
+
 void readBlock(lua_State* L, int t, TftLpBlock& b) {
   luaL_checkstack(L, 12, "tft");
   checkKeys(L, t, WHAT[b.type], FIELDS[b.type]);
@@ -875,6 +1015,7 @@ void readBlock(lua_State* L, int t, TftLpBlock& b) {
     case TFT_LP_TEXT:     readText(L, t, b.u.text);   break;
     case TFT_LP_TABLE:    readTable(L, t, b.u.table); break;
     case TFT_LP_CALENDAR: readCalendar(L, t, b.u.cal); break;
+    case TFT_LP_CANVAS:   readCanvas(L, t, b); break;
     case TFT_LP_KNOB:
     case TFT_LP_SLIDER:
     case TFT_LP_GAUGE:
@@ -970,7 +1111,7 @@ int Z2S_luaTftPage(lua_State* L) {
 
     lua_getfield(L, t, "type");
     const Name* ty = (lua_type(L, -1) == LUA_TSTRING) ? find(TYPES, lua_tostring(L, -1)) : nullptr;
-    if (!ty) return luaL_error(L, "tft: '%s': type must be value, list, cards, chart, text, icon, image, table, calendar, "
+    if (!ty) return luaL_error(L, "tft: '%s': type must be value, list, cards, chart, text, icon, image, table, calendar, canvas, "
                                "knob, slider, gauge, button, blind or color", b.id);
     b.type = static_cast<uint8_t>(ty->v);
     lua_pop(L, 1);
@@ -1173,10 +1314,15 @@ bool Z2S_luaTftTapDispatch(lua_State* L, uint8_t slot) {
     return true;
   }
   lua_pushstring(L, t.id);
-  if (t.item) lua_pushinteger(L, t.item); else lua_pushnil(L);
+  if (t.has_xy && t.text[0]) lua_pushstring(L, t.text);
+  else if (t.item) lua_pushinteger(L, t.item);
+  else lua_pushnil(L);
   if (t.kind == TFT_LP_TAP) lua_pushboolean(L, t.hold);
-  // last: the column of a table, the date of a calendar
-  if (t.date.month) {
+  // last: the column of a table, the date of a calendar, x and y in a canvas
+  if (t.has_xy) {
+    lua_pushinteger(L, t.x);
+    lua_pushinteger(L, t.y);
+  } else if (t.date.month) {
     char d[24];
     snprintf(d, sizeof(d), "%04u-%02u-%02u", static_cast<unsigned>(t.date.year),
              static_cast<unsigned>(t.date.month), static_cast<unsigned>(t.date.day));
@@ -1186,7 +1332,7 @@ bool Z2S_luaTftTapDispatch(lua_State* L, uint8_t slot) {
   } else {
     lua_pushnil(L);
   }
-  lua_call(L, t.kind == TFT_LP_TAP ? 5 : 4, 0);
+  lua_call(L, (t.kind == TFT_LP_TAP ? 5 : 4) + (t.has_xy ? 1 : 0), 0);
   lua_pop(L, 1);
   return true;
 }

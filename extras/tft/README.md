@@ -145,6 +145,7 @@ empty polls), so I2C hiccups do not cut taps.
 | `tft_ui_panel.cpp`, `tft_ui_blinds.cpp` | the ready-made panels | UI task |
 | `tft_ui_color.cpp` | colour of a light: its panel, the `Colour` overlay of a tile and the `color` block | UI task |
 | `tft_ui_lpage.cpp` | draws the blocks of a Lua page, taps and swipes | UI task |
+| `tft_ui_canvas.cpp` | canvas block: one object that draws its shapes and finds the tapped one | UI task |
 | `tft_ui_lgrid.cpp` | table and calendar blocks: one object that draws all its cells | UI task |
 | `tft_images.h/.cpp` | store of the uploaded pictures (LittleFS, loaded into PSRAM on demand) | files: loopTask, reads: any |
 | `tft_ui_image.cpp` | draws a picture, scaled down to fit | UI task |
@@ -332,6 +333,7 @@ make LVGL=/tmp/lvgl
 ./out/z2s_tft_sim out        # out/NN_name.ppm, 480x320
 ./out/z2s_tft_sim out lua    # pages filled by Lua scripts
 ./out/z2s_tft_sim out grid   # tables and calendars, with checks
+./out/z2s_tft_sim out canvas  # canvas blocks: shapes, touch, limits, with checks (SIM_SMALL_PSRAM=1 too)
 ./out/z2s_tft_sim out surface # page gap, tables of 24 x 18 cells, with checks (SIM_SMALL_PSRAM=1: 2 MB of PSRAM)
 ./out/z2s_tft_sim out look   # grid of 12, colours, fonts, texts, touch, z2s.after, with checks
 ./out/z2s_tft_sim out anim   # small animations, with checks

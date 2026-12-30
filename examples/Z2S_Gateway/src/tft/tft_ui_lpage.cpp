@@ -1,6 +1,6 @@
 // ============================================================================
 // Z2S TFT - pages filled by the Lua script (z2s.tft_page): value, list,
-// cards, chart, text, icon, image, table, calendar and control blocks on a grid of 4, 8 or 12
+// cards, chart, text, icon, image, table, calendar, canvas and control blocks on a grid of 4, 8 or 12
 // columns and rows. UI task only; the data comes from tft_pages.h. Tables and calendars are drawn in
 // tft_ui_lgrid.cpp.
 //
@@ -48,6 +48,7 @@ struct BlockUi {
   uint8_t   img_state = TFT_IMG_MISSING;
   char      id[TFT_LP_ID_LEN] = {};
   lv_obj_t* grid      = nullptr;     // table, calendar: finds its own cells
+  lv_obj_t* canvas    = nullptr;     // finds its own shapes
   bool      nav       = false;       // calendar: months change by touch
   int16_t   shift     = 0;           // months away from the start
   uint32_t  shift_ms  = 0;           // lv_tick of the last change
@@ -1226,6 +1227,13 @@ void drawTable(BlockUi& b, const TftLpBlock& d) {
   if (!b.grid) noRoom(b, "no room for the table");
 }
 
+// The shapes stand on the whole panel, the title is on top of them
+void drawCanvas(BlockUi& b, const TftLpBlock& d) {
+  b.canvas = canvasCreate(b.obj, d.u.canvas, b.w, b.h);
+  if (!b.canvas) { noRoom(b, "no room for the canvas"); return; }
+  titleLine(b, d);
+}
+
 TftLpDate today() {
   const time_t now = sys().now;
   if (!now) return {};
@@ -1744,7 +1752,7 @@ void maybeDouble(const TftLpTap& t) {
   if (s_tap_timer) {
     lv_timer_delete(s_tap_timer);
     s_tap_timer = nullptr;
-    if (s_first.page == t.page && strcmp(s_first.id, t.id) == 0) {
+    if (s_first.page == t.page && strcmp(s_first.id, t.id) == 0 && strcmp(s_first.text, t.text) == 0) {
       TftLpTap d = t;
       d.kind = TFT_LP_DOUBLE;
       post(d);
@@ -1788,6 +1796,7 @@ void blockEventCb(lv_event_t* e) {
       t.date = hit.date;
     }
   }
+  if (b.canvas) canvasHit(b.canvas, p, t);
   if (b.items) {
     lv_area_t a;
     lv_obj_get_coords(b.obj, &a);
@@ -1912,7 +1921,7 @@ void drawBlock(uint8_t i) {
   }
   b.w = lv_obj_get_style_width(b.obj, 0) - 2 * b.dx;
   b.h = lv_obj_get_style_height(b.obj, 0) - 2 * b.dy;
-  b.grid = nullptr;
+  b.grid = b.canvas = nullptr;
   switch (d.type) {
     case TFT_LP_VALUE:    drawValue(b, d); break;
     case TFT_LP_LIST:     drawList(b, d);  break;
@@ -1923,6 +1932,7 @@ void drawBlock(uint8_t i) {
     case TFT_LP_IMAGE:    drawImage(b, d); break;
     case TFT_LP_TABLE:    drawTable(b, d); break;
     case TFT_LP_CALENDAR: drawCalendar(b, d); break;
+    case TFT_LP_CANVAS:   drawCanvas(b, d); break;
     case TFT_LP_KNOB:
     case TFT_LP_SLIDER:
     case TFT_LP_GAUGE:
