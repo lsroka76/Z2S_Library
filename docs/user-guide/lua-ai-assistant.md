@@ -147,7 +147,7 @@ z2s.tft_page(page 1..12, {title=, title_color=, blocks={{id=, type=, at={col,row
   calendar (1.9.58+, draws itself, marks today): months=1..4, month="YYYY-MM", lang="en"|"pl",
   week_numbers=true, nav=false (no arrows), holidays={"MM-DD"|"YYYY-MM-DD"} (32), marks={date|{date,color=}} (32),
   today_color, sunday_color, saturday_color, holiday_color, font;
-  canvas (1.9.83+): shapes={{"line",x1,y1,x2,y2,...more points},{"rect",x,y,w,h,radius=},{"circle",x,y,r},
+  canvas (1.9.84+): shapes={{"line",x1,y1,x2,y2,...more points},{"rect",x,y,w,h,radius=},{"circle",x,y,r},
   {"arc",x,y,r,from,to (degrees, 0=top, clockwise, from<to)},{"triangle",x1,y1,x2,y2,x3,y3},
   {"text",x,y,"..",font=,align=,valign=},{"icon",x,y,"bulb",size=12..64}}; every shape: color, opacity, id="tap name";
   width=line width, or outline of rect/circle (without: filled). Pixels from the block's top left corner

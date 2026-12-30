@@ -637,7 +637,7 @@ z2s.on(TEMP, "change", drive_fan)
 
 ### Room plan with touchable lamps
 
-From 1.9.83. A [canvas](lua-api.md#canvas) over your own picture: lamps you can tap, and temperatures in the rooms. Upload the plan as a picture of 480 × 244 pixels with the name `plan` first (see [Images](lua-api.md#images)), then put in your channel numbers and places.
+From 1.9.84. A [canvas](lua-api.md#canvas) over your own picture: lamps you can tap, and temperatures in the rooms. Upload the plan as a picture of 480 × 244 pixels with the name `plan` first (see [Images](lua-api.md#images)), then put in your channel numbers and places.
 
 ```lua
 -- Room plan with lamps on page 1 ("Lua page" in the TFT editor)

@@ -234,7 +234,7 @@ Every block has:
 | Field | Meaning |
 | --- | --- |
 | `id` | Your name for the block, up to 15 characters |
-| `type` | `"value"`, `"list"`, `"cards"`, `"chart"`, `"text"`, `"icon"`, `"image"`, `"table"` or `"calendar"`; from 1.9.61 also `"knob"`, `"slider"`, `"gauge"` or `"button"`, from 1.9.62 `"blind"`, from 1.9.63 `"color"`, from 1.9.83 `"canvas"` |
+| `type` | `"value"`, `"list"`, `"cards"`, `"chart"`, `"text"`, `"icon"`, `"image"`, `"table"` or `"calendar"`; from 1.9.61 also `"knob"`, `"slider"`, `"gauge"` or `"button"`, from 1.9.62 `"blind"`, from 1.9.63 `"color"`, from 1.9.84 `"canvas"` |
 | `at` | `{column, row, width, height}` on a 4 × 4 grid. `{1, 1, 4, 4}` is the whole page, `{3, 1, 2, 2}` the top right quarter. Blocks can't overlap. For a finer grid see [Grid and colours](#grid-and-colours). |
 | `title` | Optional small heading |
 | `title_color`, `title_font` | Optional: colour of the heading, and its size `12`, `14` (default), `16` or `22` |
@@ -341,7 +341,7 @@ z2s.tft_page(2, {title = "Calendar", blocks = {
 
 ### Canvas
 
-From 1.9.83. A `canvas` block shows lines, circles, texts and icons exactly where the script puts them: a room plan, a diagram of an installation, your own gauge.
+From 1.9.84. A `canvas` block shows lines, circles, texts and icons exactly where the script puts them: a room plan, a diagram of an installation, your own gauge.
 
 ```lua
 local on = z2s.get(5)
