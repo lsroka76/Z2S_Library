@@ -581,6 +581,7 @@ volatile PushoverMessageGUIState previous_pushover_message_gui_state =
 #define GUI_CB_SAVE_PASSWORD_FLAG    0x0116
 #define GUI_CB_REMOVE_PASSWORD_FLAG  0x0117
 #define GUI_CB_TELNET_FLAG           0x0118
+#define GUI_CB_CLEAR_RESTARTS_FLAG   0x0119
 
 /*****************************************************************************/
 // Host names the GUI accepts (request guard in Z2S_ESPUI.h). IP addresses,
@@ -861,6 +862,9 @@ static constexpr char *settingsWideFieldStyle PROGMEM =
 
 static constexpr char *settingsButtonStyle PROGMEM =
   "width: 85px; margin: 6px 5px 0 5px;";
+
+static constexpr char *settingsWideButtonStyle PROGMEM =
+  "width: 220px; margin: 6px 5px 10px 5px;";
 
 static constexpr char *settingsSwitcherStyle PROGMEM =
   "width: calc(100% - 10px); margin: 10px 5px 0 5px;";
@@ -1959,12 +1963,13 @@ static const char *gatewayPasswordHint() {
 	    "(hold BOOT for 5 s).";
 }
 
-static void addSettingsButton(const char *text, uint16_t parent_id, int flag) {
+static void addSettingsButton(const char *text, uint16_t parent_id, int flag,
+                              const char *style = settingsButtonStyle) {
 
 	auto button_id = ESPUI.addControl(
 	  Control::Type::Button, empty_str, text, Control::Color::Dark, parent_id,
 	  gatewayCallback, (void *)(intptr_t)flag);
-	ESPUI.setElementStyle(button_id, settingsButtonStyle);
+	ESPUI.setElementStyle(button_id, style);
 }
 
 static void addSettingsSaveButton(uint16_t parent_id, int flag) {
@@ -2322,6 +2327,11 @@ void buildGatewayTabGUI() {
 		  (long int)0, Control::Color::Dark, recovery_panel, gatewayCallback,
 		  (void *)GUI_CB_FORCE_CONFIG_FLAG);
 		ESPUI.setElementStyle(force_config_switcher, settingsSwitcherStyle);
+
+		// same as telnet RESTART-INFO CLEAR
+		addSettingsButton(
+		  "Clear restart counters", recovery_panel, GUI_CB_CLEAR_RESTARTS_FLAG,
+		  settingsWideButtonStyle);
 
 		// Supla identity restore (same as telnet CONFIG-RESTORE-IDENTITY)
 		identity_guid_text = ESPUI.addControl(
@@ -13033,6 +13043,20 @@ void gatewayCallback(BasicControl *sender, int type, void *param) {
 			GUI_updateDiagStatus(Z2S_diagDelete());
 		} break;
 #endif
+
+
+		case GUI_CB_CLEAR_RESTARTS_FLAG: {
+
+			if (type != B_UP) break;
+
+			if (!Z2S_restartInfoClear())
+				log_e("Restart counters not cleared: flash write failed");
+
+			Z2S_LOCAL_BUF(char, restarts_mem_buf, GATEWAY_STATUS_SIZE,
+			              GATEWAY_STATUS_SIZE);
+			fillMemoryUptimeInformation(restarts_mem_buf, GATEWAY_STATUS_SIZE);
+			updateLabel_P(gateway_memory_info, restarts_mem_buf);
+		} break;
 
 
 		case GUI_CB_RESTORE_IDENTITY_FLAG: {
