@@ -23,6 +23,7 @@
 #include "z2s_task_wdt.h"
 #include "z2s_http.h"
 #include "z2s_lua_http.h"
+#include "z2s_secrets.h"
 #include "z2s_lua_link.h"
 #include "z2s_lua_storage.h"
 #include "z2s_lua_tft.h"
@@ -1264,6 +1265,7 @@ void Z2S_LuaEngine::requestStop(uint32_t wait_ms) {
 #if !Z2S_LUA_LEAN
   // the worker does this when it stops; here in case it didn't get to it
   Z2S_LuaStorage::flush();
+  Z2S_secretsFlush();
 #endif
 }
 

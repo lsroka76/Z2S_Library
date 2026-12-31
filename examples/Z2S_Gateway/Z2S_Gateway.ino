@@ -65,6 +65,7 @@
   #include "z2s_lua_engine.h"
   #include "z2s_lua_link.h"
   #include "z2s_lua_storage.h"
+  #include "z2s_secrets.h"
 #endif
 #include "z2s_link.h"
 #include "z2s_remote_link.h"
@@ -514,6 +515,7 @@ void supla_callback_bridge(int event, int action) {
             Z2S_saveValuesSnapshot(Z2S_VALUES_SNAPSHOT_REASON_OTHER);
 #if Z2S_ENABLE_LUA && !Z2S_LUA_LEAN
             Z2S_LuaStorage::flush();
+            Z2S_secretsFlush();
 #endif
             Z2S_endLittleFs(true);
             delay(200);

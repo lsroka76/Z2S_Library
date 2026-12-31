@@ -305,6 +305,57 @@ z2s.on(z2s.GATEWAY, "midnight", function()
 end)
 ```
 
+### A service with OAuth tokens
+
+S3 only, from firmware 1.9.87. The script reads a value from a service whose access token expires (here SolarEdge, API V2). When the service answers 401, it gets new tokens and asks again. The tokens stay in the [stored keys](lua-api.md#tokens-that-change-oauth) `se_id`, `se_secret`, `se_access` and `se_refresh`, all for the host `monitoringapi.solaredge.com`; the script never sees them.
+
+```lua
+local HOST = "https://monitoringapi.solaredge.com/v2"
+local URL  = HOST .. "/sites/123456/overview"   -- the address you need
+local renewing, wait_until = false, nil
+
+local function renew(done)
+  if renewing then return end
+  renewing = true
+  local id, err = z2s.http({
+    url = HOST .. "/oauth2/token", method = "POST",
+    headers = {["Content-Type"] = "application/json"},
+    body = z2s.json.encode({grant_type = "refresh_token", client_id = "{{se_id}}",
+                            client_secret = "{{se_secret}}", refresh_token = "{{se_refresh}}"}),
+    save = {access_token = "se_access", refresh_token = "se_refresh"},
+    json = {"expires_in", "error"}
+  }, function(r)
+    renewing = false
+    if r.saved or (r.err or ""):find("only in RAM", 1, true) then
+      print("new tokens", r.values["expires_in"], r.err or "saved")
+      done()
+    else
+      print("no new tokens:", r.err or r.values and r.values["error"] or r.status)
+      if r.status == 400 or r.status == 401 then print("authorise again on the service's page") end
+      wait_until = z2s.uptime_s() + 1800            -- don't hammer the server
+    end
+  end)
+  if not id then renewing = false print("not sent: " .. err) end
+end
+
+local function read(again)
+  z2s.http({url = URL, headers = {Authorization = "Bearer {{se_access}}"}, keep_body = true,
+            json = "id"}, function(r)
+    if r.ok then
+      print(r.body)                                 -- pick your fields with json = {...}
+    elseif r.status == 401 and not again then
+      if not wait_until or z2s.uptime_s() > wait_until then renew(function() read(true) end) end
+    else
+      print("no data:", r.err or r.status)
+    end
+  end)
+end
+
+z2s.on(z2s.GATEWAY, "minute", function()
+  if (z2s.time("minute") or 1) % 30 == 0 then read() end    -- mind the service's limits
+end)
+```
+
 ## Pages on the TFT display
 
 For a gateway with the 3.5" TFT display. Set the pages used by the script to **Lua page** in the TFT editor first (see [Pages on the TFT display](lua-api.md#pages-on-the-tft-display)).

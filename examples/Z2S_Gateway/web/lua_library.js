@@ -72,7 +72,7 @@ const keyBar=el("div",{},button("Save key","",saveKey),keyMsg);
 keyFields.style.cssText=keyBar.style.cssText=bar.style.cssText;
 keyMsg.style.cssText=edMsg.style.cssText;
 const keys=el("details",{},el("summary",{textContent:"HTTPS: stored keys and tokens"}),
-  el("p",{textContent:"A script writes {{name}} in a header or in the URL of z2s.http, and the gateway puts the key in. "+
+  el("p",{textContent:"A script writes {{name}} in a header or in the URL of z2s.http (S3: also in the body), and the gateway puts the key in. "+
     "A key is only sent to its host, after the certificate check. It is never shown again. "+
     "It is not encrypted in the gateway's memory: a partition backup contains it."}),
   keyRows,keyFields,keyBar);

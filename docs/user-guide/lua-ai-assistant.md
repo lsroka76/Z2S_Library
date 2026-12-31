@@ -182,7 +182,7 @@ z2s.on_swipe([page,] fn(page, "left"|"right"|"up"|"down", id))  (1.9.58+)
 z2s.on_set([page, [id,]] fn(value, id, page))   (1.9.61+) knob, slider, button changed by the user, once per
   change; value = number, button: true|false or the text of the option. The display keeps the value itself
 z2s.after(ms, fn) -> id | nil, err   one-shot timer, 50 ms..24 h, max 16 (C6 8); z2s.cancel(id) (1.9.58+)
-z2s.http(url | {url=, method=, headers={}, body=, json={paths}, keep_body=, max_body=, json_null=, timeout=, verify=}, [cb])
+z2s.http(url | {url=, method=, headers={}, body=, json={paths}, keep_body=, max_body=, json_null=, timeout=, verify=, save={field="key"}}, [cb])
   -> id | nil, err. Async: cb(r) runs later as an event. r.ok (2xx, no error), r.status
   (0 = no answer), r.err, r.values (json paths -> number/string/bool, nil if missing;
   path to an array -> Lua list from 1, null inside = false, max 1024 S3 / 384 S3 with 2 MB PSRAM / 64 C6),
@@ -195,7 +195,11 @@ z2s.http(url | {url=, method=, headers={}, body=, json={paths}, keep_body=, max_
   timeout 1..30 s (default 10), body max 2 KB C6 / 8 KB S3, JSON answer max 8 KB C6 / 48 KB S3. verify=true checks the
   certificate and host name and never falls back (1.9.67+, older firmware ignores it; https:// only, r.err
   "verify: ..."): use it with every token or API key.
-  Keys: {{name}} in headers or url = key stored on the Lua tab for that host (1.9.67+; forces verify, not in body). Never call it on every tick1.
+  Keys: {{name}} in headers or url = key stored on the Lua tab for that host (1.9.67+; forces verify).
+  Also in body on S3 1.9.87+, https only, needs Content-Type application/json or application/x-www-form-urlencoded.
+  save={access_token="acc", refresh_token="ref"} (S3 1.9.87+): stores these texts of a 2xx JSON answer in EXISTING keys of the
+  same host, all or nothing, before cb. r.saved = true | false. r.body and the tokens are never given to the script.
+  For OAuth refresh; if r.err has "only in RAM" the new tokens work, don't refresh again. Never call z2s.http on every tick1.
   max_body = bytes (1.9.75+, only S3 with 8 MB PSRAM): JSON answer up to 768 KB, r.body up to 64 KB; use timeout=30.
 z2s.urlencode(s) -> string     percent-encodes a value for a URL query
 z2s.storage.get(key [, default]); z2s.storage.set(key, value|nil) -> true | false, err; z2s.storage.save()

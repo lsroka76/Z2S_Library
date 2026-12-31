@@ -24,6 +24,10 @@ NEWS = json.dumps({"news": [
 CHANNELS = json.dumps([{"id": 1000 + k, "caption": "Kana\u0142 %d" % k, "filler": ["x" * 70] * 20,
                         "state": {"connected": k % 7 != 0, "value": k / 8}} for k in range(400)])
 
+# A token server like SolarEdge's: every refresh token works once
+TOKENS = {"n": 0, "refresh": "R0", "access": ""}
+TLOCK = threading.Lock()
+
 class H(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     def log_message(self, *a): pass
@@ -109,6 +113,51 @@ class H(BaseHTTPRequestHandler):
                 "xnum": self.headers.get("X-Num"),
                 "host": self.headers.get("Host"), "ua": self.headers.get("User-Agent"),
                 "path": self.path}))
+        if p == "/token":
+            how = q.split("&")[0]
+            if how == "reset":
+                TOKENS.update(n=0, refresh="R0", access="")
+                return self.send(200, "{}")
+            if how == "sync":      # as if this process had given out what "pad" did
+                TOKENS.update(n=3, refresh="R90")
+                return self.send(200, "{}")
+            if how == "pad":       # on the server behind tlsproxy: another process
+                return self.send(200, json.dumps({"access_token": "A90", "refresh_token": "R90",
+                                                  "expires_in": 7200, "pad": "p" * 9000}))
+            if "form" in (self.headers.get("Content-Type") or ""):
+                from urllib.parse import parse_qs
+                d = {k: v[0] for k, v in parse_qs(body.decode()).items()}
+            else:
+                try: d = json.loads(body)
+                except ValueError: return self.send(400, '{"error":"invalid_request"}')
+            if d.get("client_secret") != 's"e\\c&r=t':
+                return self.send(401, json.dumps({"error": "invalid_client"}))
+            with TLOCK:
+                if d.get("refresh_token") != TOKENS["refresh"]:
+                    return self.send(400, json.dumps({"error": "invalid_grant", "sent": d.get("refresh_token")}))
+                a = {"access_token": TOKENS["access"], "refresh_token": TOKENS["refresh"], "expires_in": 7200}
+                if how in ("", "nested", "long"):
+                    TOKENS["n"] += 1
+                    TOKENS["access"] = a["access_token"] = "A%d" % TOKENS["n"]
+                    TOKENS["refresh"] = a["refresh_token"] = "R%d" % TOKENS["n"] + ("z" * 500 if how == "long" else "")
+            if how == "nested": a = {"data": {"tokens": [a["access_token"], a["refresh_token"]]}, "copy": a["refresh_token"], "expires_in": 7200}
+            if how == "part": del a["refresh_token"]; a["access_token"] = "NEW"
+            if how == "number": a["refresh_token"] = 12345; a["access_token"] = "NEW"
+            if how == "bad": a["refresh_token"] = "a\nb"; a["access_token"] = "NEW"
+            if how == "nul": a["refresh_token"] = "a\0b"; a["access_token"] = "NEW"
+            if how == "toolong": a["refresh_token"] = "y" * 513; a["access_token"] = "NEW"
+            if how == "empty": a["refresh_token"] = ""; a["access_token"] = "NEW"
+            if how == "err": a["access_token"] = "NEW"; return self.send(500, json.dumps(a))
+            if how == "html": return self.send(200, "<html>NEW</html>", "text/html")
+            if how == "cut":
+                b = json.dumps(a).encode()
+                self.wfile.write(b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n" % (len(b) + 50) + b)
+                self.close_connection = True; return
+            if how == "redir": return self.send(303, "", extra={"Location": "/json"})
+            return self.send(200, json.dumps(a))
+        if p == "/whoami":
+            ok = self.headers.get("Authorization") == "Bearer " + TOKENS["access"]
+            return self.send(200 if ok else 401, "{}")
         if p == "/empty": return self.send(200, "", "text/plain")
         if p == "/badcl":
             self.wfile.write(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nshort")

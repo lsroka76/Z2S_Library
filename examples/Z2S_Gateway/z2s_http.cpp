@@ -21,6 +21,7 @@
 
 #include "z2s_http_core.h"
 #include "z2s_lua_engine.h"
+#include "z2s_lua_library.h"
 #include "z2s_task_end.h"
 #include "z2s_tls_verify.h"
 #include "z2s_secrets.h"
@@ -43,6 +44,9 @@ constexpr size_t   TLS_CTX_BYTES     = 4096;
 constexpr size_t   TLS_VERIFY_BYTES  = 3200;  // validator context, only with verify
 constexpr uint8_t  MAX_REDIRECTS     = 3;
 constexpr uint8_t  BIG_HOSTS         = 4;
+#if Z2S_HTTP_BIG
+constexpr size_t   SAVE_FS_FREE      = 32 * 1024;   // the new keys file next to the old one
+#endif
 
 struct Req {
   uint8_t  id;
@@ -56,15 +60,21 @@ struct Req {
   uint32_t max_body;    // limits of this request: what is received,
   uint32_t keep_max;    // and how much of it r.body gets
   bool     json_null;
+  uint8_t  nsave;       // fields of the answer to store as keys
+  z2s_secrets::Enc body_enc;   // RAW: no {{name}} in the body
+  uint16_t save_len;
 #endif
   uint16_t timeout_s;
   uint16_t url_len, headers_len, body_len, paths_len;
-  char     data[1];   // url \0 headers body paths (allocated longer)
+  char     data[1];   // url \0 headers body paths save (allocated longer)
 
   const char *url() const     { return data; }
   const char *headers() const { return data + url_len + 1; }
   const char *body() const    { return headers() + headers_len; }
   const char *paths() const   { return body() + body_len; }
+#if Z2S_HTTP_BIG
+  const char *save() const    { return paths() + paths_len; }
+#endif
 };
 
 portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
@@ -201,6 +211,9 @@ Z2S_HttpResult *newResult(const Req &q) {
   if (!r) return nullptr;
   memset(r, 0, sizeof(*r));
   r->id = q.id;
+#if Z2S_HTTP_BIG
+  r->save_asked = q.nsave > 0;
+#endif
   return r;
 }
 
@@ -227,9 +240,73 @@ const char *jsonCopyStr(JsonVariantConst v, char *&strs) {
   return d;
 }
 
+// Marks what the request wants from the answer. false: two paths clash (a list
+// and an object in the same place) or no memory.
+bool buildFilter(const Req &q, JsonDocument &filter) {
+  bool ok = true;
+  const char *p = q.paths();
+  for (uint8_t k = 0; k < q.npaths; k++) {
+    ok = jsonFilterAdd(filter, p) && ok;
+    p += strlen(p) + 1;
+  }
+#if Z2S_HTTP_BIG
+  p = q.save();
+  for (uint8_t k = 0; k < q.nsave; k++) {
+    ok = jsonFilterAdd(filter, p) && ok;
+    p += strlen(p) + 1;
+    p += strlen(p) + 1;               // the key's name
+  }
+#endif
+  return ok;
+}
+
+#if Z2S_HTTP_BIG
+// Key text that is overwritten when it goes out of use
+struct SecretBuf {
+  char  *p = nullptr;
+  size_t n = 0;
+  SecretBuf() = default;
+  SecretBuf(const SecretBuf &) = delete;
+  SecretBuf &operator=(const SecretBuf &) = delete;
+  ~SecretBuf() { Z2S_wipeFree(p, n); }
+  bool alloc(size_t size) {
+    p = static_cast<char *>(bigAlloc(size));
+    n = p ? size : 0;
+    return p;
+  }
+};
+
+// Everything that storing the answer needs, ready before the request goes out
+struct SaveJob {
+  char      host[HOST_MAX];
+  SecretBuf base;               // the keys file as it is now
+  size_t    base_len = 0;
+  SecretBuf work;
+};
+
+// Stores the fields of the answer. All or nothing: with one of them missing or
+// no usable text, the keys stay as they are.
+void saveFields(const Req &q, const char *const *found, SaveJob &job, Z2S_HttpResult *r) {
+  z2s_secrets::NewValue items[z2s_secrets::SAVE_MAX];
+  const char *p = q.save();
+  for (uint8_t k = 0; k < q.nsave; k++) {
+    const char *name = p + strlen(p) + 1;
+    if (!found[k]) { setErr(r, "save: no usable text in %.48s", p); return; }
+    items[k] = {name, found[k]};
+    p = name + strlen(name) + 1;
+  }
+  const char *err = Z2S_secretsUpdate(job.host, items, q.nsave, job.base.p, job.base_len,
+                                      job.work.p);
+  if (err) setErr(r, "save: %s", err);
+  else     r->saved = true;
+}
+#else
+struct SaveJob;
+#endif
+
 // Fills r->vals from the JSON body. Array elements and strings are copied
 // into one block after the values.
-void extractJson(const Req &q, const char *src, size_t len, Z2S_HttpResult *r) {
+void extractJson(const Req &q, const char *src, size_t len, Z2S_HttpResult *r, SaveJob *job) {
 
   if (!jsonStartsLikeJson(src, len)) {
     setErr(r, "json: the response is not JSON");
@@ -246,11 +323,7 @@ void extractJson(const Req &q, const char *src, size_t len, Z2S_HttpResult *r) {
 #endif
 
   JsonDocument filter(Z2S_JSON_ALLOC);
-  const char *p = q.paths();
-  for (uint8_t k = 0; k < q.npaths; k++) {
-    jsonFilterAdd(filter, p);
-    p += strlen(p) + 1;
-  }
+  buildFilter(q, filter);
   if (filter.overflowed()) { setErr(r, "json: out of memory"); return; }
 
   JsonDocument doc(Z2S_JSON_ALLOC);
@@ -262,6 +335,34 @@ void extractJson(const Req &q, const char *src, size_t len, Z2S_HttpResult *r) {
     setErr(r, "json: %s", de.c_str());
     return;
   }
+
+  const char *p;
+#if Z2S_HTTP_BIG
+  // The texts to store. The script gets none of them, whatever path it asks
+  // for and whatever the status is.
+  const char *secret[z2s_secrets::SAVE_MAX] = {}, *usable[z2s_secrets::SAVE_MAX] = {};
+  p = q.save();
+  for (uint8_t k = 0; k < q.nsave; k++) {
+    const JsonVariantConst v = jsonGet(doc.as<JsonVariantConst>(), p);
+    if (v.is<const char *>()) {
+      const JsonString s = v.as<JsonString>();
+      secret[k] = s.c_str();
+      if (strlen(s.c_str()) == s.size() && z2s_secrets::valueOk(s.c_str(), s.size()))
+        usable[k] = s.c_str();
+    }
+    p += strlen(p) + 1;
+    p += strlen(p) + 1;
+  }
+  auto hidden = [&](JsonVariantConst v) {
+    for (uint8_t k = 0; k < q.nsave; k++)
+      if (secret[k] && !strcmp(v.as<const char *>(), secret[k])) return true;
+    return false;
+  };
+  if (q.nsave && job && r->status >= 200 && r->status < 300) saveFields(q, usable, *job, r);
+  if (!q.npaths) return;
+#else
+  auto hidden = [](JsonVariantConst) { return false; };
+#endif
 
   // pass 1: size of the strings and arrays
   const uint16_t array_max = arrayMax();
@@ -300,7 +401,7 @@ void extractJson(const Req &q, const char *src, size_t len, Z2S_HttpResult *r) {
       if (e.is<bool>())              { t.type = Z2S_HttpValType::BOOL;   t.b = e.as<bool>(); }
       else if (e.is<int32_t>())      { t.type = Z2S_HttpValType::INT;    t.i = e.as<int32_t>(); }
       else if (e.is<float>())        { t.type = Z2S_HttpValType::NUMBER; t.f = e.as<float>(); }
-      else if (e.is<const char *>()) { t.type = Z2S_HttpValType::STRING; t.s = jsonCopyStr(e, strs); }
+      else if (e.is<const char *>() && !hidden(e)) { t.type = Z2S_HttpValType::STRING; t.s = jsonCopyStr(e, strs); }
       return true;
     });
     JsonVariantConst v = jsonGet(doc.as<JsonVariantConst>(), p);
@@ -312,7 +413,7 @@ void extractJson(const Req &q, const char *src, size_t len, Z2S_HttpResult *r) {
       o.type = Z2S_HttpValType::INT; o.i = v.as<int32_t>();
     } else if (v.is<double>()) {
       o.type = Z2S_HttpValType::NUMBER; o.f = v.as<double>();
-    } else if (v.is<const char *>()) {
+    } else if (v.is<const char *>() && !hidden(v)) {
       o.type = Z2S_HttpValType::STRING; o.s = jsonCopyStr(v, strs);
     } else {
       o.type = Z2S_HttpValType::NIL;   // missing, null or an object
@@ -429,8 +530,9 @@ bool resolveHost(const char *host, IPAddress &ip) {
 // method: the request's, or GET after a redirect (then no body is sent).
 // same_origin: false after a redirect to another host/port/scheme - the
 // script's headers (Authorization, API keys) are not sent there.
-// headers: the script's headers, with stored keys put in.
+// headers, req_body: the script's, with stored keys put in.
 Outcome exchange(const Req &q, const char *headers, size_t headers_len,
+                 const char *req_body, size_t req_body_len,
                  uint8_t method, bool same_origin, const Url &u,
                  uint32_t deadline_ms, bool big_tls,
                  BodyBuffer &body, ResponseParser &parser,
@@ -549,14 +651,14 @@ Outcome exchange(const Req &q, const char *headers, size_t headers_len,
     if (!default_port) { snprintf(line, sizeof(line), ":%u", (unsigned)u.port); w.put(line); }
     w.put("\r\nUser-Agent: Z2S-Gateway\r\nAccept-Encoding: identity\r\nConnection: close\r\n");
     bool send_body = own_body &&
-                     (q.body_len > 0 || method == POST || method == PUT || method == PATCH);
+                     (req_body_len > 0 || method == POST || method == PUT || method == PATCH);
     if (send_body) {
-      snprintf(line, sizeof(line), "Content-Length: %u\r\n", (unsigned)q.body_len);
+      snprintf(line, sizeof(line), "Content-Length: %u\r\n", (unsigned)req_body_len);
       w.put(line);
     }
     if (same_origin) w.put(headers, headers_len);
     w.put("\r\n");
-    if (send_body && q.body_len) w.put(q.body(), q.body_len);
+    if (send_body && req_body_len) w.put(req_body, req_body_len);
     // Push the buffered request out. Not ssl->flush(): BSSL_SSLClient's
     // flush() spins until response data arrives (busy loop, blind to a
     // closed socket); available() sends pending records and returns.
@@ -630,10 +732,14 @@ done:
   return out;
 }
 
-// Puts the stored keys into the URL and the headers of a request that names
-// some. On an error r->err is set and nothing may be sent.
+// Puts the stored keys into the URL, the headers and (S3) the body of a request
+// that names some. On an error r->err is set and nothing may be sent.
 bool putKeysIn(const Req &q, char *url, size_t url_cap, char *headers,
-               size_t headers_cap, size_t &headers_len, Z2S_HttpResult *r) {
+               size_t headers_cap, size_t &headers_len,
+#if Z2S_HTTP_BIG
+               char *body, size_t body_cap, size_t &body_len, SaveJob *job,
+#endif
+               Z2S_HttpResult *r) {
   using namespace z2s_secrets;
 
   Url u;
@@ -646,21 +752,68 @@ bool putKeysIn(const Req &q, char *url, size_t url_cap, char *headers,
 
   const char *bad = "";
   size_t bad_len = 0, url_len = 0;
-  Expand e = expand(q.url(), q.url_len, keys, len, u.host, true, url, url_cap,
+  Expand e = expand(q.url(), q.url_len, keys, len, u.host, Enc::URL, url, url_cap,
                     url_len, bad, bad_len);
   if (e == Expand::OK)
-    e = expand(q.headers(), q.headers_len, keys, len, u.host, false, headers,
+    e = expand(q.headers(), q.headers_len, keys, len, u.host, Enc::RAW, headers,
                headers_cap, headers_len, bad, bad_len);
+#if Z2S_HTTP_BIG
+  bool body_long = false;
+  if (e == Expand::OK && body) {
+    e = expand(q.body(), q.body_len, keys, len, u.host, q.body_enc, body, body_cap,
+               body_len, bad, bad_len);
+    body_long = e == Expand::TOO_LONG;
+  }
+  // The keys for the answer: they must be there now, not only once the server
+  // has given out new tokens
+  if (e == Expand::OK && job) {
+    strcpy(job->host, u.host);
+    NewValue items[SAVE_MAX];
+    const char *p = q.save();
+    for (uint8_t k = 0; k < q.nsave; k++) {
+      p += strlen(p) + 1;
+      items[k] = {p, "x"};
+      p += strlen(p) + 1;
+    }
+    size_t n = 0;
+    e = replaceValues(keys, len, u.host, items, q.nsave, job->work.p, job->work.n, n, bad);
+    bad_len = strlen(bad);
+    if (e == Expand::OK) {
+      memcpy(job->base.p, keys, len);
+      job->base_len = len;
+    }
+  }
+#endif
   Z2S_wipeFree(keys, len);
 
   switch (e) {
     case Expand::OK:         return true;
     case Expand::NO_KEY:     setErr(r, "key: %.*s is not stored", (int)bad_len, bad); break;
     case Expand::OTHER_HOST: setErr(r, "key: %.*s is for another host", (int)bad_len, bad); break;
+#if Z2S_HTTP_BIG
+    case Expand::TOO_LONG:
+      setErr(r, "key: %s too long", body_long ? "body" : "URL or headers");
+      break;
+#endif
     default:                 setErr(r, "key: URL or headers too long"); break;
   }
   return false;
 }
+
+#if Z2S_HTTP_BIG
+constexpr size_t KEY_BODY_MAX = Z2S_HTTP_REQ_BODY_MAX + 2048;   // with the keys in it
+
+// What would keep the answer from being stored. Checked before the request:
+// after it the old refresh token may be worth nothing.
+const char *saveProblem(const Req &q) {
+  JsonDocument filter(Z2S_JSON_ALLOC);
+  if (!buildFilter(q, filter))
+    return filter.overflowed() ? "low memory" : "the json and save paths don't fit together";
+  if (!PsramAllocator::mayTake(q.max_body + 16384)) return "low memory";
+  if (Z2S_LuaLib::fsFree() < SAVE_FS_FREE) return "the gateway's file system is full";
+  return nullptr;
+}
+#endif
 
 void runRequest(const Req &q, Z2S_HttpResult *r) {
 
@@ -678,24 +831,51 @@ void runRequest(const Req &q, Z2S_HttpResult *r) {
   const char *headers = q.headers();
   size_t headers_len = q.headers_len;
   char *key_headers = nullptr;      // the headers with stored keys in them
+  const char *req_body = q.body();
+  size_t req_body_len = q.body_len;
+  SaveJob *job = nullptr;
+#if Z2S_HTTP_BIG
+  SecretBuf key_body;               // the same for the body
+  SaveJob save_job;
+  if (q.nsave) {
+    const char *why = saveProblem(q);
+    if (!why && (!save_job.base.alloc(z2s_secrets::FILE_MAX) ||
+                 !save_job.work.alloc(z2s_secrets::FILE_MAX))) why = "low memory";
+    if (why) { setErr(r, "save: %s", why); free(url); return; }
+    job = &save_job;
+  }
+#endif
   const size_t key_headers_cap = Z2S_HTTP_HEADERS_MAX + z2s_secrets::VALUE_MAX_LEN;
   if (q.keys) {
     key_headers = static_cast<char *>(malloc(key_headers_cap));
-    if (!key_headers) setErr(r, "low memory");
-    if (!key_headers || !putKeysIn(q, url, url_cap, key_headers, key_headers_cap,
-                                   headers_len, r)) {
+    bool ok = key_headers;
+#if Z2S_HTTP_BIG
+    if (ok && q.body_enc != z2s_secrets::Enc::RAW) ok = key_body.alloc(KEY_BODY_MAX);
+#endif
+    if (!ok) setErr(r, "low memory");
+    if (!ok || !putKeysIn(q, url, url_cap, key_headers, key_headers_cap, headers_len,
+#if Z2S_HTTP_BIG
+                          key_body.p, key_body.n, req_body_len, job,
+#endif
+                          r)) {
       Z2S_wipeFree(key_headers, key_headers ? key_headers_cap : 0);
       Z2S_wipeFree(url, url_cap);
       return;
     }
     headers = key_headers;
+#if Z2S_HTTP_BIG
+    if (key_body.p) req_body = key_body.p;
+#endif
   }
 
-  const bool want_json = q.npaths > 0;
 #if Z2S_HTTP_BIG
+  const bool want_json = q.npaths > 0 || q.nsave > 0;
+  const bool save = q.nsave > 0;
   const size_t cap = q.max_body, keep_max = q.keep_max;
   const bool big_body = cap > (want_json ? Z2S_HTTP_JSON_SRC_MAX : Z2S_HTTP_BODY_MAX);
 #else
+  const bool want_json = q.npaths > 0;
+  constexpr bool save = false;
   const size_t cap = want_json ? Z2S_HTTP_JSON_SRC_MAX : Z2S_HTTP_BODY_MAX;
   constexpr size_t keep_max = Z2S_HTTP_BODY_MAX;
 #endif
@@ -714,8 +894,10 @@ void runRequest(const Req &q, Z2S_HttpResult *r) {
     // the parser holds 512 B of line buffers: keep it off the 8 KB stack
     ResponseParser *parser = nullptr;
     BodyBuffer *bodyp = nullptr;
-    bool big = u.tls && bigHostKnown(u);
-    if (big) {
+    // save: 16 KB at once. With 1 KB a bigger record would end the request after
+    // the server has already replaced the token, and it can't be sent again.
+    bool big = u.tls && (save || bigHostKnown(u));
+    if (big && !save) {
       // The host once sent a record > 1 KB (often only for big bodies; small
       // answers fit). Without memory for 16 KB, try 1 KB rather than refuse:
       // if a big record comes, the 16 KB retry still reports low memory.
@@ -742,8 +924,13 @@ void runRequest(const Req &q, Z2S_HttpResult *r) {
         o = Outcome::FAILED;
         break;
       }
+      if (save && !big_body && !bodyp->reserveAll()) {
+        setErr(r, "low memory");
+        o = Outcome::FAILED;
+        break;
+      }
 #endif
-      o = exchange(q, headers, headers_len, method, same_origin, u, deadline, big || attempt > 0, *bodyp, *parser, r);
+      o = exchange(q, headers, headers_len, req_body, req_body_len, method, same_origin, u, deadline, big || attempt > 0, *bodyp, *parser, r);
       if (attempt > 0 && o == Outcome::OK) bigHostAdd(u);
     }
     if (o == Outcome::RETRY_BIG) o = Outcome::FAILED;
@@ -752,7 +939,7 @@ void runRequest(const Req &q, Z2S_HttpResult *r) {
 
     r->status = (int16_t)parser->status();
     if (o == Outcome::OK && isRedirect(parser->status()) && parser->location()[0] &&
-        hop < MAX_REDIRECTS && (method == GET || method == HEAD || parser->status() == 303)) {
+        !save && hop < MAX_REDIRECTS && (method == GET || method == HEAD || parser->status() == 303)) {
       char *next = static_cast<char *>(malloc(Z2S_HTTP_URL_MAX));
       bool ok = next && resolveRedirect(u, parser->location(), next, Z2S_HTTP_URL_MAX);
       if (ok) {
@@ -785,9 +972,11 @@ void runRequest(const Req &q, Z2S_HttpResult *r) {
           setErr(r, "json: response larger than %u B", (unsigned)Z2S_HTTP_JSON_SRC_MAX);
 #endif
         else
-          extractJson(q, body.data(), body.size(), r);
+          extractJson(q, body.data(), body.size(), r, job);
       }
-      if (!want_json || q.keep_body) {
+      if (save) {
+        body.wipe();                  // never r.body: it has the tokens
+      } else if (!want_json || q.keep_body) {
         size_t keep = body.size() < keep_max ? body.size() : keep_max;
         r->truncated = body.truncated() || keep < body.size();
         char *b = body.release();
@@ -988,8 +1177,25 @@ uint8_t Z2S_httpSubmit(const Z2S_HttpSpec &s, const char **err) {
   if (url_len >= Z2S_HTTP_URL_MAX) { *err = "URL too long"; return 0; }
   Url u;
   if (!parseUrl(s.url, u, err)) return 0;
+#if Z2S_HTTP_BIG
+  // Over http:// a {{name}} in the body stays the text it always was: nothing
+  // is put in, so nothing can leak.
+  const bool body_keys = u.tls && z2s_secrets::hasPlaceholder(s.body, s.body_len);
+  const z2s_secrets::Enc body_enc =
+      body_keys ? z2s_secrets::bodyEnc(s.headers, s.headers_len) : z2s_secrets::Enc::RAW;
+  if (body_keys && body_enc == z2s_secrets::Enc::RAW) {
+    *err = "a stored key in the body needs a JSON or form Content-Type";
+    return 0;
+  }
+  if (s.nsave && !u.tls) { *err = "save needs an https:// URL"; return 0; }
+  if (s.nsave > z2s_secrets::SAVE_MAX) { *err = "too many fields to save"; return 0; }
+  const size_t save_len = s.save_len;
+#else
+  constexpr bool   body_keys = false;
+  constexpr size_t save_len = 0;
+#endif
   const bool keys = z2s_secrets::hasPlaceholder(s.url, url_len) ||
-                    z2s_secrets::hasPlaceholder(s.headers, s.headers_len);
+                    z2s_secrets::hasPlaceholder(s.headers, s.headers_len) || body_keys;
   if (keys && !u.tls) { *err = "a stored key needs an https:// URL"; return 0; }
   if (s.verify && !u.tls) { *err = "verify needs an https:// URL"; return 0; }
   if (s.headers_len > Z2S_HTTP_HEADERS_MAX) { *err = "headers too long"; return 0; }
@@ -998,7 +1204,7 @@ uint8_t Z2S_httpSubmit(const Z2S_HttpSpec &s, const char **err) {
 
   expireResults();
 
-  size_t total = sizeof(Req) + url_len + 1 + s.headers_len + s.body_len + s.paths_len;
+  size_t total = sizeof(Req) + url_len + 1 + s.headers_len + s.body_len + s.paths_len + save_len;
   auto *q = static_cast<Req *>(bigAlloc(total));
   if (!q) { *err = "out of memory"; return 0; }
   q->method      = s.method;
@@ -1015,6 +1221,11 @@ uint8_t Z2S_httpSubmit(const Z2S_HttpSpec &s, const char **err) {
   q->keep_max = !s.max_body ? Z2S_HTTP_BODY_MAX
                             : s.max_body < body_top ? s.max_body : body_top;
   q->json_null = s.json_null;
+  q->nsave     = s.nsave;
+  q->save_len  = (uint16_t)save_len;
+  q->body_enc  = body_enc;
+  if (s.nsave) q->keys = q->verify = true;     // the keys file is needed either way
+  if (s.nsave && !json) q->max_body = Z2S_HTTP_BODY_MAX;
 #endif
   q->url_len     = (uint16_t)url_len;
   q->headers_len = (uint16_t)s.headers_len;
@@ -1024,6 +1235,9 @@ uint8_t Z2S_httpSubmit(const Z2S_HttpSpec &s, const char **err) {
   if (s.headers_len) memcpy((char *)q->headers(), s.headers, s.headers_len);
   if (s.body_len)    memcpy((char *)q->body(), s.body, s.body_len);
   if (s.paths_len)   memcpy((char *)q->paths(), s.paths, s.paths_len);
+#if Z2S_HTTP_BIG
+  if (save_len)      memcpy((char *)q->save(), s.save, save_len);
+#endif
 
   bool queued = false, start = false;
   taskENTER_CRITICAL(&s_mux);
