@@ -28,7 +28,7 @@ Some enclosures hold the display upside down, and flashing the full firmware ima
 
 ### The picture looks like a negative
 
-From 1.9.86, open `TFT Display` in the web GUI, turn on `Invert colours` under **Display** and save. The colours change at once, without a restart. The gateway expects an IPS panel (Nettigo MSP3526); similar ST7796 displays without IPS show inverted colours. Flashing the full firmware image over USB erases this setting too.
+From 1.9.86, open `TFT Display` in the web GUI, turn on `Invert colours` under **Display** and save. The colours change at once, without a restart. The gateway expects an IPS panel (Nettigo MSP3526); ST7796 displays with a TN panel, such as the 4-inch MSP4031, show inverted colours. Flashing the full firmware image over USB erases this setting too.
 
 ## What a restart keeps
 
