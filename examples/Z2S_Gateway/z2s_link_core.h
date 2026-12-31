@@ -8,11 +8,12 @@
 // Packet (little endian): 38 B header, payload, 16 B tag.
 //   0  'Z' 'L'   magic
 //   2  u8        version (1)
-//   3  u8        type: 1 = DATA, 2 = ACK, 3 = CHALLENGE, 4 = COMMAND
+//   3  u8        type: 1 = DATA, 2 = ACK, 3 = CHALLENGE, 4 = COMMAND,
+//                   5 = FAST
 //   4  6 B       sender id (base MAC)
 //   10 8 B       mid: random, one per message; ACK and CHALLENGE repeat it
 //   18 8 B       nonce: receiver's session number (DATA, CHALLENGE)
-//   26 u32       counter (DATA: this message, CHALLENGE: last accepted;
+//   26 u32       counter (DATA, FAST: this message, CHALLENGE: last accepted;
 //                ACK of a COMMAND: extra answer)
 //   30 6 B       DATA: 0, ACK and CHALLENGE: id of the gateway it answers
 //   36 u8        ACK: status, otherwise 0
@@ -29,6 +30,13 @@
 // and the receiver restarts, or hears from more than PEERS gateways, before
 // the next try. Messages to one gateway keep their order: the next
 // one is sent when the previous one is answered or given up.
+//
+// FAST is for values where only the newest one matters (z2s.send_fast): one
+// packet, no ACK, no retry. It has a counter of its own, so it never disturbs
+// the messages above. A packet older than the last accepted one is dropped.
+// The first packet of a session is answered with a CHALLENGE too; the sender
+// then repeats its newest one once. The mid is the same for all FAST packets of
+// a session. Firmware up to 1.9.84 ignores them.
 //
 // Packets are signed, not encrypted.
 
@@ -62,6 +70,7 @@ constexpr uint8_t  MAX_SHARE    = 3;    // channels shown on another display, ta
 constexpr uint8_t  MAX_OUT      = MAX_PENDING + MAX_COMMANDS + MAX_SHARE;
 constexpr uint8_t  MAX_TRIES    = 5;
 constexpr uint8_t  MAX_CHALLENGES = 3;
+constexpr uint16_t FAST_REPEAT_MS = 1000;   // a FAST message is too old to repeat then
 
 // wait after try 1..5; ~5 s in all
 constexpr uint16_t RETRY_MS[MAX_TRIES] = {200, 400, 800, 1600, 2000};
@@ -69,7 +78,7 @@ constexpr uint16_t RETRY_MS[MAX_TRIES] = {200, 400, 800, 1600, 2000};
 // COMMAND: like DATA, for the channels of the gateway (z2s_remote_core.h,
 // z2s_share_core.h).
 // Firmware 1.9.52 doesn't know it and doesn't answer.
-enum Type : uint8_t { DATA = 1, ACK = 2, CHALLENGE = 3, COMMAND = 4 };
+enum Type : uint8_t { DATA = 1, ACK = 2, CHALLENGE = 3, COMMAND = 4, FAST = 5 };
 
 // Answer of the receiving gateway (ACK status)
 enum class Status : uint8_t {
@@ -243,6 +252,8 @@ class Port {
     (void)ip; (void)sender; (void)data; (void)len; (void)extra;
     return Status::BAD;
   }
+  // A FAST message, newer than all before it from this gateway
+  virtual void fast(uint32_t ip, const Message &m) { (void)ip; (void)m; }
   // Final result of a message given to Engine::submit(); extra: from command()
   virtual void finished(uint16_t id, Result r, uint32_t extra) = 0;
 };
@@ -295,6 +306,18 @@ class Engine {
     _port.random(o->mid, sizeof(o->mid));
     _out[_count++] = o;
     return true;
+  }
+
+  // One FAST packet, sent at once
+  void sendFast(uint32_t ip, const uint8_t *payload, size_t len, uint32_t now) {
+    if (len == 0 || len > PAYLOAD_MAX) return;
+    Dest &d = destFor(ip);
+    if (d.fast_counter == 0) _port.random(d.fast_mid, sizeof(d.fast_mid));
+    _fast_ip  = ip;
+    _fast_ms  = now;
+    _fast_len = (uint8_t)len;
+    memcpy(_fast, payload, len);
+    transmitFast(d);
   }
 
   // Gives up all waiting messages
@@ -357,6 +380,7 @@ class Engine {
     switch (data[3]) {
       case DATA:
       case COMMAND:   onData(ip, data, now); break;
+      case FAST:      onFast(ip, data); break;
       case ACK:       onAck(ip, data); break;
       case CHALLENGE: onChallenge(ip, data, now); break;
       default:        break;
@@ -373,6 +397,7 @@ class Engine {
     Status   last_status = Status::OK;
     uint32_t last_extra = 0;
     uint32_t last_counter = 0;
+    uint32_t last_fast = 0;                    // counter of the last FAST
     uint32_t seen = 0;
   };
   // What we know about a gateway we send to
@@ -380,6 +405,9 @@ class Engine {
     uint32_t ip = 0;                           // 0 = free
     uint8_t  nonce[8] = {};
     uint32_t counter = 0;                      // last one used
+    uint8_t  fast_nonce[8] = {};               // the same for FAST
+    uint8_t  fast_mid[8] = {};
+    uint32_t fast_counter = 0;
     uint32_t seen = 0;
   };
 
@@ -457,13 +485,24 @@ class Engine {
     signAndSend(o.ip, p, HEADER_LEN + o.payload_len);
   }
 
+  // The packet in _fast
+  void transmitFast(Dest &d) {
+    uint8_t p[PACKET_MAX];
+    header(p, FAST, d.fast_mid);
+    memcpy(p + 18, d.fast_nonce, 8);
+    put32(p + 26, ++d.fast_counter);
+    p[37] = _fast_len;
+    memcpy(p + HEADER_LEN, _fast, _fast_len);
+    signAndSend(d.ip, p, HEADER_LEN + _fast_len);
+  }
+
   void answer(uint32_t ip, Type type, const uint8_t *req, const Sender *s,
               Status st, uint32_t extra = 0) {
     uint8_t p[HEADER_LEN + TAG_LEN];
     header(p, type, req + 10);
     if (s) {
       memcpy(p + 18, s->nonce, 8);
-      put32(p + 26, s->last_counter);
+      put32(p + 26, req[3] == FAST ? s->last_fast : s->last_counter);
     }
     if (type == ACK) put32(p + 26, extra);
     memcpy(p + 30, req + 4, 6);
@@ -502,6 +541,19 @@ class Engine {
     answer(ip, ACK, p, nullptr, st, extra);
   }
 
+  void onFast(uint32_t ip, const uint8_t *p) {
+    Sender &s = senderFor(p + 4);
+    if (memcmp(p + 18, s.nonce, 8) != 0) {
+      answer(ip, CHALLENGE, p, &s, Status::OK);
+      return;
+    }
+    const uint32_t counter = get32(p + 26);
+    if (counter <= s.last_fast) return;        // late or repeated
+    s.last_fast = counter;
+    Message m;
+    if (decodePayload(p + HEADER_LEN, p[37], m)) _port.fast(ip, m);
+  }
+
   // Index of the waiting message this answer belongs to, -1 = none
   int waiting(uint32_t ip, const uint8_t *p) const {
     if (memcmp(p + 30, _id, 6) != 0) return -1;
@@ -532,7 +584,7 @@ class Engine {
 
   void onChallenge(uint32_t ip, const uint8_t *p, uint32_t now) {
     const int k = waiting(ip, p);
-    if (k < 0) return;
+    if (k < 0) { onFastChallenge(ip, p, now); return; }
     Outgoing &o = *_out[k];
     Dest &d = destFor(ip);
     const uint32_t last = get32(p + 26);
@@ -545,6 +597,18 @@ class Engine {
     transmit(o, now);
   }
 
+  void onFastChallenge(uint32_t ip, const uint8_t *p, uint32_t now) {
+    if (memcmp(p + 30, _id, 6) != 0) return;
+    for (auto &d : _dests) {
+      if (d.ip != ip || !d.fast_counter || memcmp(p + 10, d.fast_mid, 8) != 0) continue;
+      memcpy(d.fast_nonce, p + 18, 8);
+      d.fast_counter = get32(p + 26);
+      _port.random(d.fast_mid, sizeof(d.fast_mid));   // the answers to older ones are void
+      if (_fast_ip == ip && now - _fast_ms < FAST_REPEAT_MS) transmitFast(d);
+      return;
+    }
+  }
+
   Port     &_port;
   uint8_t   _id[6];
   uint8_t   _count = 0;
@@ -553,6 +617,10 @@ class Engine {
   Sender    _senders[PEERS];
   Dest      _dests[PEERS];
   Stats     _stats = {};
+  uint32_t  _fast_ip = 0;                      // the newest FAST message
+  uint32_t  _fast_ms = 0;
+  uint8_t   _fast_len = 0;
+  uint8_t   _fast[PAYLOAD_MAX] = {};
 };
 
 }  // namespace z2s_link

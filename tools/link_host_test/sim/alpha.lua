@@ -10,6 +10,8 @@ bad("value must be", z2s.send, "beta", "x", {})
 bad("function expected", z2s.send, "beta", "x", 1, 5)
 bad("function expected", z2s.on_message, "x", 5)
 bad("function expected", z2s.on_message)
+bad("z2s.send_fast: value must be", z2s.send_fast, "beta", "x", {})
+bad("longer than 128", z2s.send_fast, "beta", "x", string.rep("x", 129))
 
 local function res(what) return function(ok, err) print("result", what, ok, err) end end
 z2s.on_message("pong", function(from, _, v) print("pong", from, v) end)
@@ -22,9 +24,11 @@ local steps = {
   function() end, function() end,
   function() z2s.send("beta", "reload", 1, res("reload")) end,
   function() z2s.send("beta", "ping", 50, res("ping2")) end,
+  function() z2s.send_fast("nohost", "x", 1) for k = 1, 5 do z2s.send_fast("beta", "newest", k) end end,
+  function() end, function() end, function() end, function() end, function() end,
+  function() print("fast", z2s.send_fast("nohost", "x", 1)) z2s.send_fast("beta", "bin", "\0\1\255") for k = 2, 4 do z2s.send_fast("beta", "f" .. k, k) end print("fast", z2s.send_fast("beta", "f5", 5)) end,
   function() z2s.send("beta", "off", 1, res("off")) end,
   function() z2s.send("beta", "x", 1, res("nobody")) end,
-  function() end, function() end, function() end, function() end, function() end, function() end, function() end,
   function() z2s.send("127.0.0.23", "late", 2, res("right key")) end,
   function() local n, e = 0 for k = 1, 9 do local r, x = z2s.send("gone", "x", k) if r then n = n + 1 else e = x end end print("queued", n, e) end,
 }

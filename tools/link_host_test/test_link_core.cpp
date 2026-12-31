@@ -40,7 +40,7 @@ struct Got { std::string from, name, text; Value v; };
 struct Gw : Port {
   Net &net; uint32_t ip; uint8_t key; uint8_t id[6];
   std::map<std::string, uint32_t> hosts;
-  std::vector<Got> got; std::map<uint16_t, Result> results;
+  std::vector<Got> got; std::vector<std::pair<uint32_t, int32_t>> fasts; std::map<uint16_t, Result> results;
   Status answer = Status::OK; int lookups_pending = 0, forgotten = 0;
   std::unique_ptr<Engine> e;
   Gw(Net &n, uint32_t i, uint8_t k) : net(n), ip(i), key(k) {
@@ -69,6 +69,11 @@ struct Gw : Port {
     Got g{m.from, m.name, "", m.value};
     if (m.value.type == ValType::STRING) g.text.assign(m.value.s, m.value.slen);
     got.push_back(g); return Status::OK;
+  }
+  void fast(uint32_t from, const Message &m) override { fasts.push_back({from, m.value.i}); }
+  void quick(uint32_t to, int32_t val) {
+    Value v; v.type = ValType::INT; v.i = val;
+    uint8_t p[PAYLOAD_MAX]; e->sendFast(to, p, encodePayload(p, "gw", "f", v), g_now);
   }
   void finished(uint16_t i, Result r, uint32_t) override { CHECK(!results.count(i)); results[i] = r; }
   bool post(uint16_t i, const char *to, int32_t val) {
@@ -178,9 +183,47 @@ static void attacks() {
   CHECK(b.got.size() == nb);
 }
 
+// FAST: only the newest matters
+static void fast() {
+  Net net; net.delay = 0; Gw a(net, 1, 7), b(net, 2, 7), c(net, 3, 9);
+  a.hosts = b.hosts = {{"a", 1}, {"b", 2}};
+  a.quick(2, 1); run(net, {&a, &b}, 50);
+  CHECK(b.fasts.size() == 1 && net.log.size() == 3);   // FAST, CHALLENGE, the same again
+  for (int k = 2; k <= 50; k++) { a.quick(2, k); b.quick(1, k); run(net, {&a, &b}, 20); }
+  CHECK(b.fasts.size() == 50 && a.fasts.size() == 49 && net.log.size() == 3 + 49 + 49 + 2);
+  // the messages with an answer have their own session and counter
+  size_t n = net.log.size();
+  CHECK(a.post(1, "b", 5)); run(net, {&a, &b}, 100);
+  CHECK(a.results[1] == Result::OK && net.log.size() == n + 4 && b.got.size() == 1);
+  a.quick(2, 51); run(net, {&a, &b}, 50); CHECK(net.log.size() == n + 5 && b.fasts.back().second == 51);
+  // restarts: at most the first one is repeated
+  b.restart(); a.quick(2, 52); run(net, {&a, &b}, 50); CHECK(b.fasts.back().second == 52);
+  a.restart(); a.quick(2, 53); run(net, {&a, &b}, 50); CHECK(b.fasts.back().second == 53);
+  CHECK(b.fasts.size() == 53);
+  // everything again, before and after restarts; another key
+  run(net, {&a, &b}, 1100);
+  auto rec = net.log; size_t na = a.fasts.size();
+  for (int round = 0; round < 3; round++) {
+    for (auto &p : rec) for (auto *g : {&a, &b, &c}) g->e->onPacket(p.from, p.d.data(), p.d.size(), g_now);
+    run(net, {&a, &b, &c}, 100);
+    CHECK(a.fasts.size() == na && b.fasts.size() == 53 && c.fasts.empty());
+    if (round == 0) b.restart(); else a.restart();
+  }
+  a.quick(2, 54); run(net, {&a, &b}, 50); CHECK(b.fasts.size() == 54 && b.fasts.back().second == 54);
+  // answers slower than the packets, lost, repeated and disordered ones
+  Net bad; bad.loss = 25; bad.dup = 25; bad.delay = 250; Gw x(bad, 1, 7), y(bad, 2, 7);
+  for (int k = 0; k < 3000; k++) {
+    if (k % 500 == 250) y.restart();
+    x.quick(2, k); run(bad, {&x, &y}, 100);
+  }
+  int back = 0; for (size_t k = 1; k < y.fasts.size(); k++) back += y.fasts[k].second <= y.fasts[k - 1].second;
+  printf("fast, bad network: %d of 3000 arrived, %d out of order\n", (int)y.fasts.size(), back);
+  CHECK(back == 0 && y.fasts.size() > 1200);
+}
+
 // Bad network: every message at most once (while the receiver remembers all
 // its senders) and in order; delivered whenever the sender was told so
-static void soak(int n, int max_twice) {
+static void soak(int n, int max_twice, bool with_fast = false) {
   Net net; net.loss = 25; net.dup = 25; net.delay = 350;
   std::vector<std::unique_ptr<Gw>> own; std::vector<Gw *> gws;
   std::map<std::string, uint32_t> hosts;
@@ -191,7 +234,8 @@ static void soak(int n, int max_twice) {
     int s = g_rng() % n, d = (g_rng() % 3) ? 0 : g_rng() % n;   // mostly to one
     uint16_t id = (uint16_t)(r + 1);
     if (gws[s]->post(id, ("g" + std::to_string(d)).c_str(), next)) { sent[next] = {s, id}; next++; }
-    run(net, gws, 150);
+    if (with_fast) for (int k = 0; k < 3; k++) { gws[s]->quick(10 + d, r); gws[d]->quick(10 + s, r); run(net, gws, 50); }
+    else run(net, gws, 150);
   }
   net.loss = 0; run(net, gws, 40000);
   std::map<int, int> seen; int ok = 0, lost = 0, twice = 0, disorder = 0;
@@ -207,8 +251,9 @@ static void soak(int n, int max_twice) {
 }
 
 int main() {
-  payloads(); basics(); attacks();
+  payloads(); basics(); attacks(); fast();
   soak(PEERS, 0); soak(PEERS, 0);
+  soak(PEERS, 0, true);
   soak(PEERS + 4, 10);   // a forgotten sender may be served twice
   printf("%d checks, %d failed\n", g_checks, g_fail);
   return g_fail != 0;

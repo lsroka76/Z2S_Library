@@ -28,9 +28,12 @@ namespace {
 
 constexpr uint8_t SLOTS      = 8;      // messages waiting for the script
 constexpr uint8_t RESULT_BIT = 0x80;   // Z2S_LuaEvent.watch_slot: send result
+constexpr uint8_t FAST_SLOTS = 4;      // z2s.send_fast() messages, one per name
+constexpr uint8_t FAST_BIT   = 0x40;   // watch_slot: one of these
 
 portMUX_TYPE     s_mux = portMUX_INITIALIZER_UNLOCKED;
 Z2S_LuaLinkItem* s_items[SLOTS] = {};
+Z2S_LuaLinkItem* s_fast[FAST_SLOTS] = {};
 volatile bool    s_listening = false;
 uint8_t          s_gen = 0;            // number of the VM
 
@@ -64,13 +67,10 @@ bool postEvent(uint8_t slot) {
   return Z2S_LuaEngine::instance().enqueueEvent(ev);
 }
 
-// loop(): a message from another gateway
-Status onReceived(uint32_t ip, const Message& m) {
-  if (!s_listening) return Status::NOBODY;
-
+Z2S_LuaLinkItem* newItem(uint32_t ip, const Message& m) {
   const size_t slen = (m.value.type == ValType::STRING) ? m.value.slen : 0;
   auto* it = static_cast<Z2S_LuaLinkItem*>(malloc(sizeof(Z2S_LuaLinkItem) + slen));
-  if (!it) return Status::BUSY;
+  if (!it) return nullptr;
   it->is_result = false;
   it->id = 0;
   it->result = Result::OK;
@@ -78,6 +78,14 @@ Status onReceived(uint32_t ip, const Message& m) {
   it->msg = m;
   if (slen) memcpy(it->text, m.value.s, slen);
   it->msg.value.s = it->text;
+  return it;
+}
+
+// loop(): a message from another gateway
+Status onReceived(uint32_t ip, const Message& m) {
+  if (!s_listening) return Status::NOBODY;
+  Z2S_LuaLinkItem* it = newItem(ip, m);
+  if (!it) return Status::BUSY;
 
   int slot = -1;
   taskENTER_CRITICAL(&s_mux);
@@ -92,6 +100,28 @@ Status onReceived(uint32_t ip, const Message& m) {
     return Status::BUSY;
   }
   return Status::OK;
+}
+
+// loop(): a z2s.send_fast() message. It replaces the previous one of this
+// gateway and name when the script didn't take that yet.
+void onFast(uint32_t ip, const Message& m) {
+  if (!s_listening) return;
+  Z2S_LuaLinkItem* it = newItem(ip, m);
+  if (!it) return;
+  Z2S_LuaLinkItem* old = nullptr;
+  int slot = -1;
+  taskENTER_CRITICAL(&s_mux);
+  for (uint8_t k = 0; k < FAST_SLOTS && s_listening; k++) {
+    const Z2S_LuaLinkItem* x = s_fast[k];
+    if (!x) { if (slot < 0) slot = k; continue; }
+    if (x->ip == ip && strcmp(x->msg.name, m.name) == 0) { slot = k; break; }
+  }
+  if (slot >= 0) { old = s_fast[slot]; s_fast[slot] = it; }
+  taskEXIT_CRITICAL(&s_mux);
+  if (slot < 0) { free(it); return; }
+  if (old) { free(old); return; }              // its event is still in the queue
+  if (!postEvent(static_cast<uint8_t>(FAST_BIT | slot)))
+    Z2S_luaLinkFree(Z2S_luaLinkTake(static_cast<uint8_t>(FAST_BIT | slot)));
 }
 
 // loop(): result of a z2s.send()
@@ -137,10 +167,42 @@ const char* checkText(lua_State* L, int arg, size_t max, const char* what) {
   return s;
 }
 
+Value checkValue(lua_State* L, int arg, const char* fn) {
+  Value v;
+  switch (lua_type(L, arg)) {
+    case LUA_TNIL:
+      break;
+    case LUA_TBOOLEAN:
+      v.type = ValType::BOOL;
+      v.b = lua_toboolean(L, arg);
+      break;
+    case LUA_TNUMBER:
+      if (lua_isinteger(L, arg)) {
+        v.type = ValType::INT;
+        v.i = static_cast<int32_t>(lua_tointeger(L, arg));
+      } else {
+        v.type = ValType::FLOAT;
+        v.f = static_cast<float>(lua_tonumber(L, arg));
+      }
+      break;
+    case LUA_TSTRING: {
+      size_t n;
+      v.s = lua_tolstring(L, arg, &n);
+      if (n > STR_MAX)
+        luaL_error(L, "%s: text longer than %d B", fn, static_cast<int>(STR_MAX));
+      v.type = ValType::STRING;
+      v.slen = static_cast<uint8_t>(n);
+    } break;
+    default:
+      luaL_error(L, "%s: value must be a number, string, boolean or nil", fn);
+  }
+  return v;
+}
+
 }  // namespace
 
 void Z2S_luaLinkBegin() {
-  Z2S_linkSetHandlers({onReceived, onFinished});
+  Z2S_linkSetHandlers({onReceived, onFinished, onFast});
 }
 
 void Z2S_luaLinkLoop() {
@@ -180,10 +242,13 @@ Z2S_LuaLinkItem* Z2S_luaLinkTake(uint8_t slot) {
     if (it && !it->is_result) { free(it); it = nullptr; }
     return it;
   }
-  if (slot >= SLOTS) return nullptr;
+  const bool fast = slot & FAST_BIT;
+  slot &= static_cast<uint8_t>(~FAST_BIT);
+  if (slot >= (fast ? FAST_SLOTS : SLOTS)) return nullptr;
   taskENTER_CRITICAL(&s_mux);
-  Z2S_LuaLinkItem* it = s_items[slot];
-  s_items[slot] = nullptr;
+  Z2S_LuaLinkItem*& place = fast ? s_fast[slot] : s_items[slot];
+  Z2S_LuaLinkItem* it = place;
+  place = nullptr;
   taskEXIT_CRITICAL(&s_mux);
   return it;
 }
@@ -192,14 +257,18 @@ void Z2S_luaLinkFree(Z2S_LuaLinkItem* item) { free(item); }
 
 void Z2S_luaLinkVmClosed() {
   Z2S_LuaLinkItem* old[SLOTS];
+  Z2S_LuaLinkItem* old_fast[FAST_SLOTS];
   taskENTER_CRITICAL(&s_mux);
   s_listening = false;
   s_gen++;
   memcpy(old, s_items, sizeof(old));
   memset(s_items, 0, sizeof(s_items));
+  memcpy(old_fast, s_fast, sizeof(old_fast));
+  memset(s_fast, 0, sizeof(s_fast));
   for (auto& w : s_wait) w = Waiting{};
   taskEXIT_CRITICAL(&s_mux);
   for (auto* it : old) free(it);
+  for (auto* it : old_fast) free(it);
 }
 
 // z2s.send("192.168.1.51" | "gateway-name", "name", value [, function(ok, err)])
@@ -207,34 +276,7 @@ int Z2S_luaSend(lua_State* L) {
   const char* to   = checkText(L, 1, TO_MAX, "z2s.send: gateway");
   const char* name = checkText(L, 2, NAME_MAX_LEN, "z2s.send: name");
 
-  Value v;
-  switch (lua_type(L, 3)) {
-    case LUA_TNIL:
-      break;
-    case LUA_TBOOLEAN:
-      v.type = ValType::BOOL;
-      v.b = lua_toboolean(L, 3);
-      break;
-    case LUA_TNUMBER:
-      if (lua_isinteger(L, 3)) {
-        v.type = ValType::INT;
-        v.i = static_cast<int32_t>(lua_tointeger(L, 3));
-      } else {
-        v.type = ValType::FLOAT;
-        v.f = static_cast<float>(lua_tonumber(L, 3));
-      }
-      break;
-    case LUA_TSTRING: {
-      size_t n;
-      v.s = lua_tolstring(L, 3, &n);
-      if (n > STR_MAX)
-        return luaL_error(L, "z2s.send: text longer than %d B", static_cast<int>(STR_MAX));
-      v.type = ValType::STRING;
-      v.slen = static_cast<uint8_t>(n);
-    } break;
-    default:
-      return luaL_error(L, "z2s.send: value must be a number, string, boolean or nil");
-  }
+  const Value v = checkValue(L, 3, "z2s.send");
 
   const char* err = nullptr;
   uint16_t id = 0;
@@ -258,6 +300,21 @@ int Z2S_luaSend(lua_State* L) {
     // (out of memory here: the message still goes, only the callback is lost)
     lua_pushvalue(L, 4);
     lua_rawseti(L, -2, id);
+  }
+  lua_pushboolean(L, 1);
+  return 1;
+}
+
+// z2s.send_fast("192.168.1.51" | "gateway-name", "name", value)
+int Z2S_luaSendFast(lua_State* L) {
+  const char* to   = checkText(L, 1, TO_MAX, "z2s.send_fast: gateway");
+  const char* name = checkText(L, 2, NAME_MAX_LEN, "z2s.send_fast: name");
+  const Value v = checkValue(L, 3, "z2s.send_fast");
+  const char* err = nullptr;
+  if (!Z2S_linkSendFast(to, name, v, &err)) {
+    luaL_pushfail(L);
+    lua_pushstring(L, err ? err : "failed");
+    return 2;
   }
   lua_pushboolean(L, 1);
   return 1;

@@ -1398,6 +1398,7 @@ const luaL_Reg* Z2S_LuaBridge::bindingsTable() {
     {"http",           Z2S_luaHttp},
     {"urlencode",      Z2S_luaUrlencode},
     {"send",           Z2S_luaSend},
+    {"send_fast",      Z2S_luaSendFast},
     {"on_message",     Z2S_luaOnMessage},
     {nullptr,          nullptr}
   };
