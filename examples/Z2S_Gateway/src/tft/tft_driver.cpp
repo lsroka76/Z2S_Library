@@ -49,6 +49,7 @@ static Z2S_LGFX      s_tft;
 static lv_display_t* s_disp  = nullptr;
 static lv_indev_t*   s_indev = nullptr;
 static uint8_t       s_cur_rotation = 1;
+static bool          s_cur_invert   = false;
 
 // Lock-free cross-core signaling (256 channels = 8 x 32-bit atomic masks)
 static std::atomic<uint32_t> s_dirty_mask[8];
@@ -87,6 +88,18 @@ void tftDriverSetRotation(uint8_t rotation) {
   }
   s_tft.setRotation(s_cur_rotation);
   lv_obj_invalidate(lv_screen_active());
+}
+
+// Relative to cfg.invert in tft_lgfx.h (LovyanGFX XORs the two), so false is
+// right for the IPS panel. The panel does it by itself: nothing to redraw.
+void tftDriverSetInvert(bool invert) {
+  if (invert == s_cur_invert) return;
+  s_cur_invert = invert;
+  if (s_tft.getStartCount() > 0) {
+    s_tft.waitDMA();
+    s_tft.endWrite();
+  }
+  s_tft.invertDisplay(s_cur_invert);
 }
 
 // ============================================================================
@@ -343,11 +356,12 @@ static void uiSyncTimerCb(lv_timer_t* /*timer*/) {
     tftUiWake();
   }
 
-  // 3. Web editor saved a new layout: rotation + rebuild, on this task only
+  // 3. Web editor saved a new layout: rotation, colours + rebuild, on this task only
   if (s_reload_layout.exchange(false, std::memory_order_acq_rel)) {
     TftDisplaySettings d;
     tftConfigCopyDisplayOut(d);
     tftDriverSetRotation(d.rotation);
+    tftDriverSetInvert((d.flags & TFT_DISP_FLAG_INVERT) != 0);
     tftUiReloadLayout();
   }
 
@@ -396,7 +410,7 @@ static void tftUiTask(void* /*arg*/) {
 // ============================================================================
 // Public API Implementation
 // ============================================================================
-bool tftDriverBegin(uint8_t rotation, uint8_t active_brightness_pct) {
+bool tftDriverBegin(uint8_t rotation, uint8_t active_brightness_pct, bool invert) {
   if (s_ui_task_handle != nullptr) return true;
 
   // Verify PSRAM headroom before lv_init() allocates its fixed 256 KB pool
@@ -419,6 +433,8 @@ bool tftDriverBegin(uint8_t rotation, uint8_t active_brightness_pct) {
 
   s_cur_rotation = rotation & 0x03;
   s_tft.setRotation(s_cur_rotation);
+  s_cur_invert = invert;
+  s_tft.invertDisplay(s_cur_invert);
   s_tft.setColorDepth(16);
   s_tft.fillScreen(TFT_BLACK);
   tftDriverApplyBacklightPct(active_brightness_pct);

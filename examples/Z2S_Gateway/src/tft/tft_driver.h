@@ -54,12 +54,14 @@ static constexpr uint16_t TFT_VER_RES = 320;
 // static UI task pinned to core 1. Returns false (and leaves the gateway
 // running without a display) when PSRAM is short or the panel fails.
 // ----------------------------------------------------------------------------
-bool tftDriverBegin(uint8_t rotation = 1, uint8_t active_brightness_pct = 85);
+bool tftDriverBegin(uint8_t rotation = 1, uint8_t active_brightness_pct = 85,
+                    bool invert = false);
 bool tftDriverIsRunning();
 
 // UI task only
 void tftDriverApplyBacklightPct(uint8_t pct);
 void tftDriverSetRotation(uint8_t rotation);
+void tftDriverSetInvert(bool invert);
 
 // Any task -> UI task, lock-free
 void tftMarkChannelDirty(uint8_t channel_id);
@@ -74,7 +76,7 @@ bool tftPopCommand(TftUiCommand& out_cmd);
 #else
 
 // Zero-cost stubs for builds without the display
-inline bool tftDriverBegin(uint8_t = 1, uint8_t = 85) { return false; }
+inline bool tftDriverBegin(uint8_t = 1, uint8_t = 85, bool = false) { return false; }
 inline bool tftDriverIsRunning() { return false; }
 inline void tftMarkChannelDirty(uint8_t) {}
 inline void tftRequestLayoutReload() {}

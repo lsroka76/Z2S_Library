@@ -38,7 +38,8 @@ void tftGatewaySetup(bool config_mode) {
 
   TftDisplaySettings d;
   tftConfigCopyDisplayOut(d);
-  if (!tftDriverBegin(d.rotation, d.active_brightness)) {
+  if (!tftDriverBegin(d.rotation, d.active_brightness,
+                      (d.flags & TFT_DISP_FLAG_INVERT) != 0)) {
     log_e("[TFT] display not started - gateway runs without it");
   }
 }

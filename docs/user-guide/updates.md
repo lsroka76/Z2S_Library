@@ -26,6 +26,10 @@ There is no backup step on the display. Make one in the [Update Center](#update-
 
 Some enclosures hold the display upside down, and flashing the full firmware image over USB erases the setting that corrects it. Tap `Rotate screen` in the `Actions` tab of the `System` page. The picture and the touch turn by 180° at once, and the gateway remembers it. The same button is at the top of the configuration mode screen, which is the first one you see after a full flash.
 
+### The picture looks like a negative
+
+From 1.9.86, open `TFT Display` in the web GUI, turn on `Invert colours` under **Display** and save. The colours change at once, without a restart. The gateway expects an IPS panel (Nettigo MSP3526); similar ST7796 displays without IPS show inverted colours. Flashing the full firmware image over USB erases this setting too.
+
 ## What a restart keeps
 
 Devices, channels, local actions, the Lua script and the Zigbee network are stored in flash and survive any restart. Relay states, counters and thermostat settings are restored from Supla's saved channel states; the `Saved channel states` line in the [status panel](web-gui.md#general-information-and-status) tells you whether that worked.

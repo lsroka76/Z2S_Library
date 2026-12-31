@@ -119,6 +119,7 @@ static constexpr uint8_t TFT_DISP_FLAG_AUTO_HOME      = (1U << 2);
 static constexpr uint8_t TFT_DISP_FLAG_WAKE_ON_ALERT  = (1U << 3);
 static constexpr uint8_t TFT_DISP_FLAG_WAKE_TAP_PASS  = (1U << 4); // SLEEP tap also acts
 static constexpr uint8_t TFT_DISP_FLAG_NO_ANIM        = (1U << 5); // set = off, so older layouts have them on
+static constexpr uint8_t TFT_DISP_FLAG_INVERT         = (1U << 6); // for panels without IPS, which show a negative
 
 // ============================================================================
 // Binary Layout Structs (Naturally 4-Byte Aligned, Zero Hidden Padding)
