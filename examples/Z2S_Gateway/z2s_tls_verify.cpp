@@ -1,7 +1,5 @@
 #include "z2s_tls_verify.h"
 
-#if Z2S_ENABLE_LUA
-
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -25,7 +23,7 @@ Z2S_TlsVerifier::~Z2S_TlsVerifier() {
   delete _own;
 }
 
-bool Z2S_TlsVerifier::begin() {
+bool Z2S_TlsVerifier::begin(bool own_ca) {
   time_t local, utc;
   Z2S_Clock::now(local, utc);
   if (utc < MIN_VALID_TIME) {
@@ -34,6 +32,7 @@ bool Z2S_TlsVerifier::begin() {
   }
   _utc   = static_cast<uint32_t>(utc);
   _count = z2s_tls_roots::COUNT;
+  if (!own_ca) return true;
 
   size_t len = 0;
   char  *pem = Z2S_caLoad(len, &_error);
@@ -100,6 +99,11 @@ const char *Z2S_TlsVerifier::error() const {
   }
 }
 
+const uint8_t *Z2S_tlsRootBundle(size_t &len) {
+  len = sizeof(z2s_tls_roots::BUNDLE);
+  return z2s_tls_roots::BUNDLE;
+}
+
 /*****************************************************************************/
 
 Z2S_CaResult Z2S_caSave(const char *pem, size_t len, size_t *count) {
@@ -142,5 +146,3 @@ char *Z2S_caLoad(size_t &len, const char **error) {
   len = size;
   return pem;
 }
-
-#endif  // Z2S_ENABLE_LUA

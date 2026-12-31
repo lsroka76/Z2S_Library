@@ -12,10 +12,6 @@
 // CA file, if there is one. All RAM belongs to the object and to the TLS
 // client it is used with: nothing is allocated while no check runs.
 
-#include <Z2S_Lua_Config.h>
-
-#if Z2S_ENABLE_LUA
-
 #include <stddef.h>
 #include <stdint.h>
 
@@ -31,8 +27,8 @@ class Z2S_TlsVerifier : public bssl::CertStoreBase {
   Z2S_TlsVerifier &operator=(const Z2S_TlsVerifier &) = delete;
 
   // Reads the clock and the user's CA file. false: no check is possible,
-  // don't connect.
-  bool begin();
+  // don't connect. own_ca false: only the built-in roots count.
+  bool begin(bool own_ca = true);
 
   // The server's certificate was checked and is good
   bool passed() const { return _checked && _result == 0; }
@@ -65,6 +61,10 @@ class Z2S_TlsVerifier : public bssl::CertStoreBase {
   size_t                _count   = 0;
 };
 
+// The built-in roots for mbedTLS, in the format of esp_crt_bundle_set().
+// mbedTLS in the Arduino core doesn't look at the dates of a certificate.
+const uint8_t *Z2S_tlsRootBundle(size_t &len);
+
 /*****************************************************************************/
 // The user's own CA certificates: PEM text, one or more certificates
 
@@ -78,5 +78,3 @@ Z2S_CaResult Z2S_caSave(const char *pem, size_t len, size_t *count = nullptr);
 // The saved text, NUL-terminated (free() it). nullptr with len 0: there is
 // none; nullptr with *error set: it can't be read.
 char *Z2S_caLoad(size_t &len, const char **error);
-
-#endif  // Z2S_ENABLE_LUA
