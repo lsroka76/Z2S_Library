@@ -9227,7 +9227,8 @@ inline constexpr z2s_device_entity_t Z2S_DEVICES_LIST[] PROGMEM = {
   { .manufacturer_name = "RBE", .model_name = "Battery Powered Lights",
     .z2s_device_uid = 39005,
     .z2s_device_desc_id = Z2S_DEVICE_DESC_RELAY_BATTERY,
-    .z2s_device_endpoints_count = 1},
+    .z2s_device_endpoints_count = 1,
+    .z2s_device_endpoints = {{ 10, 0, 0, Z2S_DEVICE_DESC_RELAY_BATTERY }}},
 
   { .manufacturer_name = "_TZE204_umh2xkoc", .model_name = "TS0601",
     .z2s_device_uid = 40000,
