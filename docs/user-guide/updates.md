@@ -11,6 +11,8 @@ Open it with the `Gateway Update Center` button on the `Gateway` tab, or go to `
 - **Partition backup**: download the gateway's settings, files and Zigbee network to your computer; see [Backups and the Supla identity](backup-identity.md#make-a-backup).
 - **Allow updates from Supla Cloud (no backup)**: lets Supla Cloud offer firmware updates for the gateway. It's off on a new gateway, so turning it on is your agreement. Cloud updates skip the gateway's own backup step, so the Update Center is the safer route.
 
+From 1.9.88, the online update checks that it really talks to GitHub: the server's certificate must come from a certificate authority the gateway knows. If it doesn't, the gateway downloads nothing and says that the certificate is not trusted. This can also happen when GitHub changes its certificate authority. Then download the `update_only` file with your browser and use **Upload a file**; it doesn't need this check. `Check for updates` also needs the right date, which the gateway gets from the Supla server after it connects.
+
 Before an update starts, the Update Center asks whether to back up first: `Backup & Update` downloads the `nvs`, `spiffs` and `zb_storage` areas to your computer, then installs the update; `Update without Backup` skips that. Take the backup: it is the only way back if the gateway loses its settings or its Supla identity.
 
 <!-- TODO(vajera): describe the order and restarts of "Update all", and what to do if an

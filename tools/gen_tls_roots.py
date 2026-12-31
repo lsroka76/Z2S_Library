@@ -1,8 +1,12 @@
 #!/usr/bin/env python3
 """
 Generate examples/Z2S_Gateway/z2s_tls_roots.h: the root certificates that
-z2s.http({verify = true}) trusts, as constant BearSSL trust anchors (name and
-public key only, so they stay in flash and need no RAM).
+z2s.http({verify = true}) and the online update trust. Only names and public
+keys, constant, so they stay in flash and need no RAM.
+
+BUNDLE holds them in the format of ESP-IDF's esp_crt_bundle, for mbedTLS
+(z2s_version_info.cpp). ANCHORS are BearSSL trust anchors that
+point into the same bytes.
 
 Source: Mozilla's CA list from the Python package "certifi". ROOTS below picks
 the CAs that home automation services, clouds and Polish sites use.
@@ -16,11 +20,13 @@ ROOTS then, it is no longer trusted.
 """
 
 import os
+import struct
 import warnings
 
 import certifi
 from cryptography import x509
 from cryptography.hazmat.primitives.asymmetric import ec, rsa
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, "examples", "Z2S_Gateway", "z2s_tls_roots.h")
@@ -75,10 +81,9 @@ def int_bytes(n: int) -> bytes:
     return n.to_bytes((n.bit_length() + 7) // 8, "big")
 
 
-def c_bytes(name: str, data: bytes) -> str:
-    rows = [", ".join(f"0x{b:02x}" for b in data[i:i + 16])
-            for i in range(0, len(data), 16)]
-    return f"const uint8_t {name}[] = {{\n  " + ",\n  ".join(rows) + "};\n"
+def c_rows(data: bytes) -> str:
+    return "".join("  " + ", ".join(f"0x{b:02x}" for b in data[i:i + 16]) + ",\n"
+                   for i in range(0, len(data), 16))
 
 
 def main() -> None:
@@ -86,49 +91,67 @@ def main() -> None:
     with open(certifi.where(), "rb") as f:
         certs = x509.load_pem_x509_certificates(f.read())
 
-    arrays, anchors, size = [], [], 0
-    for k, (cn, ou) in enumerate(ROOTS):
+    found = []
+    for cn, ou in ROOTS:
         hits = [c for c in certs
                 if attr(c, x509.NameOID.COMMON_NAME) == cn and
                 (ou is None or attr(c, x509.NameOID.ORGANIZATIONAL_UNIT_NAME) == ou)]
         if len(hits) != 1:
             raise SystemExit(f"{cn} / {ou}: {len(hits)} certificates in Mozilla's list")
         cert = hits[0]
-        key = cert.public_key()
-        dn = cert.subject.public_bytes()
-        label = f"{ou or cn}, until {cert.not_valid_after_utc:%Y-%m-%d}"
-        arrays.append(f"// {label}\n" + c_bytes(f"DN{k}", dn))
-        size += len(dn)
-        dn_ref = f"{{(unsigned char *)DN{k}, sizeof(DN{k})}}"
+        found.append((cert.subject.public_bytes(),
+                      f"{ou or cn}, until {cert.not_valid_after_utc:%Y-%m-%d}",
+                      cert.public_key()))
+    found.sort(key=lambda r: r[0])   # esp_crt_bundle does a binary search by name
+
+    # u32 offset of every root; then per root: u16 name length, u16 key length,
+    # name, key (SubjectPublicKeyInfo), all little-endian
+    offset = 4 * len(found)
+    offsets, rows, anchors = [], [], []
+    for dn, label, key in found:
+        spki = key.public_bytes(Encoding.DER, PublicFormat.SubjectPublicKeyInfo)
+        entry = struct.pack("<HH", len(dn), len(spki)) + dn + spki
+        rows.append(f"  // {label}\n" + c_rows(entry))
+        offsets.append(offset)
+
+        def ref(part: bytes) -> str:
+            if spki.count(part) != 1 and part != dn:
+                raise SystemExit(f"{label}: unexpected key encoding")
+            at = 4 if part == dn else 4 + len(dn) + spki.index(part)
+            return f"(unsigned char *)BUNDLE + {offset + at}, {len(part)}"
+
         if isinstance(key, rsa.RSAPublicKey):
             pub = key.public_numbers()
             n, e = int_bytes(pub.n), int_bytes(pub.e)
-            # e right after n, in one array
-            arrays.append(c_bytes(f"N{k}", n + e))
-            size += len(n) + len(e)
+            if not spki.endswith(n + b"\x02" + bytes([len(e)]) + e):
+                raise SystemExit(f"{label}: unexpected key encoding")
+            e_at = offset + len(entry) - len(e)
             anchors.append(
-                f"  {{{dn_ref}, BR_X509_TA_CA, {{BR_KEYTYPE_RSA, {{.rsa = "
-                f"{{(unsigned char *)N{k}, {len(n)}, (unsigned char *)N{k} + {len(n)}, {len(e)}}}}}}}}},")
+                f"  {{{{{ref(dn)}}}, BR_X509_TA_CA, {{BR_KEYTYPE_RSA, {{.rsa = "
+                f"{{{ref(n)}, (unsigned char *)BUNDLE + {e_at}, {len(e)}}}}}}}}},")
         elif isinstance(key, ec.EllipticCurvePublicKey):
-            from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
             q = key.public_bytes(Encoding.X962, PublicFormat.UncompressedPoint)
-            arrays.append(c_bytes(f"Q{k}", q))
-            size += len(q)
             anchors.append(
-                f"  {{{dn_ref}, BR_X509_TA_CA, {{BR_KEYTYPE_EC, {{.ec = "
-                f"{{{CURVES[key.curve.name]}, (unsigned char *)Q{k}, sizeof(Q{k})}}}}}}}},")
+                f"  {{{{{ref(dn)}}}, BR_X509_TA_CA, {{BR_KEYTYPE_EC, {{.ec = "
+                f"{{{CURVES[key.curve.name]}, {ref(q)}}}}}}}}},")
         else:
-            raise SystemExit(f"{cn}: unknown key type")
+            raise SystemExit(f"{label}: unknown key type")
+        offset += len(entry)
 
-    size += len(anchors) * 32   # sizeof(br_x509_trust_anchor), 32-bit
+    size = offset + len(anchors) * 32   # sizeof(br_x509_trust_anchor), 32-bit
     with open(OUT, "w", encoding="utf-8", newline="\n") as f:
         f.write(
             "// Generated by tools/gen_tls_roots.py - do not edit.\n"
             f"// {len(anchors)} root certificates from Mozilla's list (certifi {certifi.__version__}),\n"
             f"// about {size} B of flash.\n"
             "// Only for z2s_tls_verify.cpp.\n\n#pragma once\n\n"
-            "namespace z2s_tls_roots {\n\n" + "\n".join(arrays) +
-            "\nconst br_x509_trust_anchor ANCHORS[] = {\n" + "\n".join(anchors) +
+            "namespace z2s_tls_roots {\n\n"
+            "// Format of ESP-IDF's esp_crt_bundle, sorted by name\n"
+            "alignas(4) const uint8_t BUNDLE[] = {\n"
+            "  // offsets\n" + c_rows(struct.pack(f"<{len(offsets)}I", *offsets)) +
+            "".join(rows) + "};\n\n"
+            "// The same roots for BearSSL\n"
+            "const br_x509_trust_anchor ANCHORS[] = {\n" + "\n".join(anchors) +
             f"\n}};\nconstexpr size_t COUNT = {len(anchors)};\n\n"
             "}  // namespace z2s_tls_roots\n")
     print(f"{OUT}: {len(anchors)} roots, about {size} B")

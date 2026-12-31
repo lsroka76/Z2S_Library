@@ -10,11 +10,13 @@
 #include <HTTPUpdate.h>
 #include <esp_ota_ops.h>
 #include <esp_heap_caps.h>
+#include <esp_crt_bundle.h>
 
 #include <SuplaDevice.h>
 #include <supla/device/sw_update.h>
 
 #include <Z2S_ssl_client.h>
+#include "z2s_tls_verify.h"
 
 #include <Z2S_Lua_Config.h>
 #if Z2S_ENABLE_LUA
@@ -269,6 +271,61 @@ bool Z2S_otaIsBusy() {
 // Network helpers - worker task only
 /*****************************************************************************/
 
+// Every connection to GitHub checks the server's certificate against the
+// built-in roots (z2s_tls_roots.h). If GitHub moves to a CA that is not
+// there, the online update stops working and says so; a firmware file can
+// still be uploaded by hand.
+//
+// mbedTLS client for HTTPClient / httpUpdate. It doesn't use
+// setCACertBundle():
+// - that links the Arduino core's own list of 150 roots (69 KB), which doesn't
+//   fit on a C6. Here only ESP-IDF's check is used, with our list.
+// - stop() forgets the attached list, also between the two hosts of a
+//   redirect, so the second connection would always fail.
+extern "C" int esp_crt_verify_callback(
+  void *buf, mbedtls_x509_crt *const crt, const int depth, uint32_t *const flags);
+
+class GitHubClient : public WiFiClientSecure {
+ public:
+  GitHubClient() { setHandshakeTimeout(10); }
+
+  int connect(const char *host, uint16_t port, int32_t timeout) override {
+    _use_ca_bundle = true;
+    sslclient->bundle_attach_cb = attachRoots;
+    const int ok = WiFiClientSecure::connect(host, port, timeout);
+    const int err = ok ? 0 : sslclient->last_error;
+    // unknown CA (esp_crt_bundle) or wrong host name
+    _refused = err == MBEDTLS_ERR_X509_FATAL_ERROR ||
+               err == MBEDTLS_ERR_X509_CERT_VERIFY_FAILED;
+    return ok;
+  }
+
+  // The last connect() failed because of the certificate
+  bool refused() const { return _refused; }
+
+ private:
+  static esp_err_t attachRoots(void *conf) {
+    size_t len;
+    const uint8_t *roots = Z2S_tlsRootBundle(len);
+    const esp_err_t err = esp_crt_bundle_set(roots, len);
+    if (err != ESP_OK) return -1;   // no connection without the check
+
+    // the handshake wants some CA; the roots themselves are in the callback.
+    // Only read, so const: 408 B of flash instead of RAM.
+    static const mbedtls_x509_crt no_ca = {};
+    auto *ssl_conf = static_cast<mbedtls_ssl_config *>(conf);
+    mbedtls_ssl_conf_authmode(ssl_conf, MBEDTLS_SSL_VERIFY_REQUIRED);
+    mbedtls_ssl_conf_ca_chain(ssl_conf, const_cast<mbedtls_x509_crt *>(&no_ca), nullptr);
+    mbedtls_ssl_conf_verify(ssl_conf, esp_crt_verify_callback, nullptr);
+    return ESP_OK;
+  }
+
+  bool _refused = false;
+};
+
+static constexpr const char CERT_REFUSED[] =
+  "GitHub's certificate not trusted - upload the firmware file instead";
+
 // GitHub answers /releases/latest with a 302 to /releases/tag/vX.Y.Z
 //
 // BearSSL (ESP_SSLClient, half duplex) instead of WiFiClientSecure: one
@@ -298,9 +355,16 @@ static bool fetchLatestGatewayTag(
     return false;
   }
 
+  Z2S_TlsVerifier verifier;
+  if (!verifier.begin(false)) {
+    snprintf(err, err_size, "Can't check GitHub's certificate: %s", verifier.error());
+    log_w("OTA check: %s", err);
+    return false;
+  }
+
   WiFiClient basic;
   ESP_SSLClient client;
-  client.setInsecure();
+  client.setCertStore(&verifier);
   client.setBufferSizes(GH_TLS_RX, 512);
   client.setDebugLevel(1);
   client.setClient(&basic);
@@ -309,12 +373,15 @@ static bool fetchLatestGatewayTag(
   if (!client.connect(GITHUB_HOST, 443)) {
     const size_t now_largest =
       heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-    if (!have_psram && now_largest < GH_TLS_NEED_BLOCK)
+    if (verifier.refused())
+      snprintf(err, err_size, "GitHub: %s - upload the firmware file", verifier.error());
+    else if (!have_psram && now_largest < GH_TLS_NEED_BLOCK)
       snprintf(err, err_size,
                "Not enough memory for the GitHub check (largest block %u B, need %u)",
                (unsigned)now_largest, (unsigned)GH_TLS_NEED_BLOCK);
     else
       snprintf(err, err_size, "GitHub connection failed");
+    log_w("OTA check: %s", err);
     client.stop();
     return false;
   }
@@ -401,9 +468,7 @@ static bool fetchLatestNcpTag(
   bool ok = false;
 
   {
-    WiFiClientSecure client;
-    client.setInsecure();
-    client.setHandshakeTimeout(10);
+    GitHubClient client;
 
     HTTPClient http;
     http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
@@ -430,9 +495,7 @@ static bool fetchLatestNcpTag(
 
   log_i("NCP manifest not available - asking GitHub API");
 
-  WiFiClientSecure client;
-  client.setInsecure();
-  client.setHandshakeTimeout(10);
+  GitHubClient client;
 
   HTTPClient http;
   http.setTimeout(8000);
@@ -458,7 +521,10 @@ static bool fetchLatestNcpTag(
       snprintf(err, err_size, "NCP: version not found in ncp-latest");
     }
   } else {
-    snprintf(err, err_size, "NCP: GitHub API HTTP %d", code);
+    if (client.refused())
+      snprintf(err, err_size, "NCP: GitHub's certificate not trusted");
+    else
+      snprintf(err, err_size, "NCP: GitHub API HTTP %d", code);
   }
 
   http.end();
@@ -543,9 +609,7 @@ static void doGatewayInstall() {
   if (lua_paused) log_i("Gateway OTA: Lua stopped, arena freed");
 #endif
 
-  WiFiClientSecure client;
-  client.setInsecure();
-  client.setHandshakeTimeout(10);
+  GitHubClient client;
 
   httpUpdate.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
   httpUpdate.rebootOnUpdate(false);
@@ -604,9 +668,12 @@ static void doGatewayInstall() {
       break;
 
     default:
-      snprintf(msg, sizeof(msg), "Gateway update failed (%d): %s",
-               httpUpdate.getLastError(),
-               httpUpdate.getLastErrorString().c_str());
+      if (client.refused())
+        strlcpy(msg, CERT_REFUSED, sizeof(msg));
+      else
+        snprintf(msg, sizeof(msg), "Gateway update failed (%d): %s",
+                 httpUpdate.getLastError(),
+                 httpUpdate.getLastErrorString().c_str());
       log_e("%s", msg);
       finishJob(OtaJobState::FAILED, msg);
       break;
@@ -640,9 +707,7 @@ static void doNcpInstall() {
 
   log_i("C6 NCP OTA from %s", url);
 
-  WiFiClientSecure client;
-  client.setInsecure();
-  client.setHandshakeTimeout(10);
+  GitHubClient client;
 
   HTTPClient http;
   http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
@@ -672,7 +737,10 @@ static void doNcpInstall() {
   int code = http.GET();
 
   if (code != HTTP_CODE_OK) {
-    snprintf(msg, sizeof(msg), "C6 NCP: download HTTP %d", code);
+    if (client.refused())
+      strlcpy(msg, CERT_REFUSED, sizeof(msg));
+    else
+      snprintf(msg, sizeof(msg), "C6 NCP: download HTTP %d", code);
   } else {
 
     int total = http.getSize();
@@ -799,6 +867,9 @@ static void otaWorkerTask(void *param) {
     case OtaJob::NCP_RESET: doNcpReset(); break;
     default:              finishJob(OtaJobState::FAILED, "Unknown job"); break;
   }
+
+  log_i("OTA worker: stack min %u",
+        (unsigned)(uxTaskGetStackHighWaterMark(nullptr) * sizeof(StackType_t)));
 
   s_worker = nullptr;
   s_worker_busy.store(false);

@@ -77,6 +77,7 @@ class IPAddress {
   bool operator==(const IPAddress &o) const { return memcmp(_a, o._a, 4) == 0; }
   bool operator!=(const IPAddress &o) const { return !(*this == o); }
   uint8_t operator[](int i) const { return _a[i]; }
+  int type() const { return 4; }
   String toString() const { char b[16]; snprintf(b, 16, "%u.%u.%u.%u", _a[0],_a[1],_a[2],_a[3]); return String(b); }
  private:
   uint8_t _a[4] = {0,0,0,0};
@@ -114,7 +115,22 @@ class Stream : public Print {
   void setTimeout(unsigned long ms) { _timeout = ms; }
   size_t readBytes(char *b, size_t n) { return readBytes((uint8_t *)b, n); }
   size_t readBytes(uint8_t *b, size_t n) { size_t k = 0; while (k < n) { int c = read(); if (c < 0) break; b[k++] = (uint8_t)c; } return k; }
+  bool find(const char *what) {
+    const size_t n = strlen(what);
+    size_t k = 0;
+    for (int c; k < n && (c = timedReadByte()) >= 0;) k = c == what[k] ? k + 1 : c == what[0];
+    return k == n;
+  }
+  size_t readBytesUntil(char end, char *b, size_t n) {
+    size_t k = 0;
+    for (int c; k < n && (c = timedReadByte()) >= 0 && c != end;) b[k++] = (char)c;
+    return k;
+  }
  protected:
+  int timedReadByte() {
+    for (unsigned long t = millis(); millis() - t < _timeout; delay(1)) { int c = read(); if (c >= 0) return c; }
+    return -1;
+  }
   unsigned long _timeout = 1000;
 };
 
