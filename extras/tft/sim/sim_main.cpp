@@ -301,11 +301,13 @@ void tftBridgeOnNetworkOpen(uint8_t) {}
 // ---------------------------------------------------------------------------
 static bool s_reload = false;
 
-bool tftDriverBegin(uint8_t, uint8_t) { return true; }
+bool tftDriverBegin(uint8_t, uint8_t, bool) { return true; }
 bool tftDriverIsRunning() { return true; }
 void tftDriverApplyBacklightPct(uint8_t pct) { g_backlight = pct; }
 static uint8_t s_rotation = 1;      // the picture itself is not turned here
 void tftDriverSetRotation(uint8_t r) { s_rotation = r; }
+static bool s_invert = false;       // nor are its colours
+void tftDriverSetInvert(bool invert) { s_invert = invert; }
 void tftMarkChannelDirty(uint8_t) {}
 void tftRequestLayoutReload() { s_reload = true; }
 void tftSetBacklightPct(uint8_t pct) { g_backlight = pct; }
@@ -396,6 +398,7 @@ static void run(uint32_t ms) {
         TftDisplaySettings d;
         tftConfigCopyDisplayOut(d);
         tftDriverSetRotation(d.rotation);
+        tftDriverSetInvert((d.flags & TFT_DISP_FLAG_INVERT) != 0);
         tftUiReloadLayout();
       }
       tftUiTick50ms();
@@ -1997,6 +2000,17 @@ static int configScreens(const char* dir, lv_display_t* disp) {
   expect("the next tap turns it back", s_rotation == 1 && g_log.size() == 2);
   tap(8 + 50, 32 + 21); tap(398, 32 + 21);
   expect("no button on the Info tab", g_log.size() == 2);
+
+  // "Invert colours" from the web editor, applied with the saved layout
+  expect("colours not inverted by default", !s_invert);
+  after = before;
+  after.display.flags |= TFT_DISP_FLAG_INVERT;
+  expect("a layout with inverted colours is saved", tftConfigCommit(after));
+  run(200);
+  expect("the colours are inverted", s_invert && s_rotation == 1);
+  expect("the old layout is saved again", tftConfigCommit(before));
+  run(200);
+  expect("the colours are back", !s_invert);
 
   // the gateway restarted into config mode
   g_log.clear();

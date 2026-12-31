@@ -253,6 +253,7 @@
 #define Z2S_DEVICE_DESC_RELAY                               0x4000
 #define Z2S_DEVICE_DESC_RELAY_1                             0x4001
 #define Z2S_DEVICE_DESC_RELAY_2                             0x4002
+#define Z2S_DEVICE_DESC_RELAY_BATTERY                       0x4005
 
 #define Z2S_DEVICE_DESC_LUMI_SWITCH                         0x4010
 #define Z2S_DEVICE_DESC_LUMI_DOUBLE_SWITCH                  0x4011
@@ -1229,6 +1230,7 @@ union {
 
 #define Z2S_REPORTING_SET_DESC_SONOFF_ONOFF_1                           0x0300
 #define Z2S_REPORTING_SET_DESC_ONOFF_300                                0x0301
+#define Z2S_REPORTING_SET_DESC_ONOFF_300_BATTERY_PERCENTAGE             0x0302
 
 #define Z2S_REPORTING_SET_DESC_ELECTRICAL_MEASUREMENT_1                 0x0400
 #define Z2S_REPORTING_SET_DESC_SHELLY_POWER_STRIP_EM                    0x0410
@@ -1697,6 +1699,24 @@ inline constexpr z2s_reporting_set_desc_t Z2S_REPORTING_SETS_DESC[] PROGMEM [[ma
     .z2s_min_interval_value = 0,
     .z2s_max_interval_value = 300,
     .z2s_delta_value_8 = 1,
+    .z2s_manufacturer_code = 0},
+
+  { .z2s_reporting_set_id = Z2S_REPORTING_SET_DESC_ONOFF_300_BATTERY_PERCENTAGE,
+    .z2s_cluster_id = ESP_ZB_ZCL_CLUSTER_ID_ON_OFF,
+    .z2s_attribute_id = ESP_ZB_ZCL_ATTR_ON_OFF_ON_OFF_ID,
+    .z2s_attribute_type = ESP_ZB_ZCL_ATTR_TYPE_BOOL,
+    .z2s_min_interval_value = 0,
+    .z2s_max_interval_value = 300,
+    .z2s_delta_value_8 = 1,
+    .z2s_manufacturer_code = 0},
+
+  { .z2s_reporting_set_id = Z2S_REPORTING_SET_DESC_ONOFF_300_BATTERY_PERCENTAGE,
+    .z2s_cluster_id = ESP_ZB_ZCL_CLUSTER_ID_POWER_CONFIG,
+    .z2s_attribute_id = ESP_ZB_ZCL_ATTR_POWER_CONFIG_BATTERY_PERCENTAGE_REMAINING_ID,
+    .z2s_attribute_type = ESP_ZB_ZCL_ATTR_TYPE_U8,
+    .z2s_min_interval_value = 3600,
+    .z2s_max_interval_value = 65000,
+    .z2s_delta_value_8 = 0,
     .z2s_manufacturer_code = 0},
 
   { .z2s_reporting_set_id = Z2S_REPORTING_SET_DESC_DEVELCO_RELAY_EM,
@@ -2570,6 +2590,14 @@ inline constexpr z2s_device_desc_t Z2S_DEVICES_DESC[] PROGMEM [[maybe_unused]] =
     .z2s_device_clusters_count = 0,
     .z2s_device_config_flags = 0x0
   },
+
+  {	.z2s_device_desc_id = Z2S_DEVICE_DESC_RELAY_BATTERY,
+    .z2s_device_clusters_count = 2,
+    .reporting_flags = Z2S_REPORTING_SET_FLAG_STANDARD, 
+    .z2s_reporting_set_id = Z2S_REPORTING_SET_DESC_ONOFF_300_BATTERY_PERCENTAGE,
+    .z2s_device_config_flags = 0x0,
+    .z2s_device_clusters = { ESP_ZB_ZCL_CLUSTER_ID_ON_OFF,
+                             ESP_ZB_ZCL_CLUSTER_ID_POWER_CONFIG }},
 
   {	.z2s_device_desc_id = Z2S_DEVICE_DESC_TUYA_RELAY,
     .z2s_device_clusters_count = 1,
@@ -9195,6 +9223,12 @@ inline constexpr z2s_device_entity_t Z2S_DEVICES_LIST[] PROGMEM = {
     .z2s_device_uid = 39000,
     .z2s_device_desc_id = Z2S_DEVICE_DESC_RELAY_1,
     .z2s_device_endpoints_count = 1},
+
+  { .manufacturer_name = "RBE", .model_name = "Battery Powered Lights",
+    .z2s_device_uid = 39005,
+    .z2s_device_desc_id = Z2S_DEVICE_DESC_RELAY_BATTERY,
+    .z2s_device_endpoints_count = 1,
+    .z2s_device_endpoints = {{ 10, 0, 0, Z2S_DEVICE_DESC_RELAY_BATTERY }}},
 
   { .manufacturer_name = "_TZE204_umh2xkoc", .model_name = "TS0601",
     .z2s_device_uid = 40000,

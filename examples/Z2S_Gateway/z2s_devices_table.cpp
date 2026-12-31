@@ -7810,6 +7810,7 @@ static uint8_t Z2S_addZ2SDeviceUnlocked(
       case Z2S_DEVICE_DESC_RELAY:
       case Z2S_DEVICE_DESC_RELAY_1: 
       case Z2S_DEVICE_DESC_RELAY_2:
+      case Z2S_DEVICE_DESC_RELAY_BATTERY:
       case Z2S_DEVICE_DESC_LUMI_SWITCH:
       case Z2S_DEVICE_DESC_TUYA_RELAY:
       case Z2S_DEVICE_DESC_TUYA_DP_RELAY:

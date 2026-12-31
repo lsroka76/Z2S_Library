@@ -115,7 +115,7 @@ public:
       cfg.offset_y         = 0;
       cfg.offset_rotation  = 0;
       cfg.readable         = false;
-      cfg.invert           = true;  // MSP3526 IPS panel: toggle to false if colors invert
+      cfg.invert           = true;  // MSP3526 IPS panel. Others: "Invert colours" in the web editor
       cfg.rgb_order        = false; // Toggle to true if Red and Blue are swapped
       cfg.dlen_16bit       = false;
       cfg.bus_shared       = false;

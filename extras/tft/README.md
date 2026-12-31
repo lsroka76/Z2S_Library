@@ -293,6 +293,8 @@ nothing. Simulator: `z2s_tft_sim <dir> nozb`.
   the highest level.
 * **Modals**: thermostat (arc, -/+ debounced 0.7 s, OFF / ON / AUTO) and slider
   (dimmer %, RGB colour %, shutter position, quick buttons).
+* **Invert colours** (web editor, off by default): for ST7796 panels without IPS, which show a
+  negative. Stored as a display flag, sent to the panel (INVON / INVOFF) at the start and on save.
 * **Animations** (`tft_ui_anim.cpp`): the bars of tiles, the slider and the thermostat arc glide
   to a new value (0.3 s), the alert banner slides in, icons of Lua blocks can pulse, blink or
   spin (`anim`), and weather images can show their weather (`anim = "weather"`: put together

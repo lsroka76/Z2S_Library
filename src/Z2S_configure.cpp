@@ -416,6 +416,20 @@ void Z2S_configureDeviceSpecificReporting(
         ESP_ZB_ZCL_ATTR_TYPE_8BIT_ENUM, 1, &write_mask);
     } break;
 
+    case Z2S_DEVICE_DESC_RELAY_BATTERY: {
+
+      // first battery level right after pairing, the report may take hours
+      zbGateway.sendAttributeRead(
+        device, ESP_ZB_ZCL_CLUSTER_ID_POWER_CONFIG,
+        ESP_ZB_ZCL_ATTR_POWER_CONFIG_BATTERY_PERCENTAGE_REMAINING_ID, false);
+
+      write_mask = 0xFF;
+      zbGateway.sendAttributeWrite(
+        device, ESP_ZB_ZCL_CLUSTER_ID_ON_OFF,
+        ESP_ZB_ZCL_ATTR_ON_OFF_START_UP_ON_OFF,
+        ESP_ZB_ZCL_ATTR_TYPE_8BIT_ENUM, 1, &write_mask);
+    } break;
+
     case Z2S_DEVICE_DESC_LIVARNO_DIMMER_SWITCH_FB20:
     case Z2S_DEVICE_DESC_LIVARNO_DIMMER_SWITCH_FB21: {
 
