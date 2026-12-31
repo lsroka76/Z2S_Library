@@ -8,6 +8,9 @@
 #include <freertos/FreeRTOS.h>
 #include <lwip/sockets.h>
 #include <mdns.h>
+#if defined(CONFIG_IDF_TARGET_ESP32S3)
+#include <esp_wifi.h>
+#endif
 
 #include <Z2S_log.h>
 #include <supla/network/network.h>
@@ -29,6 +32,10 @@ constexpr uint32_t OPEN_RETRY_MS      = 5000;
 constexpr uint8_t  NAMES              = 4;       // remembered mDNS names
 constexpr uint32_t NAME_TTL_MS        = 10UL * 60UL * 1000UL;
 constexpr uint32_t LOOKUP_MS          = 2000;
+constexpr uint8_t  FAST_SLOTS         = 4;       // different names on their way
+constexpr uint32_t FAST_MAX_AGE_MS    = 2500;    // longer than a lookup
+constexpr uint32_t FAST_NO_HOST_MS    = 5000;    // no new lookup of a missing name
+constexpr uint32_t FAST_AWAKE_MS      = 10000;
 
 // "name.local" -> length of "name"
 size_t bareNameLen(const char *to) {
@@ -208,6 +215,19 @@ Outgoing         *s_inbox[MAX_PENDING] = {};   // from other tasks, s_mux
 uint8_t           s_inbox_count = 0;           // s_mux
 uint8_t           s_waiting = 0;               // inbox + engine, s_mux
 uint32_t          s_open_ms = 0;
+uint32_t          s_fast_ms = 0;               // last FAST packet in or out, loop()
+
+// A FAST message on its way from Lua to loop()
+struct FastOut {
+  uint32_t ms;
+  char     to[TO_MAX + 1];
+  char     name[NAME_MAX_LEN + 1];
+  uint8_t  len;
+  uint8_t  payload[1];      // len bytes
+};
+FastOut          *s_fast[FAST_SLOTS] = {};     // s_mux
+char              s_fast_no_host[TO_MAX + 1] = {};   // s_mux
+uint32_t          s_fast_no_host_ms = 0;       // s_mux
 Z2S_LinkStatus    s_status = {};               // s_mux
 
 // Port with the handlers of the gateway
@@ -219,6 +239,10 @@ class CallbackPort : public LinkPort {
   Status command(uint32_t ip, const uint8_t sender[6], const uint8_t *data,
                  size_t len, uint32_t *extra) override {
     return s_command.received(ip, sender, data, len, extra);
+  }
+  void fast(uint32_t ip, const Message &m) override {
+    s_fast_ms = millis() | 1;
+    if (s_handlers.fast) s_handlers.fast(ip, m);
   }
   void finished(uint16_t id, Result r, uint32_t extra) override {
     if (id & 0x80) { s_command.finished(id, r, extra); return; }
@@ -280,11 +304,80 @@ void failAll() {
   }
 }
 
+void dropFast() {
+  FastOut *old[FAST_SLOTS];
+  taskENTER_CRITICAL(&s_mux);
+  memcpy(old, s_fast, sizeof(old));
+  memset(s_fast, 0, sizeof(s_fast));
+  s_fast_no_host[0] = '\0';
+  taskEXIT_CRITICAL(&s_mux);
+  for (auto *f : old) free(f);
+}
+
+void sendFastMessages() {
+  for (auto &slot : s_fast) {
+    char to[TO_MAX + 1];
+    taskENTER_CRITICAL(&s_mux);
+    const bool     used = slot != nullptr;
+    const uint32_t ms   = used ? slot->ms : 0;
+    if (used) strcpy(to, slot->to);
+    taskEXIT_CRITICAL(&s_mux);
+    if (!used) continue;
+
+    uint32_t ip = 0;
+    Port::Lookup l = Port::Lookup::FAILED;
+    const bool old = millis() - ms > FAST_MAX_AGE_MS;     // the network was down
+    if (!old) l = s_run->port.resolve(to, ip);
+    if (l == Port::Lookup::PENDING) continue;             // a newer one may replace it
+
+    // only this function empties a slot, and a slot keeps its 'to'
+    taskENTER_CRITICAL(&s_mux);
+    FastOut *f = slot;
+    slot = nullptr;
+    if (l == Port::Lookup::FAILED && !old) {
+      strcpy(s_fast_no_host, to);
+      s_fast_no_host_ms = millis();
+    }
+    taskEXIT_CRITICAL(&s_mux);
+    if (l == Port::Lookup::FOUND) {
+      s_run->engine.sendFast(ip, f->payload, f->len, millis());
+      s_fast_ms = millis() | 1;
+    }
+    free(f);
+  }
+}
+
+// With modem sleep the access point holds packets for a sleeping station until
+// a beacon, 100 ms and more. The S3 stays awake while FAST messages are in use.
+// Not on the C6: it shares its radio with Zigbee.
+void keepWifiAwake() {
+#if defined(CONFIG_IDF_TARGET_ESP32S3)
+  static bool           s_awake = false;
+  static wifi_ps_type_t s_before = WIFI_PS_MIN_MODEM;
+  static uint32_t       s_check_ms = 0;
+  const uint32_t now = millis();
+  const bool want = s_fast_ms && now - s_fast_ms < FAST_AWAKE_MS;
+  if (!want) s_fast_ms = 0;
+  if (want == s_awake && (!want || now - s_check_ms < 5000)) return;
+  s_check_ms = now;
+  wifi_ps_type_t ps;
+  if (esp_wifi_get_ps(&ps) != ESP_OK) return;
+  if (want) {                                  // again after a reconnect
+    if (!s_awake) s_before = ps;
+    if (ps != WIFI_PS_NONE && esp_wifi_set_ps(WIFI_PS_NONE) != ESP_OK) return;
+  } else {
+    esp_wifi_set_ps(s_before);
+  }
+  s_awake = want;
+#endif
+}
+
 void stop() {
   if (s_run) s_run->engine.clear();
   delete s_run;
   s_run = nullptr;
   failAll();
+  dropFast();
 }
 
 bool start() {
@@ -321,6 +414,7 @@ void Z2S_linkBegin(const Z2S_LinkCommandHandlers &handlers) {
 
 void Z2S_linkLoop() {
   if (!s_enabled) return;
+  keepWifiAwake();
 
   if (s_key_changed) {
     s_key_changed = false;
@@ -356,6 +450,7 @@ void Z2S_linkLoop() {
     s_run->engine.onPacket(ip, buf, n, millis());
   }
   s_run->engine.loop(millis());
+  sendFastMessages();
 
   taskENTER_CRITICAL(&s_mux);
   s_status.stats = s_run->engine.stats();
@@ -387,6 +482,41 @@ bool Z2S_linkSend(const char *to, const char *name, const Value &value,
   }
   taskEXIT_CRITICAL(&s_mux);
   if (*err) { free(o); return false; }
+  return true;
+}
+
+bool Z2S_linkSendFast(const char *to, const char *name, const Value &value,
+                      const char **err) {
+  *err = nullptr;
+  if (!s_enabled || !s_has_key) { *err = "no link key"; return false; }
+
+  uint8_t payload[PAYLOAD_MAX];
+  const size_t n = encodePayload(payload, GatewayMDNSLocalName, name, value);
+  if (!n || strlen(to) > TO_MAX) { *err = "message too long"; return false; }
+  auto *f = static_cast<FastOut *>(malloc(sizeof(FastOut) + n));
+  if (!f) { *err = "low memory"; return false; }
+  f->ms  = millis();
+  f->len = (uint8_t)n;
+  strcpy(f->to, to);
+  strcpy(f->name, name);
+  memcpy(f->payload, payload, n);
+
+  FastOut *old = nullptr;
+  FastOut **slot = nullptr;
+  taskENTER_CRITICAL(&s_mux);
+  if (strcmp(s_fast_no_host, to) == 0 && f->ms - s_fast_no_host_ms < FAST_NO_HOST_MS) {
+    *err = "gateway name not found";
+  } else {
+    for (auto &x : s_fast) {
+      if (!x) { if (!slot) slot = &x; continue; }
+      if (strcmp(x->to, to) == 0 && strcmp(x->name, name) == 0) { slot = &x; break; }
+    }
+    if (slot) { old = *slot; *slot = f; }
+    else *err = "busy";
+  }
+  taskEXIT_CRITICAL(&s_mux);
+  free(old);
+  if (*err) { free(f); return false; }
   return true;
 }
 

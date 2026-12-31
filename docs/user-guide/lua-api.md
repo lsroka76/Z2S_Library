@@ -40,6 +40,7 @@ Everything the gateway adds to Lua lives in the `z2s` table. Channel numbers (`c
 | [`z2s.storage.get(key [, default])`, `z2s.storage.set(key, value)`, `z2s.storage.save()`](#stored-values) (S3) | value; `true`, or `false, error`; `true` |
 | [`z2s.json.decode(text)`, `z2s.json.encode(value)`, `z2s.json.array([table])`](#json) (S3) | value, or `nil, error`; text, or `nil, error`; table |
 | [`z2s.send(to, name, value [, callback])`](#messages-between-gateways) | `true`, or `nil, error` |
+| [`z2s.send_fast(to, name, value)`](#fast-messages) | `true`, or `nil, error` |
 | [`z2s.on_message([name,] fn)`](#messages-between-gateways) | `true`, or `false, error` |
 | `print(...)` | Writes to the `Lua Console Output` and the gateway log |
 | `z2s.GATEWAY` | The gateway's own events channel (254) |
@@ -911,6 +912,38 @@ Good to know:
 - Messages are **signed, not encrypted**: without the key nobody can send or repeat one, but someone in your network can read them. Don't send passwords. Use a long, random key; the web GUI never shows a saved key again.
 - The gateways must be in the same network and able to reach each other on UDP port 1235. Guest networks and "client isolation" in the router block that. mDNS names don't work between separate networks (VLANs), IP addresses can.
 - Don't answer every message with a message that is answered again: two scripts can keep each other busy forever.
+
+### Fast messages
+
+```lua
+z2s.send_fast(to, name, value) -> true | nil, error
+```
+
+From 1.9.85, on both gateways. For values that change many times a second and where only the newest one matters: a position in a game for two players, a knob that is being turned. `to`, `name` and `value` are the same as for `z2s.send()`, and the other script gets the message with the same `z2s.on_message()`.
+
+| | `z2s.send()` | `z2s.send_fast()` |
+| --- | --- | --- |
+| Lost message | Sent again for about 5 seconds | Stays lost, the next one replaces it |
+| Several waiting | All arrive, in order | Only the newest of each `name` arrives, older ones are dropped |
+| Result | `callback(ok, err)` | None: `true` only means that it will be sent |
+
+```lua
+-- 10 times a second: position and direction in 6 bytes
+z2s.send_fast("upstairs", "ship", string.pack("<HHh", x, y, angle))
+```
+
+```lua
+z2s.on_message("ship", function(from, name, data, ip)
+  local x, y, angle = string.unpack("<HHh", data)
+end)
+```
+
+- **Send the whole state every time**, not only what changed: any message can get lost. The first one after a start is lost more often, because the two gateways have to agree on a session first.
+- For anything that must arrive, such as switching a light, use `z2s.send()`.
+- Use at most 4 different names at a time, otherwise it returns `nil, "busy"`. Up to 20 messages a second is a sensible limit (`z2s.after()` waits at least 50 ms).
+- An answer to the `ip` of a received message is better than a name, which has to be looked up again now and then.
+- `nil, "gateway name not found"` comes for 5 seconds after a failed lookup. Nothing tells you that a gateway with an IP address is off: let the other script send something back, and look at when it last came.
+- On an S3 the Wi-Fi power saving is off while fast messages are used, and for 10 seconds after. It would delay them by 100 ms and more. The gateway needs a little more power meanwhile. A C6 without an S3 keeps the power saving, because its Wi-Fi shares the radio with the devices, so messages to it take longer.
 
 ## Setting values
 

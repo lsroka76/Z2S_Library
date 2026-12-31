@@ -40,7 +40,7 @@ static lua_State *newVM(const std::string &src) {
   luaL_requiref(L, "_G", luaopen_base, 1); luaL_requiref(L, "string", luaopen_string, 1);
   luaL_requiref(L, "table", luaopen_table, 1); luaL_requiref(L, "math", luaopen_math, 1);
   lua_settop(L, 0);
-  static const luaL_Reg f[] = {{"send", Z2S_luaSend}, {"on_message", Z2S_luaOnMessage}, {"refuse", l_refuse},
+  static const luaL_Reg f[] = {{"send", Z2S_luaSend}, {"send_fast", Z2S_luaSendFast}, {"on_message", Z2S_luaOnMessage}, {"refuse", l_refuse},
                                {"setkey", l_setkey}, {"ms", l_ms}, {nullptr, nullptr}};
   luaL_newlib(L, f); lua_setglobal(L, "z2s");
   if (luaL_loadstring(L, src.c_str()) != LUA_OK) { printf("LUA ERROR %s\n", lua_tostring(L, -1)); exit(2); }

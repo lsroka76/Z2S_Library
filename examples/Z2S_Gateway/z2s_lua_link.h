@@ -1,6 +1,7 @@
 #pragma once
 
-// Lua side of the gateway link (z2s_link.cpp): z2s.send, z2s.on_message.
+// Lua side of the gateway link (z2s_link.cpp): z2s.send, z2s.send_fast,
+// z2s.on_message.
 
 #include <Z2S_Lua_Config.h>
 
@@ -11,6 +12,9 @@
 
 // z2s.send(to, name, value [, callback]) -> true | nil, err
 int Z2S_luaSend(lua_State* L);
+
+// z2s.send_fast(to, name, value) -> true | nil, err
+int Z2S_luaSendFast(lua_State* L);
 
 // z2s.on_message([name,] fn | nil) -> true | false, err
 int Z2S_luaOnMessage(lua_State* L);

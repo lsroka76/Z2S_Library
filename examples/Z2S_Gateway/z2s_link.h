@@ -1,8 +1,8 @@
 #pragma once
 
 // Gateway link: signed UDP messages between Z2S gateways on the local
-// network (protocol: z2s_link_core.h). Used by Lua (z2s.send and
-// z2s.on_message, z2s_lua_link.cpp) and by the channels of other gateways
+// network (protocol: z2s_link_core.h). Used by Lua (z2s.send, z2s.send_fast
+// and z2s.on_message, z2s_lua_link.cpp) and by the channels of other gateways
 // (z2s_remote_link.cpp).
 //
 // The link runs in loop(): it never waits for the network and has no task
@@ -21,6 +21,8 @@ struct Z2S_LinkHandlers {
   z2s_link::Status (*received)(uint32_t ip, const z2s_link::Message &m);
   // Final result of the message that Z2S_linkSend() got this id for
   void (*finished)(uint16_t id, z2s_link::Result r);
+  // A message of Z2S_linkSendFast()
+  void (*fast)(uint32_t ip, const z2s_link::Message &m);
 };
 
 // The same for channel commands
@@ -44,6 +46,12 @@ void Z2S_linkLoop();
 // False with *err set: no key, too many waiting, no memory, bad argument.
 bool Z2S_linkSend(const char *to, const char *name, const z2s_link::Value &value,
                   uint16_t id, const char **err);
+
+// Any task. Sends a value of which only the newest matters: one packet, no
+// answer, no retry. One that still waits for loop() is replaced by the next
+// with the same 'to' and 'name'. False with *err set, as above.
+bool Z2S_linkSendFast(const char *to, const char *name, const z2s_link::Value &value,
+                      const char **err);
 
 // loop() only. Queues a channel command; bit 7 of 'id' must be set. False:
 // the link is not open or too many are waiting.

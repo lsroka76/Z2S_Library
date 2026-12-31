@@ -207,6 +207,9 @@ z2s.json.decode(text) -> value | nil, err; z2s.json.encode(value) -> text | nil,
 z2s.send(to, name, value [, cb(ok, err)]) -> true | nil, err   message to another Z2S gateway in
   the local network; to = IP or mDNS name, name 1..31 B, value number/string (128 B)/bool/nil.
   Not stored when it can't be delivered: send states, and repeat important ones. Max 8 waiting.
+z2s.send_fast(to, name, value) -> true | nil, err   (1.9.85+ on both) one packet, no retry, no callback, only
+  the newest per name arrives, at the same z2s.on_message. For state sent 5..20 times/s (games): always send the
+  whole state, string.pack saves bytes. Max 4 names waiting. Not for commands that must arrive.
 z2s.on_message([name,] fn(from, name, value, ip)) -> true | false, err   messages from other
   gateways; needs the same link key on all of them (Gateway tab). Answer with z2s.send(ip, ...).
 z2s.set_brightness(ch, pct)   dimmer, RGBCCT (white part) or Local PWM, 0..100
