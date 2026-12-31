@@ -93,4 +93,4 @@ echo "== transport (sim)"
 echo "== Lua API (luasim)"
 "$W/luasim" 18080 18443
 echo "== big answers (bigsim)"
-"$W/bigsim" 18080 18443 18445
+"$W/bigsim" 18080 18443 18445 18450 18453

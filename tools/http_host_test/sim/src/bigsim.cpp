@@ -6,7 +6,13 @@
 #include "z2s_lua_http.h"
 #include "z2s_lua_engine.h"
 #include "z2s_lua_data.h"
+#include "z2s_lua_library.h"
+#include "z2s_secrets.h"
+#include "z2s_tls_verify.h"
+#include <z2s_little_fs.h>
 #include <Z2S_custom_actions_events.h>
+#include <fstream>
+#include <sstream>
 #include <string>
 extern "C" size_t __sanitizer_get_current_allocated_bytes(void);
 
@@ -80,6 +86,174 @@ static lua_State *newVM() {
   return L;
 }
 
+
+static std::string readFile(const char *name) {
+  std::ifstream f(name);
+  std::stringstream s;
+  s << f.rdbuf();
+  return s.str();
+}
+
+static bool has(const char *text) { return g_files["lua_keys.z2s"].find(text) != std::string::npos; }
+
+// {{name}} in the body and save = {...}: OAuth tokens that the script never sees
+static void tokens(lua_State *L, const std::string &T, const std::string &B) {
+  const std::string ca = readFile("ca.crt");
+  CHECK(Z2S_caSave(ca.c_str(), ca.size()) == Z2S_CaResult::OK);
+  CHECK(!Z2S_secretSave("id", "localhost", "me") && !Z2S_secretSave("sec", "localhost", "s\"e\\c&r=t"));
+  CHECK(!Z2S_secretSave("acc", "localhost", "-") && !Z2S_secretSave("ref", "localhost", "R0"));
+  CHECK(!Z2S_secretSave("other", "other.example", "OTHER"));
+  CHECK(runLua(L, ("T='" + T + "' B='" + B + "'").c_str()));
+  CHECK(runLua(L, R"(
+    JS = {["Content-Type"] = "application/json; charset=utf-8"}
+    BODY = '{"client_id":"{{id}}","client_secret":"{{sec}}","refresh_token":"{{ref}}"}'
+    function req(how, t)
+      R = nil
+      local q = {url = T .. "/token" .. (how and "?" .. how or ""), headers = JS, body = BODY,
+                 save = {access_token = "acc", refresh_token = "ref"},
+                 json = {"expires_in", "error", "*.x"}}
+      q.json[3] = nil
+      for k, v in pairs(t or {}) do q[k] = v if v == 0 then q[k] = nil end end
+      assert(z2s.http(q, function(r) R = r end))
+    end
+    -- nothing in r may have a token
+    function clean(t)
+      for k, v in pairs(t or R) do
+        if type(v) == "table" then clean(v)
+        else assert(not tostring(v):find("^[AR]%d") and not tostring(v):find("NEW"), tostring(k) .. "=" .. tostring(v)) end
+      end
+      assert(R.body == nil)
+    end
+  )"));
+  auto run = [&](const char *code, const char *check) {
+    CHECK(runLua(L, code));
+    CHECK(pump(L, 35000, 1) == 1);
+    const bool ok = runLua(L, check);
+    if (!ok) runLua(L, "print(R.status, R.err, R.saved)");
+    CHECK(ok);
+    CHECK(runLua(L, "clean()"));
+  };
+  const char *GOOD = "assert(R.ok and R.saved == true and not R.err and R.values.expires_in == 7200, R.err)";
+
+  run("req()", GOOD);
+  CHECK(has("acc\tlocalhost\tA1\n") && has("ref\tlocalhost\tR1\n") && has("other\tother.example\tOTHER\n"));
+  CHECK(g_files.size() == 2);
+  // the new access token works in a header, the refresh token once more
+  run("z2s.http({url=T..'/whoami', headers={Authorization='Bearer {{acc}}'}, json='x'}, function(r) R=r end)",
+      "assert(R.status == 200 and R.saved == nil, R.status)");
+  run("req()", GOOD);
+  CHECK(has("\tA2\n") && has("\tR2\n") && !has("R1"));
+  // a server with 16 KB TLS records only: no second try needed, big answer
+  run("req('pad', {url = B .. '/token?pad'})", GOOD);
+  CHECK(has("\tR90\n"));
+  run("z2s.http(T .. '/token?sync', function(r) R=r R.body=nil end)", "assert(R.status == 200)");
+  // a form body
+  run("req(nil, {headers={['content-type']='application/x-www-form-urlencoded'}, "
+      "body='client_id={{id}}&client_secret={{sec}}&refresh_token={{ref}}'})", GOOD);
+  CHECK(has("\tR4\n"));
+  // fields inside lists; other ways to the same text give nothing
+  run("req('nested', {save={['data.tokens.0']='acc', ['data.tokens.1']='ref'}, "
+      "json={'expires_in','data.tokens','copy','data.tokens.01','data.tokens.*'}})",
+      "assert(R.saved and R.values.expires_in == 7200 and R.values.copy == nil and R.values['data.tokens.01'] == nil"
+      " and R.values['data.tokens'][1] == false and #R.values['data.tokens.*'] == 2, R.err)");
+  CHECK(has("\tA5\n") && has("\tR5\n"));
+  // without json
+  run("req(nil, {json=0})", "assert(R.ok and R.saved and R.values == nil, R.err)");
+  // longest value
+  run("req('long')", GOOD);
+  run("req()", GOOD);
+  CHECK(has("\tR8\n"));
+
+  // wrong answers: the keys stay as they are, no write
+  const std::string before = g_files["lua_keys.z2s"];
+  const int writes = g_fs_writes;
+  for (const char *how : {"part", "number", "bad", "nul", "toolong", "empty"})
+    run((std::string("req('") + how + "')").c_str(),
+        "assert(R.saved == false and not R.ok and R.status == 200 and R.values.expires_in == 7200"
+        " and R.err == 'save: no usable text in refresh_token', R.err)");
+  run("req('err', {json={'expires_in','access_token.x'}})", "assert(R.status == 500 and R.saved == false and not R.ok)");
+  run("req('html')", "assert(R.saved == false and not R.ok and R.err:find('not JSON'), R.err)");
+  run("req('cut')", "assert(R.saved == false and not R.ok and R.err:find('end of the body'), R.err)");
+  run("req('redir')", "assert(R.saved == false and R.status == 303 and not R.ok)");
+  run("req(nil, {body='{\"client_secret\":\"x\"}'})",
+      "assert(R.status == 401 and R.saved == false and R.values.error == 'invalid_client')");
+  // refused before sending: the refresh token is still good after all of these
+  run("req(nil, {save={access_token='acc', refresh_token='nokey'}})", "assert(R.status == 0 and R.err == 'key: nokey is not stored', R.err)");
+  run("req(nil, {save={access_token='acc', refresh_token='other'}})", "assert(R.status == 0 and R.err == 'key: other is for another host', R.err)");
+  run("req(nil, {body='{{nokey}}'})", "assert(R.status == 0 and R.err == 'key: nokey is not stored', R.err)");
+  run("req(nil, {body='{{other}}'})", "assert(R.status == 0 and R.err == 'key: other is for another host', R.err)");
+  run("req(nil, {json={'expires_in.0'}, save={['expires_in.a']='acc'}})", "assert(R.status == 0 and R.err:find('fit together'), R.err)");
+  g_fs_free = 8192;
+  run("req()", "assert(R.status == 0 and R.err:find('file system is full'), R.err)");
+  g_fs_free = 1 << 20;
+  g_fake_largest = 12000;
+  run("req()", "assert(R.status == 0 and R.saved == false and R.err:find('low memory'), R.err)");
+  g_fake_largest = 100000;
+  g_fake_psram = 200000;
+  run("req()", "assert(R.status == 0 and R.err == 'save: low memory', R.err)");
+  g_fake_psram = 5 << 20;
+  CHECK(g_files["lua_keys.z2s"] == before && g_fs_writes == writes);
+
+  // the flash refuses: the new tokens are used from RAM and written later
+  g_fs_refuse = 1;                                    // the second try works
+  run("req()", GOOD);
+  CHECK(has("\tR9\n"));
+  g_fs_garble = 1;                                    // read back and written again
+  run("req()", GOOD);
+  CHECK(has("\tR10\n"));
+  g_fs_refuse = 1000;
+  run("req()", "assert(R.saved == false and not R.ok and R.err:find('only in RAM') and R.values.expires_in == 7200, R.err)");
+  CHECK(has("\tR10\n"));
+  run("z2s.http({url=T..'/whoami', headers={Authorization='Bearer {{acc}}'}, json='x'}, function(r) R=r end)", "assert(R.status == 200)");
+  run("req()", "assert(R.saved == false and R.err:find('only in RAM'), R.err)");   // from RAM, again to RAM
+  CHECK(has("\tR10\n"));
+  g_fs_refuse = 0;
+  Z2S_secretsFlush();
+  CHECK(has("\tA12\n") && has("\tR12\n"));
+  g_fs_refuse = 1000;
+  run("req()", "assert(not R.saved)");
+  g_fs_refuse = 0;
+  CHECK(!Z2S_secretSave("id", "localhost", "me2"));   // a change in the GUI takes them along
+  CHECK(has("\tR13\n") && has("\tme2\n"));
+  run("req()", GOOD);
+  CHECK(has("\tR14\n"));
+
+  // the script is reloaded while the server answers: the tokens are stored anyway
+  CHECK(runLua(L, "req()"));
+  Z2S_httpNewGeneration();
+  delay(1500);
+  Z2S_LuaEvent ev;
+  while (Z2S_LuaEngine::instance().takeEvent(ev)) {}
+  CHECK(has("\tR15\n") || has("\tR14\n"));            // R14: it had not started yet
+  run("req()", GOOD);
+
+  // argument errors
+  CHECK(runLua(L, R"(
+    local function no(t, want)
+      local q = {url = T .. "/token", headers = JS, body = BODY}
+      for k, v in pairs(t) do q[k] = v end
+      local ok, e = pcall(z2s.http, q)
+      assert(not ok and e:find(want, 1, true), tostring(e))
+    end
+    local S = {access_token = "acc"}
+    no({save = "acc"}, "must be a table") no({save = {}}, "empty")
+    no({save = S, keep_body = true}, "keep_body")
+    no({save = S, json = "access_token"}, "is saved")
+    no({save = {access_token = 5}}, "name of a stored key") no({save = {access_token = "a b"}}, "name of a stored key")
+    no({save = {"acc"}}, "bad field") no({save = {["a.*"] = "acc"}}, "bad field")
+    no({save = {a = "acc", b = "acc"}}, "twice")
+    no({save = {a = "a", b = "b", c = "c", d = "d", e = "e"}}, "at most 4")
+    no({save = S, url = P .. "/token", body = "x"}, "https://")
+    no({headers = {["Content-Type"] = "text/plain"}}, "Content-Type")
+    no({headers = {}}, "Content-Type")
+  )"));
+  // http:// or no name in it: the body is sent as it is
+  CHECK(runLua(L, "z2s.http({url=P..'/echo', body='{{id}}', json='body'}, function(r) R=r end)"));
+  CHECK(pump(L, 5000, 1) == 1);
+  CHECK(runLua(L, "assert(R.values.body == '{{id}}', R.values.body)"));
+
+  CHECK(!Z2S_secretDelete(nullptr) && Z2S_caSave("", 0) == Z2S_CaResult::OK && g_files.empty());
+}
 
 int main(int, char **argv) {
   const std::string P = std::string("http://127.0.0.1:") + argv[1];
@@ -173,6 +347,8 @@ int main(int, char **argv) {
   CHECK(runLua(L, "assert(not R.ok and R.err == 'json: response larger than 49152 B' and #R2.body == 16384, R.err)"));
   CHECK(runLua(L, "local ok, e = pcall(z2s.http, {url=P, json=MANY}) assert(not ok and e:find('1..16 paths', 1, true), e)"));
   Z2S_LuaEngine::small = false;
+
+  tokens(L, std::string("https://localhost:") + argv[4], std::string("https://localhost:") + argv[5]);
 
   lua_close(L);
   Z2S_httpNewGeneration();

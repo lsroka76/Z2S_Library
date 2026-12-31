@@ -11,10 +11,11 @@
 
 /*****************************************************************************/
 // z2s.http(url | {url=, method=, headers=, body=, timeout=, json=, keep_body=,
-//           max_body=, json_null=}, [callback]) -> id | nil, err
+//           max_body=, json_null=, save=}, [callback]) -> id | nil, err
 //
 // Queues the request and returns at once; callback(r) runs later as an
-// event with r = {id, status, ok, err, body, truncated, body_total, values, ms, tls}.
+// event with r = {id, status, ok, err, body, truncated, body_total, values, ms, tls,
+// saved}.
 // See docs/user-guide/lua-api.md.
 
 namespace {
@@ -26,6 +27,52 @@ constexpr const char* HTTP_BOX_MT = "z2s.http_box";
 
 constexpr size_t HTTP_SCRATCH = Z2S_HTTP_HEADERS_MAX +
                                 Z2S_HTTP_MAX_PATHS * z2s_http::JSON_PATH_MAX;
+#if Z2S_HTTP_BIG
+constexpr size_t SAVE_SCRATCH = z2s_secrets::SAVE_MAX *
+                                (z2s_http::JSON_PATH_MAX + z2s_secrets::NAME_MAX_LEN + 1);
+
+// save = {["path in the answer"] = "key"} at the top of the stack -> pairs
+// "path\0key\0" in spec. paths: the json paths, which must not ask for the same.
+void readSave(lua_State* L, Z2S_HttpSpec& spec) {
+  if (!lua_istable(L, -1))
+    luaL_error(L, "z2s.http: save must be a table {field = \"key\"}");
+  if (spec.keep_body) luaL_error(L, "z2s.http: save and keep_body don't go together");
+  const int t = lua_gettop(L);
+  char* buf = static_cast<char*>(lua_newuserdatauv(L, SAVE_SCRATCH, 0));   // freed by the GC
+  size_t len = 0;
+  lua_pushnil(L);
+  while (lua_next(L, t) != 0) {
+    size_t pl = 0, nl = 0;
+    const char* path = lua_type(L, -2) == LUA_TSTRING ? lua_tolstring(L, -2, &pl) : "";
+    const char* name = lua_type(L, -1) == LUA_TSTRING ? lua_tolstring(L, -1, &nl) : "";
+    if (strlen(path) != pl || !z2s_http::jsonPathOk(path) || z2s_http::jsonStar(path))
+      luaL_error(L, "z2s.http: save: bad field '%s'", path);
+    if (!z2s_secrets::nameOk(name, nl))
+      luaL_error(L, "z2s.http: save: '%s' needs the name of a stored key", path);
+    if (spec.nsave >= z2s_secrets::SAVE_MAX)
+      luaL_error(L, "z2s.http: save: at most %d fields", (int)z2s_secrets::SAVE_MAX);
+    const char* p = buf;
+    for (uint8_t k = 0; k < spec.nsave; k++) {
+      p += strlen(p) + 1;
+      if (!strcmp(p, name)) luaL_error(L, "z2s.http: save: key '%s' twice", name);
+      p += strlen(p) + 1;
+    }
+    p = spec.paths;
+    for (uint8_t k = 0; k < spec.npaths; k++) {
+      if (!strcmp(p, path))
+        luaL_error(L, "z2s.http: '%s' is saved, so the script can't read it with json", path);
+      p += strlen(p) + 1;
+    }
+    memcpy(buf + len, path, pl + 1); len += pl + 1;
+    memcpy(buf + len, name, nl + 1); len += nl + 1;
+    spec.nsave++;
+    lua_pop(L, 1);
+  }
+  if (!spec.nsave) luaL_error(L, "z2s.http: save is empty");
+  spec.save     = buf;                        // stays on the stack
+  spec.save_len = len;
+}
+#endif
 
 // The id -> callback table, created on first use; left on the stack
 void pushHttpCallbacks(lua_State* L) {
@@ -188,6 +235,16 @@ int Z2S_luaHttp(lua_State* L) {
       return luaL_error(L, "z2s.http: json must be a path or a list of paths");
     }
     lua_pop(L, 1);
+#if Z2S_HTTP_BIG
+    if (lua_getfield(L, 1, "save") != LUA_TNIL) {
+      readSave(L, spec);
+      // an answer that comes too late is a lost token: wait as long as possible
+      if (lua_getfield(L, 1, "timeout") == LUA_TNIL) spec.timeout_s = Z2S_HTTP_TIMEOUT_MAX_S;
+      lua_pop(L, 1);
+    } else {
+      lua_pop(L, 1);
+    }
+#endif
     (void)scratch_idx;
   }
 
@@ -203,6 +260,14 @@ int Z2S_luaHttp(lua_State* L) {
     if (!u.tls && (z2s_secrets::hasPlaceholder(spec.url, strlen(spec.url)) ||
                    z2s_secrets::hasPlaceholder(spec.headers, spec.headers_len)))
       return luaL_error(L, "z2s.http: a stored key needs an https:// URL");
+#if Z2S_HTTP_BIG
+    if (spec.nsave && !u.tls)
+      return luaL_error(L, "z2s.http: save needs an https:// URL");
+    if (u.tls && z2s_secrets::hasPlaceholder(spec.body, spec.body_len) &&
+        z2s_secrets::bodyEnc(spec.headers, spec.headers_len) == z2s_secrets::Enc::RAW)
+      return luaL_error(L, "z2s.http: a stored key in the body needs the Content-Type header "
+                           "application/json or application/x-www-form-urlencoded");
+#endif
     if (spec.verify && !u.tls)
       return luaL_error(L, "z2s.http: verify needs an https:// URL");
   }
@@ -297,6 +362,7 @@ bool Z2S_luaHttpDispatch(lua_State* L, uint8_t id, Z2S_HttpResult** result) {
   lua_pushboolean(L, r->tls);       lua_setfield(L, -2, "tls");
 #if Z2S_HTTP_BIG
   lua_pushinteger(L, (lua_Integer)r->body_total); lua_setfield(L, -2, "body_total");
+  if (r->save_asked) { lua_pushboolean(L, r->saved); lua_setfield(L, -2, "saved"); }
 #endif
   if (r->body) {
     if (pushBody(L, r)) {

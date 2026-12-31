@@ -505,6 +505,12 @@ class BodyBuffer : public BodySink {
   size_t total() const { return _total; }     // bytes received, also past cap
   bool truncated() const { return _truncated; }
   bool oom() const { return _oom; }
+  // overwrites what was received
+  void wipe() {
+    volatile char *v = _buf;
+    for (size_t i = 0; i < _len; i++) v[i] = 0;
+    _len = 0;
+  }
   // hands the buffer over (caller frees)
   char *release() { char *b = _buf; _buf = nullptr; _len = _alloc = 0; return b; }
 

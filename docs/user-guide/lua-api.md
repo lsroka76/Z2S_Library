@@ -639,7 +639,8 @@ Sends an HTTP or HTTPS request and returns at once with the request's id. When t
 | `keep_body` | With `json`: also return the raw body. |
 | `max_body` | S3 with 8 MB of PSRAM: accept a bigger answer, in bytes. With `json` up to 786432 (768 KB, default 48 KB), for `r.body` up to 65536 (64 KB, default 16 KB). See [Big answers](#big-answers). From 1.9.75. |
 | `json_null` | S3, with `json`: `true` puts [`z2s.json.null`](#json) instead of `false` into a list where a value is missing, so that you can tell it from a real `false`. See [False or no data](#false-or-no-data). From 1.9.76. |
-| `timeout` | Seconds for the whole request, 1–30 (default 10). |
+| `timeout` | Seconds for the whole request, 1–30 (default 10, with `save` 30). |
+| `save` | S3: store texts of a JSON answer as [stored keys](#tokens-that-change-oauth), without showing them to the script, e.g. `{access_token = "se_access"}`. From 1.9.87. |
 | `verify` | `true`: check the server's certificate and host name, see [Checking the server's certificate](#checking-the-servers-certificate). Default `false`. From 1.9.67; older firmware ignores it and checks nothing. |
 
 The callback gets one table:
@@ -648,7 +649,8 @@ The callback gets one table:
 | --- | --- |
 | `r.ok` | `true` for an HTTP 2xx answer with no error. |
 | `r.status` | HTTP status code, `0` if there was no answer. |
-| `r.err` | Error text, or `nil`: `"timeout"`, `"no Wi-Fi"`, `"connect to host:port failed"`, `"TLS handshake with host failed"`, `"TLS handshake with host timed out (N s)"`, `"low memory (...)"`, `"json: ..."`, `"bad response: ..."`, `"verify: ..."`, `"key: ..."`. |
+| `r.err` | Error text, or `nil`: `"timeout"`, `"no Wi-Fi"`, `"connect to host:port failed"`, `"TLS handshake with host failed"`, `"TLS handshake with host timed out (N s)"`, `"low memory (...)"`, `"json: ..."`, `"bad response: ..."`, `"verify: ..."`, `"key: ..."`, `"save: ..."`. |
+| `r.saved` | Only with `save`: `true` when all the keys are in the flash (the gateway has read them back), otherwise `false`. |
 | `r.values` | With `json`: table of path → value (number, string, boolean, or a list). A missing value, `null` or an object gives `nil`. A path to an array gives a Lua list, counted from 1: `r.values["hourly.temperature_2m"][1]`. A `null`, object or array inside the list, and a field an element does not have, becomes `false` (or `z2s.json.null` with `json_null`), so the positions stay right. Longer lists are cut at 1024 elements (S3 with 8 MB of PSRAM; 384 with 2 MB and before firmware 1.9.75) or 64 (C6), texts at 512 bytes (S3) or 256 (C6). |
 | `r.body` | The body (not with `json` unless `keep_body`). Up to 2 KB (C6) or 16 KB (S3, more with `max_body`). If the Lua memory has no free block that big (C6 with a full arena), `r.body` is `nil`, `r.ok` is `false` and `r.err` says "low Lua memory: body (N B) dropped". On C6 prefer `json` paths: their values are small. |
 | `r.truncated` | `true` if the body was longer than that. |
@@ -769,7 +771,7 @@ With `verify = true` the gateway sends nothing until it has checked that the cer
 
 ### Keys and tokens outside the script
 
-Keep tokens and API keys out of the script. At the bottom of the `Lua` tab open `HTTPS: stored keys and tokens`, enter a name, the host the key is for and the key itself, and click `Save key`. In the script write the name in double braces, in a header or in the URL:
+Keep tokens and API keys out of the script. At the bottom of the `Lua` tab open `HTTPS: stored keys and tokens`, enter a name, the host the key is for and the key itself, and click `Save key`. In the script write the name in double braces, in a header, in the URL or (S3, from 1.9.87) in the body:
 
 ```lua
 z2s.http({url = "https://svr1.supla.org/api/v3/channels/123?include=state",
@@ -780,12 +782,44 @@ end)
 
 - The gateway puts the key in when it sends the request. The script can't read it, and the GUI and the log never show it.
 - A key is only sent to its own host, and always with the certificate check, also without `verify = true`. An `http://` URL raises an error.
-- In a URL the key is percent-encoded for you. `{{name}}` in `body` is not replaced.
-- Errors: `key: supla is not stored`, `key: supla is for another host`, `key: can't read the stored keys`.
-- Up to 8 keys of up to 512 characters, 4 KB together. To change a key or its host, save it again under the same name.
+- In a URL the key is percent-encoded for you.
+- **In `body`** (S3, from 1.9.87, `https://` only) the gateway needs the header `Content-Type`: with `application/json` it writes the key as a part of a JSON text, with `application/x-www-form-urlencoded` percent-encoded. With another type or none, `z2s.http()` raises an error. On a C6, in older firmware and with an `http://` URL, `{{name}}` in `body` is sent as it is.
+- Errors: `key: supla is not stored`, `key: supla is for another host`, `key: can't read the stored keys`, `key: body too long` (10 KB with the keys in it).
+- Up to 8 keys of up to 512 characters, 4 KB together (S3 from 1.9.87: 5 KB, enough for 8 keys of any length). To change a key or its host, save it again under the same name.
 - **The file with the keys is not encrypted.** A partition backup contains it, and so does the gateway's flash. Don't share a backup, use a token with only the rights the script needs, and delete the token at the service if the gateway gets lost.
 - Set a [gateway password](web-gui.md) too: without one, anyone in your network can change the script.
 - From 1.9.67. Older firmware would send the text `{{supla}}` itself.
+
+### Tokens that change (OAuth)
+
+Services with OAuth 2.0 give an access token for an hour or two, and a refresh token to get the next one. Often the refresh token works only once, and the answer has a new one. With `save` the gateway stores both without showing them to the script. S3 only, from 1.9.87.
+
+First store four keys on the `Lua` tab, all for the host of the token address: the client ID, the client secret, the first refresh token, and the access token (any text will do for now, e.g. `-`). Then:
+
+```lua
+z2s.http({url = "https://api.example.com/oauth2/token",
+          headers = {["Content-Type"] = "application/json"},
+          body = z2s.json.encode({grant_type = "refresh_token", client_id = "{{se_id}}",
+                                  client_secret = "{{se_secret}}", refresh_token = "{{se_refresh}}"}),
+          save = {access_token = "se_access", refresh_token = "se_refresh"},
+          json = {"expires_in", "error"}}, function(r)
+  if r.saved then print("new tokens for " .. r.values["expires_in"] .. " s")
+  else print("no new tokens: " .. (r.err or r.values and r.values["error"] or r.status)) end
+end)
+```
+
+In `save` the left side is the field of the answer (a path like in `json`, without `*`), the right side the name of the key. Up to 4 fields. A complete script is in the [examples](lua-examples.md#a-service-with-oauth-tokens).
+
+- **All or nothing.** The gateway writes one new file and puts it in the place of the old one in a single step. After a power cut there are either all the old keys or all the new ones.
+- **The keys stay as they are** when the status is not 2xx, when the answer is cut off or not JSON, or when one of the fields is missing, not a text, empty, or longer than 512 characters. `r.saved` is then `false`. So name only fields that the service always sends.
+- **The script never gets the tokens.** `r.body` is always `nil` with `save`, and a token is `nil` in `r.values` (`false` in a list), whatever the status is. The log doesn't show them either. Other fields can be read with `json` as usual. This guards against tokens in the log, on a page or in a script you share. It doesn't stop a script that asks for the tokens without `save`, so don't run scripts you don't trust.
+- **Only existing keys** get a new value, and only from their own host. A script can't add a key or give it another host.
+- **Checked before sending:** the keys, the memory and the space in the file system. If something is missing, `r.status` is `0`, and the old refresh token still works.
+- **If the flash refuses the new tokens,** `r.saved` is `false` and `r.err` says `save: the file system refused, the new keys are only in RAM`. Requests already use the new tokens, and the gateway tries to write them again when a key is needed (at most once a minute) and before a planned restart. Don't ask for new tokens because of this error.
+- The tokens are stored before the callback runs, also when the script is reloaded in the meantime.
+- **What can still go wrong:** if the connection breaks after the server has replaced the token but before the answer arrives, nobody has the new one. If the old one is then refused, authorise again and store the new refresh token on the `Lua` tab. The same goes for a partition backup: it has the refresh token of that day.
+- One script on one gateway should renew a token. Two would take it from each other.
+- `save` needs an `https://` URL, always checks the certificate and doesn't follow redirects.
 
 ## Stored values
 

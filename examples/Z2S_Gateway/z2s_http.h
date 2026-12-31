@@ -62,6 +62,9 @@ struct Z2S_HttpSpec {
 #if Z2S_HTTP_BIG
   uint32_t    max_body;      // 0 = the usual limit; cut to Z2S_httpBodyTop()
   bool        json_null;     // z2s.json.null, not false, for null in a list
+  const char *save;          // "a.b\0key\0": store text a.b of the answer as key (nsave pairs)
+  size_t      save_len;
+  uint8_t     nsave;         // then r.body is never given, and verify is set
 #endif
 };
 
@@ -98,6 +101,8 @@ struct Z2S_HttpResult {
   uint32_t     body_total;   // bytes of body received, also past the limit
 #if Z2S_HTTP_BIG
   bool         json_null;    // copied from the request
+  bool         save_asked;   // the request had save
+  bool         saved;        // all of it is in flash, read back
 #endif
   char         err[96];      // "" = no error
   char        *body;         // nullptr when not kept
