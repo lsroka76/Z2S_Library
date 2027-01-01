@@ -31,6 +31,9 @@ assert(w == 228 and h == 304, w .. " " .. h)
 assert(z2s.tft_page(7, {fullscreen = true, grid = 12, gap = 2, blocks = {
   {id = "a", type = "text", at = {1, 1, 12, 1}, items = {"low"}},
   {id = "t", type = "table", at = {1, 2, 12, 11}, columns = {{title = "A"}, {title = "B"}}, rows = {{1, 2}, {3, 4}}}}}))
+assert(z2s.tft_page(8, {fullscreen = true, blocks = {
+  {id = "v0", type = "slider", at = {1, 1, 1, 4}, value = 100, vertical = true, buttons = false},
+  {id = "x", type = "text", at = {2, 1, 3, 4}, items = {"text"}}}}))
 z2s.on_tap(function(page, id, item, hold, x, y) print("tap", page, id, item, x, y) end)
 z2s.on_swipe(function(page, dir) print("swipe", page, dir) end)
 z2s.on_set(function(value, id, page) print("set", page, id, value) end)

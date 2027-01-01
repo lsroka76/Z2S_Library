@@ -440,7 +440,7 @@ z2s.tft_set(1, "plan", {shapes = {
 | `hide_top` | `true` hides only the title bar: 480 × 276 |
 | `hide_bottom` | `true` hides only the menu: 480 × 288 |
 
-- **Back to the menu:** swipe from the top or bottom edge of the screen. The bars lie over the page for 5 seconds after the last touch on them; a tap beside them closes them. This swipe and this tap don't reach the script. All other taps and swipes do, also near the edge.
+- **Back to the menu:** swipe from the top or bottom edge of the screen. The swipe may begin up to 30 pixels from the edge (20 before 1.9.97, and on sliders and colour fields). The bars lie over the page for 5 seconds after the last touch on them; a tap beside them closes them. This swipe and this tap don't reach the script. All other taps and swipes do, also near the edge.
 - The bars come back by themselves on every other page, and when the page is empty.
 - `z2s.tft_size(page)` returns the width and height of the page in pixels, `z2s.tft_size(page, id)` those of a block. Call it after `z2s.tft_page()`; for a page without blocks it returns 480, 244. Without a display it returns 0, 0. A `canvas` uses exactly this size. Other blocks have their margin inside it.
 - Shapes with fixed coordinates stay where they are and keep their size: calculate them from `w` and `h` when a script should fit both sizes.

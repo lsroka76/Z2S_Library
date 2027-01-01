@@ -1492,6 +1492,14 @@ static int fullScreens(const char* dir) {
   expect("a swipe goes to the script", printed() == "swipe\t2\tleft\n" && bars() == 0);
   swipe(240, 100, 240, 220);
   expect("down from the middle too", printed() == "swipe\t2\tdown\n" && bars() == 0);
+  swipe(240, 31, 240, 90);
+  expect("just below the edge zone: the script's", printed() == "swipe\t2\tdown\n" && bars() == 0);
+  swipe(240, 28, 240, 90);
+  expect("inside it: the bars", printed().empty() && bars() == 3);
+  run(5600);
+  swipe(240, 291, 240, 220);
+  expect("the same at the lower edge", printed().empty() && bars() == 3);
+  run(5600);
   swipe(240, 4, 240, 90); shot(dir, "full_peek");
   expect("from the upper edge: the bars, nothing for the script", printed().empty() && bars() == 3);
   run(5600);
@@ -1519,6 +1527,12 @@ static int fullScreens(const char* dir) {
   expect("nor over a colour", fbSum() == before && printed().empty());
   swipe(300, 200, 300, 120); run(800);
   expect("a slider still works", printed().find("set\t6\ts") == 0);
+  show(8); printed(); shot(dir, "full_slider100");
+  swipe(62, 26, 62, 150); run(800);
+  expect("a slider at 100 close to the edge can be pulled down", printed().find("set\t8\tv0") == 0 && bars() == 0);
+  swipe(300, 26, 300, 120);
+  expect("beside it the bars come", printed().empty() && bars() == 3);
+  run(5600);
   show(7); shot(dir, "full_grid12");
 
   lv_mem_monitor_t m0, m1;

@@ -641,7 +641,8 @@ static void buildNav() {
 // ---------------------------------------------------------------------------
 // Full screen: a Lua page without the bars
 // ---------------------------------------------------------------------------
-static constexpr int32_t  EDGE       = 20;     // px: a swipe for the bars starts here
+static constexpr int32_t  EDGE       = 30;     // px: a swipe for the bars starts here
+static constexpr int32_t  EDGE_CTL   = 20;     // on a slider or a colour field: here
 static constexpr int32_t  EDGE_WAY   = 36;     // and goes this far, before LVGL's own 50 px
 static constexpr uint32_t PEEK_MS    = 5000;   // the bars stay after the last touch on them
 static uint8_t  s_bars_hide  = 0;              // TFT_LP_HIDE_*
@@ -679,6 +680,14 @@ int32_t contentBars(uint8_t hide) {
   return h;
 }
 
+// A control that is dragged: its grip may be close to the edge
+static bool onControl(int32_t x, int32_t y) {
+  lv_point_t p = {x, y};
+  const lv_obj_t* o = lv_indev_search_obj(s_content, &p);
+  return o && o != s_content && lv_obj_get_parent(o) != s_content &&
+         !lv_obj_has_flag(o, LV_OBJ_FLAG_GESTURE_BUBBLE);
+}
+
 // The page belongs to the script, so the swipe is found here, before LVGL. The
 // object under the finger gets "press lost": no tap, and a knob goes back.
 static void barsTouch(bool pressed, int32_t x, int32_t y) {
@@ -690,7 +699,8 @@ static void barsTouch(bool pressed, int32_t x, int32_t y) {
   if (!s_bars_hide || modalIsOpen()) { edge = false; return; }
   if (first) {
     x0 = x; y0 = y;
-    edge = !s_peek_until && (y < EDGE || y >= SCR_H - EDGE);
+    const int32_t from = LV_MIN(y, SCR_H - 1 - y);
+    edge = !s_peek_until && from < EDGE && (from < EDGE_CTL || !onControl(x, y));
   }
   if (s_peek_until) {
     if (y < TOP_H || y >= SCR_H - NAV_H) { barsPeek(true); return; }
