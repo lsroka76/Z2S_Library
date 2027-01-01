@@ -12,6 +12,7 @@ class Z2S_Clock : public Supla::Clock {
   Z2S_Clock();
 
   void parseLocaltimeFromServer(TSDC_UserLocalTimeResult* result) override;
+  bool iterateConnected() override;
 
   // One consistent reading: local = time(nullptr), utc = Unix time.
   // Callable from any task.
