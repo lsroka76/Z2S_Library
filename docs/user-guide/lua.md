@@ -92,7 +92,7 @@ The other buttons in the panel:
 
 ### Scripts on the TFT display
 
-From firmware 1.9.92, on a gateway with the TFT display. Tap `Lua` at the bottom and then `Scripts`: the library is listed there, 4 scripts per page, with the same buttons as in the web GUI.
+From firmware 1.9.93, on a gateway with the TFT display. Tap `Lua` at the bottom and then `Scripts`: the library is listed there, 4 scripts per page, with the same buttons as in the web GUI.
 
 - `Merge & Run` starts a script next to the running ones, and `Stop` takes it out again. Use this for a game or a page you want to see for a while: your main script goes on.
 - `Run` stops what is running and starts this script alone, so it asks for a second tap.

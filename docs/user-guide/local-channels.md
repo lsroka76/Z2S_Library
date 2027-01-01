@@ -76,7 +76,7 @@ To control these channels from the display, switch on `Allow control from the di
 - A tap switches only from the state that the display showed. If the channel has changed in the meantime, nothing is switched and the tile is refreshed.
 - From 1.9.65, lights with colours have a `Colour` button after a tap on the tile, see [Colour of a light on a tile](#colour-of-a-light-on-a-tile). Both gateways need firmware 1.9.65 or newer; with an older one on the other side the button isn't there.
 - Restart, pairing and updates of the other gateway aren't possible from the display.
-- **All channels without tiles** (from 1.9.92): step 3 isn't needed just to look around. Tap `Devices` at the bottom of the display, then `Gateways` and the name of a gateway. The list shows all its channels with their states, 4 per page, like the list of the display's own channels. A tap on a row controls the channel, if the other gateway allows it. Only the gateway with the display needs firmware 1.9.92. States of up to 64 channels are kept current at once; on a bigger gateway the next 64 load when you page on.
+- **All channels without tiles** (from 1.9.93): step 3 isn't needed just to look around. Tap `Devices` at the bottom of the display, then `Gateways` and the name of a gateway. The list shows all its channels with their states, 4 per page, like the list of the display's own channels. A tap on a row controls the channel, if the other gateway allows it. Only the gateway with the display needs firmware 1.9.93. States of up to 64 channels are kept current at once; on a bigger gateway the next 64 load when you page on.
 - Anyone who can use the display can switch these channels. Think twice before you allow it on a gateway with a gate or a lock.
 
 Good to know:

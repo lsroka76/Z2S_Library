@@ -249,7 +249,7 @@ nothing. Simulator: `z2s_tft_sim <dir> nozb`.
   (`uprightDrawCb()`), its touches end in the same code as the others. Firmware before 1.9.62 shows
   such a page as disabled.
 * **Devices**: paged device list (battery, RSSI), channels of a device, all channels.
-  Tapping a channel row controls it like a tile. *Gateways* (1.9.92, only when other gateways are
+  Tapping a channel row controls it like a tile. *Gateways* (1.9.93, only when other gateways are
   set up) lists them, and a tap shows all channels of one. The list comes from the same request as
   the web editor's (`tftRemoteRequestList()`), the states from `tftRemoteBrowse()`: these channels
   are watched next to the layout's until the page is left. Checked in the simulator only (1 Jan 2027).
@@ -288,7 +288,7 @@ nothing. Simulator: `z2s_tft_sim <dir> nozb`.
   *Messages* lists what scripts post with `z2s.tft_msg()`, newest first, 4 per page.
   A tap on a row shows the whole text. *Console* shows the script state, Lua memory,
   events, the last error and the newest `print()` lines (the same 1 KB buffer as the
-  web console). The bin button empties the tab you are on. *Scripts* (1.9.92) starts and stops scripts of
+  web console). The bin button empties the tab you are on. *Scripts* (1.9.93) starts and stops scripts of
   the library: the buttons are commands to loopTask, which writes the files (`tft_scripts.cpp`).
   The same file goes back to the main script when nobody touches the display; the main script and
   the minutes are in NVS (`z2s_tft/lua_main`). Checked in the simulator only (1 Jan 2027).
