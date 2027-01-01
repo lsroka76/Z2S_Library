@@ -93,7 +93,7 @@ enum TftSubField : uint8_t {
   TFT_FLD_DEFAULT    = 0, // Primary value (Temp, Power W, Relay state)
   TFT_FLD_SECONDARY  = 1, // 2nd attr (Humidity on T+H, Setpoint on HVAC, Current A)
   TFT_FLD_TERTIARY   = 2, // 3rd attr (Voltage V on EM, Cool setpoint)
-  TFT_FLD_QUATERNARY = 3, // 4th attr (Total Energy kWh on EM)
+  TFT_FLD_QUATERNARY = 3, // 4th attr (Total Energy kWh on EM, Valve opening on HVAC)
   TFT_FLD_BATTERY    = 4, // Parent Z2S_Device battery %
   TFT_FLD_RSSI       = 5, // Parent Z2S_Device RSSI (dBm)
   TFT_FLD_NONE       = 15 // Secondary only: show nothing

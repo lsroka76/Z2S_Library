@@ -303,7 +303,8 @@ nothing. Simulator: `z2s_tft_sim <dir> nozb`.
   banner on every other view. A tap on the banner opens the page, and it hides after 20 s.
   Messages you have not seen yet show as a counter on the Lua button, coloured by
   the highest level.
-* **Modals**: thermostat (arc, -/+ debounced 0.7 s, OFF / ON / AUTO) and slider
+* **Modals**: thermostat (arc, -/+ debounced 0.7 s, OFF / ON / AUTO; from 1.9.96 also the valve
+  opening in %, for Zigbee thermostats that report it) and slider
   (dimmer %, RGB colour %, shutter position, quick buttons).
 * **Invert colours** (web editor, off by default): for ST7796 panels without IPS, which show a
   negative. Stored as a display flag, sent to the panel (INVON / INVOFF) at the start and on save.
