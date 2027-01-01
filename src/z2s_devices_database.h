@@ -2382,7 +2382,8 @@ inline constexpr z2s_device_desc_t Z2S_DEVICES_DESC[] PROGMEM [[maybe_unused]] =
   {	.z2s_device_desc_id = Z2S_DEVICE_DESC_TUYA_TS020C_SENSOR,
     .z2s_device_clusters_count = 3,
     .z2s_device_config_flags = Z2S_DEVICE_DESC_CONFIG_FLAG_TUYA_QUERY |
-                               Z2S_DEVICE_DESC_CONFIG_FLAG_TUYA_REJOIN_QUERY,
+                               Z2S_DEVICE_DESC_CONFIG_FLAG_TUYA_REJOIN_QUERY |
+                               Z2S_DEVICE_DESC_CONFIG_FLAG_IAS_ZONE_ENROLL,
     .z2s_device_clusters = { ESP_ZB_ZCL_CLUSTER_ID_POWER_CONFIG,
                              TUYA_PRIVATE_CLUSTER_EF00,
                              TUYA_PRIVATE_CLUSTER_2 }},
@@ -8902,6 +8903,13 @@ inline constexpr z2s_device_entity_t Z2S_DEVICES_LIST[] PROGMEM = {
   { .manufacturer_name = "_TZ3040_wc6kfjtc", .model_name = "TS020C",
     .z2s_device_uid = 34900,
     .z2s_device_desc_id = Z2S_DEVICE_DESC_TUYA_TS020C_SENSOR,
+    .z2s_device_endpoints_count = 1},
+
+  //GreenBlue GB740 - reports motion through IAS Zone, needs the magic packet
+  { .manufacturer_name = "_TZ3250_int1a7ht", .model_name = "TS020C",
+    .z2s_device_uid = 34905,
+    .z2s_device_desc_id = Z2S_DEVICE_DESC_TUYA_TS020C_SENSOR,
+    .z2s_device_flags = Z2S_DEVICE_CONFIG_FLAG_TUYA_INIT,
     .z2s_device_endpoints_count = 1},
 
   { .manufacturer_name = "DIY_george1255", .model_name = "1ch_gate_module",
