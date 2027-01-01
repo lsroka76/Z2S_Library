@@ -27,6 +27,7 @@
 #include "tft_images.h"
 #include "sim_lua.h"
 #include "tft_remote.h"
+#include "tft_scenes.h"
 #include "tft_scripts.h"
 #include "z2s_share_core.h"
 
@@ -249,6 +250,7 @@ void tftBridgeExecute(const TftUiCommand& cmd) {
   g_log.push_back(line);
   FakeCh* c = findCh(cmd.channel_id);
   switch (cmd.action) {
+    case TFT_ACT_SCENE: tftScenesStart(static_cast<uint8_t>(cmd.value)); break;
     case TFT_ACT_LUA_RUN:
     case TFT_ACT_LUA_MERGE:
     case TFT_ACT_LUA_STOP:
@@ -302,6 +304,23 @@ void tftBridgeExecute(const TftUiCommand& cmd) {
 }
 
 void tftBridgeOnNetworkOpen(uint8_t) {}
+
+// Scenes: every Zigbee device (index below 0xFF) answers after 300 ms, but not those in g_mute
+static std::vector<uint8_t> g_mute;
+uint8_t tftBridgeSceneSend(const TftSceneRow& r, const TftChSnap&) {
+  char line[96];
+  snprintf(line, sizeof(line), "scene ch=%u action=%u level=%u cct=%u temp=%d rgb=%06lX", r.ch, r.action, r.level,
+           r.cct, r.temp, (unsigned long)r.rgb);
+  g_log.push_back(line);
+  FakeCh* c = findCh(r.ch);
+  if (r.action == TFT_SC_OFF || r.action == TFT_SC_ON) c->s.on = r.action == TFT_SC_ON;
+  if (r.action == TFT_SC_LEVEL || r.action == TFT_SC_WHITE) setV(r.ch, 0, r.level);
+  return c->dev == 0xFF || c->s.kind == TFT_CK_HVAC ? TFT_SR_OK : TFT_SR_WAIT;
+}
+bool tftBridgeSceneHeard(uint8_t ch, uint32_t sent_ms) {
+  for (uint8_t m : g_mute) if (m == ch) return false;
+  return simMs() - sent_ms > 300;
+}
 
 // ---------------------------------------------------------------------------
 // fake driver (tft_driver.h)
@@ -461,6 +480,7 @@ static void run(uint32_t ms) {
       tftUiTick50ms();
     }
     tftImagesLoop();
+    tftScenesLoop();
     lv_timer_handler();
     simLuaTaps();
   }
@@ -2552,6 +2572,154 @@ static int scriptScreens(const char* dir) {
   return errors ? 1 : 0;
 }
 
+// Scenes: the panel page, the tile, the runner: "./z2s_tft_sim out scenes"
+static int sceneScreens(const char* dir) {
+  int errors = 0;
+  auto expect = [&](const char* what, bool ok) { printf("  %s: %s\n", ok ? "ok" : "FAILED", what); if (!ok) errors++; };
+  auto sentAt = [&](const char* start) {
+    for (size_t i = 0; i < g_log.size(); ++i) if (g_log[i].rfind(start, 0) == 0) return (int)i;
+    return -1;
+  };
+  auto scenesSent = [&]() { int n = 0; for (auto& l : g_log) n += l.rfind("scene ", 0) == 0; return n; };
+  auto page = [](int p) { tap(48 + 96, 298, 900); tap(80 + (p % 3) * 157, 32 + 34 + (p / 3) * 59); g_log.clear(); };
+  auto button = [](int i) { tap(80 + (i % 3) * 157, 32 + 63 + (i / 3) * 118); };
+  static TftSceneRun r;
+  for (int i = 0; i < 32; ++i) { addCh(40 + i, TFT_CK_RELAY, ("Lampa " + std::to_string(i + 1)).c_str(), 10 + i); }
+  addCh(80, TFT_CK_RELAY, "Brama", 0xFF); findCh(80)->s.gate = true;
+
+  static TftSceneFile f;
+  memset(&f, 0, sizeof(f));
+  f.magic = TFT_SCENE_MAGIC; f.version = TFT_SCENE_VERSION;
+  auto row = [&](int s, uint8_t ch, uint8_t action, int level = 0, int16_t temp = 0) {
+    TftScene& sc = f.scenes[s];
+    TftSceneRow& x = sc.rows[sc.count++];
+    x.ch = ch; x.kind = findCh(ch) ? findCh(ch)->s.kind : (uint8_t)TFT_CK_RELAY; x.action = action; x.level = level; x.cct = 255; x.temp = temp;
+    if (action == TFT_SC_COLOR) x.rgb = 0xFF8800;
+  };
+  auto scene = [&](int s, const char* name, int icon, int color, int flags = 0) {
+    strcpy(f.scenes[s].name, name); f.scenes[s].icon = icon; f.scenes[s].color_id = color; f.scenes[s].flags = flags;
+  };
+  scene(0, "Film", 2, 1);
+  row(0, 4, TFT_SC_WHITE, 15); row(0, 11, TFT_SC_COLOR, 40); row(0, 5, TFT_SC_LEVEL, 100); row(0, 3, TFT_SC_TEMP, 0, 2150); row(0, 8, TFT_SC_OFF);
+  scene(1, "Kolacja", 5, 3);  for (int i = 0; i < 32; ++i) row(1, 40 + i, TFT_SC_ON);
+  scene(2, "Noc", 7, 5, TFT_SCENE_FLAG_ASK); row(2, 0, TFT_SC_OFF); row(2, 4, TFT_SC_OFF);
+  scene(3, "Poranek", 9, 3);
+  row(3, 0, TFT_SC_ON); row(3, 4, TFT_SC_WHITE, 40); row(3, 99, TFT_SC_ON); row(3, 80, TFT_SC_ON); row(3, 8, TFT_SC_ON);
+  scene(4, "Sprzątanie całego domu", 18, 2); row(4, 8, TFT_SC_ON);
+  scene(17, "Zgaś światła", 15, 0);           // no channels
+  // what an editor must not get through
+  row(0, 4, TFT_SC_LEVEL, 50); f.scenes[0].rows[0].level = 15;
+  f.scenes[4].rows[1] = f.scenes[4].rows[0]; f.scenes[4].rows[1].action = 77; f.scenes[4].count = 200;
+  expect("submitted", tftScenesSubmit(f) && tftScenesSaveState() == TFT_SCENE_SAVE_BUSY);
+  run(100);
+  expect("stored", tftScenesSaveState() == TFT_SCENE_SAVE_IDLE);
+  TftSceneInfo info;
+  expect("a blind's action for a dimmer is dropped", tftSceneInfo(1, info) && info.count == 5);
+  expect("so is an unknown one", tftSceneInfo(5, info) && info.count == 1);
+  expect("no scene 6", !tftSceneInfo(6, info) && !tftSceneInfo(0, info) && !tftSceneInfo(19, info));
+  f.version = 9; expect("another version is refused", !tftScenesSubmit(f));
+
+  // what the editor is told about the channels
+  TftSceneRow now;
+  auto cur = [&](uint8_t ch) { tftSceneRowNow(findCh(ch)->s, now); return now.action; };
+  expect("sensors and gates can't be chosen", !tftSceneActions(findCh(2)->s) && !tftSceneActions(findCh(80)->s) && tftSceneActions(findCh(0)->s));
+  expect("now: dimmer 70 %", cur(4) == TFT_SC_WHITE && now.level == 70);
+  expect("now: blind 35 %", cur(5) == TFT_SC_LEVEL && now.level == 35);
+  expect("now: thermostat 23 degrees", cur(3) == TFT_SC_TEMP && now.temp == 2300);
+  expect("now: light off", cur(11) == TFT_SC_OFF);
+
+  TftConfigFile c;
+  tftConfigSetDefaults(c);
+  c.pages[0].template_id = TFT_TPL_PANEL_SCENES; strcpy(c.pages[0].title, "Sceny");
+  for (int i = 0; i < 5; ++i) c.pages[0].slots[i].param = i + 1;
+  c.pages[0].slots[5].param = 18;
+  c.pages[1].template_id = TFT_TPL_PANEL_SCENES;
+  c.pages[2].template_id = TFT_TPL_PANEL_SCENES; c.pages[2].slots[0].param = 1; c.pages[2].slots[4].param = 7;
+  auto tiles = [&](int p, uint8_t tpl) {
+    c.pages[p].template_id = tpl;
+    slot(c, p, 0, 0xFF, TFT_TILE_SCENE); c.pages[p].slots[0].param = 3;
+    slot(c, p, 1, 4);
+    slot(c, p, 2, 0xFF, TFT_TILE_SCENE); c.pages[p].slots[2].param = 4;
+    slot(c, p, 3, 0xFF, TFT_TILE_SCENE); c.pages[p].slots[3].param = 7;
+  };
+  tiles(3, TFT_TPL_GRID_2X2); tiles(4, TFT_TPL_GRID_3X2); tiles(5, TFT_TPL_LIST_4); tiles(6, TFT_TPL_SPLIT_1_2);
+  tftConfigCommit(c);
+  run(600);
+
+  page(0); shot(dir, "scenes_page");
+  g_mute = {5};
+  button(0); run(200);
+  expect("the first command goes at once", sentAt("scene ch=4 action=4 level=15") >= 0);
+  tftScenesRead(r); expect("the rest waits", r.state == TFT_SS_SENDING && r.sent < 5);
+  run(900);
+  expect("all five, in order", scenesSent() == 5 && sentAt("scene ch=11 action=5 level=40 cct=255 temp=0 rgb=FF8800") < sentAt("scene ch=5 action=3 level=100") &&
+         sentAt("scene ch=3 action=6 level=0 cct=255 temp=2150") < sentAt("scene ch=8 action=1"));
+  shot(dir, "scenes_waiting");
+  button(0); expect("a tap while it runs changes nothing", scenesSent() == 5);
+  run(5500); tftScenesRead(r);
+  expect("one device didn't answer", r.state == TFT_SS_DONE && r.failed == 1 && r.result[2] == TFT_SR_NO_ANSWER);
+  shot(dir, "scenes_no_answer");
+  g_mute.clear(); g_log.clear();
+
+  button(1); run(1500); shot(dir, "scenes_progress");
+  button(4); run(600);
+  const int before = scenesSent();
+  run(3000); tftScenesRead(r);
+  expect("another scene stops the first", r.scene == 5 && scenesSent() == before && sentAt("scene ch=71") < 0);
+  g_log.clear();
+  const uint32_t t0 = s_ms;
+  button(1);
+  while (tftScenesRead(r), r.state != TFT_SS_DONE && s_ms - t0 < 20000) run(50);
+  printf("      32 channels: %u ms\n", s_ms - t0);
+  expect("32 channels", scenesSent() == 32 && r.failed == 0 && s_ms - t0 < 7000);
+  run(300); shot(dir, "scenes_done");
+  run(9000); g_log.clear();
+
+  button(2); shot(dir, "scenes_confirm");
+  expect("nothing after one tap", scenesSent() == 0);
+  run(4500); button(2); expect("a late second tap asks again", scenesSent() == 0);
+  button(2); run(600); expect("the second tap starts it", scenesSent() == 2);
+  run(3000);
+
+  findCh(0)->s.online = false; g_log.clear();
+  button(3); run(3000); tftScenesRead(r);
+  expect("offline, missing and gate: skipped, the rest is done",
+         r.result[0] == TFT_SR_OFFLINE && r.result[1] == TFT_SR_OK && r.result[2] == TFT_SR_SKIPPED && r.result[3] == TFT_SR_SKIPPED &&
+         r.result[4] == TFT_SR_OK && r.failed == 3 && scenesSent() == 2);
+  shot(dir, "scenes_failed");
+  tap(80, 32 + 181, 900); shot(dir, "scenes_failed_list");
+  findCh(0)->s.online = true; run(9000); g_log.clear();
+  findCh(8)->s.kind = TFT_CK_DIMMER; button(4); run(600); tftScenesRead(r);
+  expect("another kind of channel now: skipped", r.result[0] == TFT_SR_SKIPPED && scenesSent() == 0);
+  findCh(8)->s.kind = TFT_CK_RELAY;
+  button(5); run(300); shot(dir, "scenes_empty_scene");
+  run(61000); tap(240, 160); page(0); shot(dir, "scenes_again");
+
+  page(1); shot(dir, "scenes_none");
+  page(2); shot(dir, "scenes_two");
+  page(3); shot(dir, "scene_tiles_2x2");
+  tap(122, 32 + 63); shot(dir, "scene_tile_confirm");
+  expect("tile: nothing after one tap", scenesSent() == 0);
+  tap(122, 32 + 63); run(800); expect("tile: the second starts it", scenesSent() == 2);
+  shot(dir, "scene_tile_done");
+  tap(122, 32 + 181); run(300); shot(dir, "scene_tile_runs"); run(3000); shot(dir, "scene_tile_failed");
+  page(4); shot(dir, "scene_tiles_3x2");
+  page(5); shot(dir, "scene_tiles_list");
+  page(6); shot(dir, "scene_tiles_hero");
+
+  static TftScene test;
+  memset(&test, 0, sizeof(test)); strcpy(test.name, "Test"); test.count = 1;
+  test.rows[0].ch = 8; test.rows[0].kind = TFT_CK_RELAY; test.rows[0].action = TFT_SC_ON;
+  g_log.clear();
+  expect("a test from the editor", tftScenesTest(test)); run(300); tftScenesRead(r);
+  expect("runs as number 0", r.scene == 0 && r.state == TFT_SS_DONE && scenesSent() == 1);
+  // deleted while its page is open
+  page(0); memset(&f.scenes[0], 0, sizeof(f.scenes[0])); f.version = TFT_SCENE_VERSION; tftScenesSubmit(f); run(600);
+  shot(dir, "scenes_deleted");
+  printf("\nscene errors: %d\n", errors);
+  return errors ? 1 : 0;
+}
+
 int main(int argc, char** argv) {
   const char* dir = argc > 1 ? argv[1] : ".";
   g_ota_supported = !(argc > 2 && strcmp(argv[2], "noota") == 0);
@@ -2573,6 +2741,7 @@ int main(int argc, char** argv) {
   lv_indev_add_event_cb(ind, touchResetCb, LV_EVENT_INDEV_RESET, nullptr);
 
   tftConfigLoad();
+  tftScenesBegin();
   tftUiInit(disp);
   run(1200);
   shot(dir, "home_defaults");
@@ -2593,6 +2762,7 @@ int main(int argc, char** argv) {
   if (argc > 2 && strcmp(argv[2], "panel") == 0) return panelScreens(dir);
   if (argc > 2 && strcmp(argv[2], "blinds") == 0) return blindScreens(dir);
   if (argc > 2 && strcmp(argv[2], "color") == 0) return colorScreens(dir);
+  if (argc > 2 && strcmp(argv[2], "scenes") == 0) return sceneScreens(dir);
   if (argc > 2 && strcmp(argv[2], "controls") == 0) return controlScreens(dir);
   if (argc > 2 && strcmp(argv[2], "ota") == 0) return otaScreens(dir);
   if (argc > 2 && strcmp(argv[2], "config") == 0) return configScreens(dir, disp);

@@ -13,6 +13,7 @@
 #include "tft_driver.h"
 #include "tft_images.h"
 #include "tft_remote.h"
+#include "tft_scenes.h"
 #include "tft_scripts.h"
 #include "tft_z2s_bridge.h"
 
@@ -36,6 +37,7 @@ void tftGatewaySetup(bool config_mode) {
     tftImagesBegin();
     tftRemoteBegin();
     tftScriptsBegin();
+    tftScenesBegin();
   }
 
   TftDisplaySettings d;
@@ -59,6 +61,7 @@ void tftGatewayLoop() {
   tftImagesLoop();
   tftRemoteLoop();
   tftScriptsLoop();
+  tftScenesLoop();
 
   if (s_pending.load(std::memory_order_relaxed)) {
     TftConfigFile* cfg = s_pending.exchange(nullptr, std::memory_order_acquire);

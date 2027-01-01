@@ -20,6 +20,7 @@
 #include "tft_gateway.h"
 #include "tft_images.h"
 #include "tft_remote.h"
+#include "tft_scenes.h"
 #include "tft_z2s_bridge.h"
 #include "tft_web_assets.h"
 
@@ -104,7 +105,7 @@ static uint16_t s_tab_tft           = Control::noParent;
 // GET /api/tft/channels
 // ----------------------------------------------------------------------------
 static void handleChannels(AsyncWebServerRequest* request) {
-  static constexpr size_t JSON_CAP = 24 * 1024;   // 128 channels x ~150 B
+  static constexpr size_t JSON_CAP = 48 * 1024;   // 128 channels x ~300 B
   auto buf = std::make_shared<TftWebBuf>(JSON_CAP);
   if (!buf->ok()) {
     request->send(503, "text/plain", "Out of memory");
@@ -158,6 +159,15 @@ static void handleChannels(AsyncWebServerRequest* request) {
       const uint8_t d = sc->ch_dev[ids[i]];
       buf->putJsonStr(d < 64 ? sc->dev_name[d] : "local");
       if (s.ctl != TFT_CTL_NONE) buf->put(",\"ctl\":1");   // for the controller panel
+      const uint8_t can = tftSceneActions(s);
+      if (can) {                                           // for scenes: what it can do and is now
+        TftSceneRow r;
+        tftSceneRowNow(s, r);
+        buf->putf(",\"style\":%u,\"set\":{\"can\":%u,\"act\":%u", s.style, can, s.online ? r.action : 0U);
+        buf->putf(",\"lv\":%u,\"cct\":%u,\"rgb\":%lu", r.level, r.cct, static_cast<unsigned long>(r.rgb));
+        buf->putf(",\"t\":%d,\"lo\":%d,\"hi\":%d}", r.temp, s.hvac_min, s.hvac_max);
+        if (!s.online) buf->put(",\"off\":1");
+      }
       buf->put("}");
     }
   }
@@ -294,6 +304,97 @@ static void handleConfigPost(AsyncWebServerRequest* request) {
   } else {
     request->send(200, "text/plain", "Saved - the display reloads in a moment");
   }
+}
+
+// ----------------------------------------------------------------------------
+// Scenes: the whole file, or one scene to try. On the async_tcp task, so the
+// upload state needs no lock; tft_scenes.cpp takes a copy to loopTask.
+// ----------------------------------------------------------------------------
+static AsyncWebServerRequest* s_scn_owner = nullptr;
+static uint8_t*               s_scn_buf   = nullptr;
+static size_t                 s_scn_len   = 0;
+static size_t                 s_scn_size  = 0;
+
+static void sceneUploadEnd() {
+  heap_caps_free(s_scn_buf);
+  s_scn_buf   = nullptr;
+  s_scn_owner = nullptr;
+}
+
+static void handleScenesGet(AsyncWebServerRequest* request) {
+  auto buf = std::make_shared<TftWebBuf>(sizeof(TftSceneFile) + 1);
+  if (!buf->ok() || !tftScenesCopyOut(*reinterpret_cast<TftSceneFile*>(buf->data))) {
+    request->send(503, "text/plain", "Out of memory");
+    return;
+  }
+  buf->len = sizeof(TftSceneFile);
+  sendBuf(request, "application/octet-stream", buf);
+}
+
+static void sceneBody(AsyncWebServerRequest* request, uint8_t* data, size_t len,
+                      size_t index, size_t total, size_t size) {
+  if (index == 0) {
+    if (s_scn_owner) return;                   // answered by sceneBodyGood()
+    s_scn_owner = request;
+    s_scn_len   = 0;
+    s_scn_size  = size;
+    request->onDisconnect([request]() { if (s_scn_owner == request) sceneUploadEnd(); });
+    if (total == size) s_scn_buf = static_cast<uint8_t*>(heap_caps_malloc(size, MALLOC_CAP_SPIRAM));
+  }
+  if (s_scn_owner != request || !s_scn_buf) return;
+  if (index != s_scn_len || index + len > s_scn_size) return;   // short: refused at the end
+  memcpy(s_scn_buf + index, data, len);
+  s_scn_len += len;
+}
+
+// false = answered
+static bool sceneBodyGood(AsyncWebServerRequest* request) {
+  if (s_scn_owner == request && s_scn_buf && s_scn_len == s_scn_size) return true;
+  const bool busy = s_scn_owner && s_scn_owner != request;
+  if (!busy) sceneUploadEnd();
+  request->send(busy ? 503 : 400, "text/plain", busy ? "Another upload is running" : "Wrong size, not Z2S scenes");
+  return false;
+}
+
+static void handleScenesBody(AsyncWebServerRequest* request, uint8_t* data, size_t len,
+                             size_t index, size_t total) {
+  sceneBody(request, data, len, index, total, sizeof(TftSceneFile));
+}
+
+static void handleScenesPost(AsyncWebServerRequest* request) {
+  if (!sceneBodyGood(request)) return;
+  const bool ok = tftScenesSubmit(*reinterpret_cast<TftSceneFile*>(s_scn_buf));
+  sceneUploadEnd();
+  request->send(ok ? 200 : 400, "text/plain", ok ? "Storing" : "Not Z2S scenes (magic / version)");
+}
+
+static void handleSceneTestBody(AsyncWebServerRequest* request, uint8_t* data, size_t len,
+                                size_t index, size_t total) {
+  sceneBody(request, data, len, index, total, sizeof(TftScene));
+}
+
+static void handleSceneTest(AsyncWebServerRequest* request) {
+  if (!sceneBodyGood(request)) return;
+  const bool ok = tftScenesTest(*reinterpret_cast<TftScene*>(s_scn_buf));
+  sceneUploadEnd();
+  request->send(ok ? 200 : 503, "text/plain", ok ? "Started" : "Out of memory");
+}
+
+// The last scene started, and whether the file is still being stored
+static void handleSceneStatus(AsyncWebServerRequest* request) {
+  auto buf = std::make_shared<TftWebBuf>(1024);
+  if (!buf->ok()) {
+    request->send(503, "text/plain", "Out of memory");
+    return;
+  }
+  TftSceneRun r;
+  tftScenesRead(r);
+  buf->putf("{\"save\":%u,\"seq\":%lu,\"scene\":%u", tftScenesSaveState(), static_cast<unsigned long>(r.seq), r.scene);
+  buf->putf(",\"state\":%u,\"total\":%u,\"sent\":%u", r.state, r.total, r.sent);
+  buf->putf(",\"failed\":%u,\"rows\":[", r.failed);
+  for (uint8_t i = 0; i < r.total; ++i) buf->putf("%s[%u,%u]", i ? "," : "", r.ch[i], r.result[i]);
+  buf->put("]}");
+  sendBuf(request, "application/json", buf);
 }
 
 // ----------------------------------------------------------------------------
@@ -438,6 +539,10 @@ void tftWebRegisterRoutes() {
   srv->on("/api/tft/config", HTTP_GET, handleConfigGet);
   srv->on("/api/tft/config", HTTP_POST, handleConfigPost, nullptr,
           handleConfigPostBody);
+  srv->on("/api/tft/scenes", HTTP_GET, handleScenesGet);
+  srv->on("/api/tft/scenes", HTTP_POST, handleScenesPost, nullptr, handleScenesBody);
+  srv->on("/api/tft/scene_test", HTTP_POST, handleSceneTest, nullptr, handleSceneTestBody);
+  srv->on("/api/tft/scene_status", HTTP_GET, handleSceneStatus);
   srv->on("/api/tft/images", HTTP_GET, handleImages);
   srv->on("/api/tft/image", HTTP_GET, handleImageGet);
   srv->on("/api/tft/image", HTTP_POST, handleImagePost, nullptr, handleImagePostBody);

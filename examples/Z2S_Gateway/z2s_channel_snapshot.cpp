@@ -86,6 +86,19 @@ static uint8_t styleFromFunction(uint32_t fnc) {
   }
 }
 
+static bool isGate(uint32_t fnc) {
+  switch (fnc) {
+    case SUPLA_CHANNELFNC_CONTROLLINGTHEGATEWAYLOCK:
+    case SUPLA_CHANNELFNC_CONTROLLINGTHEGATE:
+    case SUPLA_CHANNELFNC_CONTROLLINGTHEGARAGEDOOR:
+    case SUPLA_CHANNELFNC_CONTROLLINGTHEDOORLOCK:
+    case SUPLA_CHANNELFNC_ROLLER_GARAGE_DOOR:
+      return true;
+    default:
+      return false;
+  }
+}
+
 #if Z2S_SDK_HAS_SUPLAN
 // Channel of another SUPLA device: shown, and with the source "LAN: read and
 // control" relays, valves and thermostats can be controlled
@@ -99,6 +112,7 @@ static void readRemote(TftChSnap& s, const Z2S_Remote::Snapshot& r,
   if (!s.online) return;
 
   s.style = styleFromFunction(r.function);
+  s.gate  = isGate(r.function);
   s.readonly = !(can_control && !isShutter(r) &&
                  (r.type == T_RELAY || r.type == T_VALVE || r.type == T_HVAC));
   s.view_only = s.readonly;
@@ -210,6 +224,7 @@ static bool readChannelLocked(uint8_t ch_num, TftChSnap& s) {
 
   s.online = ch->isStateOnline();
   s.style  = styleFromFunction(ch->getDefaultFunction());
+  s.gate   = isGate(ch->getDefaultFunction());
   if (s.battery == 0xFF) {
     uint8_t b = ch->getBatteryLevel();
     if (b <= 100) s.battery = b;

@@ -16,6 +16,7 @@
 #include "tft_fonts.h"
 #include "tft_images.h"
 #include "tft_pages.h"
+#include "tft_scenes.h"
 #include "tft_z2s_bridge.h"
 
 namespace tftui {
@@ -82,7 +83,7 @@ void setTextColor(lv_obj_t* obj, uint32_t color);  // no redraw if unchanged
 // single line, cut with "..." at width w (LONG_DOT alone still wraps)
 void setOneLine(lv_obj_t* label, int32_t w);
 void setHidden(lv_obj_t* obj, bool hidden);
-void toast(const char* text);
+void toast(const char* text, uint32_t ms = 2500);
 bool isDigitsOnly(const char* s);                  // fits z2s_font_48 / 72
 
 // Button that acts on the second tap within 4 s (reboot, config mode)
@@ -283,6 +284,28 @@ void panelLeave();                        // the page is about to go
 // The one with blinds (tft_ui_blinds.cpp), used by the panel pages
 void blindsBuild(lv_obj_t* parent, const TftPageConfig& pg);
 void blindsPoll();
+
+// ---------------------------------------------------------------------------
+// Scenes (tft_ui_scenes.cpp): the panel page, and for the scene tile
+// ---------------------------------------------------------------------------
+void scenesBuild(lv_obj_t* parent, const TftPageConfig& pg);
+void scenesPoll();
+void scenesLeave();
+const char* sceneIcon(uint8_t icon);      // TftScene::icon, "" = none
+enum SceneState : uint8_t { SCENE_IDLE = 0, SCENE_ARMED, SCENE_RUNS, SCENE_OK, SCENE_FAILED };
+struct SceneLook {
+  uint8_t  state   = SCENE_IDLE;
+  bool     missing = false;               // no such scene
+  uint8_t  percent = 255;                 // while it sends
+  uint8_t  failed  = 0;                   // channels
+  uint32_t color   = COL_MUTED;
+  char     line1[TFT_NAME_LEN] = {};
+  char     line2[40] = {};
+};
+void sceneLook(uint8_t n, bool armed, SceneLook& out);
+// Starts it; with ask, or when the scene wants it, on the second tap within 4 s
+void sceneTap(uint8_t n, bool ask, uint32_t& armed_until);
+void sceneReport(uint8_t n);              // held: which channels failed
 
 // ---------------------------------------------------------------------------
 // Modals (tft_ui_modals.cpp) - one shared thermostat, slider and colour overlay

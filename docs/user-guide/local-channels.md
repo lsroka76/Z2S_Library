@@ -264,6 +264,7 @@ From firmware 1.9.61, a page of the 3.5" TFT display can be a ready-made panel. 
 | `Panel: gauges` | Three gauges with a scale you set | Three normal tiles |
 | `Panel: blinds` (from 1.9.62) | Up to six roller shutters, each as a window you pull the blind of | With two or more: one more window that moves all of them. Below: up, stop, 50 % and down for all |
 | `Panel: light` (from 1.9.63) | One light over the whole page: a colour field, one pixel per degree of colour, and the brightness | 8 ready colours, on / off, and for a lamp with white a switch to a field of colour temperature and brightness |
+| `Panel: scenes` (from 1.9.98) | Six buttons, each starts a [scene](#scenes-on-the-tft-display) | |
 
 - For the controller panel you choose only the Calculated GPM channel. The panel finds the temperature source and the destination by itself. You can set the range and the step of the setpoint, and how long MANUAL lasts.
 - The knob sends its value once, when you lift your finger. The `-` and `+` buttons send it 0.7 seconds after the last tap.
@@ -273,6 +274,23 @@ From firmware 1.9.61, a page of the 3.5" TFT display can be a ready-made panel. 
 - The main control of a panel must be a channel of this gateway, not of another one.
 
 To show the setpoint or `T_min`/`T_max` in the Supla app, add a **calculated thermometer** with the function `READ CGPM SETPOINT (PI/PID)`, `READ CGPM T_MIN (LINEAR MAP)` or `READ CGPM T_MAX (LINEAR MAP)`, and the Calculated GPM's channel number as its source. It updates whenever the value changes.
+
+### Scenes on the TFT display
+
+From firmware 1.9.98, one tap can set up to 32 channels of the gateway. There are 18 scenes.
+
+1. Open the `/tft` editor and press `Scenes`, then a free place. Give the scene a name, an icon and a colour.
+2. Press `+ Add channels`, tick the channels and add them. They come with the state they have now.
+3. Set what each channel gets: on / off, brightness, colour, `% closed` of a roller shutter, temperature. `Read current values` sets all rows to what the channels are now. Drag the rows to change the order.
+4. `Test scene` runs it at once and shows the result of each channel. `Save scenes` stores all scenes.
+5. Press `Back to layout` and give a page the layout `Panel: scenes`, or a tile of another page the kind `Scene`. Save the layout.
+
+- The button shows the progress, then `Done`, or the first channel that failed. Hold the button to see all of them.
+- `no answer` means that nothing was heard from the Zigbee device within 5 seconds of the last command. Thermostats are not checked, because battery ones take the command when they wake up.
+- Skipped channels: offline, deleted, or of another type than when you added them. The rest of the scene runs.
+- With `Ask to confirm`, a second tap within 4 seconds starts the scene.
+- Gates, garage doors and door locks can't be in a scene, and neither can channels of other gateways.
+- `Export` saves the scenes as a readable JSON file. Channel numbers differ on another gateway, so check the channels after `Import` there.
 
 ### Colour of a light on a tile
 

@@ -23,6 +23,8 @@
 
 #if defined(USE_TFT_DISPLAY)
 
+struct TftSceneRow;                          // tft_scenes.h
+
 struct TftDevSnap {
   uint8_t index     = 0xFF;        // Z2S device slot
   uint8_t channels  = 0;
@@ -179,6 +181,10 @@ uint8_t  tftBridgeListChannels(int16_t device_index, uint16_t first,
 // loopTask (writes)
 // ---------------------------------------------------------------------------
 void     tftBridgeExecute(const TftUiCommand& cmd);
+// A row of a scene, now = the channel's state. Returns a TftSceneResult: WAIT = sent,
+// tftBridgeSceneHeard() tells when the Zigbee device has been heard after that.
+uint8_t  tftBridgeSceneSend(const TftSceneRow& row, const TftChSnap& now);
+bool     tftBridgeSceneHeard(uint8_t ch, uint32_t sent_ms);
 void     tftBridgeOnNetworkOpen(uint8_t permit_duration_s);
 void     tftBridgeSetConfigMode();           // before tftDriverBegin()
 void     tftBridgeConfigModeLoop();

@@ -11,6 +11,7 @@
 #include <Z2S_control/Z2S_local_action_handlers.h>
 #include <Z2S_control/Z2S_rgbcct_interface.h>
 
+#include "z2s_channel_snapshot.h"
 #include "z2s_devices_table.h"
 
 bool Z2S_channelToggle(uint8_t ch) {
@@ -35,6 +36,25 @@ bool Z2S_channelToggle(uint8_t ch) {
   }
   handler->handleAction(0, Supla::TOGGLE);
   return true;
+}
+
+bool Z2S_channelTurn(uint8_t ch, bool on) {
+  TftChSnap s;
+  Supla::ActionHandler* handler = getActionHandlerPtr(ch);
+  if (!handler || !Z2S_readChannelSnap(ch, s)) return false;
+  switch (s.kind) {
+    case TFT_CK_VALVE:
+      handler->handleAction(0, on ? Supla::OPEN : Supla::CLOSE);
+      return true;
+    case TFT_CK_RELAY:
+    case TFT_CK_DIMMER:
+    case TFT_CK_RGB:
+    case TFT_CK_DIMMER_RGB:
+      handler->handleAction(0, on ? Supla::TURN_ON : Supla::TURN_OFF);
+      return true;
+    default:
+      return false;
+  }
 }
 
 bool Z2S_channelSetValue(uint8_t ch, int32_t value, bool colour) {
@@ -91,24 +111,27 @@ static Supla::Control::Z2S_RGBCCTInterface* zigbeeLight(uint8_t ch) {
   }
 }
 
-bool Z2S_channelSetColour(uint8_t ch, uint32_t rgb) {
+bool Z2S_channelSetColour(uint8_t ch, uint32_t rgb, int32_t pct) {
   auto* light = zigbeeLight(ch);
   if (!light) return false;
-  light->setRGBColor((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF);   // the same as z2s.set_rgb()
+  if (pct > 100) pct = 100;
+  light->setRGBColor((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF, pct);   // the same as z2s.set_rgb()
   return true;
 }
 
-bool Z2S_channelSetWhite(uint8_t ch, int32_t value, int cct) {
+bool Z2S_channelSetWhite(uint8_t ch, int32_t value, int cct, bool always) {
   uint8_t pct = static_cast<uint8_t>(value < 1 ? 1 : (value > 100 ? 100 : value));
   auto* light = zigbeeLight(ch);
   if (!light || light->isLegacyCCT()) return Z2S_channelSetValue(ch, pct, false);
   Supla::Channel* sch = light->getChannel();
   // only what changes: some lights take one command at a time
-  if (cct >= 0 && light->hasColorTemperature() && light->getColorTemperaturePct() != cct)
+  if (cct >= 0 && light->hasColorTemperature() && light->getColorTemperaturePct() != cct) {
     light->setColorTemperaturePct(cct);
+    if (sch->getValueBrightness() > 0) always = false;   // the light got that one
+  }
   // switched on with 100 %, a light goes to its last brightness
   if (pct == 100 && sch->getValueBrightness() == 0) pct = 99;
-  if (sch->getValueBrightness() != pct) light->setDimmerBrightness(pct);
+  if (always || sch->getValueBrightness() != pct) light->setDimmerBrightness(pct);
   return true;
 }
 
