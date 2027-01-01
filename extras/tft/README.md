@@ -346,6 +346,7 @@ cd extras/tft/sim
 make LVGL=/tmp/lvgl
 ./out/z2s_tft_sim out        # out/NN_name.ppm, 480x320
 ./out/z2s_tft_sim out lua    # pages filled by Lua scripts
+./out/z2s_tft_sim out full   # Lua pages without the bars, with checks
 ./out/z2s_tft_sim out grid   # tables and calendars, with checks
 ./out/z2s_tft_sim out canvas  # canvas blocks: shapes, touch, limits, with checks (SIM_SMALL_PSRAM=1 too)
 ./out/z2s_tft_sim out surface # page gap, tables of 24 x 18 cells, with checks (SIM_SMALL_PSRAM=1: 2 MB of PSRAM)

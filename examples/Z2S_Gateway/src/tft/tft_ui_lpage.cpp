@@ -28,7 +28,8 @@ namespace {
 
 // Blocks stand 8 px apart: 4 columns of 110 px and 4 rows of 51 px, or as many
 // narrower ones as the page says
-static_assert(CONTENT_H == TFT_LP_PAGE_H, "z2s.tft_page() checks the height of blocks with it");
+static_assert(SCR_W == TFT_LP_PAGE_W && TOP_H == TFT_LP_TOP_H && NAV_H == TFT_LP_BOTTOM_H && SCR_H == 320,
+              "z2s.tft_page() and z2s.tft_size() count with them");
 constexpr int32_t PAD = 10;
 constexpr int32_t LOW = 44;          // a lower block has room for one line
 constexpr uint32_t DOUBLE_TAP_MS = 350;
@@ -70,6 +71,7 @@ uint32_t    s_drawn_ms   = 0;        // when a change from the script was last d
 uint32_t    s_img_changes = 0;
 uint8_t     s_grid       = TFT_LP_GRID;
 uint8_t     s_gap        = TFT_LP_GAP;   // px between the blocks and around them
+int32_t  s_page_h = CONTENT_H;      // more without the bars
 uint16_t    s_tap_mask   = 0;        // pages with taps or double taps
 bool        s_mono       = false;    // of the block being drawn
 lv_obj_t*   s_parent     = nullptr;  // the whole page
@@ -1868,10 +1870,9 @@ void drawBlock(uint8_t i) {
     b.type = d.type;
     memcpy(b.id, d.id, sizeof(b.id));
     // cell borders of a grid of 472 x 236 px with the default gap, which is included
-    const int32_t gap = s_gap;
-    const int32_t x0 = (SCR_W - gap) * d.col / s_grid, x1 = (SCR_W - gap) * (d.col + d.w) / s_grid;
-    const int32_t y0 = (CONTENT_H - gap) * d.row / s_grid, y1 = (CONTENT_H - gap) * (d.row + d.h) / s_grid;
-    b.obj = mkPanel(s_parent, gap + x0, gap + y0, x1 - x0 - gap, y1 - y0 - gap);
+    const TftLpSpan x = tftLpSpan(SCR_W, s_gap, s_grid, d.col, d.w);
+    const TftLpSpan y = tftLpSpan(s_page_h, s_gap, s_grid, d.row, d.h);
+    b.obj = mkPanel(s_parent, x.from, y.from, x.len, y.len);
     if (d.type == TFT_LP_CARD_ROW) {                 // the cards are the panels
       lv_obj_set_style_bg_opa(b.obj, LV_OPA_TRANSP, 0);
       lv_obj_set_style_border_width(b.obj, 0, 0);
@@ -1980,12 +1981,14 @@ void buildAll() {
   const TftLpLook look = tftLpPageLook(s_page);
   s_grid = look.grid;
   s_gap = look.gap;
+  s_page_h = contentBars(have ? look.hide : 0);      // an empty page keeps the bars
+  lv_obj_set_size(s_parent, SCR_W, s_page_h);
   lv_obj_set_style_bg_color(s_parent, lv_color_hex(look.bg & 0xFFFFFFUL), 0);
   lv_obj_set_style_bg_opa(s_parent, look.bg ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
   if (have && look.background[0]) {
     s_back = lv_obj_create(s_parent);
     lv_obj_remove_style_all(s_back);
-    lv_obj_set_size(s_back, SCR_W, CONTENT_H);
+    lv_obj_set_size(s_back, SCR_W, s_page_h);
     lv_obj_remove_flag(s_back, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_remove_flag(s_back, LV_OBJ_FLAG_SCROLLABLE);
     drawBackground(look.background);

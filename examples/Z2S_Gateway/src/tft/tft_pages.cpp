@@ -122,6 +122,7 @@ bool tftLpStorePage(uint8_t page, const TftLpPage& p) {
   memcpy(d.background, p.background, sizeof(d.background));
   d.grid = p.grid;
   d.gap = p.gap;
+  d.hide = p.hide;
   memcpy(&tftLpBlockAt(d, 0), &tftLpBlockAt(p, 0), tftLpBlockSize() * n);
   d.n = n;
   const uint32_t now = tftLuaUptimeS();
@@ -205,12 +206,28 @@ TftLpLook tftLpPageLook(uint8_t page) {
       l.bg = p->bg;
       l.grid = p->grid;
       l.gap = p->gap ? p->gap - 1 : TFT_LP_GAP;
+      l.hide = p->hide;
       memcpy(l.background, p->background, sizeof(l.background));
     }
     LP_UNLOCK();
   }
   if (!l.grid) { l.grid = TFT_LP_GRID; l.gap = TFT_LP_GAP; }
   return l;
+}
+
+bool tftLpSize(uint8_t page, const char* id, int& w, int& h) {
+  const TftLpLook l = tftLpPageLook(page);
+  w = TFT_LP_PAGE_W;
+  h = tftLpPageHeight(l.hide);
+  if (!id) return true;
+  if (!LP_LOCK()) return false;
+  const TftLpBlock* b = findBlock(page, id);
+  if (b) {
+    w = tftLpSpan(w, l.gap, l.grid, b->col, b->w).len;
+    h = tftLpSpan(h, l.gap, l.grid, b->row, b->h).len;
+  }
+  LP_UNLOCK();
+  return b != nullptr;
 }
 
 void tftLpClearPage(uint8_t page) {

@@ -227,7 +227,7 @@ static void lvTouchReadCb(lv_indev_t* indev, lv_indev_data_t* data) {
   const bool pass = raw_pressed;
 #else
   // Power state machine: a tap that wakes the screen from SLEEP is swallowed
-  const bool pass = tftUiFilterTouch(raw_pressed);
+  const bool pass = tftUiFilterTouch(raw_pressed, tx, ty);
 #endif
 
   if (pass) {

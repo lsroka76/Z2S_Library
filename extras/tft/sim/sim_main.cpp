@@ -440,7 +440,7 @@ static void touchCb(lv_indev_t* indev, lv_indev_data_t* data) {
     s_touch = o.down;
     if (o.down) { s_tx = o.p.x; s_ty = o.p.y; }
   }
-  const bool pressed = tftUiFilterTouch(s_touch);
+  const bool pressed = tftUiFilterTouch(s_touch, s_tx, s_ty);
   data->point.x = s_tx;
   data->point.y = s_ty;
   data->state = pressed ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
@@ -1445,6 +1445,88 @@ static int lookScreens(const char* dir) {
   lv_mem_monitor(&m1);
   expect("40 page changes leave no memory behind", m1.free_size + 512 >= m0.free_size);
   printf("\nlook errors: %d, Lua errors: %d\n", errors, simLuaErrors());
+  return errors || simLuaErrors() ? 1 : 0;
+}
+
+// Lua pages without the bars: "./z2s_tft_sim out full"
+extern std::string g_lua_printed;
+static uint32_t fbSum() {
+  lv_refr_now(nullptr);
+  uint32_t h = 2166136261u;
+  for (int i = 0; i < W * H; ++i) h = (h ^ s_fb[i]) * 16777619u;
+  return h;
+}
+static int fullScreens(const char* dir) {
+  int errors = 0;
+  auto expect = [&](const char* what, bool ok) {
+    printf("  %s: %s\n", ok ? "ok" : "FAILED", what);
+    if (!ok) errors++;
+  };
+  TftConfigFile c;
+  tftConfigSetDefaults(c);
+  for (auto& p : c.pages) p.template_id = TFT_TPL_LUA;
+  tftConfigCommit(c);
+  simLuaLoad("lua/full.lua");
+  // the top bar is there when its left end has its colour, the lower one likewise
+  constexpr uint16_t BAR = (0x10 >> 3) << 11 | (0x16 >> 2) << 5 | (0x1E >> 3);
+  auto bars = []() {
+    lv_refr_now(nullptr);
+    return (s_fb[3 * W + 3] == BAR ? 1 : 0) | (s_fb[(H - 3) * W + 3] == BAR ? 2 : 0);
+  };
+  auto show = [](int page) { tftLpRequestShow(page, true); run(700); };
+  auto printed = []() { simLuaTaps(); std::string s; s.swap(g_lua_printed); return s; };
+  const int want[] = {3, 0, 2, 1, 1};
+  for (int p = 1; p <= 5; ++p) {
+    show(p);
+    char name[32];
+    snprintf(name, sizeof(name), "full_%d", p);
+    shot(dir, name);
+    expect(name, bars() == want[p - 1]);
+  }
+  show(2); run(3000); printed();
+  tap(470, 5);
+  expect("a tap in the corner goes to the script, whole screen", printed() == "tap\t2\tc\tcorner\t470\t5\n" && bars() == 0);
+  swipe(300, 100, 100, 100);
+  expect("a swipe goes to the script", printed() == "swipe\t2\tleft\n" && bars() == 0);
+  swipe(240, 100, 240, 220);
+  expect("down from the middle too", printed() == "swipe\t2\tdown\n" && bars() == 0);
+  swipe(240, 4, 240, 90); shot(dir, "full_peek");
+  expect("from the upper edge: the bars, nothing for the script", printed().empty() && bars() == 3);
+  run(5600);
+  expect("they go by themselves", bars() == 0);
+  swipe(100, 316, 110, 220);
+  expect("from the lower edge", printed().empty() && bars() == 3);
+  tap(240, 160);
+  expect("a tap on the page closes them, and is no tap", printed().empty() && bars() == 0);
+  tap(240, 160);
+  expect("the next one is", !printed().empty() && bars() == 0);
+  swipe(240, 4, 240, 90); tap(48 + 96, 300); run(300);
+  expect("Pages: the next page, one bar", bars() == 3);
+  run(5600);
+  expect("page 3 has only the lower bar", bars() == 2);
+  show(2); swipe(240, 4, 240, 90); tap(48, 300); run(300);
+  expect("Home keeps both", bars() == 3);
+  run(6000);
+  expect("for good", bars() == 3);
+
+  show(6); printed(); shot(dir, "full_controls");
+  const uint32_t before = fbSum();
+  swipe(300, 312, 300, 200); printed(); run(5600);
+  expect("the swipe over a slider changes nothing", fbSum() == before && printed().empty());
+  swipe(420, 312, 420, 200); printed(); run(5600);
+  expect("nor over a colour", fbSum() == before && printed().empty());
+  swipe(300, 200, 300, 120); run(800);
+  expect("a slider still works", printed().find("set\t6\ts") == 0);
+  show(7); shot(dir, "full_grid12");
+
+  lv_mem_monitor_t m0, m1;
+  show(2); lv_mem_monitor(&m0);
+  for (int i = 0; i < 40; ++i) show(1 + i % 6);
+  show(2); lv_mem_monitor(&m1);
+  expect("40 page changes leave no memory behind", m1.free_size + 512 >= m0.free_size);
+  tftLpClearPage(2); run(600);
+  expect("an empty page has the bars", bars() == 3);
+  printf("\nfull errors: %d, Lua errors: %d\n", errors, simLuaErrors());
   return errors || simLuaErrors() ? 1 : 0;
 }
 
@@ -2488,6 +2570,7 @@ int main(int argc, char** argv) {
   if (argc > 2 && strcmp(argv[2], "grid") == 0) return gridScreens(dir);
   if (argc > 2 && strcmp(argv[2], "surface") == 0) return surfaceScreens(dir);
   if (argc > 2 && strcmp(argv[2], "canvas") == 0) return canvasScreens(dir);
+  if (argc > 2 && strcmp(argv[2], "full") == 0) return fullScreens(dir);
   if (argc > 2 && strcmp(argv[2], "look") == 0) return lookScreens(dir);
   if (argc > 2 && strcmp(argv[2], "weather") == 0) return weatherScreens(dir, argc > 3);
   if (argc > 2 && strcmp(argv[2], "image") == 0) return imageScreens(dir);

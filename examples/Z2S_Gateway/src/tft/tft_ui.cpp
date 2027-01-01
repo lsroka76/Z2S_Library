@@ -10,6 +10,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "tft_remote.h"
+#include "tft_pages.h"
 #include "tft_ui_internal.h"
 
 namespace tftui {
@@ -636,6 +637,75 @@ static void buildNav() {
 }
 
 // ---------------------------------------------------------------------------
+// Full screen: a Lua page without the bars
+// ---------------------------------------------------------------------------
+static constexpr int32_t  EDGE       = 20;     // px: a swipe for the bars starts here
+static constexpr int32_t  EDGE_WAY   = 36;     // and goes this far, before LVGL's own 50 px
+static constexpr uint32_t PEEK_MS    = 5000;   // the bars stay after the last touch on them
+static uint8_t  s_bars_hide  = 0;              // TFT_LP_HIDE_*
+static uint32_t s_peek_until = 0;              // shown over the page until then, 0 = no
+
+static void barsShow() {
+  const bool peek = s_peek_until != 0;
+  setHidden(s_top, (s_bars_hide & TFT_LP_HIDE_TOP) && !peek);
+  setHidden(s_nav, (s_bars_hide & TFT_LP_HIDE_BOTTOM) && !peek);
+  if (peek) {                                    // over the page
+    lv_obj_move_foreground(s_top);
+    lv_obj_move_foreground(s_nav);
+  }
+}
+
+static void barsPeek(bool on) {
+  s_peek_until = on ? lv_tick_get() + PEEK_MS : 0;
+  if (on && !s_peek_until) s_peek_until = 1;
+  barsShow();
+}
+
+int32_t contentBars(uint8_t hide) {
+  const int32_t h = tftLpPageHeight(hide);
+  if (hide != s_bars_hide) {
+    s_bars_hide = hide;
+    lv_obj_set_pos(s_content, 0, (hide & TFT_LP_HIDE_TOP) ? 0 : TOP_H);
+    lv_obj_set_size(s_content, SCR_W, h);
+    barsShow();
+  }
+  static bool told = false;
+  if (hide && !told && !s_peek_until) {
+    told = true;
+    toast("Menu: swipe from the top or bottom edge");
+  }
+  return h;
+}
+
+// The page belongs to the script, so the swipe is found here, before LVGL. The
+// object under the finger gets "press lost": no tap, and a knob goes back.
+static void barsTouch(bool pressed, int32_t x, int32_t y) {
+  static bool    was = false, edge = false;
+  static int32_t x0 = 0, y0 = 0;
+  const bool first = pressed && !was;
+  was = pressed;
+  if (!pressed) { edge = false; return; }
+  if (!s_bars_hide || modalIsOpen()) { edge = false; return; }
+  if (first) {
+    x0 = x; y0 = y;
+    edge = !s_peek_until && (y < EDGE || y >= SCR_H - EDGE);
+  }
+  if (s_peek_until) {
+    if (y < TOP_H || y >= SCR_H - NAV_H) { barsPeek(true); return; }
+    if (!first) return;
+    barsPeek(false);                             // a tap beside them closes them
+    lv_indev_wait_release(lv_indev_active());
+    return;
+  }
+  if (!edge) return;
+  const int32_t way = y0 < EDGE ? y - y0 : y0 - y;
+  if (way < EDGE_WAY || LV_ABS(x - x0) > way) return;
+  edge = false;
+  barsPeek(true);
+  lv_indev_wait_release(lv_indev_active());
+}
+
+// ---------------------------------------------------------------------------
 // Views
 // ---------------------------------------------------------------------------
 // showView() is called from event callbacks of objects that live inside the
@@ -674,6 +744,8 @@ static void applyView(View v, uint8_t page) {
   if (v == VIEW_PAGE) s_page = page;
 
   lv_obj_clean(s_content);
+  if (v != VIEW_PAGE || s_layout->pages[page].template_id != TFT_TPL_LUA) contentBars(0);
+  if (!s_bars_hide) s_peek_until = 0;            // from one full page to the next they stay
   switch (v) {
     case VIEW_HOME:
       topBarSetTitle("Home");
@@ -804,6 +876,8 @@ void tftUiTick50ms() {
   // panel gets no SPI traffic at all
   if (powerIsAsleep()) return;
 
+  if (s_peek_until && static_cast<int32_t>(lv_tick_get() - s_peek_until) >= 0) barsPeek(false);
+
   ++s_tick;
   if ((s_tick % 5U) == 0U) {           // 250 ms
     switch (s_view) {
@@ -836,8 +910,10 @@ void tftUiTick50ms() {
   }
 }
 
-bool tftUiFilterTouch(bool raw_pressed) {
-  return powerFilterTouch(raw_pressed);
+bool tftUiFilterTouch(bool raw_pressed, int32_t x, int32_t y) {
+  const bool pass = powerFilterTouch(raw_pressed);
+  if (s_nav) barsTouch(pass, x, y);              // none in config mode
+  return pass;
 }
 
 void tftUiWake() {

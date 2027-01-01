@@ -38,6 +38,9 @@ int Z2S_luaTftTitle(lua_State* L);
 // z2s.tft_text_width(text [, size [, "mono"]]) -> pixels       0 without a display
 int Z2S_luaTftTextWidth(lua_State* L);
 
+// z2s.tft_size(page [, id]) -> width, height in pixels      0, 0 without a display
+int Z2S_luaTftSize(lua_State* L);
+
 // Lua worker task, inside the event pcall: runs the handler for the touch
 // waiting in <slot>. True if a handler ran.
 bool Z2S_luaTftTapDispatch(lua_State* L, uint8_t slot);

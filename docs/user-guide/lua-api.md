@@ -32,6 +32,7 @@ Everything the gateway adds to Lua lives in the `z2s` table. Channel numbers (`c
 | [`z2s.tft_show(page [, wake])`](#pages-on-the-tft-display) | `true`, or `false, error` |
 | [`z2s.tft_title(page, title [, color])`](#pages-on-the-tft-display) | `true`, or `false, error` |
 | [`z2s.tft_text_width(text [, size [, "mono"]])`](#text-styles) | pixels |
+| [`z2s.tft_size(page [, id])`](#full-screen) | width, height in pixels, or `false, error` |
 | [`z2s.on_tap([page,] fn)`, `z2s.on_double_tap([page,] fn)`, `z2s.on_swipe([page,] fn)`](#taps-and-swipes) | `true`, or `false, error` |
 | [`z2s.on_set([page, [id,]] fn)`](#controls) | `true`, or `false, error` |
 | [`z2s.after(ms, fn)`, `z2s.cancel(id)`](#timers) | timer id, or `nil, error`; `boolean` |
@@ -381,7 +382,7 @@ end)
 | `size` | Of an `icon`, 12–64 (default 24). Symbols are at most 28 pixels, weather icons 24, 40 or 64: the next smaller size is used. |
 | `id` | Up to 15 characters: a tap on the shape gives it to the handler |
 
-- `0, 0` is the top left corner of the block. A block of the whole page has 464 × 228 pixels, with `gap = 0` for the page 480 × 244. What stands outside isn't drawn.
+- `0, 0` is the top left corner of the block. A block of the whole page has 464 × 228 pixels, with `gap = 0` for the page 480 × 244, and more in [full screen](#full-screen): `z2s.tft_size()` tells. What stands outside isn't drawn.
 - Shapes are drawn in the order of the list, later ones on top. `false` in the list is left out, so `on and {"circle", ...}` works.
 - To change something, send the whole list again with `z2s.tft_set(1, "c", {shapes = {...}})`. It's easiest to build it in a function. The display draws up to 10 times a second and skips the changes in between.
 - Up to 180 shapes (80 on boards with 2 MB of PSRAM); every part of a longer line counts as one. All texts and ids together: 1,151 bytes.
@@ -404,7 +405,7 @@ z2s.tft_page(1, {title = "Home", grid = 12, background = "photo", background_col
 | `grid` | `4` (default), `8` or `12` columns and rows. In a grid of 12, `{1, 1, 12, 12}` is the whole page and one cell is 31 × 11 pixels, so a line of text needs two rows. |
 | `gap` | From 1.9.83: pixels between the blocks and around them, 0–16 (default 8). A block that would be lower than 8 pixels gives an error. |
 | `background_color` | Colour behind the blocks |
-| `background` | Name of an uploaded [picture](#images) behind the blocks. It isn't scaled; 480 × 244 pixels fill the page. Changing it means calling `z2s.tft_page()` again. |
+| `background` | Name of an uploaded [picture](#images) behind the blocks. It isn't scaled; 480 × 244 pixels fill the page, 480 × 320 in [full screen](#full-screen). Changing it means calling `z2s.tft_page()` again. |
 
 | Field of a block | Meaning |
 | --- | --- |
@@ -417,6 +418,32 @@ z2s.tft_page(1, {title = "Home", grid = 12, background = "photo", background_col
 - For `cards` these fields change every card.
 - A block lower than 44 pixels (two rows of 12) shows one line: icon, heading and value side by side, without `sub` and `change`.
 - A picture behind the page makes every redraw slower. It is fine for pages that change every few seconds.
+
+### Full screen
+
+From 1.9.95 a page can do without the bars of the display:
+
+```lua
+z2s.tft_page(1, {fullscreen = true, gap = 0, blocks = {
+  {id = "plan", type = "canvas", at = {1, 1, 4, 4}, border = false, radius = 0},
+}})
+local w, h = z2s.tft_size(1, "plan")        -- 480, 320
+z2s.tft_set(1, "plan", {shapes = {
+  {"circle", w / 2, h / 2, 40, color = "amber"},
+  {"text", w - 10, h - 10, "Ground floor", align = "right", valign = "bottom"},
+}})
+```
+
+| Field of the page | Meaning |
+| --- | --- |
+| `fullscreen` | `true` hides both bars: the page has 480 × 320 pixels |
+| `hide_top` | `true` hides only the title bar: 480 × 276 |
+| `hide_bottom` | `true` hides only the menu: 480 × 288 |
+
+- **Back to the menu:** swipe from the top or bottom edge of the screen. The bars lie over the page for 5 seconds after the last touch on them; a tap beside them closes them. This swipe and this tap don't reach the script. All other taps and swipes do, also near the edge.
+- The bars come back by themselves on every other page, and when the page is empty.
+- `z2s.tft_size(page)` returns the width and height of the page in pixels, `z2s.tft_size(page, id)` those of a block. Call it after `z2s.tft_page()`; for a page without blocks it returns 480, 244. Without a display it returns 0, 0. A `canvas` uses exactly this size. Other blocks have their margin inside it.
+- Shapes with fixed coordinates stay where they are and keep their size: calculate them from `w` and `h` when a script should fit both sizes.
 
 ### Text styles
 
