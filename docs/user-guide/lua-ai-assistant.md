@@ -134,7 +134,9 @@ z2s.tft_page(page 1..12, {title=, title_color=, blocks={{id=, type=, at={col,row
   cards: align, title_align; icon, image: align, title_align, sub_align, valign; chart: none;
   table: align, title_align, valign; calendar, knob, slider, gauge, button, blind, color: title_align.
   1.9.58+: page fields grid=4|8|12 (at counts in these cells; in 12 a text line needs 2 rows),
-  gap=0..16 px between blocks (8; 1.9.83+), background="uploaded picture", background_color. Block fields bg, opacity=0..100, border=color|false,
+  gap=0..16 px between blocks (8; 1.9.83+), background="uploaded picture", background_color,
+  fullscreen=true (1.9.95+: no bars, 480x320; only one: hide_top=true 480x276, hide_bottom=true 480x288; the user gets the menu by a
+  swipe from the top or bottom edge). Block fields bg, opacity=0..100, border=color|false,
   radius=0..30, pad=4..30 (not cards, image, canvas; table 0..30, 0 = fills the block, 1.9.83+), font_family="mono", sub_font (value, icon, image, cards),
   label_font (list), fit=true (text, list: largest font that fits, font = upper limit).
   type fields: value: value, change ("+1%"/"-1%"), sub, sub2, icon, anim, color;
@@ -178,6 +180,7 @@ z2s.tft_set(page, id, {field=value}) -> true | false, err   changes given fields
 z2s.tft_show(page [, wake]) -> true | false, err            opens the page on the display
 z2s.tft_title(page, title [, color])                        top bar only (1.9.58+)
 z2s.tft_text_width(text [, size=16 [, "mono"]]) -> pixels   (1.9.58+)
+z2s.tft_size(page [, id]) -> width, height | false, err     px of the page or a block, after tft_page (1.9.95+)
 z2s.on_tap([page,] fn(page, id, item, hold, extra))   taps on Lua pages; item = row/card number or nil;
   extra = column of a table, "YYYY-MM-DD" of a calendar; canvas: fn(page, id, shape id or nil, hold, x, y)
 z2s.on_double_tap([page,] fn(page, id, item, extra))  (1.9.58+; delays single taps by 0.35 s)

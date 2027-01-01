@@ -59,16 +59,21 @@ void hueSatOf(uint32_t rgb, float& h, float& s) {
 
 }  // namespace
 
-struct ColorCtl {
-  ColorSpec s;
+// What a finger changes
+struct ColorState {
   bool      ready   = false;                 // it has a value to show
-  bool      enabled = true;
   bool      white   = false;                 // the field shown
   bool      on      = false;
   bool      seen_white = false, seen = false;   // what the light did last
   float     h = 0, sat = 100;
   float     level = 100;                     // of the colour, %
   float     cct = 0, wlevel = 100;
+};
+
+struct ColorCtl : ColorState {
+  ColorSpec s;
+  ColorState was;                            // before the finger came
+  bool      enabled = true;
   bool      touched = false, moved = false;
   uint32_t  sent_at = 0, hold_until = 0;
   int32_t   fw = 0, fh = 0, wh = 0;          // field; its height for white
@@ -223,7 +228,10 @@ bool finger(lv_obj_t* o, float& fx, float& fy) {
 }
 
 void drag(ColorCtl& c, uint8_t what, float& a, float va, float& b, float vb) {
-  if (!c.touched) c.sent_at = lv_tick_get();              // the first command after a moment
+  if (!c.touched) {
+    c.sent_at = lv_tick_get();                            // the first command after a moment
+    c.was = c;
+  }
   c.touched = true;
   if (a != va || b != vb || !c.ready) {
     a = va; b = vb;
@@ -235,6 +243,14 @@ void drag(ColorCtl& c, uint8_t what, float& a, float va, float& b, float vb) {
   if (c.moved && c.s.live && lv_tick_elaps(c.sent_at) >= DRAG_MS) send(c, what, false);
 }
 
+// A false touch, or a swipe for the menu that began here: nothing to send
+void lost(ColorCtl& c) {
+  c.touched = c.moved = false;
+  c.hold_until = 0;                          // what it sent on the way is read back
+  static_cast<ColorState&>(c) = c.was;
+  refresh(c);
+}
+
 void fieldCb(lv_event_t* e) {
   ColorCtl& c = of(e);
   const lv_event_code_t code = lv_event_get_code(e);
@@ -244,6 +260,8 @@ void fieldCb(lv_event_t* e) {
     if (!finger(c.field, x, y)) return;
     if (c.white) drag(c, what, c.cct, c.s.cct ? roundf(x * 100) : c.cct, c.wlevel, LV_MAX(roundf(100 - y * 100), 1.0f));
     else         drag(c, what, c.h, roundf(x * 360), c.sat, c.strip ? 100 : roundf(100 - y * 100));
+  } else if (c.touched && code == LV_EVENT_PRESS_LOST) {
+    lost(c);
   } else if (c.touched) {
     c.touched = false;
     send(c, what, true);
@@ -256,6 +274,8 @@ void barCb(lv_event_t* e) {
   if (code == LV_EVENT_PRESSED || code == LV_EVENT_PRESSING) {
     float x, y;
     if (finger(c.bar, x, y)) drag(c, COLOR_LEVEL, c.level, LV_MAX(roundf(x * 100), 1.0f), c.level, LV_MAX(roundf(x * 100), 1.0f));
+  } else if (c.touched && code == LV_EVENT_PRESS_LOST) {
+    lost(c);
   } else if (c.touched) {
     c.touched = false;
     send(c, COLOR_LEVEL, true);

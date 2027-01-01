@@ -46,6 +46,7 @@ static bool call(int nargs, const char* what, long limit) {
   return rc == LUA_OK;
 }
 
+std::string g_lua_printed;                            // all lines, for checks
 static int l_print(lua_State* s) {
   std::string line;
   for (int i = 1; i <= lua_gettop(s); ++i) {
@@ -54,6 +55,7 @@ static int l_print(lua_State* s) {
     lua_pop(s, 1);
   }
   printf("  print: %s\n", line.c_str());
+  g_lua_printed += line + "\n";
   if (line.rfind("[ERR", 0) == 0) s_errors++;
   return 0;
 }
@@ -115,7 +117,7 @@ bool simLuaLoad(const char* path) {
   lua_settop(L, 0);
   static const luaL_Reg FN[] = {
     {"tft_page", Z2S_luaTftPage}, {"tft_set", Z2S_luaTftSet}, {"tft_show", Z2S_luaTftShow},
-    {"tft_title", Z2S_luaTftTitle}, {"tft_text_width", Z2S_luaTftTextWidth},
+    {"tft_title", Z2S_luaTftTitle}, {"tft_text_width", Z2S_luaTftTextWidth}, {"tft_size", Z2S_luaTftSize},
     {"on_double_tap", Z2S_luaOnDoubleTap}, {"on_swipe", Z2S_luaOnSwipe}, {"on_set", Z2S_luaOnSet}, {"set_brightness", setLevel},
     {"after", Z2S_luaAfter}, {"cancel", Z2S_luaCancel},
     {"on_tap", Z2S_luaOnTap}, {"uptime_s", l_uptime}, {"get", l_get}, {"action", l_action},

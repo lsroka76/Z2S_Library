@@ -36,7 +36,11 @@ static constexpr uint8_t TFT_LP_TROWS_SMALL  = 14;
 static constexpr uint16_t TFT_LP_TCELLS_SMALL = 112;
 static constexpr size_t  TFT_LP_TTEXT      = 1536; // bytes of all cell texts
 static constexpr uint8_t TFT_LP_GAP        = 8;    // px between blocks, unless the page says
-static constexpr int     TFT_LP_PAGE_H     = 244;  // px, CONTENT_H of the UI
+static constexpr int     TFT_LP_PAGE_W     = 480;  // px
+static constexpr int     TFT_LP_TOP_H      = 32;   // px, the bars of the UI
+static constexpr int     TFT_LP_BOTTOM_H   = 44;
+static constexpr uint8_t TFT_LP_HIDE_TOP    = 1;   // TftLpPage::hide
+static constexpr uint8_t TFT_LP_HIDE_BOTTOM = 2;
 static constexpr uint8_t TFT_LP_GAP_MAX    = 16;
 static constexpr uint8_t TFT_LP_BLOCK_MIN_H = 8;   // px, for a page with its own gap
 static constexpr uint8_t TFT_LP_SHAPES     = 180;  // canvas
@@ -325,9 +329,23 @@ struct TftLpPage {
   char       background[24];         // name of an uploaded picture there
   uint8_t    grid;                   // 0 = TFT_LP_GRID
   uint8_t    gap;                    // px between blocks + 1, 0 = TFT_LP_GAP
+  uint8_t    hide;                   // TFT_LP_HIDE_*: bars this page does without
   uint8_t    n;
   // then TFT_LP_BLOCKS blocks of tftLpBlockSize() bytes, see tftLpBlockAt()
 };
+
+// Height of a page without the bars in 'hide'
+constexpr int tftLpPageHeight(uint8_t hide) {
+  return 320 - ((hide & TFT_LP_HIDE_TOP) ? 0 : TFT_LP_TOP_H) -
+         ((hide & TFT_LP_HIDE_BOTTOM) ? 0 : TFT_LP_BOTTOM_H);
+}
+// Where the cells from 'at' on begin and how long n of them are, along one side
+// of a page. The gap is also around the blocks.
+struct TftLpSpan { int from, len; };
+constexpr TftLpSpan tftLpSpan(int side, int gap, int grid, int at, int n) {
+  return {gap + (side - gap) * at / grid,
+          (side - gap) * (at + n) / grid - (side - gap) * at / grid - gap};
+}
 
 // Bytes of a block in a page: less than sizeof(TftLpBlock) with 2 MB of PSRAM,
 // where a table or a canvas holds less. Never copy or clear a
@@ -377,6 +395,8 @@ TftLpBlock* tftLpScratchBlock();
 bool tftLpStorePage(uint8_t page, const TftLpPage& p);           // whole page
 bool tftLpGetBlock(uint8_t page, const char* id, TftLpBlock& out);
 bool tftLpStoreBlock(uint8_t page, const TftLpBlock& b);         // same id
+// Pixels of a block, or of the page without an id; false = no such block
+bool tftLpSize(uint8_t page, const char* id, int& w, int& h);
 // title and colour in the top bar only; false = the page is empty
 bool tftLpSetTitle(uint8_t page, const char* title, const uint32_t* color);
 void tftLpClearPage(uint8_t page);
@@ -413,7 +433,7 @@ uint32_t tftLpLayoutRev(uint8_t page);
 // title and block count; false when the page is empty
 bool     tftLpPageInfo(uint8_t page, char* title, size_t cap, uint8_t& n,
                        uint32_t* title_color = nullptr);
-struct TftLpLook { uint32_t bg; char background[24]; uint8_t grid; uint8_t gap; };
+struct TftLpLook { uint32_t bg; char background[24]; uint8_t grid; uint8_t gap; uint8_t hide; };
 TftLpLook tftLpPageLook(uint8_t page);
 uint32_t tftLpBlockRev(uint8_t page, uint8_t index, uint32_t* age_s, uint16_t* stale_s);
 bool     tftLpCopyBlock(uint8_t page, uint8_t index, TftLpBlock& out);

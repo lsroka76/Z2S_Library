@@ -1389,6 +1389,7 @@ const luaL_Reg* Z2S_LuaBridge::bindingsTable() {
     {"tft_show",       Z2S_luaTftShow},
     {"tft_title",      Z2S_luaTftTitle},
     {"tft_text_width", Z2S_luaTftTextWidth},
+    {"tft_size",       Z2S_luaTftSize},
     {"on_tap",         Z2S_luaOnTap},
     {"on_double_tap",  Z2S_luaOnDoubleTap},
     {"on_swipe",       Z2S_luaOnSwipe},

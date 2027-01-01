@@ -22,6 +22,7 @@ int  Z2S_luaOnSwipe(lua_State* L)     { return noDisplay(L); }
 int  Z2S_luaOnSet(lua_State* L)       { return noDisplay(L); }
 int  Z2S_luaTftTitle(lua_State* L)    { return noDisplay(L); }
 int  Z2S_luaTftTextWidth(lua_State* L) { lua_pushinteger(L, 0); return 1; }
+int  Z2S_luaTftSize(lua_State* L) { lua_pushinteger(L, 0); lua_pushinteger(L, 0); return 2; }
 bool Z2S_luaTftTapDispatch(lua_State*, uint8_t) { return false; }
 void Z2S_luaTftAddOwned(lua_State*, uint8_t) {}
 void Z2S_luaTftForgetOwner(uint8_t) {}
@@ -1101,7 +1102,8 @@ int Z2S_luaTftPage(lua_State* L) {
   if (!p) return fail(L, "low memory");
   memset(p, 0, tftLpPageSize());
 
-  checkKeys(L, 2, "a page", "title|title_color|blocks|grid|gap|background|background_color");
+  checkKeys(L, 2, "a page", "title|title_color|blocks|grid|gap|background|background_color|"
+                          "fullscreen|hide_top|hide_bottom");
   getText(L, 2, "title", p->title, sizeof(p->title));
   getColor(L, 2, p->title_color, "title_color");
   getColor(L, 2, p->bg, "background_color");
@@ -1115,6 +1117,12 @@ int Z2S_luaTftPage(lua_State* L) {
   lua_pop(L, 1);
   p->grid = static_cast<uint8_t>(grid);
   getNumber(L, 2, "gap", 0, TFT_LP_GAP_MAX, p->gap);
+  bool full = false;
+  getBool(L, 2, "fullscreen", full);
+  bool top = full, bottom = full;                    // these two say it for one bar
+  getBool(L, 2, "hide_top", top);
+  getBool(L, 2, "hide_bottom", bottom);
+  p->hide = (top ? TFT_LP_HIDE_TOP : 0) | (bottom ? TFT_LP_HIDE_BOTTOM : 0);
   if (lua_getfield(L, 2, "blocks") != LUA_TTABLE)
     return luaL_error(L, "tft: blocks must be a list of tables");
   const lua_Integer n = luaL_len(L, -1);
@@ -1166,8 +1174,7 @@ int Z2S_luaTftPage(lua_State* L) {
     }
 
     if (p->gap) {
-      const int room = TFT_LP_PAGE_H - (p->gap - 1);
-      if (room * (b.row + b.h) / grid - room * b.row / grid - (p->gap - 1) < TFT_LP_BLOCK_MIN_H)
+      if (tftLpSpan(tftLpPageHeight(p->hide), p->gap - 1, grid, b.row, b.h).len < TFT_LP_BLOCK_MIN_H)
         return luaL_error(L, "tft: '%s' is too low for a gap of %d", b.id, p->gap - 1);
     }
 
@@ -1233,6 +1240,16 @@ int Z2S_luaTftTextWidth(lua_State* L) {
   tftLpCopyText(text, sizeof(text), s, len, true);
   lua_pushinteger(L, tftLpTextWidth(text, static_cast<uint8_t>(size), family[0] != '\0'));
   return 1;
+}
+
+int Z2S_luaTftSize(lua_State* L) {
+  const uint8_t page = checkPage(L, 1);
+  const char* id = luaL_optstring(L, 2, nullptr);
+  int w, h;
+  if (!tftLpSize(page, id, w, h)) return fail(L, "no such block");
+  lua_pushinteger(L, w);
+  lua_pushinteger(L, h);
+  return 2;
 }
 
 // z2s.on_tap() and its relatives: [page,] fn | nil

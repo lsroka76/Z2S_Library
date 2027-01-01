@@ -32,6 +32,9 @@ struct Ctl {
   uint32_t  send_at = 0;            // - / + taps wait for the last one
   uint32_t  hold_until = 0;         // the owner's values are ignored: the new one is on its way
   float     value   = NAN;
+  bool      was_known = false;      // before the finger came
+  float     was_value = NAN;
+  int32_t   was_pos   = 0;
   float     mark    = NAN;
   uint32_t  mark_color = 0;
   int32_t   cx = 0, cy = 0, r = 0;  // dial, inside the root
@@ -142,6 +145,9 @@ void pressedCb(lv_event_t* e) {                   // before the widget handles t
   if (dial(c))          arcGlideStop(c.bar);
   else if (!upright(c)) barGlideStop(c.bar);
   c.touched = true;
+  c.was_known = c.known;
+  c.was_value = c.value;
+  c.was_pos   = c.pos;
 }
 
 void changedCb(lv_event_t* e) {
@@ -180,6 +186,20 @@ void releasedCb(lv_event_t* e) {
     lv_obj_remove_flag(c.bar, LV_OBJ_FLAG_USER_1);
     send(c);
   }
+}
+
+// Not the user's wish: a false touch, or a swipe for the menu that began here
+void lostCb(lv_event_t* e) {
+  Ctl& c = of(e);
+  if (!c.touched) return;
+  c.touched = false;
+  if (!lv_obj_has_flag(c.bar, LV_OBJ_FLAG_USER_1)) return;
+  lv_obj_remove_flag(c.bar, LV_OBJ_FLAG_USER_1);
+  c.known = c.was_known;
+  c.value = c.was_value;
+  showPos(c, c.was_pos, false);
+  showText(c, c.known ? c.value : NAN);
+  showColor(c, c.known ? c.value : NAN);
 }
 
 // VALUE_CHANGED only: something was really turned
@@ -324,7 +344,7 @@ void barEvents(Ctl& c) {
     lv_obj_add_event_cb(c.bar, changedCb, LV_EVENT_VALUE_CHANGED, &c);
   }
   lv_obj_add_event_cb(c.bar, releasedCb, LV_EVENT_RELEASED, &c);
-  lv_obj_add_event_cb(c.bar, releasedCb, LV_EVENT_PRESS_LOST, &c);
+  lv_obj_add_event_cb(c.bar, lostCb, LV_EVENT_PRESS_LOST, &c);
 }
 
 lv_obj_t* stepButton(Ctl& c, int32_t x, int32_t y, int32_t w, int32_t h, bool up) {

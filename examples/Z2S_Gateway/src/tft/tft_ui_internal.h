@@ -122,6 +122,9 @@ lv_obj_t* mkRotateButton(lv_obj_t* parent, int32_t x, int32_t y, int32_t w, int3
 // Frame (tft_ui.cpp)
 // ---------------------------------------------------------------------------
 void topBarSetTitle(const char* title, uint32_t color = COL_TEXT);
+// Bars the content does without (TFT_LP_HIDE_*), until the next view. Returns
+// the height it has now. A swipe from the edge shows them for a while.
+int32_t contentBars(uint8_t hide);
 // Small counter on a nav button; count 0 hides it
 void navBadge(uint8_t nav_id, uint8_t count, uint32_t color);
 
