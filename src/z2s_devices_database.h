@@ -8273,6 +8273,13 @@ inline constexpr z2s_device_entity_t Z2S_DEVICES_LIST[] PROGMEM = {
 	  .z2s_device_desc_id = Z2S_DEVICE_DESC_TUYA_REPEATER,
 	  .z2s_device_endpoints_count = 1},
 
+  // SONOFF ZBDongle-P and other CC2652/CC1352 sticks with TI router firmware
+  {	.manufacturer_name = "TexasInstruments", .model_name = "ti.router",
+    .z2s_device_uid = 26460,
+	  .z2s_device_desc_id = Z2S_DEVICE_DESC_REPEATER,
+	  .z2s_device_endpoints_count = 1,
+    .z2s_device_endpoints = {{ 8, 0, 0, Z2S_DEVICE_DESC_REPEATER }}},
+
   {	.manufacturer_name = "_TZE284_zm8zpwas", .model_name = "TS0601",
     .z2s_device_uid = 26500,
 	  .z2s_device_desc_id = Z2S_DEVICE_DESC_TUYA_ON_OFF_VALVE_BATTERY,
