@@ -1,11 +1,13 @@
 #include "z2s_clock.h"
 
 #include <Arduino.h>
+#include <SuplaDevice.h>
 #include <cmath>
 #include <esp_attr.h>
 #include <mutex>
 
 #include <Z2S_solar.h>
+#include <supla/protocol/supla_srpc.h>
 
 #include "z2s_timezones.h"
 
@@ -20,6 +22,9 @@ struct RetainedOffset {
 };
 
 constexpr uint32_t OFFSET_MAGIC = 0x5A32545A;
+
+// Until the server's first answer. Later the SDK asks every 5 min.
+constexpr uint32_t SYNC_RETRY_MS = 10000;
 
 RTC_NOINIT_ATTR RetainedOffset s_retained;
 
@@ -86,6 +91,20 @@ void Z2S_Clock::parseLocaltimeFromServer(TSDC_UserLocalTimeResult* result) {
   s_retained.offset_s = s_offset_s;
   s_retained.check    = OFFSET_MAGIC ^ static_cast<uint32_t>(s_offset_s);
   s_retained.magic    = OFFSET_MAGIC;
+}
+
+// The SDK calls this when any protocol is ready. SupLAN is ready about 1 s
+// before the gateway is registered: the request was dropped then, and the next
+// one came 5 min later.
+bool Z2S_Clock::iterateConnected() {
+  auto* srpc = SuplaDevice.getSrpcLayer();
+  if (!srpc || !srpc->isRegisteredAndReady()) return true;
+
+  if (!s_synced && lastServerUpdate != 0 &&
+      millis() - lastServerUpdate >= SYNC_RETRY_MS)
+    lastServerUpdate = 0;  // ask again now
+
+  return Supla::Clock::iterateConnected();
 }
 
 void Z2S_Clock::now(time_t& local, time_t& utc) {
