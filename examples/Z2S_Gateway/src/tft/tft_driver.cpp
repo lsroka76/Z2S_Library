@@ -15,6 +15,7 @@
 #include <lvgl.h>
 #include "tft_lgfx.h"
 #include "tft_fonts.h"
+#include "tft_touch.h"
 #include "../../z2s_config_exit.h"
 
 #if !TFT_BRINGUP_TEST_MODE
@@ -134,17 +135,12 @@ static void lvFlushCb(lv_display_t* disp, const lv_area_t* area, uint8_t* px_map
 // ============================================================================
 // Touch controller set-up (UI task, after s_tft.init() reset the panel)
 // ============================================================================
-static bool s_touch_was_down = false;
+static tft_touch::Filter s_touch;
+static bool     s_touch_cancel = false;    // while cancelPress() runs
+static uint32_t s_touch_boot_ms = 0;       // chip restarted then, registers not set yet; 0 = done
 
-static void touchSetup() {
-  vTaskDelay(pdMS_TO_TICKS(300));   // FT6336U boot time after reset
-  auto r = lgfx::i2c::readRegister8(TOUCH_I2C_PORT, TOUCH_I2C_ADDR, 0xA3,
-                                    TFT_TOUCH_I2C_FREQ);
-  if (!r.has_value()) {
-    log_e("[TFT] touch controller not found (I2C port %d, addr 0x%02X, SDA %d SCL %d)",
-          TOUCH_I2C_PORT, TOUCH_I2C_ADDR, TOUCH_PIN_SDA, TOUCH_PIN_SCL);
-    return;
-  }
+static void touchRegisters() {
+  lgfx::i2c::writeRegister8(TOUCH_I2C_PORT, TOUCH_I2C_ADDR, 0xA4, 0x00, 0, TFT_TOUCH_I2C_FREQ);
 #if TFT_TOUCH_THRESHOLD > 0
   lgfx::i2c::writeRegister8(TOUCH_I2C_PORT, TOUCH_I2C_ADDR, 0x80,
                             TFT_TOUCH_THRESHOLD, 0, TFT_TOUCH_I2C_FREQ);
@@ -155,31 +151,72 @@ static void touchSetup() {
 #endif
 }
 
-static void lvTouchReadCb(lv_indev_t* /*indev*/, lv_indev_data_t* data) {
-  uint16_t tx = 0;
-  uint16_t ty = 0;
-  bool raw_pressed = s_tft.getTouch(&tx, &ty);
+static void touchSetup() {
+  vTaskDelay(pdMS_TO_TICKS(300));   // FT6336U boot time after reset
+  auto r = lgfx::i2c::readRegister8(TOUCH_I2C_PORT, TOUCH_I2C_ADDR, 0xA3,
+                                    TFT_TOUCH_I2C_FREQ);
+  if (!r.has_value()) {
+    log_e("[TFT] touch controller not found (I2C port %d, addr 0x%02X, SDA %d SCL %d)",
+          TOUCH_I2C_PORT, TOUCH_I2C_ADDR, TOUCH_PIN_SDA, TOUCH_PIN_SCL);
+    return;
+  }
+  touchRegisters();
+}
 
-  // A failed I2C read reports "no touch". One such poll inside a press would
-  // give LVGL a release + new press (lost click, or a long press cut short),
-  // so a press ends only after two "no touch" polls in a row (+20 ms).
-  static uint16_t s_hold_x = 0, s_hold_y = 0;
-  static uint8_t  s_miss   = 0;
+// Not s_tft.getTouch(): see tft_touch.h. false = no valid answer
+static bool touchRead(tft_touch::Frame& f) {
+#if TFT_TOUCH_USE_INT
+  if (lgfx::gpio_in(TOUCH_PIN_INT)) { f = tft_touch::Frame(); return true; }
+#endif
+  uint8_t d[tft_touch::REG_LEN];
+  return lgfx::i2c::transactionWriteRead(TOUCH_I2C_PORT, TOUCH_I2C_ADDR, &tft_touch::REG, 1,
+                                         d, sizeof(d), TFT_TOUCH_I2C_FREQ).has_value() &&
+         tft_touch::decode(d, f);
+}
+
+// LVGL tells the object only "indev reset"; an arc would stay in its drag mode
+static void touchResetCb(lv_event_t* e) {
+  lv_obj_t* obj = static_cast<lv_obj_t*>(lv_event_get_param(e));
+  if (s_touch_cancel && obj) lv_obj_send_event(obj, LV_EVENT_PRESS_LOST, nullptr);
+}
+
+static void lvTouchReadCb(lv_indev_t* indev, lv_indev_data_t* data) {
+  const uint32_t now = millis();
+  if (s_touch_boot_ms && now - s_touch_boot_ms >= 300) {
+    s_touch_boot_ms = 0;
+    touchRegisters();
+  }
+  tft_touch::Frame frame;
+  const bool ok = touchRead(frame);
+  const tft_touch::Out out = s_touch.step(ok ? &frame : nullptr, now);
+  lgfx::touch_point_t tp;
+  const auto toScreen = [&](tft_touch::Point p) {
+    tp.x = p.x;
+    tp.y = p.y;
+    s_tft.convertRawXY(&tp, 1);
+  };
+  if (out.cancel) {
+    toScreen(out.at);
+    log_w("[TFT] touch at %d,%d dropped: %s", tp.x, tp.y,
+          out.note == tft_touch::Note::STUCK      ? "it never moved or ended (false touch?)" :
+          out.note == tft_touch::Note::TAKEN_OVER ? "another finger took over" :
+                                                    "the touch chip doesn't answer");
+    s_touch_cancel = true;
+    lv_indev_reset(indev, nullptr);
+    s_touch_cancel = false;
+  }
+  if (s_touch.resetDue(now)) {
+    log_e("[TFT] touch controller doesn't answer, restarting it");
+    if (lgfx::ITouch* t = s_tft.touch()) t->init();   // reset pulse 1 ms, I2C set up again
+    s_touch_boot_ms = now ? now : 1;
+  }
+  const bool raw_pressed = out.down;
   if (raw_pressed) {
     Z2S_configExitNoteUse();   // config mode doesn't end while it is used
-    s_miss = 0;
-    s_hold_x = tx;
-    s_hold_y = ty;
-  } else if (s_touch_was_down && s_miss == 0) {
-    s_miss = 1;
-    raw_pressed = true;
-    tx = s_hold_x;
-    ty = s_hold_y;
-  } else {
-    s_miss = 2;
+    toScreen(out.p);
   }
-
-  s_touch_was_down = raw_pressed;
+  const int32_t tx = tp.x;
+  const int32_t ty = tp.y;
 
 #if TFT_BRINGUP_TEST_MODE
   s_dbg_down = raw_pressed;
@@ -195,8 +232,8 @@ static void lvTouchReadCb(lv_indev_t* /*indev*/, lv_indev_data_t* data) {
 
   if (pass) {
     data->state   = LV_INDEV_STATE_PRESSED;
-    data->point.x = static_cast<int32_t>(tx);
-    data->point.y = static_cast<int32_t>(ty);
+    data->point.x = tx;
+    data->point.y = ty;
   } else {
     data->state = LV_INDEV_STATE_RELEASED;
   }
@@ -462,6 +499,7 @@ bool tftDriverBegin(uint8_t rotation, uint8_t active_brightness_pct, bool invert
   if (!s_indev) return false;
   lv_indev_set_type(s_indev, LV_INDEV_TYPE_POINTER);
   lv_indev_set_read_cb(s_indev, lvTouchReadCb);
+  lv_indev_add_event_cb(s_indev, touchResetCb, LV_EVENT_INDEV_RESET, nullptr);
   lv_indev_set_display(s_indev, s_disp);
 
   s_ui_task_handle = xTaskCreateStaticPinnedToCore(

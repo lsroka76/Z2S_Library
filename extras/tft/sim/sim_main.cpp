@@ -17,6 +17,7 @@
 
 #include <lvgl.h>
 
+#include "tft_touch.h"
 #include "tft_config.h"
 #include "tft_driver.h"
 #include "tft_ui.h"
@@ -418,7 +419,27 @@ static void flushCb(lv_display_t* d, const lv_area_t* a, uint8_t* px) {
   lv_display_flush_ready(d);
 }
 
-static void touchCb(lv_indev_t*, lv_indev_data_t* data) {
+// Arg "touch": readings of the chip through tft_touch.h, as tft_driver.cpp does it
+static bool              s_chip = false, s_chip_ok = true, s_chip_cancel = false;
+static tft_touch::Frame  s_chip_frame;             // here in screen coordinates
+static tft_touch::Filter s_chip_filter;
+
+static void touchResetCb(lv_event_t* e) {
+  lv_obj_t* obj = static_cast<lv_obj_t*>(lv_event_get_param(e));
+  if (s_chip_cancel && obj) lv_obj_send_event(obj, LV_EVENT_PRESS_LOST, nullptr);
+}
+
+static void touchCb(lv_indev_t* indev, lv_indev_data_t* data) {
+  if (s_chip) {
+    const tft_touch::Out o = s_chip_filter.step(s_chip_ok ? &s_chip_frame : nullptr, s_ms);
+    if (o.cancel) {
+      s_chip_cancel = true;
+      lv_indev_reset(indev, nullptr);
+      s_chip_cancel = false;
+    }
+    s_touch = o.down;
+    if (o.down) { s_tx = o.p.x; s_ty = o.p.y; }
+  }
   const bool pressed = tftUiFilterTouch(s_touch);
   data->point.x = s_tx;
   data->point.y = s_ty;
@@ -2323,6 +2344,56 @@ static int setupScreens(const char* dir, lv_display_t* disp) {
 // ---------------------------------------------------------------------------
 // The script library on the Lua page: "./z2s_tft_sim out scripts"
 // ---------------------------------------------------------------------------
+// A false touch left of a thermostat's dial while a finger taps Close
+static int touchScreens(const char* dir) {
+  int errors = 0;
+  auto check = [&](bool ok, const char* what) {
+    printf("%s %s\n", ok ? "ok    " : "FAILED", what);
+    if (!ok) errors++;
+  };
+  const float before = findCh(3)->s.v[1];
+  auto setpoint = [] { return findCh(3)->s.v[1]; };
+  auto finger = [](int id, int x, int y) {
+    s_chip_frame.on[id] = x >= 0;
+    s_chip_frame.p[id].x = static_cast<int16_t>(x);
+    s_chip_frame.p[id].y = static_cast<int16_t>(y);
+  };
+  constexpr int GX = 50, GY = 160, CX = 430, CY = 50;     // false touch, Close
+
+  // as it was: LVGL gets both places in turn
+  channelTap(0, 3, "Termostat", TFT_TAP_AUTO); run(400);
+  s_touch = true;
+  for (int k = 0; k < 4; ++k) {
+    s_tx = k & 1 ? CX : GX; s_ty = k & 1 ? CY : GY; run(500);
+    shot(dir, k & 1 ? "before_finger" : "before_false");
+  }
+  s_touch = false; run(400);
+  check(tftui::modalIsOpen() && setpoint() != before, "without the filter: jumps, doesn't close");
+  tap(CX, CY);
+  check(!tftui::modalIsOpen(), "closed by a clean tap");
+  findCh(3)->s.v[1] = before;
+
+  s_chip = true;
+  channelTap(0, 3, "Termostat", TFT_TAP_AUTO); run(3000);
+  finger(0, GX, GY); run(1500);
+  finger(1, CX, CY); run(200);
+  shot(dir, "after_finger");
+  finger(1, -1, 0); run(400);
+  check(!tftui::modalIsOpen(), "the finger closes the window");
+  check(setpoint() == before, "no setpoint sent");
+  finger(0, -1, 0); run(200);
+
+  channelTap(0, 3, "Termostat", TFT_TAP_AUTO); run(400);
+  finger(0, GX, GY); run(11000);
+  finger(0, -1, 0); run(3500);
+  check(setpoint() == before && tftui::modalIsOpen(), "false touch alone: given up, nothing sent");
+  s_chip_ok = false; run(3000); s_chip_ok = true; run(100);
+  finger(0, CX, CY); run(100); finger(0, -1, 0); run(400);
+  check(!tftui::modalIsOpen(), "works again after the chip was silent");
+  printf("\ntouch errors: %d\n", errors);
+  return errors ? 1 : 0;
+}
+
 static int scriptScreens(const char* dir) {
   int errors = 0;
   auto expect = [&](const char* what, bool ok) {
@@ -2401,6 +2472,7 @@ int main(int argc, char** argv) {
   lv_indev_t* ind = lv_indev_create();
   lv_indev_set_type(ind, LV_INDEV_TYPE_POINTER);
   lv_indev_set_read_cb(ind, touchCb);
+  lv_indev_add_event_cb(ind, touchResetCb, LV_EVENT_INDEV_RESET, nullptr);
 
   tftConfigLoad();
   tftUiInit(disp);
@@ -2410,6 +2482,7 @@ int main(int argc, char** argv) {
   if (argc > 2 && strcmp(argv[2], "lua") == 0) return luaPages(dir);
 
   if (argc > 2 && strcmp(argv[2], "remote") == 0) return remoteScreens(dir);
+  if (argc > 2 && strcmp(argv[2], "touch") == 0) return touchScreens(dir);
   if (argc > 2 && strcmp(argv[2], "scripts") == 0) return scriptScreens(dir);
   if (argc > 2 && strcmp(argv[2], "anim") == 0) return animScreens(dir);
   if (argc > 2 && strcmp(argv[2], "grid") == 0) return gridScreens(dir);

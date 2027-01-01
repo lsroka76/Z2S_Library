@@ -119,8 +119,12 @@ Touch options (build flags):
 * `TFT_TOUCH_THRESHOLD` (default 0 = chip value): FT6336U register 0x80. Lower is
   more sensitive (12..20 for light taps; too low gives ghost touches).
 
-A single failed touch read inside a press is bridged (a press ends after two
-empty polls), so I2C hiccups do not cut taps.
+`tft_touch.h` (1.9.94) decides what of this reaches LVGL: one missed poll does not
+end a press, a failed read is never a touch (LovyanGFX's own `getTouch()` repeats the
+last place then), and a touch that rests in one place gives way to a second finger
+after 1 s and is ignored after 10 s. A chip that is silent for 1 s is restarted over
+its RST pin. Each dropped touch is logged with its place: `[TFT] touch at x,y dropped`.
+Tests: `tools/touch_host_test/run.sh`, simulator argument `touch`.
 
 ## Moving an 8 MB S3 gateway to the 16 MB build
 
@@ -138,6 +142,7 @@ empty polls), so I2C hiccups do not cut taps.
 | `tft_z2s_bridge.h/.cpp` | channel / device / system snapshots, command executor | reads: UI, writes: loopTask |
 | `tft_config.h/.cpp` | `TftConfigFile` (2568 B, all copies in PSRAM), sanitize, load / commit with CRC + .bak | any (copy in / out) |
 | `tft_driver.h/.cpp`, `tft_lgfx.h` | LovyanGFX panel + touch, LVGL display, UI task, queues | UI task (core 1) |
+| `tft_touch.h` | touch chip registers to one finger, false touches dropped | UI task |
 | `tft_ui*.cpp`, `tft_power.cpp` | LVGL screens, modals, animations, backlight, night clock | UI task |
 | `tft_scripts.h/.cpp` | script library: list, start / stop, back to the main script | writes: loopTask, reads: UI |
 | `tft_lua.h/.cpp` | Lua page data: `z2s.tft_msg()` ring (PSRAM), script status, print() console | writes: Lua task, reads: UI |

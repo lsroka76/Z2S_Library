@@ -197,9 +197,9 @@ class RemotePort : public ViewerPort {
   void contact(uint8_t gw, Contact c) override {
     s_contact[gw].store(static_cast<uint8_t>(c), std::memory_order_relaxed);
   }
-  void listItem(uint8_t, uint8_t ch, uint8_t kind, const char* name) override {
+  void listItem(uint8_t gw, uint8_t ch, uint8_t kind, const char* name) override {
     REM_LOCK();
-    if (s_list && s_list->count < 255) {
+    if (current(gw) && s_list && s_list->count < 255) {
       TftRemoteItem& i = s_list->item[s_list->count++];
       i.ch   = ch;
       i.kind = kind;
@@ -208,10 +208,15 @@ class RemotePort : public ViewerPort {
     }
     REM_UNLOCK();
   }
-  void listDone(uint8_t, bool ok) override {
+  void listDone(uint8_t gw, bool ok) override {
+    if (!current(gw)) return;
     s_list_state.store(ok ? TFT_REMOTE_LIST_READY : TFT_REMOTE_LIST_FAILED,
                        std::memory_order_release);
   }
+
+ private:
+  // false = the display has asked for another list meanwhile
+  static bool current(uint8_t gw) { return s_list_gw.load() == gw + 1 && !s_want_list.load(); }
 };
 
 struct Running {
