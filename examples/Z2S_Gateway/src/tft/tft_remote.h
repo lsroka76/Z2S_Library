@@ -5,7 +5,7 @@
 //
 // Up to 4 gateways, by name or address, kept in NVS. A tile says which one it
 // belongs to (TftSlotConfig::gateway). loopTask asks them for the channels in
-// the layout over the gateway link (../../z2s_share_core.h) and keeps the
+// the layout, and for those the Devices page lists, over the gateway link (../../z2s_share_core.h) and keeps the
 // last states in PSRAM, where the UI task reads them. Taps go back the same way;
 // the other gateway decides whether it allows them.
 //
@@ -52,14 +52,19 @@ bool tftRemoteInUse(uint8_t gw);                    // the layout shows its chan
 bool tftRemoteControl(uint8_t gw, uint8_t ch, uint8_t action, uint8_t part, int32_t value);
 bool tftRemoteWaiting(uint8_t gw, uint8_t ch);      // a tap, and no new state yet
 const char* tftRemoteMessage();                     // why a tap failed, once; or nullptr
+static constexpr uint8_t TFT_REMOTE_BROWSE_MAX = 64;
+// States of these channels too, next to the layout's. They come first: with more
+// than 64 together, tiles wait until this ends. gw = 0: none any more.
+void tftRemoteBrowse(uint8_t gw, const uint8_t* ch, uint8_t n);
 
-// --- web editor -------------------------------------------------------------
+// --- UI task and web editor ---------------------------------------------------
 void tftRemoteHost(uint8_t gw, char* buf, size_t cap);
 // Without spaces around, "mdns://" and ".local". false = not a name or address.
 bool tftRemoteCleanHost(char (&dst)[TFT_REMOTE_HOST_LEN], const char* text);
 void tftRemoteSetHosts(const char (&hosts)[TFT_REMOTE_MAX][TFT_REMOTE_HOST_LEN]);
 void tftRemoteRequestList(uint8_t gw);              // one at a time
 uint8_t tftRemoteListState(uint8_t gw);
+uint16_t tftRemoteListCount(uint8_t gw);
 bool tftRemoteListItem(uint8_t gw, uint16_t index, TftRemoteItem& out);
 
 #else

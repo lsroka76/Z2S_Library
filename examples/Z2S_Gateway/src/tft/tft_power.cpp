@@ -23,6 +23,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
+#include <atomic>
 #include "tft_ui_internal.h"
 
 namespace tftui {
@@ -35,6 +36,7 @@ PState             s_state = P_ACTIVE;
 lv_display_t*      s_disp = nullptr;
 TftDisplaySettings s_d{};
 uint32_t           s_last_activity = 0;
+std::atomic<uint32_t> s_last_touch{0};
 uint8_t            s_bl_cur = 0xFF;
 uint8_t            s_bl_target = 85;
 bool               s_swallow = false;      // a wake-up tap is held down
@@ -281,6 +283,7 @@ bool powerFilterTouch(bool raw_pressed) {
     return false;
   }
   s_last_activity = lv_tick_get();
+  s_last_touch.store(s_last_activity, std::memory_order_relaxed);
   if (s_state == P_SLEEP) {
     s_wake_pending = true;
     tftDriverApplyBacklightPct(s_d.active_brightness);   // instant feedback
@@ -334,5 +337,7 @@ void powerTick50ms() {
 }
 
 }  // namespace tftui
+
+uint32_t tftLastTouchMs() { return tftui::s_last_touch.load(std::memory_order_relaxed); }
 
 #endif  // USE_TFT_DISPLAY

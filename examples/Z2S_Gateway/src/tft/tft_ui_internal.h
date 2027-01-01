@@ -302,6 +302,7 @@ void homePoll();
 void homeTick1s();
 void browserBuild(lv_obj_t* parent);
 void browserPoll();
+void browserLeave();
 void browserSetFilter(int16_t device_index);   // -1 = device list
 enum SysTab : uint8_t { SYS_INFO = 0, SYS_ACTIONS };
 void systemSetTab(SysTab tab);                 // before showView(VIEW_SYSTEM)

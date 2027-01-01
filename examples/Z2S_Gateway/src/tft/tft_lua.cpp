@@ -207,6 +207,8 @@ void tftLuaReadStatus(TftLuaStatus& out) {
   static_assert(sizeof(out.last_error) >= sizeof(st.last_error), "last_error size");
   memcpy(out.last_error, st.last_error, sizeof(st.last_error));
   out.last_error[sizeof(out.last_error) - 1] = '\0';
+  static_assert(sizeof(out.set_note) >= sizeof(st.set_note), "set_note size");
+  memcpy(out.set_note, st.set_note, sizeof(st.set_note));
 }
 
 size_t tftLuaCopyConsole(char* dst, size_t cap) {

@@ -76,8 +76,8 @@ bool              s_ready = false;
 
 class Lock {
  public:
-  Lock() : _ok(s_mtx && s_ready &&
-               xSemaphoreTake(s_mtx, pdMS_TO_TICKS(LOCK_MS)) == pdTRUE) {}
+  explicit Lock(uint32_t wait_ms = LOCK_MS)
+      : _ok(s_mtx && s_ready && xSemaphoreTake(s_mtx, pdMS_TO_TICKS(wait_ms)) == pdTRUE) {}
   ~Lock() { if (_ok) xSemaphoreGive(s_mtx); }
   explicit operator bool() const { return _ok; }
   Lock(const Lock&)            = delete;
@@ -596,6 +596,16 @@ void begin(size_t max_script_bytes) {
 
 CacheFile::CacheFile(uint8_t slot) {
   snprintf(name, sizeof(name), "lua_bc_%02u.bc", static_cast<unsigned>(slot));
+}
+
+bool overview(Overview& out) {
+  Lock lock(0);
+  if (!lock) return false;
+  out.run      = s->run;
+  out.merged_n = s->merged_n;
+  memcpy(out.merged, s->merged, sizeof(out.merged));
+  memcpy(out.slots, s->slots, sizeof(out.slots));
+  return true;
 }
 
 bool entry(uint8_t slot, Entry& out) {

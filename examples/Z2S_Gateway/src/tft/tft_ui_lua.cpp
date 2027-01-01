@@ -1,6 +1,6 @@
 // ============================================================================
 // Z2S TFT - Lua page (messages from z2s.tft_msg(), script status, print()
-// console), the alert banner and the unseen-messages badge on the nav.
+// console, the script library), the alert banner and the unseen-messages badge on the nav.
 // UI task only; data comes from tft_lua.h.
 // ============================================================================
 
@@ -12,6 +12,7 @@
 #include <string.h>
 #include "tft_ui_internal.h"
 #include "tft_lua.h"
+#include "tft_scripts.h"
 
 namespace tftui {
 
@@ -22,7 +23,7 @@ constexpr size_t   CONSOLE_CAP   = 1040;    // engine ring is 1024 B
 constexpr uint32_t BANNER_MS     = 20000;
 constexpr int32_t  BANNER_Y      = TOP_H + 6;
 
-enum LuaTab : uint8_t { TAB_MSGS = 0, TAB_CONSOLE };
+enum LuaTab : uint8_t { TAB_MSGS = 0, TAB_CONSOLE, TAB_SCRIPTS, TAB_COUNT };
 
 struct MsgRow {
   lv_obj_t* row  = nullptr;
@@ -33,9 +34,14 @@ struct MsgRow {
   char      full[TFT_LUA_MSG_LEN] = {};   // LONG_DOT edits the label text
 };
 
+struct ScriptRow {
+  lv_obj_t*        sub = nullptr;
+  TwoTapBtn        run;                  // btn = nullptr: no button that asks
+  const TftScript* script = nullptr;     // in s_scripts
+};
+
 // page objects (valid while VIEW_LUA is shown)
 lv_obj_t* s_parent      = nullptr;
-lv_obj_t* s_seg[2]      = {};
 lv_obj_t* s_pagelbl     = nullptr;
 lv_obj_t* s_prev        = nullptr;
 lv_obj_t* s_next        = nullptr;
@@ -46,6 +52,7 @@ lv_obj_t* s_status      = nullptr;
 lv_obj_t* s_error       = nullptr;
 lv_obj_t* s_cons_box    = nullptr;
 lv_obj_t* s_cons_lbl    = nullptr;
+ScriptRow s_srows[ROWS];
 bool      s_safe        = false;         // the safe mode card is shown
 
 LuaTab    s_tab         = TAB_MSGS;
@@ -53,6 +60,10 @@ uint8_t   s_page        = 0;
 uint32_t  s_view_changes = 0xFFFFFFFFu;   // ring change count last drawn
 uint8_t   s_view_live    = 0xFF;          // live count last drawn (TTL expiry)
 uint32_t  s_cons_hash    = 0;
+TftScripts s_scripts;                     // as shown
+TftScripts s_scripts_new;
+bool      s_scripts_known = false;
+uint32_t  s_note_hash     = 0;            // of the last "doesn't run because" shown
 char*     s_cons_buf     = nullptr;       // LVGL pool (PSRAM), kept once made
 
 // global (any view)
@@ -317,6 +328,156 @@ void consoleBuild(lv_obj_t* parent) {
 }
 
 // ---------------------------------------------------------------------------
+// Scripts tab: the library, with buttons as in the web GUI
+// ---------------------------------------------------------------------------
+constexpr uint8_t ST_RUNNING = 2, ST_ERROR = 3;    // Z2S_LuaState
+
+void scriptSub(char* buf, size_t n, const TftScript& t) {
+  const uint8_t st = s_scripts.state;
+  char what[40];
+  if (t.damaged)       snprintf(what, sizeof(what), "Damaged");
+  else if (!t.current) snprintf(what, sizeof(what), "%lu.%lu KB", (unsigned long)(t.size / 1024U),
+                                (unsigned long)(t.size % 1024U * 10U / 1024U));
+  else if (t.failed)   snprintf(what, sizeof(what), "Not running");
+  else                 snprintf(what, sizeof(what), "%s%s", tftLuaStateName(st), t.merged ? ", merged" : "");
+  const uint32_t left = s_scripts.return_s;
+  if (!t.main)                             snprintf(buf, n, "%s", what);
+  else if (left == TftReturnTimer::NONE)   snprintf(buf, n, "%s, main script", what);
+  else if (left >= 60)                     snprintf(buf, n, "Main script, starts in %lu min",
+                                                    (unsigned long)((left + 59U) / 60U));
+  else                                     snprintf(buf, n, "Main script, starts in %lu s", (unsigned long)left);
+}
+
+uint32_t scriptColor(const TftScript& t) {
+  if (t.damaged || t.failed) return COL_ALERT;
+  if (!t.current) return COL_MUTED;
+  return s_scripts.state == ST_RUNNING ? COL_ON : s_scripts.state == ST_ERROR ? COL_ALERT : COL_WARN;
+}
+
+const TftScript* rowScript(lv_event_t* e) {
+  const ScriptRow* r = static_cast<ScriptRow*>(lv_event_get_user_data(e));
+  return r ? r->script : nullptr;
+}
+
+void scriptSend(uint8_t action, const TftScript& t) {
+  if (sendCmd(0xFF, action, t.slot)) toast("Starting...");
+}
+
+// Stops what runs: asks with a second tap
+void scriptRunCb(lv_event_t* e) {
+  ScriptRow* r = static_cast<ScriptRow*>(lv_event_get_user_data(e));
+  if (!r || !r->script) return;
+  if (!r->run.btn || twoTapClick(r->run)) scriptSend(TFT_ACT_LUA_RUN, *r->script);
+  else if (!r->run.done) toast("Stops the scripts that run now. Tap again to start this one.");
+}
+
+void scriptMergeCb(lv_event_t* e) {
+  if (const TftScript* t = rowScript(e)) scriptSend(TFT_ACT_LUA_MERGE, *t);
+}
+
+void scriptStopCb(lv_event_t* e) {
+  const TftScript* t = rowScript(e);
+  if (t && sendCmd(0xFF, TFT_ACT_LUA_STOP, t->slot)) toast("Stopping...");
+}
+
+uint8_t scriptPages() { return (s_scripts.count + ROWS - 1) / ROWS; }
+
+void scriptsBuild(lv_obj_t* parent) {
+  const uint8_t pages = scriptPages();
+  if (s_page >= pages) s_page = pages ? pages - 1 : 0;
+  char buf[64];
+  snprintf(buf, sizeof(buf), "%u/%u", pages ? s_page + 1 : 0, pages);
+  setText(s_pagelbl, buf);
+
+  if (!s_scripts.count) {
+    lv_obj_t* l = mkLabel(parent, &z2s_font_16, COL_MUTED,
+                          s_scripts_known ? "No saved scripts yet.\nAdd them in the web GUI, Lua tab."
+                                          : "No script library.\nIs Lua switched off?");
+    lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_align(l, LV_ALIGN_CENTER, 0, 21);
+    return;
+  }
+
+  bool any = false;                       // something runs that Run would stop
+  for (uint8_t i = 0; i < s_scripts.count; ++i) any = any || s_scripts.item[i].current;
+  const bool runs = s_scripts.state == ST_RUNNING;
+
+  for (uint8_t i = 0; i < ROWS && s_page * ROWS + i < s_scripts.count; ++i) {
+    ScriptRow& r = s_srows[i];
+    const TftScript& t = s_scripts.item[s_page * ROWS + i];
+    r.script = &t;
+    lv_obj_t* row = mkPanel(parent, 8, 44 + i * 50, 464, 46, COL_PANEL);
+    lv_obj_t* icon = mkLabel(row, &z2s_font_16, scriptColor(t), t.current ? LV_SYMBOL_PLAY : LV_SYMBOL_FILE);
+    lv_obj_align(icon, LV_ALIGN_LEFT_MID, 12, 0);
+
+    int32_t x = 464 - 6;                  // left end of the buttons
+    auto add = [&](int32_t w, const char* text, lv_event_cb_t cb) {
+      x -= w;
+      lv_obj_t* b = mkButton(row, x, 3, w, 38, text, &z2s_font_14, COL_PANEL_HI, cb, &r);
+      x -= 6;
+      return b;
+    };
+    if (t.slot && !t.damaged) {
+      if (t.current && t.merged && runs) {
+        add(74, "Stop", scriptStopCb);
+      } else if (t.current) {
+        add(74, runs ? "Restart" : "Start", scriptRunCb);
+      } else {
+        lv_obj_t* b = add(74, "Run", scriptRunCb);
+        if (any && runs) {
+          r.run.btn   = b;
+          r.run.idle  = "Run";
+          r.run.armed = "Again?";
+          r.run.sent  = "...";
+          add(112, "Merge & Run", scriptMergeCb);
+        }
+      }
+    }
+    lv_obj_t* name = mkLabel(row, &z2s_font_16, COL_TEXT, t.name);
+    setOneLine(name, x - 40);
+    lv_obj_set_pos(name, 40, 3);
+    r.sub = mkLabel(row, &z2s_font_14, t.current || t.damaged ? scriptColor(t) : COL_MUTED, "");
+    setOneLine(r.sub, x - 40);
+    lv_obj_set_pos(r.sub, 40, 24);
+    scriptSub(buf, sizeof(buf), t);
+    setText(r.sub, buf);
+  }
+}
+
+// true = the rows have to be built again
+bool scriptsRead() {
+  if (!tftScriptsRead(s_scripts_new)) return false;      // busy: later
+  const uint32_t left = s_scripts_new.return_s;
+  s_scripts_new.return_s = s_scripts.return_s;
+  const bool same = s_scripts_known && memcmp(&s_scripts, &s_scripts_new, sizeof(s_scripts)) == 0;
+  if (!same) memcpy(&s_scripts, &s_scripts_new, sizeof(s_scripts));
+  s_scripts.return_s = left;
+  s_scripts_known = true;
+  return !same;
+}
+
+void scriptsRefresh() {
+  for (ScriptRow& r : s_srows) {
+    if (!r.script) continue;
+    char buf[64];
+    scriptSub(buf, sizeof(buf), *r.script);
+    setText(r.sub, buf);
+    twoTapTick(r.run);
+  }
+}
+
+// A script that fails right after its start is taken out again: say why
+void scriptsNote(bool show) {
+  TftLuaStatus st;
+  tftLuaReadStatus(st);
+  const char* why = st.set_note[0] ? st.set_note : st.state == ST_ERROR ? st.last_error : "";
+  const uint32_t h = fnv1a(why);
+  if (h == s_note_hash) return;
+  s_note_hash = h;
+  if (show && why[0]) toast(why);
+}
+
+// ---------------------------------------------------------------------------
 // Header + tab switching
 // ---------------------------------------------------------------------------
 void luaFill();
@@ -369,17 +530,20 @@ void safeBuild(lv_obj_t* parent) {
 
 void segCb(lv_event_t* e) {
   const intptr_t v = reinterpret_cast<intptr_t>(lv_event_get_user_data(e));
-  s_tab = (v == 1) ? TAB_CONSOLE : TAB_MSGS;
+  s_tab = static_cast<LuaTab>(v);
+  s_page = 0;
   lv_async_call(fillAsyncCb, nullptr);   // never delete the button in its own event
 }
 
 void pageCb(lv_event_t* e) {
   const intptr_t d = reinterpret_cast<intptr_t>(lv_event_get_user_data(e));
-  const uint8_t live  = tftLuaMsgCount(tftLuaUptimeS());
-  const uint8_t pages = (live + ROWS - 1) / ROWS;
+  const bool scripts = s_tab == TAB_SCRIPTS;
+  const uint8_t live  = scripts ? 0 : tftLuaMsgCount(tftLuaUptimeS());
+  const uint8_t pages = scripts ? scriptPages() : (live + ROWS - 1) / ROWS;
   if (!pages) return;
   s_page = static_cast<uint8_t>((s_page + pages + d) % pages);
-  msgsRefresh();
+  if (scripts) lv_async_call(fillAsyncCb, nullptr);
+  else         msgsRefresh();
 }
 
 void clearCb(lv_event_t*) {
@@ -398,37 +562,45 @@ void luaFill() {
   s_pagelbl = s_prev = s_next = s_state = s_empty = nullptr;
   s_status = s_error = s_cons_box = s_cons_lbl = nullptr;
   for (MsgRow& r : s_rows) r = MsgRow();
+  for (ScriptRow& r : s_srows) r = ScriptRow();
 
-  for (uint8_t i = 0; i < 2; ++i) {
+  static const char* const TABS[TAB_COUNT] = { "Messages", "Console", "Scripts" };
+  for (uint8_t i = 0; i < TAB_COUNT; ++i) {
     const bool on = (i == s_tab);
-    s_seg[i] = mkButton(s_parent, 8 + i * 104, 4, 100, 34, i ? "Console" : "Messages",
-                        &z2s_font_14, on ? COL_ACCENT : COL_PANEL, segCb,
-                        reinterpret_cast<void*>(static_cast<intptr_t>(i)));
-    if (on) setTextColor(lv_obj_get_child(s_seg[i], 0), COL_BG);
+    lv_obj_t* b = mkButton(s_parent, 8 + i * 94, 4, 90, 34, TABS[i],
+                           &z2s_font_14, on ? COL_ACCENT : COL_PANEL, segCb,
+                           reinterpret_cast<void*>(static_cast<intptr_t>(i)));
+    if (on) setTextColor(lv_obj_get_child(b, 0), COL_BG);
   }
   s_safe = safeModeOn();
   if (s_safe) {
     safeBuild(s_parent);
     return;
   }
-  mkButton(s_parent, 216, 4, 92, 34, LV_SYMBOL_TRASH "  Clear", &z2s_font_14, COL_PANEL,
-           clearCb, nullptr);
+  if (s_tab != TAB_SCRIPTS)
+    mkButton(s_parent, 290, 4, 44, 34, LV_SYMBOL_TRASH, &z2s_font_14, COL_PANEL, clearCb, nullptr);
 
-  if (s_tab == TAB_MSGS) {
+  if (s_tab != TAB_CONSOLE) {
     s_pagelbl = mkLabel(s_parent, &z2s_font_14, COL_MUTED, "");
-    lv_obj_set_width(s_pagelbl, 52);
+    lv_obj_set_width(s_pagelbl, 34);
     lv_obj_set_style_text_align(s_pagelbl, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_set_pos(s_pagelbl, 316, 13);
+    lv_obj_set_pos(s_pagelbl, 336, 13);
     s_prev = mkButton(s_parent, 372, 4, 48, 34, LV_SYMBOL_LEFT, &z2s_font_16, COL_PANEL,
                       pageCb, reinterpret_cast<void*>(static_cast<intptr_t>(-1)));
     s_next = mkButton(s_parent, 424, 4, 48, 34, LV_SYMBOL_RIGHT, &z2s_font_16, COL_PANEL,
                       pageCb, reinterpret_cast<void*>(static_cast<intptr_t>(1)));
-    msgsBuild(s_parent);
+    if (s_tab == TAB_MSGS) {
+      msgsBuild(s_parent);
+    } else {
+      scriptsRead();
+      scriptsNote(/*show=*/false);
+      scriptsBuild(s_parent);
+    }
   } else {
     s_state = mkLabel(s_parent, &z2s_font_16, COL_MUTED, "");
-    lv_obj_set_width(s_state, 156);
+    lv_obj_set_width(s_state, 130);
     lv_obj_set_style_text_align(s_state, LV_TEXT_ALIGN_RIGHT, 0);
-    lv_obj_set_pos(s_state, 316, 12);
+    lv_obj_set_pos(s_state, 342, 12);
     consoleBuild(s_parent);
   }
 }
@@ -458,13 +630,22 @@ void luaTick1s() {
   }
   if (s_tab == TAB_MSGS) {
     if (s_rows[0].row && tftLuaMsgCount(tftLuaUptimeS()) != s_view_live) msgsRefresh();
+  } else if (s_tab == TAB_SCRIPTS) {
+    if (scriptsRead()) luaFill();
+    else               scriptsRefresh();
+    scriptsNote(/*show=*/true);
   } else if (s_cons_lbl) {
     consoleRefresh(false);
   }
 }
 
-// Every 250 ms on any view (also VIEW_LUA): banner + nav badge
+// Every 250 ms on any view (also VIEW_LUA): what became of a script command, banner, nav badge
 void luaGlobalPoll() {
+  if (const char* what = tftScriptsMessage()) {
+    toast(what);
+    if (activeView() == VIEW_LUA && s_tab == TAB_SCRIPTS && !s_safe) luaFill();
+  }
+
   if (s_banner_until && static_cast<int32_t>(lv_tick_get() - s_banner_until) >= 0) {
     bannerHide();
   }

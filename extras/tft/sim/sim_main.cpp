@@ -26,6 +26,7 @@
 #include "tft_images.h"
 #include "sim_lua.h"
 #include "tft_remote.h"
+#include "tft_scripts.h"
 #include "z2s_share_core.h"
 
 // ---------------------------------------------------------------------------
@@ -247,6 +248,11 @@ void tftBridgeExecute(const TftUiCommand& cmd) {
   g_log.push_back(line);
   FakeCh* c = findCh(cmd.channel_id);
   switch (cmd.action) {
+    case TFT_ACT_LUA_RUN:
+    case TFT_ACT_LUA_MERGE:
+    case TFT_ACT_LUA_STOP:
+      tftScriptsExecute(cmd.action, static_cast<uint8_t>(cmd.value));
+      break;
     case TFT_ACT_TOGGLE:
       if (c) c->s.on = !c->s.on;
       if (c && c->s.kind == TFT_CK_DIMMER) setV(c->s.ch, 0, c->s.on ? 100 : 0);
@@ -346,6 +352,36 @@ void tftLuaReadStatus(TftLuaStatus& st) {
   st.dropped = 0;
   st.script_size = 2140;
 }
+// fake script library (tft_scripts.h): "./z2s_tft_sim out scripts"
+static std::vector<TftScript> g_scripts;
+static uint8_t     g_script_state = 2;            // RUNNING
+static uint32_t    g_return_s = TftReturnTimer::NONE;
+static const char* g_script_msg = nullptr;
+static bool        g_scripts_busy = false;
+static std::string g_script_cmds;                 // "run 2 merge 3 "
+bool tftScriptsRead(TftScripts& out) {
+  if (g_scripts_busy) return false;
+  memset(&out, 0, sizeof(out));
+  out.state = g_script_state;
+  out.return_s = g_return_s;
+  for (const TftScript& t : g_scripts) out.item[out.count++] = t;
+  return true;
+}
+const char* tftScriptsMessage() { const char* m = g_script_msg; g_script_msg = nullptr; return m; }
+void tftScriptsExecute(uint8_t action, uint8_t slot) {
+  const char* what = action == TFT_ACT_LUA_RUN ? "run" : action == TFT_ACT_LUA_MERGE ? "merge" : "stop";
+  g_script_cmds += std::string(what) + " " + std::to_string(slot) + " ";
+  int n = 0;
+  for (TftScript& t : g_scripts) {
+    const bool it = t.slot == slot;
+    if (action == TFT_ACT_LUA_RUN) t.current = it;
+    else if (it) t.current = action == TFT_ACT_LUA_MERGE;
+    n += t.current;
+  }
+  for (TftScript& t : g_scripts) t.merged = t.current && n > 1;
+  g_script_msg = "Script started";
+}
+
 size_t tftLuaCopyConsole(char* dst, size_t cap) {
   snprintf(dst, cap, "%s", g_console.c_str());
   return strlen(dst);
@@ -839,6 +875,43 @@ static int remoteScreens(const char* dir) {
   }
   lv_mem_monitor(&m1);
   expect("closed, and no memory left behind", !modalIsOpen() && m1.free_size + 512 >= m0.free_size);
+  g_far.commands = 3;
+
+  // the Devices page: all channels of the other gateway, also those on no tile
+  nav(2); runFar(300); shot(dir, "browse_devices");
+  tap(263, 53); runFar(300); shot(dir, "browse_gateways");
+  tap(200, 96); runFar(100); shot(dir, "browse_loading");
+  runFar(2500); shot(dir, "browse_channels");
+  expect("all 14 channels have a state", [&] {
+    for (auto& x : g_far.ch) if (!tftRemoteRead(1, x.s.ch, s) || s.kind != x.s.kind) return false;
+    return g_far.ch.size() == 14; }());
+  before = g_far.commands; const bool lamp = g_far.ch[0].s.on;
+  tap(200, 96); runFar(600);
+  expect("a tap on a row switches it there", g_far.commands == before + 1 && g_far.ch[0].s.on != lamp);
+  tap(448, 53); runFar(300); shot(dir, "browse_channels2");
+  tap(200, 96); runFar(300);
+  tap(448, 53); runFar(300); tap(448, 53); runFar(300); shot(dir, "browse_channels4");
+  nav(0); runFar(1000);
+  expect("only the tiles' channels after leaving", tftRemoteRead(1, 0, s) && !tftRemoteRead(1, 10, s));
+  // a gateway with more channels than one display can follow
+  const auto few = g_far.ch;
+  for (int ch = 100; ch < 190; ++ch) far(ch, TFT_CK_DIMMER, "Dużo", false, 0xFF, ch - 100, 0);
+  nav(2); runFar(200); tap(263, 53); runFar(200); tap(200, 96); runFar(6000);
+  tap(396, 53); runFar(5000); shot(dir, "browse_many_last");
+  expect("the last of 104 channels", tftRemoteRead(1, 189, s) && s.v[0] == 89.0f && !tftRemoteRead(1, 110, s));
+  g_far.ch = few;
+  // the web editor asks for a list at the same moment
+  tap(50, 53); runFar(300); tap(200, 96); tftRemoteRequestList(2); runFar(9000);
+  expect("the web editor in between: asks again", tftRemoteListState(1) == TFT_REMOTE_LIST_READY);
+  shot(dir, "browse_back_to_14");
+  lv_mem_monitor(&m0);
+  for (int i = 0; i < 10; ++i) { tap(50, 53); runFar(200); tap(200, 96); runFar(1500); }
+  lv_mem_monitor(&m1);
+  expect("no memory left behind", m1.free_size + 512 >= m0.free_size);
+  g_far.alive = false; runFar(60000); tap(5, 5); runFar(300); shot(dir, "browse_lost");
+  g_far.alive = true; runFar(35000); shot(dir, "browse_found");
+  tap(50, 53); runFar(300); g_far.alive = false; tftRemoteSetHosts(hosts);
+  nav(1); runFar(200); g_far.alive = true; runFar(35000);
   g_far.commands = 3;
 
   nav(1); g_far.alive = false;
@@ -2247,6 +2320,69 @@ static int setupScreens(const char* dir, lv_display_t* disp) {
   return errors ? 1 : 0;
 }
 
+// ---------------------------------------------------------------------------
+// The script library on the Lua page: "./z2s_tft_sim out scripts"
+// ---------------------------------------------------------------------------
+static int scriptScreens(const char* dir) {
+  int errors = 0;
+  auto expect = [&](const char* what, bool ok) {
+    printf("  %s: %s\n", ok ? "ok" : "FAILED", what);
+    if (!ok) errors++;
+  };
+  auto cmds = [] { std::string c; c.swap(g_script_cmds); return c; };
+  nav(4); run(300); shot(dir, "messages");
+  tap(145, 53); run(300); shot(dir, "console");
+  g_scripts_busy = true;
+  tap(240, 53); run(300); shot(dir, "off");
+  g_scripts_busy = false; run(1200); shot(dir, "none");
+
+  const auto add = [](uint8_t slot, const char* name, uint32_t size) {
+    TftScript t; memset(&t, 0, sizeof(t));
+    t.slot = slot; t.size = size; snprintf(t.name, sizeof(t.name), "%s", name);
+    g_scripts.push_back(t);
+  };
+  add(1, "Automatyka domu", 38000); add(2, "Szachy", 61440); add(3, "Pogoda i jakość powietrza", 15000);
+  add(4, "Wywóz śmieci", 12900); add(5, "Kursy walut", 900); add(7, "Zepsuty", 0);
+  g_scripts[0].current = g_scripts[0].main = true; g_scripts[5].damaged = true;
+  run(1200); shot(dir, "one_runs");
+
+  tap(430, 146); run(200); shot(dir, "asks");
+  expect("Run asks first", cmds().empty());
+  run(5000); tap(430, 146); run(200);
+  expect("and forgets it after 4 s", cmds().empty());
+  tap(430, 146); run(400); expect("the second tap starts it", cmds() == "run 2 ");
+  g_return_s = 1750; run(1200); shot(dir, "chess_runs");
+  tap(340, 96); run(400); expect("Merge & Run needs one tap", cmds() == "merge 1 ");
+  g_return_s = TftReturnTimer::NONE; run(1200); shot(dir, "merged");
+  tap(430, 146); run(400); expect("Stop takes one out", cmds() == "stop 2 ");
+  run(1200); tap(430, 96); run(400); expect("Restart", cmds() == "run 1 ");
+  tap(448, 53); run(400); shot(dir, "page2");
+  tap(430, 146); run(400); expect("no buttons on a damaged one", cmds().empty());
+  g_script_state = 3; tap(448, 53); run(1400); shot(dir, "error");
+  tap(430, 146); run(400); expect("nothing runs: one tap starts", cmds() == "run 2 ");
+  g_script_state = 2; g_script_msg = "Not enough free space on the gateway, delete a script first";
+  nav(0); run(400); shot(dir, "message_elsewhere");
+  nav(4); run(400);
+  lv_mem_monitor_t m0, m1;
+  for (int i = 0; i < 40; ++i) { tap(448, 53); run(200); if (i == 9) lv_mem_monitor(&m0); }
+  lv_mem_monitor(&m1); expect("no memory left behind", m1.free_size + 512 >= m0.free_size);
+
+  // back to the main script
+  TftReturnTimer t;
+  constexpr uint32_t NONE = TftReturnTimer::NONE, M = 60000;
+  const uint32_t t0 = 0xFFFFF000u;                 // over the end of the millisecond counter
+  expect("main runs, or no time set: nothing", t.step(t0, 5, 1, 30, false) == NONE && t.step(t0, 5, 1, 0, true) == NONE);
+  expect("30 minutes from the start", t.step(t0, 5, 1, 30, true) == 1800 && t.step(t0 + 29 * M, 5, 1, 30, true) == 60);
+  expect("a touch starts them again", t.step(t0 + 29 * M, 6, 1, 30, true) == 1800);
+  expect("another script too", t.step(t0 + 40 * M, 6, 2, 30, true) == 1800 && t.step(t0 + 69 * M, 6, 2, 30, true) == 60);
+  expect("then it is time", t.step(t0 + 70 * M, 6, 2, 30, true) == 0);
+  t.again();
+  expect("once in 30 minutes when that failed", t.step(t0 + 70 * M + 1000, 6, 2, 30, true) == 1800);
+  expect("a whole day", t.step(t0, 6, 3, 1440, true) == 86400 && t.step(t0 + 1440 * M, 6, 3, 1440, true) == 0);
+  printf("\nscript errors: %d\n", errors);
+  return errors ? 1 : 0;
+}
+
 int main(int argc, char** argv) {
   const char* dir = argc > 1 ? argv[1] : ".";
   g_ota_supported = !(argc > 2 && strcmp(argv[2], "noota") == 0);
@@ -2274,6 +2410,7 @@ int main(int argc, char** argv) {
   if (argc > 2 && strcmp(argv[2], "lua") == 0) return luaPages(dir);
 
   if (argc > 2 && strcmp(argv[2], "remote") == 0) return remoteScreens(dir);
+  if (argc > 2 && strcmp(argv[2], "scripts") == 0) return scriptScreens(dir);
   if (argc > 2 && strcmp(argv[2], "anim") == 0) return animScreens(dir);
   if (argc > 2 && strcmp(argv[2], "grid") == 0) return gridScreens(dir);
   if (argc > 2 && strcmp(argv[2], "surface") == 0) return surfaceScreens(dir);

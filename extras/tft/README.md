@@ -139,6 +139,7 @@ empty polls), so I2C hiccups do not cut taps.
 | `tft_config.h/.cpp` | `TftConfigFile` (2568 B, all copies in PSRAM), sanitize, load / commit with CRC + .bak | any (copy in / out) |
 | `tft_driver.h/.cpp`, `tft_lgfx.h` | LovyanGFX panel + touch, LVGL display, UI task, queues | UI task (core 1) |
 | `tft_ui*.cpp`, `tft_power.cpp` | LVGL screens, modals, animations, backlight, night clock | UI task |
+| `tft_scripts.h/.cpp` | script library: list, start / stop, back to the main script | writes: loopTask, reads: UI |
 | `tft_lua.h/.cpp` | Lua page data: `z2s.tft_msg()` ring (PSRAM), script status, print() console | writes: Lua task, reads: UI |
 | `tft_pages.h/.cpp` | store of the Lua-filled pages (`z2s.tft_page()`), taps on their way to the script, icon names | writes: Lua task, reads: UI |
 | `tft_ui_controls.cpp` | knob, slider, gauge and blind, for panels and Lua pages | UI task |
@@ -248,7 +249,10 @@ nothing. Simulator: `z2s_tft_sim <dir> nozb`.
   (`uprightDrawCb()`), its touches end in the same code as the others. Firmware before 1.9.62 shows
   such a page as disabled.
 * **Devices**: paged device list (battery, RSSI), channels of a device, all channels.
-  Tapping a channel row controls it like a tile.
+  Tapping a channel row controls it like a tile. *Gateways* (1.9.93, only when other gateways are
+  set up) lists them, and a tap shows all channels of one. The list comes from the same request as
+  the web editor's (`tftRemoteRequestList()`), the states from `tftRemoteBrowse()`: these channels
+  are watched next to the layout's until the page is left. Checked in the simulator only (1 Jan 2027).
 * **System**: two tabs. *Info*: network, Supla, Zigbee, uptime, firmware, memory. *Actions*: permit
   join with countdown and last joined device, firmware, *Config mode* and *Reboot Gateway* (both
   on the second tap). The *Pair Zigbee* card on Home opens *Actions*.
@@ -280,12 +284,15 @@ nothing. Simulator: `z2s_tft_sim <dir> nozb`.
   the Supla library counts a missing password as "not set up".
   It needs `LV_USE_KEYBOARD`, `LV_USE_TEXTAREA` and `LV_USE_BUTTONMATRIX` from
   `extras/tft/lv_conf.h`: copy the file again for a local build. Without them the button is missing.
-* **Lua**: two tabs.
+* **Lua**: three tabs.
   *Messages* lists what scripts post with `z2s.tft_msg()`, newest first, 4 per page.
   A tap on a row shows the whole text. *Console* shows the script state, Lua memory,
   events, the last error and the newest `print()` lines (the same 1 KB buffer as the
-  web console). *Clear* empties the tab you are on.
-  In Lua safe mode a card takes the place of both tabs. Its button clears safe mode and starts
+  web console). The bin button empties the tab you are on. *Scripts* (1.9.93) starts and stops scripts of
+  the library: the buttons are commands to loopTask, which writes the files (`tft_scripts.cpp`).
+  The same file goes back to the main script when nobody touches the display; the main script and
+  the minutes are in NVS (`z2s_tft/lua_main`). Checked in the simulator only (1 Jan 2027).
+  In Lua safe mode a card takes the place of all tabs. Its button clears safe mode and starts
   the script, like the one in the web GUI. Checked in the simulator only (24 Dec 2026).
   An `"alert"` message wakes the display (if "wake on alert" is set) and shows a red
   banner on every other view. A tap on the banner opens the page, and it hides after 20 s.
@@ -344,7 +351,8 @@ make LVGL=/tmp/lvgl
 ./out/z2s_tft_sim out config # config mode button and screen, with checks
 ./out/z2s_tft_sim out setup  # Wi-Fi and Supla data entered on the display, with checks
 ./out/z2s_tft_sim out ota    # online update: every state and error
-./out/z2s_tft_sim out remote # tiles with channels of another gateway, with checks
+./out/z2s_tft_sim out remote # tiles and the list with channels of another gateway, with checks
+./out/z2s_tft_sim out scripts # the script library on the Lua page, with checks
 ./out/z2s_tft_sim out color  # colour of a light: panel and Lua blocks, with checks
 ./out/z2s_tft_sim out blinds # roller shutters: panel and Lua blocks, tap to confirm, with checks
 ./out/z2s_tft_sim out controls # knob, slider, gauge, button of a Lua page, with checks

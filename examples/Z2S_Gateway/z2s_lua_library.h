@@ -81,6 +81,14 @@ class Text {
 // Called by the engine before it loads the script.
 void begin(size_t max_script_bytes);
 
+struct Overview {            // all of it at one moment
+  Running run;
+  uint8_t merged_n;          // without the running script
+  uint8_t merged[SLOTS];
+  Entry   slots[SLOTS];      // [0] = slot 1
+};
+
+bool   overview(Overview& out);                 // false at once when it is busy
 bool   entry(uint8_t slot, Entry& out);         // false: BUSY / not started
 bool   running(Running& out);
 size_t fsFree();                                // walks the file system: slow
