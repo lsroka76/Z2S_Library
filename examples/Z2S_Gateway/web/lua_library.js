@@ -78,7 +78,20 @@ const keys=el("details",{},el("summary",{textContent:"HTTPS: stored keys and tok
   keyRows,keyFields,keyBar);
 keys.style.marginTop="16px";
 keys.ontoggle=()=>{if(keys.open&&!keys.dataset.ready)run(loadKeys);};
+<!--Z2S:S3_ONLY-->
+// the script to go back to when nobody uses the display; only with a display
+const mainSel=el("select"),mainMin=el("input",{type:"number",min:0,max:1440}),mainBar=el("div");
+mainBar.append("Main script:",mainSel,"start it again after",mainMin,
+  "minutes without a touch of the display (0 = never)",button("Save","",saveMain));
+mainBar.style.cssText=bar.style.cssText+";display:none";
+mainSel.style.cssText="width:auto;max-width:100%";
+mainMin.style.cssText="width:80px";
+mainSel.onchange=mainMin.oninput=()=>{mainBar.dataset.edited="1";};
+<!--Z2S:END_S3_ONLY-->
 box.replaceChildren(rows,info,listMsg,title,area,bar,keys,ca);
+<!--Z2S:S3_ONLY-->
+listMsg.after(mainBar);
+<!--Z2S:END_S3_ONLY-->
 box.style.textAlign="left";
 
 const changed=()=>area.value!==saved;
@@ -181,6 +194,14 @@ function draw(){
   const add=button("New script","",()=>{if(mayDrop()){setEditor(null,"");area.focus();}});
   info.replaceChildren(add," "+list.scripts.length+" of "+list.slots+" scripts, "+kb(list.free)+
     " free ("+kb(list.reserve)+" of it stays reserved for the gateway)");
+<!--Z2S:S3_ONLY-->
+  if(list.main!==undefined&&!mainBar.dataset.edited){
+    mainBar.style.display="flex";
+    mainSel.replaceChildren(new Option("(none)",0),...list.scripts.map(s=>new Option(s.name,s.id)));
+    mainSel.value=list.main;
+    mainMin.value=list.back;
+  }
+<!--Z2S:END_S3_ONLY-->
 }
 
 async function action(what,s,name){
@@ -231,6 +252,15 @@ async function merge(s){
   await action("merge",s);
   await refreshAfterStart();
 }
+<!--Z2S:S3_ONLY-->
+async function saveMain(){
+  const min=Number(mainMin.value);
+  if(!Number.isInteger(min)||min<0||min>1440)throw new Error("Minutes: 0 to 1440");
+  await action("main&min="+min,{id:mainSel.value,name:"Main script"});
+  delete mainBar.dataset.edited;
+  await refresh();
+}
+<!--Z2S:END_S3_ONLY-->
 async function unmerge(s){
   await action("unmerge",s);
   await refreshAfterStart();

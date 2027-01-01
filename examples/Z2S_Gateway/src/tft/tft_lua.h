@@ -52,6 +52,7 @@ struct TftLuaStatus {
   uint32_t wd_trips     = 0;
   uint32_t script_size  = 0;
   char     last_error[128] = {};
+  char     set_note[112]   = {};   // why a script of a set doesn't run
 };
 
 #if defined(USE_TFT_DISPLAY)

@@ -1,6 +1,6 @@
 // ============================================================================
 // Z2S TFT - zero-config built-in views: Home, Devices / Channels browser,
-// System (tabs Info and Actions). UI task only.
+// with the lists of the other gateways, System (tabs Info and Actions). UI task only.
 // ============================================================================
 
 #include "tft_config.h"
@@ -9,11 +9,17 @@
 
 #include <stdio.h>
 #include <string.h>
+#include "tft_remote.h"
 #include "tft_ui_internal.h"
 
 namespace tftui {
 
 namespace {
+
+// What the browser lists (s_b_filter): >= 0 one device's channels, or
+constexpr int16_t B_DEVICES = -1, B_CHANNELS = -2,
+                  B_GATEWAYS = -3,      // the other gateways
+                  B_REMOTE = -4;        // the channels of one of them, s_b_gw
 
 // ===========================================================================
 // HOME
@@ -42,7 +48,7 @@ void homeCardCb(lv_event_t* e) {
   if (!c) return;
   switch (c->shortcut) {
     case 1: systemSetTab(SYS_ACTIONS); showView(VIEW_SYSTEM); return;
-    case 2: openBrowserChannels(-2); return;
+    case 2: openBrowserChannels(B_CHANNELS); return;
     case 3: systemSetTab(SYS_INFO); showView(VIEW_SYSTEM); return;
     default: channelTap(0, c->ch, c->title, TFT_TAP_AUTO); return;
   }
@@ -180,7 +186,8 @@ struct Row {
   char      title[TFT_NAME_LEN] = {};
 };
 
-int16_t   s_b_filter = -1;   // -1 devices, -2 all channels, >= 0 one device's channels
+int16_t   s_b_filter = B_DEVICES;
+uint8_t   s_b_gw     = 0;               // 1..4 with B_REMOTE, else 0
 uint16_t  s_b_page   = 0;
 uint16_t  s_b_total  = 0;
 uint8_t   s_b_poll_div = 0;
@@ -188,7 +195,15 @@ char      s_b_dev_name[TFT_NAME_LEN] = {};
 Row       s_rows[ROWS];
 lv_obj_t* s_b_pagelbl = nullptr;
 lv_obj_t* s_b_list    = nullptr;
-lv_obj_t* s_b_seg[2]  = {};
+
+// Channels of the other gateway, a copy of the list tft_remote.cpp got
+TftRemoteItem* s_r_item   = nullptr;    // LVGL pool (PSRAM)
+uint16_t       s_r_count  = 0;
+uint8_t        s_r_gw     = 0;          // the gateway they belong to
+enum RemoteList : uint8_t { R_ASKED, R_READY, R_FAILED };
+RemoteList     s_r_state  = R_FAILED;
+uint32_t       s_r_since  = 0;          // lv_tick of the last request
+constexpr uint32_t R_AGAIN_MS = 5000;   // after a failure, or when the web editor asked another one
 
 void browserFill();
 
@@ -199,16 +214,95 @@ void browserFillAsyncCb(void*) {
 }
 void browserRefill() { lv_async_call(browserFillAsyncCb, nullptr); }
 
+// ---- channels of another gateway -------------------------------------------
+bool anyGateway() {
+  char host[TFT_REMOTE_HOST_LEN];
+  for (uint8_t gw = 1; gw <= TFT_REMOTE_MAX; ++gw) {
+    tftRemoteHost(gw, host, sizeof(host));
+    if (host[0]) return true;
+  }
+  return false;
+}
+
+void remoteAsk() {
+  s_r_state = R_ASKED;
+  s_r_since = lv_tick_get();
+  tftRemoteRequestList(s_b_gw);
+}
+
+void remoteDrop() {
+  lv_free(s_r_item);
+  s_r_item  = nullptr;
+  s_r_count = 0;
+  s_r_gw    = 0;
+}
+
+void remoteOpen(uint8_t gw) {
+  s_b_gw = gw;
+  if (s_r_gw != gw) remoteDrop();       // else the old list shows until the new one is here
+  remoteAsk();
+}
+
+// States for the rows: all channels, or the 64 around the page
+void remoteWatch() {
+  uint8_t ch[TFT_REMOTE_BROWSE_MAX];
+  uint8_t n = 0;
+  const uint16_t at = s_b_page * ROWS;
+  for (uint16_t i = at - at % TFT_REMOTE_BROWSE_MAX; i < s_r_count && n < TFT_REMOTE_BROWSE_MAX; ++i)
+    ch[n++] = s_r_item[i].ch;
+  tftRemoteBrowse(s_b_gw, ch, n);
+}
+
+// true = something to show has changed
+bool remoteListPoll() {
+  const uint32_t age = lv_tick_get() - s_r_since;
+  if (s_r_state == R_FAILED) {
+    if (age >= R_AGAIN_MS) remoteAsk();
+    return false;
+  }
+  if (s_r_state == R_READY) return false;
+  switch (tftRemoteListState(s_b_gw)) {
+    case TFT_REMOTE_LIST_READY: {
+      const uint16_t n = tftRemoteListCount(s_b_gw);
+      TftRemoteItem* item = n ? static_cast<TftRemoteItem*>(lv_malloc(n * sizeof(TftRemoteItem))) : nullptr;
+      uint16_t k = 0;
+      while (item && k < n && tftRemoteListItem(s_b_gw, k, item[k])) ++k;
+      const bool same = k == s_r_count && s_r_gw == s_b_gw &&
+                        (!k || memcmp(item, s_r_item, k * sizeof(TftRemoteItem)) == 0);
+      lv_free(s_r_item);
+      s_r_item  = item;
+      s_r_count = k;
+      s_r_gw    = s_b_gw;
+      s_r_state = R_READY;
+      return !same || !k;
+    }
+    case TFT_REMOTE_LIST_FAILED:
+      s_r_state = R_FAILED;
+      s_r_since = lv_tick_get();
+      return !s_r_count;
+    case TFT_REMOTE_LIST_LOADING:
+      return false;
+    default:                            // the web editor asked another gateway meanwhile
+      if (age >= R_AGAIN_MS) remoteAsk();
+      return false;
+  }
+}
+
 void rowCb(lv_event_t* e) {
   Row* r = static_cast<Row*>(lv_event_get_user_data(e));
   if (!r || r->id == 0xFF) return;
-  if (s_b_filter == -1) {
+  if (s_b_filter == B_GATEWAYS) {
+    s_b_filter = B_REMOTE;
+    s_b_page = 0;
+    remoteOpen(r->id);
+    browserRefill();
+  } else if (s_b_filter == B_DEVICES) {
     snprintf(s_b_dev_name, sizeof(s_b_dev_name), "%s", r->title);
     s_b_filter = r->id;
     s_b_page = 0;
     browserRefill();
   } else {
-    channelTap(0, r->id, r->title, TFT_TAP_AUTO);
+    channelTap(s_b_gw, r->id, r->title, TFT_TAP_AUTO);
   }
 }
 
@@ -223,33 +317,43 @@ void pageCb(lv_event_t* e) {
 
 void segCb(lv_event_t* e) {
   const int32_t which = static_cast<int32_t>(reinterpret_cast<intptr_t>(lv_event_get_user_data(e)));
-  if (which == 2) {                     // back from one device's channels
-    s_b_filter = -1;
-  } else {
-    s_b_filter = which ? -2 : -1;
-  }
+  // which: the list to show; Back goes to the one it came from
+  s_b_filter = static_cast<int16_t>(which);
+  s_b_gw   = 0;
   s_b_page = 0;
   browserRefill();
 }
 
 void rowRefreshChannel(Row& r) {
   TftChSnap s;
-  if (!tftBridgeReadChannel(r.id, s) || s.kind == TFT_CK_NONE) {
+  const bool known = readChannel(s_b_gw, r.id, s);
+  const char* trouble = s_b_gw ? tftRemoteTrouble(s_b_gw) : nullptr;
+  if (!known || s.kind == TFT_CK_NONE) {
     setText(r.value, "--");
+    setTextColor(r.value, COL_DIM);
+    if (s_b_gw) {
+      char sub[48];
+      snprintf(sub, sizeof(sub), "%s   #%u", trouble ? trouble : known ? "no such channel" : "loading", r.id);
+      setText(r.sub, sub);
+    }
     return;
   }
   char v[32];
   fmtField(v, sizeof(v), s, TFT_FLD_DEFAULT, true);
   setText(r.value, v);
   uint32_t col = COL_TEXT;
-  if (!s.online) col = COL_DIM;
+  if (!s.online || trouble) col = COL_DIM;    // trouble: the value is old
   else if ((s.kind == TFT_CK_RELAY || s.kind == TFT_CK_VALVE) && s.on) col = COL_ON;
   else if (s.kind == TFT_CK_HVAC && s.hvac_heating) col = COL_HEAT;
   setTextColor(r.value, col);
   setText(r.icon, kindSymbol(s));
 
   char sub[48];
-  if (!s.online) {
+  if (trouble) {
+    snprintf(sub, sizeof(sub), LV_SYMBOL_WARNING " %s   #%u", trouble, r.id);
+  } else if (s_b_gw && tftRemoteWaiting(s_b_gw, r.id)) {
+    snprintf(sub, sizeof(sub), "waiting...   #%u", r.id);
+  } else if (!s.online) {
     snprintf(sub, sizeof(sub), LV_SYMBOL_WARNING " offline   #%u", r.id);
   } else if (s.kind == TFT_CK_HVAC) {
     char sp[16], st[16];
@@ -281,20 +385,34 @@ void rowRefreshDevice(Row& r, const TftDevSnap& d) {
   setTextColor(r.icon, d.online ? COL_ON : COL_ALERT);
 }
 
+void rowRefreshGateway(Row& r) {
+  const bool  used    = tftRemoteInUse(r.id);      // else nobody has asked it yet
+  const char* trouble = used || !tftRemoteHasKey() ? tftRemoteTrouble(r.id) : nullptr;
+  char sub[48];
+  if (trouble) snprintf(sub, sizeof(sub), LV_SYMBOL_WARNING " %s", trouble);
+  else         snprintf(sub, sizeof(sub), "%s", used ? "connected" : "tap to show its channels");
+  setText(r.sub, sub);
+  setTextColor(r.icon, trouble ? COL_ALERT : used ? COL_ON : COL_MUTED);
+}
+
 void browserHeader(lv_obj_t* parent) {
-  if (s_b_filter >= 0) {
+  if (s_b_filter >= 0 || s_b_filter == B_REMOTE) {
     mkButton(parent, 8, 4, 84, 34, LV_SYMBOL_LEFT " Back", &z2s_font_14, COL_PANEL,
-             segCb, reinterpret_cast<void*>(static_cast<intptr_t>(2)));
+             segCb, reinterpret_cast<void*>(static_cast<intptr_t>(
+                 s_b_filter == B_REMOTE ? B_GATEWAYS : B_DEVICES)));
     lv_obj_t* l = mkLabel(parent, &z2s_font_16, COL_TEXT, s_b_dev_name);
     setOneLine(l, 210);
     lv_obj_set_pos(l, 102, 12);
   } else {
-    for (uint8_t i = 0; i < 2; ++i) {
-      const bool on = (i == 0) ? (s_b_filter == -1) : (s_b_filter == -2);
-      s_b_seg[i] = mkButton(parent, 8 + i * 104, 4, 100, 34, i ? "Channels" : "Devices",
-                            &z2s_font_14, on ? COL_ACCENT : COL_PANEL, segCb,
-                            reinterpret_cast<void*>(static_cast<intptr_t>(i)));
-      if (on) setTextColor(lv_obj_get_child(s_b_seg[i], 0), COL_BG);
+    static const char* const SEG[3] = { "Devices", "Channels", "Gateways" };
+    const uint8_t n = anyGateway() ? 3 : 2;
+    for (uint8_t i = 0; i < n; ++i) {
+      const int16_t filter = static_cast<int16_t>(B_DEVICES - i);
+      const bool on = s_b_filter == filter;
+      lv_obj_t* b = mkButton(parent, 8 + i * 103, 4, 99, 34, SEG[i],
+                             &z2s_font_14, on ? COL_ACCENT : COL_PANEL, segCb,
+                             reinterpret_cast<void*>(static_cast<intptr_t>(filter)));
+      if (on) setTextColor(lv_obj_get_child(b, 0), COL_BG);
     }
   }
   s_b_pagelbl = mkLabel(parent, &z2s_font_14, COL_MUTED, "");
@@ -311,12 +429,37 @@ void browserFill() {
   lv_obj_t* parent = lv_obj_get_parent(s_b_list);
   lv_obj_clean(parent);
 
-  const bool devices = (s_b_filter == -1);
-  s_b_total = devices ? tftBridgeDeviceCount() : tftBridgeChannelCount(s_b_filter == -2 ? -1 : s_b_filter);
+  // the gateway was removed in the web GUI
+  if (s_b_filter == B_REMOTE) tftRemoteHost(s_b_gw, s_b_dev_name, sizeof(s_b_dev_name));
+  if ((s_b_filter == B_REMOTE && !s_b_dev_name[0]) || (s_b_filter == B_GATEWAYS && !anyGateway())) {
+    s_b_filter = anyGateway() ? B_GATEWAYS : B_CHANNELS;
+    s_b_gw = 0;
+  }
+  const bool devices  = s_b_filter == B_DEVICES;
+  const bool gateways = s_b_filter == B_GATEWAYS;
+  const bool remote   = s_b_filter == B_REMOTE;
+  const int16_t own   = s_b_filter == B_CHANNELS ? -1 : s_b_filter;   // for the bridge
+  uint8_t gw_ids[TFT_REMOTE_MAX];
+  if (gateways) {
+    char host[TFT_REMOTE_HOST_LEN];
+    s_b_total = 0;
+    for (uint8_t gw = 1; gw <= TFT_REMOTE_MAX; ++gw) {
+      tftRemoteHost(gw, host, sizeof(host));
+      if (host[0]) gw_ids[s_b_total++] = gw;
+    }
+  } else if (remote) {
+    s_b_total = s_r_count;
+  } else {
+    s_b_total = devices ? tftBridgeDeviceCount() : tftBridgeChannelCount(own);
+  }
   const uint16_t pages = (s_b_total + ROWS - 1) / ROWS;
   if (s_b_page >= pages) s_b_page = pages ? pages - 1 : 0;
 
-  topBarSetTitle(devices ? "Devices" : (s_b_filter == -2 ? "All channels" : "Channels"));
+  if (remote) remoteWatch();
+  else        tftRemoteBrowse(0, nullptr, 0);
+
+  topBarSetTitle(devices ? "Devices" : gateways ? "Other gateways" :
+                 s_b_filter == B_CHANNELS ? "All channels" : "Channels");
   browserHeader(parent);
 
   char buf[16];
@@ -332,16 +475,25 @@ void browserFill() {
   TftDevSnap devs[ROWS];
   uint8_t ids[ROWS];
   uint8_t n = 0;
+  static_assert(TFT_REMOTE_MAX <= ROWS, "the gateways fit on one page");
   if (devices) {
     n = tftBridgeListDevices(s_b_page * ROWS, devs, ROWS);
+  } else if (gateways) {
+    for (n = 0; n < s_b_total; ++n) ids[n] = gw_ids[n];
+  } else if (remote) {
+    for (uint16_t i = s_b_page * ROWS; i < s_r_count && n < ROWS; ++i) ids[n++] = s_r_item[i].ch;
   } else {
-    n = tftBridgeListChannels(s_b_filter == -2 ? -1 : s_b_filter, s_b_page * ROWS, ids, ROWS);
+    n = tftBridgeListChannels(own, s_b_page * ROWS, ids, ROWS);
   }
 
   if (n == 0) {
-    lv_obj_t* l = mkLabel(s_b_list, &z2s_font_16, COL_MUTED,
-                          devices ? "No Zigbee devices yet.\nUse System " LV_SYMBOL_RIGHT " Permit Join."
-                                  : "No channels.");
+    const char* why = "No channels.";
+    if (devices) why = "No Zigbee devices yet.\nUse System " LV_SYMBOL_RIGHT " Permit Join.";
+    else if (remote && !tftRemoteHasKey())
+      why = "No link key yet.\nWeb GUI " LV_SYMBOL_RIGHT " Gateway " LV_SYMBOL_RIGHT " Gateway Link";
+    else if (remote && s_r_state == R_ASKED)  why = "Loading the channels...";
+    else if (remote && s_r_state == R_FAILED) why = "No answer from this gateway.\nTrying again...";
+    lv_obj_t* l = mkLabel(s_b_list, &z2s_font_16, COL_MUTED, why);
     lv_obj_center(l);
     lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
   }
@@ -356,12 +508,23 @@ void browserFill() {
     lv_obj_add_flag(r.row, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(r.row, rowCb, LV_EVENT_CLICKED, &r);
 
-    r.icon = mkLabel(r.row, &z2s_font_16, COL_MUTED, devices ? "\xE2\x80\xA2" : LV_SYMBOL_DUMMY);
+    r.icon = mkLabel(r.row, &z2s_font_16, COL_MUTED, devices || gateways ? "\xE2\x80\xA2" : LV_SYMBOL_DUMMY);
     lv_obj_align(r.icon, LV_ALIGN_LEFT_MID, 12, 0);
 
     if (devices) {
       r.id = devs[i].index;
       snprintf(r.title, sizeof(r.title), "%s", devs[i].name);
+    } else if (gateways) {
+      r.id = ids[i];
+      tftRemoteHost(r.id, r.title, sizeof(r.title));
+    } else if (remote) {
+      const TftRemoteItem& it = s_r_item[s_b_page * ROWS + i];
+      r.id = it.ch;
+      if (it.name[0]) snprintf(r.title, sizeof(r.title), "%s", it.name);
+      else            snprintf(r.title, sizeof(r.title), "Channel %u", r.id);
+      TftChSnap s;                      // until its state is here
+      s.kind = it.kind;
+      setText(r.icon, kindSymbol(s));
     } else {
       r.id = ids[i];
       if (!tftBridgeChannelName(r.id, r.title, sizeof(r.title)) || !r.title[0]) {
@@ -378,8 +541,9 @@ void browserFill() {
     r.value = mkLabel(r.row, devices ? &z2s_font_14 : &z2s_font_16, COL_TEXT, "");
     lv_obj_align(r.value, LV_ALIGN_RIGHT_MID, -12, 0);
 
-    if (devices) {
-      rowRefreshDevice(r, devs[i]);
+    if (devices || gateways) {
+      if (devices) rowRefreshDevice(r, devs[i]);
+      else         rowRefreshGateway(r);
       lv_obj_t* chev = mkLabel(r.row, &z2s_font_14, COL_DIM, LV_SYMBOL_RIGHT);
       lv_obj_align(chev, LV_ALIGN_RIGHT_MID, -2, 0);
       lv_obj_align(r.value, LV_ALIGN_RIGHT_MID, -20, 0);
@@ -630,8 +794,11 @@ void browserSetFilter(int16_t device_index) {
     }
   }
   s_b_filter = device_index;
+  s_b_gw   = 0;
   s_b_page = 0;
 }
+
+void browserLeave() { tftRemoteBrowse(0, nullptr, 0); }
 
 void browserBuild(lv_obj_t* parent) {
   s_b_list = lv_obj_create(parent);   // placeholder, browserFill() cleans the parent
@@ -639,7 +806,15 @@ void browserBuild(lv_obj_t* parent) {
 }
 
 void browserPoll() {
-  if (s_b_filter == -1) {
+  if (s_b_filter == B_REMOTE && remoteListPoll()) {
+    browserFill();
+    return;
+  }
+  if (s_b_filter == B_GATEWAYS) {
+    for (Row& r : s_rows) if (r.row) rowRefreshGateway(r);
+    return;
+  }
+  if (s_b_filter == B_DEVICES) {
     if (++s_b_poll_div < 4) return;   // device list: once a second
     s_b_poll_div = 0;
     TftDevSnap devs[ROWS];

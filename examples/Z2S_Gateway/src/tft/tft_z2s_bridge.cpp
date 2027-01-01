@@ -46,6 +46,7 @@
 #include "../../z2s_version_info.h"
 
 #include "tft_z2s_bridge.h"
+#include "tft_scripts.h"
 
 static constexpr time_t     TFT_MIN_VALID_TIME = 1704067200;  // 2024-01-01
 static constexpr TickType_t TFT_DEV_LOCK_WAIT  = pdMS_TO_TICKS(20);
@@ -671,6 +672,12 @@ void tftBridgeExecute(const TftUiCommand& cmd) {
       if (!tftConfigSetRotation(static_cast<uint8_t>(cmd.value))) {
         log_e("[TFT] storing the new rotation failed");
       }
+      break;
+
+    case TFT_ACT_LUA_RUN:
+    case TFT_ACT_LUA_MERGE:
+    case TFT_ACT_LUA_STOP:
+      tftScriptsExecute(cmd.action, static_cast<uint8_t>(cmd.value));
       break;
 
     // loopTask, like the Update Center's GUI commands

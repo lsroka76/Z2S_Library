@@ -90,6 +90,22 @@ The other buttons in the panel:
 !!! tip "Testing a new script"
     Turn `Autostart on Boot` off while you test. If the script misbehaves, `Stop VM` or a restart gets you out, and the test version won't start again by itself.
 
+### Scripts on the TFT display
+
+From firmware 1.9.92, on a gateway with the TFT display. Tap `Lua` at the bottom and then `Scripts`: the library is listed there, 4 scripts per page, with the same buttons as in the web GUI.
+
+- `Merge & Run` starts a script next to the running ones, and `Stop` takes it out again. Use this for a game or a page you want to see for a while: your main script goes on.
+- `Run` stops what is running and starts this script alone, so it asks for a second tap.
+
+Adding, editing and deleting scripts stays in the web GUI.
+
+**Back to the main script by itself.** Below the list in the `Lua Scripts` panel, choose the `Main script` and after how many minutes it starts again (1 to 1440, 0 = never), then click `Save`. When other scripts run without it, the gateway waits until nobody has touched the display for that long, and then starts the main script alone.
+
+- Every touch of the display starts the time again, and so does starting another script. The `Scripts` list shows the time left.
+- It also works after a restart of the gateway, and when the other script was started in the web GUI or stopped with an error. Set it to 0 while you test a new script for hours.
+- It does nothing while the main script runs, also merged, after `Stop VM`, and in safe mode.
+- Scripts that were merged with the main script before are not started again with it.
+
 ### Running several scripts together
 
 From firmware 1.9.91. Start one script with `Run`, then click `Merge & Run` on the others. Each stays a script of its own: you edit, save and unmerge it separately, and an error message names the script and its line, for example `Weather:12: ...`.

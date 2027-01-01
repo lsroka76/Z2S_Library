@@ -31,6 +31,9 @@ enum TftUiAction : uint8_t {
   TFT_ACT_STOP          = 14, // roller shutter
   TFT_ACT_SET_COLOR     = 15, // light: value = 0xRRGGBB, brightness stays
   TFT_ACT_SET_WHITE     = 16, // light: value = brightness %, param = temperature 0 (warm)..100, -1 = none
+  TFT_ACT_LUA_RUN       = 17, // script library, value = slot: only this one
+  TFT_ACT_LUA_MERGE     = 18, // next to the running ones
+  TFT_ACT_LUA_STOP      = 19, // one of several
   TFT_ACT_COUNT
 };
 
@@ -68,6 +71,7 @@ void tftMarkChannelDirty(uint8_t channel_id);
 void tftRequestLayoutReload();
 void tftSetBacklightPct(uint8_t pct);
 void tftRequestWake();               // alert / pairing: wake the backlight
+uint32_t tftLastTouchMs();           // lv_tick of the last touch, 0 = none yet
 
 // UI task <-> loopTask static command queue (12 x 8 B)
 bool tftPushCommand(const TftUiCommand& cmd);

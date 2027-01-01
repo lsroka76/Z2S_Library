@@ -12,6 +12,7 @@
 using namespace z2s_share;
 
 static_assert(TFT_REMOTE_MAX == MAX_GATEWAYS, "one place per gateway");
+static_assert(TFT_REMOTE_BROWSE_MAX == MAX_CHANNELS, "as many as one display gets");
 static_assert(int(TFT_ACT_TOGGLE) == int(CTL_SWITCH) && int(TFT_ACT_SET_VALUE) == int(CTL_VALUE) &&
               int(TFT_ACT_SET_HVAC_TEMP) == int(CTL_HVAC_TEMP) &&
               int(TFT_ACT_SET_HVAC_MODE) == int(CTL_HVAC_MODE) &&
@@ -128,6 +129,9 @@ static Channels*  s_ch[TFT_REMOTE_MAX] = {};      // under the lock
 static ListData*  s_list = nullptr;               // under the lock
 static HostList   s_hosts = {};                   // under the lock
 static HostList   s_new_hosts = {};               // under the lock
+static uint8_t    s_browse_gw = 0, s_browse_n = 0;   // under the lock
+static uint8_t    s_browse_ch[MAX_CHANNELS];      // under the lock
+static std::atomic<bool> s_browse_changed{false};
 static std::atomic<uint8_t> s_contact[TFT_REMOTE_MAX] = {};
 static std::atomic<uint8_t> s_list_gw{0};         // the gateway s_list is about
 static std::atomic<uint8_t> s_list_state{TFT_REMOTE_LIST_NONE};
@@ -217,7 +221,7 @@ struct Running {
 };
 static Running* s_run = nullptr;
 
-// Channel numbers of the layout, per gateway
+// Channel numbers of the layout and the Devices page, per gateway
 static void applyLayout() {
   TftConfigFile* cfg = tftConfigAlloc();
   if (!cfg) return;
@@ -228,6 +232,10 @@ static void applyLayout() {
     auto add = [&](uint8_t c) {
       if (c != TFT_CH_NONE && n < MAX_CHANNELS && !memchr(ch, c, n)) ch[n++] = c;
     };
+    REM_LOCK();
+    if (s_browse_gw == k + 1)
+      for (uint8_t i = 0; i < s_browse_n; ++i) add(s_browse_ch[i]);
+    REM_UNLOCK();
     for (const TftPageConfig& pg : cfg->pages) {
       for (uint8_t s = 0; s < tftTemplateSlotCount(pg.template_id); ++s) {
         const TftSlotConfig& sl = pg.slots[s];
@@ -290,6 +298,7 @@ void tftRemoteLoop() {
     saveHosts(s_hosts);
     s_layout_changed = true;
   }
+  if (s_browse_changed.exchange(false, std::memory_order_acquire)) s_layout_changed = true;
   if (!s_run) {
     if (!anyHost()) { s_layout_changed = false; s_want_list.store(0); return; }
     s_run = new (std::nothrow) Running();
@@ -400,10 +409,22 @@ bool tftRemoteWaiting(uint8_t gw, uint8_t ch) {
   return waiting;
 }
 
+void tftRemoteBrowse(uint8_t gw, const uint8_t* ch, uint8_t n) {
+  if (!gw || n > MAX_CHANNELS) n = 0;
+  if (!n) gw = 0;
+  REM_LOCK();
+  const bool same = s_browse_gw == gw && s_browse_n == n && (!n || memcmp(s_browse_ch, ch, n) == 0);
+  s_browse_gw = gw;
+  s_browse_n  = n;
+  if (n) memcpy(s_browse_ch, ch, n);
+  REM_UNLOCK();
+  if (!same) s_browse_changed.store(true, std::memory_order_release);
+}
+
 const char* tftRemoteMessage() { return s_message.exchange(nullptr, std::memory_order_acquire); }
 
 // ---------------------------------------------------------------------------
-// Web editor
+// UI task and web editor
 // ---------------------------------------------------------------------------
 void tftRemoteHost(uint8_t gw, char* buf, size_t cap) {
   REM_LOCK();
@@ -444,6 +465,13 @@ void tftRemoteRequestList(uint8_t gw) {
 uint8_t tftRemoteListState(uint8_t gw) {
   return s_list_gw.load() == gw ? s_list_state.load(std::memory_order_acquire)
                                 : static_cast<uint8_t>(TFT_REMOTE_LIST_NONE);
+}
+
+uint16_t tftRemoteListCount(uint8_t gw) {
+  REM_LOCK();
+  const uint16_t n = s_list && s_list_gw.load() == gw ? s_list->count : 0;
+  REM_UNLOCK();
+  return n;
 }
 
 bool tftRemoteListItem(uint8_t gw, uint16_t index, TftRemoteItem& out) {

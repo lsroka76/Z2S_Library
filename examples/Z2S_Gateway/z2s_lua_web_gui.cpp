@@ -13,6 +13,8 @@
 #include "Z2S_ESPUI.h"
 #include "z2s_lua_engine.h"
 #include "z2s_lua_library.h"
+#include "z2s_lua_scripts.h"
+#include "src/tft/tft_scripts.h"
 #include "z2s_lua_storage.h"
 #include "z2s_tls_verify.h"
 #include "z2s_secrets.h"
@@ -270,11 +272,7 @@ void sendResult(AsyncWebServerRequest* request, Z2S_LuaLib::Res r) {
 }
 
 // not inlined: the async_tcp stack of a C6 is small, Z2S_LuaStatus isn't
-__attribute__((noinline)) Z2S_LuaState engineState() {
-  Z2S_LuaStatus st{};
-  Z2S_LuaEngine::instance().getStatus(st);
-  return st.state;
-}
+using Z2S_LuaScripts::engineState;
 bool scriptRuns() { return engineState() == Z2S_LuaState::RUNNING; }
 
 // one JSON string; dst has room for 2 * cap + 1 bytes
@@ -331,6 +329,10 @@ void sendScriptList(AsyncWebServerRequest* request) {
 #if !Z2S_LUA_LEAN
   put(",\"otherdata\":%u", static_cast<unsigned>(Z2S_LuaStorage::used(0)));
 #endif
+#if defined(USE_TFT_DISPLAY)
+  put(",\"main\":%u,\"back\":%u", static_cast<unsigned>(tftScriptsMain()),
+      static_cast<unsigned>(tftScriptsReturnMin()));
+#endif
   // size of a running script that is not in the library, 0 = it is (or none)
   put(",\"other\":%u,\"scripts\":[",
       static_cast<unsigned>(run.exists && run.slot == 0 ? run.len : 0));
@@ -374,39 +376,6 @@ void sendScriptList(AsyncWebServerRequest* request) {
   request->send(resp);
 }
 
-// Adds a script to the running one(s)
-Z2S_LuaLib::Res mergeScript(uint8_t slot) {
-  using Res = Z2S_LuaLib::Res;
-  Z2S_LuaLib::Running run;
-  if (!Z2S_LuaLib::running(run)) return Res::BUSY;
-  Z2S_LuaEngine& engine = Z2S_LuaEngine::instance();
-  if (!run.exists) {                         // nothing to merge with
-    const Res r = Z2S_LuaLib::setRunning(slot);
-    return r == Res::OK && !engine.reloadSavedScript() ? Res::BUSY : r;
-  }
-  const Res r = Z2S_LuaLib::merge(slot);
-  if (r != Res::OK || engine.startMerged(slot)) return r;
-  Z2S_LuaLib::unmerge(slot);
-  return Res::BUSY;
-}
-
-// Takes a script out of the set; the others start again without it
-Z2S_LuaLib::Res unmergeScript(uint8_t slot) {
-  using Res = Z2S_LuaLib::Res;
-  Z2S_LuaEngine& engine = Z2S_LuaEngine::instance();
-  Z2S_LuaLib::Running run;
-  if (!Z2S_LuaLib::running(run)) return Res::BUSY;
-  uint32_t len, fnv;
-  const bool started = run.slot == slot || engine.startedText(slot, len, fnv);
-  const Z2S_LuaState state = engineState();
-  const Res r = Z2S_LuaLib::unmerge(slot);
-  if (r != Res::OK) return r;
-  if (!started) engine.clearSetNote();       // it did not run, the others did
-  else if (state == Z2S_LuaState::RUNNING || state == Z2S_LuaState::ERROR)
-    return engine.reloadSavedScript() ? Res::OK : Res::BUSY;
-  return Res::OK;
-}
-
 void handleScriptAction(AsyncWebServerRequest* request) {
   using Res = Z2S_LuaLib::Res;
   Z2S_LuaEngine& engine = Z2S_LuaEngine::instance();
@@ -417,12 +386,11 @@ void handleScriptAction(AsyncWebServerRequest* request) {
   Res r = Res::OK;
 
   if (what == "run") {
-    r = Z2S_LuaLib::setRunning(slot);
-    if (r == Res::OK && !engine.reloadSavedScript()) r = Res::BUSY;
+    r = Z2S_LuaScripts::run(slot);
   } else if (what == "merge") {
-    r = mergeScript(slot);
+    r = Z2S_LuaScripts::merge(slot);
   } else if (what == "unmerge") {
-    r = unmergeScript(slot);
+    r = Z2S_LuaScripts::unmerge(slot);
   } else if (what == "rename") {
     r = Z2S_LuaLib::rename(slot, name.c_str());
   } else if (what == "copy") {
@@ -434,12 +402,25 @@ void handleScriptAction(AsyncWebServerRequest* request) {
     if (!Z2S_LuaStorage::used(slot))         r = Res::OK;
     else if (!Z2S_LuaStorage::clear(slot))   r = Res::BUSY;
 #endif
+#if defined(USE_TFT_DISPLAY)
+  } else if (what == "main") {
+    // the script to go back to, and after how many minutes without a touch
+    const long min = request->hasParam("min") ? request->getParam("min")->value().toInt() : 0;
+    Z2S_LuaLib::Entry e;
+    if (min < 0 || min > TFT_RETURN_MAX_MIN) {
+      request->send(400, "text/plain", "0 to 1440 minutes");
+      return;
+    }
+    if (slot && !Z2S_LuaLib::entry(slot, e))  r = Res::BUSY;
+    else if (slot && !e.used)                 r = Res::NOT_FOUND;
+    else if (!tftScriptsSetMain(slot, static_cast<uint16_t>(min))) r = Res::IO_ERROR;
+#endif
   } else if (what == "delete") {
     Z2S_LuaLib::Running run;
     if (!Z2S_LuaLib::running(run)) {
       r = Res::BUSY;
     } else if (slot && Z2S_LuaLib::isMerged(slot)) {
-      r = unmergeScript(slot);               // the others go on
+      r = Z2S_LuaScripts::unmerge(slot);               // the others go on
       if (r == Res::OK) r = Z2S_LuaLib::remove(slot);
     } else if (run.exists && run.slot == slot) {
       // the running script: stop it, then forget its library entry
@@ -448,6 +429,10 @@ void handleScriptAction(AsyncWebServerRequest* request) {
     } else {
       r = slot ? Z2S_LuaLib::remove(slot) : Res::NOT_FOUND;
     }
+#if defined(USE_TFT_DISPLAY)
+    // its place may go to another script
+    if (r == Res::OK && slot && slot == tftScriptsMain()) tftScriptsSetMain(0, 0);
+#endif
   } else {
     request->send(400, "text/plain", "Unknown action");
     return;
@@ -763,7 +748,7 @@ void Z2S_registerLuaHttpEndpoints() {
   // GET /api/lua/scripts - the library as JSON
   srv->on("/api/lua/scripts", HTTP_GET, sendScriptList);
 
-  // POST /api/lua/scripts?do=run|merge|unmerge|rename|copy|delete|cleardata&id=N[&name=...]
+  // POST /api/lua/scripts?do=run|merge|unmerge|rename|copy|delete|cleardata|main&id=N[&name=...][&min=M]
   // id=0: the running script while it is not in the library
   srv->on("/api/lua/scripts", HTTP_POST, handleScriptAction);
 
