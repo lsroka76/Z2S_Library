@@ -176,3 +176,5 @@ void simLuaTaps() {
 }
 
 int simLuaErrors() { return s_errors; }
+
+void Z2S_luaScriptName(uint8_t, char* out, size_t cap) { snprintf(out, cap, "another script"); }

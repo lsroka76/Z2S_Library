@@ -22,6 +22,8 @@ namespace Z2S_LuaLib {
 namespace {
 
 constexpr const char* ACTIVE_FILE   = "lua_active.z2s";
+constexpr const char* MERGED_FILE   = "lua_merged.z2s";
+constexpr uint32_t    MERGED_MAGIC  = 0x474D4C5AUL;   // "ZLMG"
 constexpr uint32_t    LIB_MAGIC     = 0x424C4C5AUL;   // "ZLLB"
 constexpr uint32_t    ACTIVE_MAGIC  = 0x41434C5AUL;   // "ZLCA"
 constexpr size_t      FS_HEADER     = 16;             // of a Z2S CRC file
@@ -48,9 +50,22 @@ struct ActiveRecord {
 };
 static_assert(sizeof(ActiveRecord) == 16, "ActiveRecord is stored in flash");
 
+// The running script comes first. While another one takes its place, 'from' is
+// the script before: whichever of the two a power cut leaves, the list is valid.
+struct MergedRecord {
+  uint32_t magic;
+  uint8_t  from;                       // NO_SLOT = none
+  uint8_t  count;
+  uint8_t  slots[18];
+};
+static_assert(sizeof(MergedRecord) == 24 && SLOTS <= 18, "MergedRecord is stored in flash");
+constexpr uint8_t NO_SLOT = 0xFF;
+
 struct State {
   size_t  max_script;
   Running run;
+  uint8_t merged_n;                    // without the running script
+  uint8_t merged[SLOTS];
   Entry   slots[SLOTS];
 };
 
@@ -279,6 +294,61 @@ struct Impl {
     return true;
   }
 
+  static bool inList(uint8_t slot) {
+    return memchr(s->merged, slot, s->merged_n) != nullptr;
+  }
+
+  // writes the list as it will be with <first> as the running script
+  static bool writeMerged(uint8_t first, uint8_t from) {
+    if (s->merged_n == 0) return drop(MERGED_FILE);
+    MergedRecord m = {};
+    m.magic = MERGED_MAGIC;
+    m.from  = from;
+    m.slots[m.count++] = first;
+    for (uint8_t i = 0; i < s->merged_n; ++i)
+      if (s->merged[i] != first) m.slots[m.count++] = s->merged[i];
+    return Z2S_saveFileWithCRC(MERGED_FILE, reinterpret_cast<const uint8_t*>(&m), sizeof(m));
+  }
+
+  static bool clearMerged() {
+    if (!drop(MERGED_FILE)) return false;
+    for (uint8_t i = 0; i < s->merged_n; ++i) drop(CacheFile(s->merged[i]).name);
+    s->merged_n = 0;
+    return true;
+  }
+
+  static void dropFromList(uint8_t slot) {
+    uint8_t n = 0;
+    for (uint8_t i = 0; i < s->merged_n; ++i)
+      if (s->merged[i] != slot) s->merged[n++] = s->merged[i];
+    s->merged_n = n;
+  }
+
+  // after checkRunning()
+  static void loadMerged() {
+    MergedRecord m = {};
+    s->merged_n = 0;
+    const bool ok = Z2S_loadFileWithCRCEx(MERGED_FILE, reinterpret_cast<uint8_t*>(&m),
+                                          sizeof(m)) == Z2S_FsLoadResult::OK &&
+                    m.magic == MERGED_MAGIC && m.count >= 1 && m.count <= SLOTS + 1 &&
+                    s->run.exists && (m.slots[0] == s->run.slot || m.from == s->run.slot);
+    for (uint8_t i = 0; ok && i < m.count; ++i) {
+      const uint8_t slot = m.slots[i];
+      if (valid(slot) && at(slot).used && slot != s->run.slot && !inList(slot))
+        s->merged[s->merged_n++] = slot;
+    }
+    if (!s->merged_n) drop(MERGED_FILE);      // none, or another script was started since
+    char tmp[32];                             // left by a power cut
+    snprintf(tmp, sizeof(tmp), "%s.tmp", MERGED_FILE);
+    drop(tmp);
+    for (uint8_t i = 1; i <= SLOTS; ++i) {
+      const CacheFile f(i);
+      if (!inList(i)) drop(f.name);
+      snprintf(tmp, sizeof(tmp), "%s.tmp", f.name);
+      drop(tmp);
+    }
+  }
+
   static bool writeRunning(const char* text, size_t len, bool keep_backup) {
     if (!Z2S_saveFileWithCRCAndBackup(
             RUNNING_FILE, reinterpret_cast<const uint8_t*>(text), len,
@@ -305,6 +375,7 @@ struct Impl {
     uint8_t slot = 0;
     r = add(name, t.c_str(), t.size(), slot);
     if (r != Res::OK) return r;
+    if (s->merged_n) writeMerged(slot, 0);
     s->run.slot = slot;
     writeActive(slot);
     storageMove(0, slot);
@@ -401,6 +472,37 @@ struct Impl {
     }
     return true;
   }
+
+  // The slot's script becomes the running one. 'merged' stays as it is.
+  static Res start(uint8_t slot) {
+    if (at(slot).damaged) return Res::DAMAGED;
+    const bool same_script = s->run.exists && s->run.slot == slot;
+    if (same_script && s->run.len == at(slot).len && s->run.fnv == at(slot).fnv &&
+        Z2S_fileExists(RUNNING_FILE) > 0) {
+      return Res::OK;                                 // already there: no flash write
+    }
+    if (s->run.exists && s->run.slot == 0 && Z2S_fileExists(RUNNING_FILE) != 0) {
+      if (keepRunning() != Res::OK) return Res::KEEP_FAILED;
+    }
+
+    Text t;
+    Res r = loadSlot(slot, t);
+    if (r != Res::OK) return r;
+    if (fsFree() < blocks(t.size()) + RUN_MARGIN) return Res::NO_SPACE;
+    if (!same_script) {
+      // the scripts merged with the one before: this one runs alone, or it was
+      // in the list and takes the first place
+      if (inList(slot) ? !writeMerged(slot, s->run.slot) : !clearMerged()) return Res::IO_ERROR;
+      // its predecessor must not come back from the .bak
+      if (!drop(RUNNING_BAK)) return Res::IO_ERROR;
+    }
+    if (!writeRunning(t.c_str(), t.size(), /*keep_backup=*/same_script)) return Res::IO_ERROR;
+    s->run.slot = slot;
+    dropFromList(slot);
+    if (!s->merged_n) drop(MERGED_FILE);              // it was the last one of a set
+    writeActive(slot);
+    return Res::OK;
+  }
 };
 
 /*****************************************************************************/
@@ -421,6 +523,7 @@ const char* resText(Res r) {
     case Res::IS_RUNNING:  return "This script is running";
     case Res::KEEP_FAILED: return "The running script is not in the library and could not be "
                                   "added: free a place or some space first";
+    case Res::NOT_MERGED:  return "This script is not merged with another one";
     case Res::BAD_SIZE:    return "The script is empty or too long";
     default:               return "Writing to the file system failed";
   }
@@ -487,7 +590,12 @@ void begin(size_t max_script_bytes) {
     Res r = Impl::keepRunning();
     if (r != Res::OK) log_w("[LUA] script not added to the library: %s", resText(r));
   }
+  Impl::loadMerged();
   s_ready = true;
+}
+
+CacheFile::CacheFile(uint8_t slot) {
+  snprintf(name, sizeof(name), "lua_bc_%02u.bc", static_cast<unsigned>(slot));
 }
 
 bool entry(uint8_t slot, Entry& out) {
@@ -552,6 +660,7 @@ Res copy(uint8_t slot, const char* name, uint8_t& new_slot) {
   if (r != Res::OK) return r;
   r = Impl::add(name, t.c_str(), t.size(), new_slot);
   if (r == Res::OK && slot == 0 && s->run.slot == 0) {
+    if (s->merged_n) Impl::writeMerged(new_slot, 0);
     s->run.slot = new_slot;                           // now it is in the library
     Impl::writeActive(new_slot);
     storageMove(0, new_slot);
@@ -563,7 +672,7 @@ Res remove(uint8_t slot) {
   Lock lock;
   if (!lock) return Res::BUSY;
   if (!valid(slot) || !at(slot).used) return Res::NOT_FOUND;
-  if (s->run.exists && s->run.slot == slot) return Res::IS_RUNNING;
+  if ((s->run.exists && s->run.slot == slot) || Impl::inList(slot)) return Res::IS_RUNNING;
   if (!drop(SlotFile(slot).name)) return Res::IO_ERROR;
   at(slot) = {};
   storageForget(slot);
@@ -574,29 +683,65 @@ Res setRunning(uint8_t slot) {
   Lock lock;
   if (!lock) return Res::BUSY;
   if (!valid(slot) || !at(slot).used) return Res::NOT_FOUND;
+  // one of the merged scripts: what runs, and with what, stays the same
+  if (Impl::inList(slot)) {
+    if (at(slot).damaged) return Res::DAMAGED;
+    // all of them start again: the first one too with its saved text
+    if (s->run.slot && at(s->run.slot).used && !at(s->run.slot).damaged) return Impl::start(s->run.slot);
+    return Res::OK;
+  }
+  return Impl::start(slot);
+}
+
+Res merge(uint8_t slot) {
+  Lock lock;
+  if (!lock) return Res::BUSY;
+  if (!valid(slot) || !at(slot).used || !s->run.exists) return Res::NOT_FOUND;
   if (at(slot).damaged) return Res::DAMAGED;
+  if (s->run.slot == slot) return Res::IS_RUNNING;
+  if (Impl::inList(slot)) return Res::OK;
+  // every script of a set is in the library
+  if (s->run.slot == 0 && Impl::keepRunning() != Res::OK) return Res::KEEP_FAILED;
+  s->merged[s->merged_n++] = slot;
+  if (Impl::writeMerged(s->run.slot, NO_SLOT)) return Res::OK;
+  s->merged_n--;
+  return Res::IO_ERROR;
+}
 
-  const bool same_script = s->run.exists && s->run.slot == slot;
-  if (same_script && s->run.len == at(slot).len && s->run.fnv == at(slot).fnv &&
-      Z2S_fileExists(RUNNING_FILE) > 0) {
-    return Res::OK;                                   // already there: no flash write
+Res unmerge(uint8_t slot) {
+  Lock lock;
+  if (!lock) return Res::BUSY;
+  if (s->merged_n == 0) return Res::NOT_MERGED;
+  if (s->run.slot == slot) {
+    for (uint8_t i = 0; i < s->merged_n; ++i) {
+      const uint8_t next = s->merged[i];
+      if (at(next).damaged) continue;
+      const Res r = Impl::start(next);
+      if (r == Res::OK) drop(CacheFile(next).name);   // the running one has its own
+      return r;
+    }
+    return Res::DAMAGED;
   }
-  if (s->run.exists && s->run.slot == 0 && Z2S_fileExists(RUNNING_FILE) != 0) {
-    if (Impl::keepRunning() != Res::OK) return Res::KEEP_FAILED;
-  }
-
-  Text t;
-  Res r = Impl::loadSlot(slot, t);
-  if (r != Res::OK) return r;
-  if (fsFree() < blocks(t.size()) + RUN_MARGIN) return Res::NO_SPACE;
-  // Another script: its predecessor must not come back from the .bak
-  if (!same_script && !drop(RUNNING_BAK)) return Res::IO_ERROR;
-  if (!Impl::writeRunning(t.c_str(), t.size(), /*keep_backup=*/same_script)) {
+  if (!Impl::inList(slot)) return Res::NOT_MERGED;
+  Impl::dropFromList(slot);
+  if (!Impl::writeMerged(s->run.slot, NO_SLOT)) {
+    s->merged[s->merged_n++] = slot;
     return Res::IO_ERROR;
   }
-  s->run.slot = slot;
-  Impl::writeActive(slot);
+  drop(CacheFile(slot).name);
   return Res::OK;
+}
+
+uint8_t merged(uint8_t (&slots)[SLOTS]) {
+  Lock lock;
+  if (!lock) return 0;
+  memcpy(slots, s->merged, sizeof(slots));
+  return s->merged_n;
+}
+
+bool isMerged(uint8_t slot) {
+  Lock lock;
+  return lock && s->merged_n && (Impl::inList(slot) || (s->run.exists && s->run.slot == slot));
 }
 
 Res saveRunning(const char* text, size_t len) {
@@ -619,6 +764,7 @@ Res saveRunning(const char* text, size_t len) {
 bool deleteRunning() {
   Lock lock;
   if (!lock) return false;
+  if (!Impl::clearMerged()) return false;
   // The record goes last: until then a power cut leaves the script as it was
   const bool ok = drop(RUNNING_BAK) && drop(RUNNING_FILE) && drop(ACTIVE_FILE);
   if (ok) {

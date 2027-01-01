@@ -22,6 +22,7 @@
 #include "z2s_task_end.h"
 #include "z2s_task_wdt.h"
 #include "z2s_http.h"
+#include "z2s_lua_data.h"
 #include "z2s_lua_http.h"
 #include "z2s_secrets.h"
 #include "z2s_lua_link.h"
@@ -102,6 +103,9 @@ struct DispatchArgs {
   bool                invoked;
   Z2S_HttpResult*     http;      // z2s.http result taken for this event
   const Z2S_LuaLinkItem* link;   // gateway link item taken for this event
+  int                 from_route;   // z2s.on() handlers from this one on, 0 = all
+  uint8_t             only;      // on_event() of this script (1..), 0 = all
+  uint8_t             scripts;   // number of scripts
 };
 
 static void pushEventArgs(lua_State* L, const Z2S_LuaEvent* ev) {
@@ -112,6 +116,9 @@ static void pushEventArgs(lua_State* L, const Z2S_LuaEvent* ev) {
     lua_pushinteger(L, ev->event_id);
   }
 }
+
+// registry: list of the global variables (_ENV) of the scripts, if each has its own
+char s_envs_key;
 
 // Runs inside lua_pcall() so lua_getglobal() and lua_pushstring() can never
 // trigger an unprotected LUA_ERRMEM panic if the PSRAM arena is full.
@@ -146,7 +153,9 @@ static int dispatchEventTrampoline(lua_State* L) {
     lua_getfield(L, -1, "_dispatch");
     if (lua_isfunction(L, -1)) {
       pushEventArgs(L, args->ev);
-      lua_call(L, 2, 1);
+      if (args->from_route) lua_pushinteger(L, args->from_route);
+      else                  lua_pushnil(L);
+      lua_call(L, 3, 1);
       if (lua_toboolean(L, -1)) {
         args->invoked = true;
       }
@@ -157,7 +166,30 @@ static int dispatchEventTrampoline(lua_State* L) {
   }
   lua_pop(L, 1);
 
-  // 2. Optional raw user callback function on_event(ch, evt)
+  // 2. Optional raw user callback function on_event(ch, evt), of every script
+  const int envs = lua_gettop(L) + 1;
+  if (lua_rawgetp(L, LUA_REGISTRYINDEX, &s_envs_key) == LUA_TTABLE) {
+    for (int i = 1; i <= args->scripts; ++i) {
+      if (args->only && i != args->only) continue;
+      if (lua_rawgeti(L, envs, i) != LUA_TTABLE) { lua_settop(L, envs); continue; }
+      lua_pushliteral(L, "on_event");
+      if (lua_rawget(L, -2) == LUA_TFUNCTION) {
+        args->invoked = true;
+        pushEventArgs(L, args->ev);
+        if (args->scripts == 1) {
+          lua_call(L, 2, 0);
+        } else if (lua_pcall(L, 2, 0, 0) != LUA_OK) {   // the others still get the event
+          const char* err = lua_tostring(L, -1);
+          z2s_lua_write("[ERR on_event] ", 15);
+          if (err) z2s_lua_write(err, strlen(err));
+          z2s_lua_write("\n", 1);
+        }
+      }
+      lua_settop(L, envs);
+    }
+  }
+  lua_settop(L, envs - 1);
+  if (args->only) return 0;
   lua_getglobal(L, "on_event");
   if (lua_isfunction(L, -1)) {
     args->invoked = true;
@@ -1049,6 +1081,38 @@ void Z2S_LuaEngine::handleValidateSyntax() {
   }
 }
 
+bool Z2S_LuaEngine::startMerged(uint8_t slot) {
+  if (!_started || !_msg_queue || _worker_stopped) return false;
+  WorkerMsg msg{};
+  msg.slot = slot;
+#if !Z2S_LUA_LEAN
+  if (_state == Z2S_LuaState::RUNNING) {
+    msg.type = MsgType::MERGE;         // without force_abort: the others go on
+    return xQueueSend(_msg_queue, &msg, pdMS_TO_TICKS(100)) == pdTRUE;
+  }
+#endif
+  clearSafeMode(false);
+  msg.type = MsgType::RELOAD_FS;
+  return sendControlMsg(msg, /*to_front=*/false);
+}
+
+bool Z2S_LuaEngine::startedText(uint8_t slot, uint32_t& len, uint32_t& fnv) {
+  bool found = false;
+  taskENTER_CRITICAL(&_stats_mux);
+  for (uint8_t i = 0; i < _set_n; ++i) {
+    if (_set[i].slot != slot || _set[i].state != RUNS) continue;
+    len   = _set[i].len;
+    fnv   = _set[i].fnv;
+    found = true;
+  }
+  taskEXIT_CRITICAL(&_stats_mux);
+  return found;
+}
+
+void Z2S_luaScriptName(uint8_t owner, char* out, size_t cap) {
+  Z2S_LuaEngine::instance().scriptName(owner, out, cap);
+}
+
 bool Z2S_LuaEngine::requestReloadFromFS(bool clear_safe_mode, bool is_boot) {
   if (!_started || !_msg_queue || _worker_stopped) return false;
 
@@ -1304,6 +1368,9 @@ void Z2S_LuaEngine::getStatus(Z2S_LuaStatus& out) {
   out.peak_bytes         = _peak_bytes_pub;
   out.largest_free_block = _largest_free_pub;
   out.script_size        = _script_size;
+  out.scripts            = 0;
+  for (uint8_t i = 0; i < _set_n; ++i) out.scripts += _set[i].state == RUNS;
+  memcpy(out.set_note, _set_note, sizeof(out.set_note));
   out.stack_free_min     = _stack_free_min_pub;
   out.events_processed   = _events_processed;
   out.events_dropped     = _events_dropped;
@@ -1584,7 +1651,12 @@ void Z2S_LuaEngine::workerLoop() {
         break;
 
       case MsgType::RELOAD_FS:
-        handleReloadFromFS((msg.flags & 0x01) != 0);
+        handleReloadFromFS((msg.flags & 0x01) != 0, /*is_auto=*/false, msg.slot);
+        publishHeapSnapshot();
+        break;
+
+      case MsgType::MERGE:
+        handleMerge(msg.slot);
         publishHeapSnapshot();
         break;
 
@@ -1655,6 +1727,7 @@ void Z2S_LuaEngine::closeVM(bool keep_arena) {
     Z2S_LuaStorage::close();   // writes what z2s.storage has not saved yet
 #endif
   }
+  for (uint8_t i = 0; i < _set_n; ++i) if (_set[i].state == RUNS) setState(i, IDLE);
   _ctx.heap       = nullptr;
   _ctx.used_bytes = 0;
   // Lean: the arena stays reserved after Stop/errors (a freed 40 KB hole gets
@@ -1718,7 +1791,7 @@ void Z2S_LuaEngine::freeArena() {
 #endif
 }
 
-bool Z2S_LuaEngine::resetVM() {
+bool Z2S_LuaEngine::resetVM(bool bare) {
   closeVM(/*keep_arena=*/true);
   Z2S_luaTftClearPages();      // the new script draws its own TFT pages
   Z2S_Solar::clearLuaOverride();
@@ -1741,6 +1814,7 @@ bool Z2S_LuaEngine::resetVM() {
     return false;
   }
   lua_gc(_lua, LUA_GCGEN);
+  if (bare) return true;
 
   openSafeStdlib(_lua);
   Z2S_LuaBridge::registerBindings(_lua);
@@ -1835,7 +1909,7 @@ void Z2S_LuaEngine::handleClearScript() {
   log_i("[LUA] Script cleared and VM stopped");
 }
 
-void Z2S_LuaEngine::handleReloadFromFS(bool is_boot, bool is_auto) {
+void Z2S_LuaEngine::handleReloadFromFS(bool is_boot, bool is_auto, uint8_t new_slot) {
   // 1. Disable old watches FIRST (FIFO precedes any z2s.watch() in new script)
   Z2S_LuaBridge::instance().enqueueUnwatchAll();
   flushStaleEvents();
@@ -1890,7 +1964,8 @@ void Z2S_LuaEngine::handleReloadFromFS(bool is_boot, bool is_auto) {
     return;
   }
 #endif
-  if (!identifyStoredScript()) {
+  readSet();
+  if (!identify(0) && _set_n == 1) {
     closeVM();
     taskENTER_CRITICAL(&_stats_mux);
     _script_size      = 0;
@@ -1901,11 +1976,10 @@ void Z2S_LuaEngine::handleReloadFromFS(bool is_boot, bool is_auto) {
                             : "failed to load script from LittleFS");
     return;
   }
-  size_t script_len = _src_len;
 
   // Publish script size immediately so compile/watchdog errors show accurate byte count
   taskENTER_CRITICAL(&_stats_mux);
-  _script_size = script_len;
+  _script_size = _src_len;
   taskEXIT_CRITICAL(&_stats_mux);
 
   // 4. Boot-time autostart guard: keep script on flash, leave VM stopped
@@ -1923,39 +1997,15 @@ void Z2S_LuaEngine::handleReloadFromFS(bool is_boot, bool is_auto) {
     return;
   }
 
-  // 5. Rebuild pristine VM and execute chunk in text-only mode ("t")
-  if (!resetVM()) {
-    return;
-  }
-
-  if (!loadScriptChunk("@z2s_main")) {
+  // 5. Rebuild pristine VM and run the scripts
+  const bool ok = startSet(new_slot);
+  if (new_slot && !_ctx.force_abort) forgetFailed(new_slot);
+  if (!ok) {
     Z2S_LuaBridge::instance().enqueueUnwatchAll();
     closeVM();
     return;
   }
-  script_len = _src_len;
-
-  taskENTER_CRITICAL(&_stats_mux);
-  _script_size      = script_len;
-  _script_loaded_ms = millis() ? millis() : 1;
-  _last_error[0]    = '\0';
-  _state            = Z2S_LuaState::RUNNING;
-  taskEXIT_CRITICAL(&_stats_mux);
-
-  log_i("[LUA] Script loaded OK (%u bytes, VM heap=%u B)",
-        static_cast<unsigned>(script_len),
-        static_cast<unsigned>(_ctx.used_bytes));
-
-  // first event of every (re)load: z2s.on(z2s.GATEWAY, "script_started", fn)
-  // or on_event() - the place to read z2s.status() and set things up.
-  // Delivered here directly, so it needs no watch and can't be missed.
-  Z2S_LuaEvent started_ev{};
-  started_ev.channel    = GATEWAY_EVENTS_CHANNEL_NUMBER;
-  started_ev.watch_slot = 0xFF;
-  started_ev.event_id   = Z2S_SUPLA_EVENT_ON_LUA_SCRIPT_STARTED;
-  handleEvent(started_ev);
 }
-
 
 /*****************************************************************************/
 // Bytecode cache: the script compiled once is kept in LittleFS, so later
@@ -1974,7 +2024,7 @@ void Z2S_LuaEngine::handleReloadFromFS(bool is_boot, bool is_auto) {
 
 namespace {
 
-constexpr const char* kBytecodeCacheFile = "lua_script_v1.bc";
+constexpr const char* kBytecodeCacheFile = "lua_script_v1.bc";  // of the first script
 constexpr uint32_t    kBcMagic           = 0x42434C5AUL;  // "ZLCB"
 
 struct BcHeader {
@@ -2058,7 +2108,17 @@ bool bcConsumer(void* ctx, Z2S_FsReadFn read, void* rctx, size_t size) {
   return c->status == LUA_OK;
 }
 
+#if Z2S_LUA_LEAN
+// true = the file holds the bytecode that ctx (BcHeader) describes
+bool bcIsCurrent(void* ctx, Z2S_FsReadFn read, void* rctx, size_t size) {
+  BcHeader h;
+  return size > sizeof(h) && read(rctx, &h, sizeof(h)) == sizeof(h) &&
+         memcmp(&h, ctx, sizeof(h)) == 0;
+}
+#endif
+
 struct BcSaveCtx {
+  const char* file;
   lua_State* L;
   BcHeader   hdr;
   bool       mem_fail;  // lua_dump ran out of Lua memory
@@ -2141,11 +2201,11 @@ bool bcProducer(void* ctx, Z2S_FsWriteFn write, void* wctx) {
 
 bool saveBytecode(BcSaveCtx& save) {
 #if Z2S_LUA_LEAN
-  return Z2S_saveFileWithCRCStream(kBytecodeCacheFile, bcProducer, &save);
+  return Z2S_saveFileWithCRCStream(save.file, bcProducer, &save);
 #else
   BcRamBuf buf;
   return bcProducer(&save, bcRamWrite, &buf) &&
-         Z2S_saveFileWithCRC(kBytecodeCacheFile, buf.data, buf.len);
+         Z2S_saveFileWithCRC(save.file, buf.data, buf.len);
 #endif
 }
 
@@ -2180,8 +2240,396 @@ bool Z2S_LuaEngine::identifyStoredScript() {
 #endif
 }
 
-// The script text, for the parser. Lean: read now if it isn't in RAM.
+/*****************************************************************************/
+// Global variables of a script
+//
+// Each script of a set has its own: its _ENV is a table of its own that falls
+// back to the shared one (_G of the VM, with the libraries). Its _G is a proxy:
+// _G.x reads the script's x, else the shared one; _G.x = v changes the script's
+// x if it has one, else the shared one, which all scripts see.
+/*****************************************************************************/
+
+namespace {
+
+// upvalue 1 of both: the script's own table
+int ownIndex(lua_State* L) {                 // (proxy, key)
+  lua_settop(L, 2);
+  lua_pushvalue(L, 2);
+  if (lua_rawget(L, lua_upvalueindex(1)) != LUA_TNIL) return 1;
+  lua_pushglobaltable(L);
+  lua_pushvalue(L, 2);
+  lua_gettable(L, -2);
+  return 1;
+}
+
+int ownNewIndex(lua_State* L) {              // (proxy, key, value)
+  lua_settop(L, 3);
+  lua_pushvalue(L, 2);
+  const bool own = lua_rawget(L, lua_upvalueindex(1)) != LUA_TNIL;
+  lua_settop(L, 3);
+  if (own) {
+    lua_rawset(L, lua_upvalueindex(1));
+  } else {
+    lua_pushglobaltable(L);
+    lua_insert(L, 2);
+    lua_rawset(L, 2);
+  }
+  return 0;
+}
+
+int ownPairs(lua_State* L) {                 // pairs(_G): the script's own
+  lua_getglobal(L, "next");
+  lua_pushvalue(L, lua_upvalueindex(1));
+  lua_pushnil(L);
+  return 3;
+}
+
+int markThunk(lua_State* L) {
+  lua_getglobal(L, "z2s");
+  lua_getfield(L, -1, "_mark");
+  lua_call(L, 0, 1);
+  return 1;
+}
+
+#if !Z2S_LUA_LEAN
+// rawget(_G, ...), rawset(_G, ...), next(_G): these don't see through the proxy
+bool usesRawGlobals(const char* src) {
+  static constexpr const char* FN[] = {"rawget", "rawset", "next"};
+  for (const char* p = src; p && (p = strstr(p, "_G")); p += 2) {
+    const char* q = p;
+    while (q > src && (q[-1] == ' ' || q[-1] == '(')) q--;
+    for (const char* f : FN) {
+      const size_t n = strlen(f);
+      if (static_cast<size_t>(q - src) >= n && q != p && memcmp(q - n, f, n) == 0) return true;
+    }
+  }
+  return false;
+}
+#endif
+
+struct StartCall {
+  uint8_t idx;
+  bool    own_env;
+};
+
+// (light userdata StartCall*, compiled script): gives it its variables, runs it
+int startThunk(lua_State* L) {
+  const StartCall* c = static_cast<const StartCall*>(lua_touserdata(L, 1));
+  if (c->own_env) {
+    lua_createtable(L, 0, 4);                // 3: the script's variables
+    lua_createtable(L, 0, 2);
+    lua_pushglobaltable(L);
+    lua_setfield(L, -2, "__index");
+    lua_pushboolean(L, 0);
+    lua_setfield(L, -2, "__metatable");
+    lua_setmetatable(L, 3);
+
+    lua_createtable(L, 0, 0);                // 4: its _G
+    lua_createtable(L, 0, 4);
+    static constexpr luaL_Reg META[] = {
+      {"__index", ownIndex}, {"__newindex", ownNewIndex}, {"__pairs", ownPairs}, {nullptr, nullptr}
+    };
+    lua_pushvalue(L, 3);
+    luaL_setfuncs(L, META, 1);
+    lua_pushboolean(L, 0);
+    lua_setfield(L, -2, "__metatable");
+    lua_setmetatable(L, 4);
+    lua_setfield(L, 3, "_G");
+
+#if !Z2S_LUA_LEAN
+    if (c->idx) {                            // z2s with its own storage and TFT pages
+      lua_createtable(L, 0, 8);
+      Z2S_luaTftAddOwned(L, c->idx);
+      Z2S_luaPushStorage(L, c->idx);
+      lua_setfield(L, -2, "storage");
+      lua_createtable(L, 0, 1);
+      lua_getglobal(L, "z2s");
+      lua_setfield(L, -2, "__index");
+      lua_setmetatable(L, -2);
+      lua_setfield(L, 3, "z2s");
+    }
+#endif
+
+    if (lua_rawgetp(L, LUA_REGISTRYINDEX, &s_envs_key) != LUA_TTABLE) {
+      lua_pop(L, 1);
+      lua_newtable(L);
+      lua_pushvalue(L, -1);
+      lua_rawsetp(L, LUA_REGISTRYINDEX, &s_envs_key);
+    }
+    lua_pushvalue(L, 3);
+    lua_rawseti(L, -2, c->idx + 1);
+    lua_settop(L, 3);
+    lua_setupvalue(L, 2, 1);                 // _ENV
+  }
+  lua_settop(L, 2);
+  lua_call(L, 0, 0);
+  return 0;
+}
+
+}  // namespace
+
+/*****************************************************************************/
+// The scripts that run together (Merge & Run), often just one
+/*****************************************************************************/
+
+void Z2S_LuaEngine::setState(uint8_t i, uint8_t state) {
+  taskENTER_CRITICAL(&_stats_mux);
+  _set[i].state = state;
+  taskEXIT_CRITICAL(&_stats_mux);
+}
+
+// Which scripts to run: the running one of the library and those merged with it
+void Z2S_LuaEngine::readSet() {
+  Script set[Z2S_LuaLib::SLOTS + 1] = {};
+  Z2S_LuaLib::Running run = {};
+  uint8_t slots[Z2S_LuaLib::SLOTS];
+  if (Z2S_LuaLib::running(run)) set[0].slot = run.slot;
+  const uint8_t merged = Z2S_LuaLib::merged(slots);
+  for (uint8_t i = 0; i < merged; ++i) set[i + 1].slot = slots[i];
+  taskENTER_CRITICAL(&_stats_mux);
+  memcpy(_set, set, sizeof(_set));
+  _set_n       = merged + 1;
+  _set_note[0] = '\0';
+  taskEXIT_CRITICAL(&_stats_mux);
+}
+
+void Z2S_LuaEngine::clearSetNote() {
+  taskENTER_CRITICAL(&_stats_mux);
+  _set_note[0] = '\0';
+  taskEXIT_CRITICAL(&_stats_mux);
+}
+
+void Z2S_LuaEngine::scriptName(uint8_t i, char* out, size_t cap) {
+  Z2S_LuaLib::Entry e;
+  const bool known = i < _set_n && _set[i].slot && Z2S_LuaLib::entry(_set[i].slot, e) && e.used;
+  snprintf(out, cap, "%s", known ? e.name : "z2s_main");
+}
+
+// Sets _idx, _src_len and _src_fnv. The text itself is read by scriptSource().
+bool Z2S_LuaEngine::identify(uint8_t i) {
+  releaseScriptBuf();
+  _idx = i;
+  if (i == 0) return identifyStoredScript();
+  Z2S_LuaLib::Entry e;
+  _src_len = 0;
+  _src_oom = false;
+  if (!Z2S_LuaLib::entry(_set[i].slot, e) || !e.used || e.damaged || e.len == 0) return false;
+  _src_len = e.len;
+  _src_fnv = e.fnv;
+  return true;
+}
+
+// "<name>: why" for the list, and in the console
+void Z2S_LuaEngine::noteFailure(uint8_t i) {
+  if (_set_n < 2) return;
+  char name[Z2S_LuaLib::NAME_CAP], msg[sizeof(_set_note) + 24];
+  scriptName(i, name, sizeof(name));
+  // "[init] Weather:12: why" names the script already
+  const char* why = _last_error;
+  if (*why == '[' && strstr(why, "] ")) why = strstr(why, "] ") + 2;
+  const size_t n_name = strlen(name);
+  const bool   named  = strncmp(why, name, n_name) == 0 && why[n_name] == ':';
+  taskENTER_CRITICAL(&_stats_mux);
+  snprintf(_set_note, sizeof(_set_note), "%s%s%s", named ? "" : name, named ? "" : ": ", why);
+  taskEXIT_CRITICAL(&_stats_mux);
+  const int n = snprintf(msg, sizeof(msg), "[LUA] not started: %s\n", _set_note);
+  if (n > 0) appendConsole(msg, strlen(msg));
+}
+
+// "script_started": the first event of every (re)load, z2s.on(z2s.GATEWAY,
+// "script_started", fn) or on_event() - the place to read z2s.status() and set
+// things up. Delivered here directly, so it needs no watch and can't be missed.
+// only = 1..n: to this script, whose z2s.on() handlers start at from_route.
+void Z2S_LuaEngine::sendStarted(uint8_t only, int from_route) {
+  Z2S_LuaEvent ev{};
+  ev.channel    = GATEWAY_EVENTS_CHANNEL_NUMBER;
+  ev.watch_slot = 0xFF;
+  ev.event_id   = Z2S_SUPLA_EVENT_ON_LUA_SCRIPT_STARTED;
+  _only_script  = only;
+  _from_route   = from_route;
+  handleEvent(ev);
+  _only_script = 0;
+  _from_route  = 0;
+}
+
+void Z2S_LuaEngine::publishRunning() {
+  size_t bytes = 0;
+  for (uint8_t i = 0; i < _set_n; ++i) if (_set[i].state == RUNS) bytes += _set[i].len;
+  taskENTER_CRITICAL(&_stats_mux);
+  _script_size      = bytes;
+  _script_loaded_ms = millis() ? millis() : 1;
+  _last_error[0]    = '\0';
+  _state            = Z2S_LuaState::RUNNING;
+  taskEXIT_CRITICAL(&_stats_mux);
+  log_i("[LUA] %u script(s) loaded OK (%u bytes, VM heap=%u B)",
+        static_cast<unsigned>(_set_n), static_cast<unsigned>(bytes),
+        static_cast<unsigned>(_ctx.used_bytes));
+}
+
+// Starts all scripts of the set in a fresh VM. One that fails is left out. What
+// it has registered until then can't be told apart, so the others start once more.
+bool Z2S_LuaEngine::startSet(uint8_t new_slot) {
+#if Z2S_LUA_LEAN
+  _own_env = _set_n > 1;       // a single script saves the ~0.5 KB
+  if (!prepareCaches()) return false;
+#else
+  // Others may be merged later. Alone, a script that handles _G itself as a
+  // table gets the real one; a merge then starts it again.
+  _own_env = _set_n > 1 || !usesRawGlobals(_script_buf);
+  (void)new_slot;
+#endif
+  for (;;) {
+    if (!resetVM()) return false;
+    bool again = false;
+    for (uint8_t i = 0; i < _set_n && !again; ++i) {
+      if (_set[i].state == FAILED) continue;
+      const Load r = loadScript(i);
+      if (r == Load::OK) continue;
+      if (_ctx.force_abort) return false;      // stopped: the next message says why
+      noteFailure(i);
+      setState(i, FAILED);
+      if (_set_n == 1) return false;
+      again = r == Load::FAILED;
+    }
+    uint8_t running = 0;
+    for (uint8_t i = 0; i < _set_n; ++i) if (_set[i].state == RUNS) running++;
+#if Z2S_LUA_LEAN
+    // It fits, but the events of all scripts would run out of memory
+    const uint8_t last = _set_n - 1;
+    if (!again && new_slot && _set[last].slot == new_slot && _set[last].state == RUNS &&
+        _ctx.used_bytes + MERGE_KEEP_FREE > _ctx.soft_limit_bytes) {
+      char msg[80];
+      snprintf(msg, sizeof(msg), "not enough Lua memory (%u of %u B used)",
+               static_cast<unsigned>(_ctx.used_bytes),
+               static_cast<unsigned>(_ctx.soft_limit_bytes));
+      setErrorStatus(Z2S_LuaState::ERROR, msg);
+      noteFailure(last);
+      setState(last, FAILED);
+      again = true;
+    }
+#endif
+    if (!again) {
+      if (!running) return false;
+      break;
+    }
+    Z2S_LuaBridge::instance().enqueueUnwatchAll();
+    for (uint8_t i = 0; i < _set_n; ++i) if (_set[i].state == RUNS) setState(i, IDLE);
+  }
+  publishRunning();
+  sendStarted(0, 0);
+  return true;
+}
+
+// Takes a script that could not be merged off the list again
+void Z2S_LuaEngine::forgetFailed(uint8_t slot) {
+  const uint8_t last = _set_n - 1;
+  if (last == 0 || _set[last].slot != slot || _set[last].state != FAILED) return;
+  Z2S_LuaLib::unmerge(slot);
+  taskENTER_CRITICAL(&_stats_mux);
+  _set_n = last;
+  taskEXIT_CRITICAL(&_stats_mux);
+}
+
+// S3: a script joins the running ones
+void Z2S_LuaEngine::handleMerge(uint8_t slot) {
+#if Z2S_LUA_LEAN
+  (void)slot;
+#else
+  uint32_t len, fnv;
+  if (startedText(slot, len, fnv)) return;             // a reload was faster
+  if (!Z2S_LuaLib::isMerged(slot)) return;             // and so was Unmerge
+  if (!_lua || _state != Z2S_LuaState::RUNNING || !_own_env || _set[0].slot == 0 ||
+      _set_n > Z2S_LuaLib::SLOTS) {
+    handleReloadFromFS(/*is_boot=*/false, /*is_auto=*/false, slot);
+    return;
+  }
+  const uint8_t i = _set_n;
+  taskENTER_CRITICAL(&_stats_mux);
+  _set[i]      = {slot, IDLE, 0, 0};
+  _set_n       = i + 1;
+  _set_note[0] = '\0';
+  taskEXIT_CRITICAL(&_stats_mux);
+
+  // where its handlers start in the list of z2s.on()
+  int from = 1;
+  lua_pushcfunction(_lua, markThunk);
+  if (lua_pcall(_lua, 0, 1, 0) == LUA_OK) from = static_cast<int>(lua_tointeger(_lua, -1));
+  lua_pop(_lua, 1);
+
+  const Load r = loadScript(i);
+  if (r == Load::OK) {
+    publishRunning();
+    sendStarted(i + 1, from);
+    return;
+  }
+  if (_ctx.force_abort) return;                        // Stop or Reload is next
+  noteFailure(i);
+  setState(i, FAILED);
+  forgetFailed(slot);
+  if (r == Load::NOT_RUN) {
+    publishRunning();                                  // nothing happened to the others
+    return;
+  }
+  // It may have left handlers behind: start the others again
+  char note[sizeof(_set_note)];
+  memcpy(note, _set_note, sizeof(note));
+  handleReloadFromFS(/*is_boot=*/false);
+  taskENTER_CRITICAL(&_stats_mux);
+  memcpy(_set_note, note, sizeof(_set_note));
+  taskEXIT_CRITICAL(&_stats_mux);
+#endif
+}
+
+#if Z2S_LUA_LEAN
+// Compiles each script that has no up-to-date bytecode, alone in an empty VM,
+// and writes its cache. The parser's temporary blocks would otherwise add to
+// the memory of the running scripts and leave the arena in pieces (device:
+// largest free block 2 KB of 14 KB free, "not enough memory" in the 2nd HTTP
+// callback). If it fails, loadScript() compiles the text once more and reports it.
+bool Z2S_LuaEngine::prepareCaches() {
+#if Z2S_LUA_BYTECODE_CACHE
+  for (uint8_t i = 0; i < _set_n; ++i) {
+    if (!identify(i)) continue;
+    char name[Z2S_LuaLib::NAME_CAP + 1];
+    chunkName(i, name);
+    BcHeader want = makeBcHeader(_src_len, fnv1a(name, strlen(name), _src_fnv));
+    if (Z2S_loadFileWithCRCStream(cacheFile(i), bcIsCurrent, &want) == Z2S_FsLoadResult::OK) continue;
+    if (!resetVM(/*bare=*/true)) return false;
+    markExecEnter();
+    compileScript(i, /*save=*/true);
+    markExecExit();
+    if (_ctx.force_abort) return false;
+  }
+  releaseScriptBuf();
+#endif
+  return true;
+}
+#endif
+
+// Lua shows it in error messages: "Weather:12: ..."
+void Z2S_LuaEngine::chunkName(uint8_t i, char (&out)[Z2S_LuaLib::NAME_CAP + 1]) {
+  out[0] = '@';
+  scriptName(i, out + 1, sizeof(out) - 1);
+}
+
+const char* Z2S_LuaEngine::cacheFile(uint8_t i) {
+  if (i == 0) return kBytecodeCacheFile;
+  static char name[sizeof(Z2S_LuaLib::CacheFile::name)];       // worker task only
+  memcpy(name, Z2S_LuaLib::CacheFile(_set[i].slot).name, sizeof(name));
+  return name;
+}
+
+// The text of script _idx, for the parser. It is read now if it isn't in RAM.
 const char* Z2S_LuaEngine::scriptSource() {
+  if (_idx) {
+    Z2S_LuaLib::Text t;
+    const Z2S_LuaLib::Res r = Z2S_LuaLib::load(_set[_idx].slot, t);
+    _src_oom = r == Z2S_LuaLib::Res::NO_MEMORY;
+    if (r != Z2S_LuaLib::Res::OK) return nullptr;
+    _src_len = t.size();
+    _src_fnv = fnv1a(t.c_str(), t.size());
+    return t.release(_lib_block);
+  }
 #if Z2S_LUA_LEAN
   if (!_script_buf) {
     size_t len  = 0;
@@ -2195,6 +2643,10 @@ const char* Z2S_LuaEngine::scriptSource() {
 }
 
 void Z2S_LuaEngine::releaseScriptBuf() {
+  if (_lib_block) {
+    heap_caps_free(_lib_block);
+    _lib_block = nullptr;
+  }
 #if Z2S_LUA_LEAN
   if (_script_buf) {
     heap_caps_free(_script_buf);
@@ -2203,17 +2655,20 @@ void Z2S_LuaEngine::releaseScriptBuf() {
 #endif
 }
 
-// Leaves the compiled script on the Lua stack and returns LUA_OK, or an
+// Leaves the compiled script _idx on the Lua stack and returns LUA_OK, or an
 // error status with the message on the stack (like luaL_loadbufferx).
-int Z2S_LuaEngine::compileScript(const char* name) {
-  _bc_written = false;
+// save: writes the bytecode cache if the source had to be compiled.
+int Z2S_LuaEngine::compileScript(uint8_t i, bool save) {
+  char name[Z2S_LuaLib::NAME_CAP + 1];
+  chunkName(i, name);
 #if Z2S_LUA_BYTECODE_CACHE
+  // the name is part of the bytecode: a renamed script is compiled again
   s_bc_load.L         = _lua;
-  s_bc_load.want      = makeBcHeader(_src_len, _src_fnv);
+  s_bc_load.want      = makeBcHeader(_src_len, fnv1a(name, strlen(name), _src_fnv));
   s_bc_load.header_ok = false;
   s_bc_load.status    = LUA_OK;
   Z2S_FsLoadResult fr = Z2S_loadFileWithCRCStream(
-      kBytecodeCacheFile, bcConsumer, &s_bc_load);
+      cacheFile(i), bcConsumer, &s_bc_load);
   if (fr == Z2S_FsLoadResult::OK) {
     log_i("[LUA] script loaded from bytecode cache (VM heap=%u B)",
           static_cast<unsigned>(_ctx.used_bytes));
@@ -2229,7 +2684,7 @@ int Z2S_LuaEngine::compileScript(const char* name) {
 
   const char* src = scriptSource();
   if (!src) {
-    lua_pushnil(_lua);  // no text: loadScriptChunk() reports it (_src_len = 0)
+    lua_pushnil(_lua);  // no text: loadScript() reports it (_src_len = 0)
     _src_len = 0;
     return LUA_ERRMEM;
   }
@@ -2239,100 +2694,80 @@ int Z2S_LuaEngine::compileScript(const char* name) {
   releaseScriptBuf();
 
 #if Z2S_LUA_BYTECODE_CACHE
-  if (status == LUA_OK && !_bc_skip_save) {
-    BcSaveCtx save = {_lua, makeBcHeader(_src_len, _src_fnv), false};
-    bool saved = saveBytecode(save);
-    if (!saved && save.mem_fail) {
+  // a merged script's cache may not take the last space of the file system
+  if (i && save && Z2S_LuaLib::fsFree() < Z2S_LuaLib::FS_RESERVE / 2 + 3 * _src_len) save = false;
+  if (status == LUA_OK && save) {
+    BcSaveCtx ctx = {cacheFile(i), _lua,
+                     makeBcHeader(_src_len, fnv1a(name, strlen(name), _src_fnv)), false};
+    bool saved = saveBytecode(ctx);
+#if Z2S_LUA_LEAN
+    if (!saved && ctx.mem_fail) {
       // The parser left the arena fragmented and lua_dump wants one block
       // for its string table (24 B per string, rounded up to a power of
       // two: 6 KB for 200 strings, plus the old table while it grows).
       // Collect, then let the dump borrow what the arena can't give from
-      // the gateway heap. loadScriptChunk() then replaces this VM (from the
-      // new cache, or from source if the write failed), so nothing borrowed
-      // outlives the save.
+      // the gateway heap. This VM is replaced right after prepareCaches(),
+      // so nothing borrowed outlives the save.
       lua_gc(_lua, LUA_GCCOLLECT);
-      save.mem_fail     = false;
+      ctx.mem_fail      = false;
       _ctx.spill_peak   = 0;
       _ctx.spill_ok     = true;
-      saved = saveBytecode(save);
+      saved = saveBytecode(ctx);
       _ctx.spill_ok     = false;
-      lua_gc(_lua, LUA_GCCOLLECT);  // the dump's table: spilled blocks go back now
-      log_i("[LUA] bytecode cache retry %s (borrowed %u B from the gateway heap, %u B still out)",
-            saved ? "OK" : "failed", static_cast<unsigned>(_ctx.spill_peak),
-            static_cast<unsigned>(_ctx.spill_bytes));
+      log_i("[LUA] bytecode cache retry %s (borrowed %u B from the gateway heap)",
+            saved ? "OK" : "failed", static_cast<unsigned>(_ctx.spill_peak));
     }
+#endif
     if (!saved) {
-      // the script still runs, from the source just compiled
+      // the script still runs, from its source
       log_w("[LUA] could not write bytecode cache%s - running from source",
-            save.mem_fail ? " (low Lua memory)" : "");
-    } else {
-      _bc_written = true;
+            ctx.mem_fail ? " (low Lua memory)" : "");
     }
   }
 #endif
   return status;
 }
 
-bool Z2S_LuaEngine::loadScriptChunk(const char* name) {
-  if (!_lua || _src_len == 0) return false;
-
-  // The parser recurses on the C stack too - cover it with the crash guard
-  markExecEnter();
-  int status = compileScript(name);
-  markExecExit();
-#if Z2S_LUA_LEAN && Z2S_LUA_BYTECODE_CACHE
-  if (status == LUA_OK && _bc_written) {
-    // First start after a save: the parser's temporary blocks were freed
-    // between the script's functions and left the 32 KB arena fragmented
-    // (device: largest free block 2 KB of 14 KB free, "not enough memory"
-    // in the 2nd HTTP callback). Start again in a fresh VM from the bytecode
-    // just written: the same compact layout as after a reboot.
-    lua_pop(_lua, 1);
-    if (!resetVM()) return false;
+// Compiles and runs one script in the current VM
+Z2S_LuaEngine::Load Z2S_LuaEngine::loadScript(uint8_t i) {
+  if (!_lua) return Load::NOT_RUN;
+  lua_settop(_lua, 0);
+  int status = LUA_ERRMEM;
+  if (identify(i)) {
+    // The parser recurses on the C stack too - cover it with the crash guard.
+    // Lean: prepareCaches() has written the cache, or could not
     markExecEnter();
-    status = compileScript(name);
+    status = compileScript(i, /*save=*/!Z2S_LUA_LEAN);
     markExecExit();
-    log_i("[LUA] restarted from the new bytecode cache (VM heap=%u B)",
-          static_cast<unsigned>(_ctx.used_bytes));
   }
-#endif
-#if Z2S_LUA_BYTECODE_CACHE
-  if (status == LUA_OK && _ctx.spill_bytes > 0) {
-    // Gateway heap borrowed by the cache dump is still held (e.g. a Lua stack
-    // resize during the dump) and this VM was not replaced above (write
-    // failed, or no lean restart). Rebuild the VM so no borrowed block stays
-    // out while the script runs: from the cache if it was written, else from
-    // source, without another cache attempt.
-    log_w("[LUA] %u B borrowed for the cache write still held - rebuilding the VM",
-          static_cast<unsigned>(_ctx.spill_bytes));
-    lua_pop(_lua, 1);
-    if (!resetVM()) return false;
-    _bc_skip_save = true;
-    markExecEnter();
-    status = compileScript(name);
-    markExecExit();
-    _bc_skip_save = false;
-  }
-#endif
+  releaseScriptBuf();
   if (status != LUA_OK) {
     if (_src_len == 0) {
       setErrorStatus(Z2S_LuaState::ERROR,
                      _src_oom ? "script buffer OOM"
                               : "failed to load script from LittleFS");
+      lua_settop(_lua, 0);
     } else {
       captureLuaError("compile");
     }
-    return false;
+    return Load::NOT_RUN;
   }
+  taskENTER_CRITICAL(&_stats_mux);
+  _set[i].len = _src_len;
+  _set[i].fnv = _src_fnv;
+  taskEXIT_CRITICAL(&_stats_mux);
 
 #if !Z2S_LUA_LEAN
   // z2s.storage of this script. If another one was started meanwhile, its
   // reload is on the way: this one must not get the other one's values.
   {
-    Z2S_LuaLib::Running run;
-    const bool known = Z2S_LuaLib::running(run) && run.exists &&
-                       run.len == _src_len && run.fnv == _src_fnv;
-    if (!known || !Z2S_LuaStorage::open(run.slot)) {
+    bool known = i > 0;
+    if (i == 0) {
+      Z2S_LuaLib::Running run;
+      known = Z2S_LuaLib::running(run) && run.exists && run.slot == _set[0].slot &&
+              run.len == _src_len && run.fnv == _src_fnv;
+    }
+    if (!known || !Z2S_LuaStorage::open(_set[i].slot, i)) {
       static constexpr char kMsg[] =
           "[LUA] z2s.storage: the stored values can't be read now, reload the script\n";
       appendConsole(kMsg, sizeof(kMsg) - 1);
@@ -2341,35 +2776,34 @@ bool Z2S_LuaEngine::loadScriptChunk(const char* name) {
 #endif
 
   // 1. Execute user script top-level chunk
+  StartCall call = {i, _own_env};
+  lua_pushcfunction(_lua, startThunk);
+  lua_insert(_lua, -2);
+  lua_pushlightuserdata(_lua, &call);
+  lua_insert(_lua, -2);
   armWatchdog(_lua, _ctx, INIT_MAX_INSTR, INIT_MAX_WALL_US);
   markExecEnter();
-  status = lua_pcall(_lua, 0, 0, 0);
+  status = lua_pcall(_lua, 2, 0, 0);
   markExecExit();
   lua_sethook(_lua, nullptr, 0, 0);
-  noteRun(nullptr, INIT_MAX_WALL_US);
+  bool first = true;
+  for (uint8_t k = 0; k < i; ++k) first = first && _set[k].state != RUNS;
+  noteLoad(first);
 
-  if (status != LUA_OK) {
-    if (_ctx.watchdog_tripped && !_ctx.force_abort) {
-      taskENTER_CRITICAL(&_stats_mux);
-      _watchdog_trips++;
-      taskEXIT_CRITICAL(&_stats_mux);
-    }
-    captureLuaError("init");
-    return false;
+  if (status == LUA_OK) {
+    // Watches that did not fit into the command queue during init: push them
+    // now, outside the watchdog, giving loop() time to drain the queue.
+    Z2S_LuaBridge::instance().flushPendingWatches(pdMS_TO_TICKS(50));
+
+    // 2. Immediately sync any declared z2s.window() rules if clock is ready
+    lua_pushcfunction(_lua, syncWindowsTrampoline);
+    armWatchdog(_lua, _ctx, EVENT_MAX_INSTR, EVENT_MAX_WALL_US);
+    markExecEnter();
+    status = lua_pcall(_lua, 0, 0, 0);
+    markExecExit();
+    lua_sethook(_lua, nullptr, 0, 0);
   }
 
-  // Watches that did not fit into the command queue during init: push them
-  // now, outside the watchdog, giving loop() time to drain the queue.
-  Z2S_LuaBridge::instance().flushPendingWatches(pdMS_TO_TICKS(50));
-
-  // 2. Immediately sync any declared z2s.window() rules if clock is ready
-  lua_pushcfunction(_lua, syncWindowsTrampoline);
-  armWatchdog(_lua, _ctx, EVENT_MAX_INSTR, EVENT_MAX_WALL_US);
-  markExecEnter();
-  status = lua_pcall(_lua, 0, 0, 0);
-  markExecExit();
-  lua_sethook(_lua, nullptr, 0, 0);
-
   if (status != LUA_OK) {
     if (_ctx.watchdog_tripped && !_ctx.force_abort) {
       taskENTER_CRITICAL(&_stats_mux);
@@ -2377,14 +2811,18 @@ bool Z2S_LuaEngine::loadScriptChunk(const char* name) {
       taskEXIT_CRITICAL(&_stats_mux);
     }
     captureLuaError("init");
-    return false;
+#if !Z2S_LUA_LEAN
+    Z2S_LuaStorage::close(i);
+#endif
+    return Load::FAILED;
   }
 
   // Drop the parser's garbage now: in generational mode it would otherwise
   // stay until the arena is full, and the first event that grows the Lua
   // stack (no emergency GC allowed there) fails with "not enough memory".
   collectIfHigh(/*force=*/true);
-  return true;
+  setState(i, RUNS);
+  return Load::OK;
 }
 
 // Lua's GC thresholds are relative to the live heap (it may let the heap grow
@@ -2433,7 +2871,8 @@ void Z2S_LuaEngine::handleEvent(const Z2S_LuaEvent& ev) {
   // Watches created at runtime (z2s.on inside a handler) may be pending
   Z2S_LuaBridge::instance().flushPendingWatches(0);
 
-  DispatchArgs args{&ev, false, http, link.item};
+  DispatchArgs args{&ev, false, http, link.item,
+                    _from_route, _only_script, _set_n};
   http = nullptr;   // owned by args now
 
   // name for the statistics: "tick1", "12 change", "TFT tap"
@@ -2466,6 +2905,19 @@ void Z2S_LuaEngine::runTimer() {
     _events_processed++;
     taskEXIT_CRITICAL(&_stats_mux);
   }
+}
+
+void Z2S_LuaEngine::noteLoad(bool first) {
+  const RunStats before = _runs;
+  noteRun(nullptr, INIT_MAX_WALL_US);
+  if (first) return;
+  // the script that used the most; the events go on counting
+  taskENTER_CRITICAL(&_stats_mux);
+  const uint32_t instr = _runs.load_instr, ms = _runs.load_ms;
+  _runs = before;
+  if (instr > _runs.load_instr) _runs.load_instr = instr;
+  if (ms > _runs.load_ms)       _runs.load_ms    = ms;
+  taskEXIT_CRITICAL(&_stats_mux);
 }
 
 void Z2S_LuaEngine::noteRun(const char* what, int64_t max_wall_us) {

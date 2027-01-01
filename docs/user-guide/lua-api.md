@@ -216,6 +216,7 @@ z2s.on_tap([page,] fn)                      -> true | false, error
 - Without a display, all of them return `false, "no display"`, so one script runs on every gateway. For a page that isn't set to **Lua page** they return `false` and a hint; the data is kept and shows up when you change the layout.
 - A wrong field, colour or icon name stops with an error that names it.
 - The pages are emptied when a new script starts.
+- With [several scripts](lua.md#running-several-scripts-together), a page belongs to the script that filled it first, and so do its taps. Another script gets `false, "page 1 is used by Weather"`. `z2s.tft_page(page)` without a description gives a page back.
 
 ```lua
 z2s.tft_page(1, {title = "Home", blocks = {
@@ -852,7 +853,7 @@ end)
 - **When it is written:** `set()` changes the value at once, but the gateway writes to its flash 10 seconds after the last change, or after 1 minute if the values keep changing. It writes at most once a minute. Storing the same value again costs nothing. This way the flash lasts, also for a script that changes a value every second.
 - **What can get lost:** nothing with a reload, `Stop VM`, a restart from the GUI or the app, or a firmware update. A power cut or a crash can lose about the last minute. `z2s.storage.save()` shortens that for an important value: the gateway then writes as soon as the handler ends, but not more often than every 10 seconds.
 - **Limits:** 64 keys and 8 KB per script, keys included. When it is full, `set()` returns `false` and an error text, and the old value stays.
-- **Every script has its own values.** Another script can't read them, and a copy of a script starts without them. Saving or renaming the script keeps them, deleting it deletes them.
+- **Every script has its own values.** Another script can't read them, also when both run together, and a copy of a script starts without them. Saving or renaming the script keeps them, deleting it deletes them.
 - The `Lua` tab shows how much a script has stored. `Clear data` deletes it. A running script still has its variables, so click `Restart` to start it without the old values.
 - The values are not encrypted, so don't store passwords in them. For keys and tokens use [this](#keys-and-tokens-outside-the-script).
 
@@ -1112,7 +1113,7 @@ z2s.on(5, "on", function()                 -- motion: light on, off after 90 s w
 end)
 ```
 
-- Up to 16 timers can wait (8 on a C6), each from 50 ms to 24 hours. They end when the script is stopped or reloaded.
+- Up to 32 timers can wait (12 on a C6; 16 and 8 before firmware 1.9.91), of all running scripts together, each from 50 ms to 24 hours. They end when the script is stopped or reloaded.
 - `fn` has the limits of an event handler. It runs between two events, so it can be some milliseconds late.
 - For something that repeats, use the `tick` events or start the timer again inside `fn`.
 
@@ -1160,6 +1161,25 @@ A local action raises one with the action **RAISE USER EVENT** on the gateway ch
 
 So a local action can call a Lua handler (for example a Zigbee button rule that raises `user1`), and a script can start a local action (for example a Pushover message bound to `ON USER EVENT 2`). Local actions that raise each other in a loop stop after 4 levels. A Lua handler that emits the event it handles runs again and again, so don't do that.
 
+## Sharing values between scripts
+
+From firmware 1.9.91, for [several scripts that run together](lua.md#running-several-scripts-together). Every script has its own global variables. To show one to the others, write it with `_G.`:
+
+```lua
+-- script "Holidays"
+_G.holiday = true
+
+-- any other script, in a handler
+if holiday then return end
+```
+
+- The others read it by its name. If a script gives the same name a value of its own (`holiday = false`), it sees that one.
+- Functions can be shared the same way: `_G.is_night = function() ... end`.
+- At the start the scripts run one after another, in the order you merged them. Read a shared value in a handler, for example `"script_started"`, not at the top of the script, or write `holiday or false`.
+- To tell the others that something changed, use a [user event](#user-events).
+
+These belong to all scripts together: `z2s.set_location()` (the last call counts), and the `z2s.on_message()` handler of a name, so give messages of different scripts different names.
+
 ## Low-level events
 
-`z2s.watch(ch [, evt])` subscribes to an event without a callback of its own. Events then go to a global function `on_event(ch, evt)`, if the script defines one, as well as to `z2s.on()` rules. You rarely need this; `z2s.on()` is simpler.
+`z2s.watch(ch [, evt])` subscribes to an event without a callback of its own. Events then go to a global function `on_event(ch, evt)`, if the script defines one (each running script its own), as well as to `z2s.on()` rules. You rarely need this; `z2s.on()` is simpler.

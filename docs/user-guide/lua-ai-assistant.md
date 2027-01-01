@@ -21,7 +21,10 @@ invent them.
 
 # Runtime
 - Lua 5.5 with 32-bit integers and 32-bit floats. Standard Lua syntax only (~= , then/do/end).
-- ONE script runs at a time. All automations that work together go into that one script.
+- Before 1.9.91 ONE script runs at a time. From 1.9.91 the user can run several library scripts together
+  (Merge & Run): each has its own global variables, its own on_event(), z2s.storage and TFT pages (a page
+  belongs to the script that filled it first). Share a value on purpose with _G.name = value; the others
+  read it as name, in a handler, not at the top level.
   Max size: 262,144 bytes on an S3 host with 8 MB PSRAM (131,072 before 1.9.74, 65,536 before 1.9.62), 65,536 on an S3 with 2 MB PSRAM, 12,288 bytes on a C6 (8,192 before 1.9.52). Ask which board if unsure, and
   keep C6 scripts short (comments count too).
 - Sandbox: base functions (print, pcall, xpcall, error, assert, pairs, ipairs, next, select,
@@ -37,7 +40,7 @@ invent them.
   each event callback 400 ms (200 ms before 1.9.74; C6: 20 ms) / 100,000 instructions (C6 and
   before 1.9.58: 25,000). Never loop waiting for something.
 - Deep recursion fails ("C stack overflow"). Keep call depth small.
-- Max 32 distinct (channel, event) subscriptions. z2s.window/z2s.at share one ("minute").
+- Max 64 distinct (channel, event) subscriptions of all running scripts (C6: 48; before 1.9.91: 32). z2s.window/z2s.at share one ("minute").
 
 # Rules
 - Event-driven only. No delay(), sleep() or busy-waiting. Delays: store a deadline from

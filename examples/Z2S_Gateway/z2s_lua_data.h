@@ -7,6 +7,7 @@
 
 #if Z2S_ENABLE_LUA
 
+#include <cstdint>
 #include <Z2S_Lua_API.h>
 
 // z2s.json.null: the address of this byte (z2s.http uses it too)
@@ -22,6 +23,9 @@ inline void Z2S_luaPushJsonNull(lua_State* L) { lua_pushlightuserdata(L, &Z2S_lu
 //
 // Adds the tables "json" and "storage" to the table on top of the stack.
 void Z2S_luaAddDataLibs(lua_State* L);
+
+// Pushes a z2s.storage table for the script with this bank of z2s_lua_storage.h
+void Z2S_luaPushStorage(lua_State* L, uint8_t bank);
 
 #endif  // !Z2S_LUA_LEAN
 #endif  // Z2S_ENABLE_LUA

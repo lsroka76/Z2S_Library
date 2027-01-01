@@ -46,14 +46,19 @@ static_assert(sizeof(Rec) == 4, "Rec is stored in flash");
 
 StaticSemaphore_t s_mtx_buf;
 SemaphoreHandle_t s_mtx  = nullptr;
-uint8_t*          s_data = nullptr;       // MAX_BYTES in PSRAM
-size_t            s_len  = 0;
-uint8_t           s_keys = 0;
-uint8_t           s_slot = NO_SLOT;       // whose values s_data holds
-volatile bool     s_dirty = false;
-volatile bool     s_soon  = false;
-bool              s_written = false;      // s_write_ms is valid
-uint32_t          s_first_ms = 0, s_last_ms = 0, s_write_ms = 0;
+// the values of one running script
+struct Bank {
+  uint8_t*      data;                     // MAX_BYTES, kept once allocated
+  size_t        len;
+  uint8_t       keys;
+  uint8_t       slot;                     // whose values these are, or NO_SLOT
+  volatile bool dirty;
+  volatile bool soon;
+  bool          written;                  // write_ms is valid
+  uint32_t      first_ms, last_ms, write_ms;
+};
+constexpr uint8_t BANKS = Z2S_LuaLib::SLOTS;
+Bank*             s_banks = nullptr;      // BANKS of them, in PSRAM
 uint16_t          s_sizes[PLACES] = {};   // of the files, without FileHeader
 
 class Lock {
@@ -86,46 +91,46 @@ bool drop(const char* name) {
   return there == 0 || (there > 0 && Z2S_deleteFile(name));
 }
 
-Rec recAt(size_t pos) {
+Rec recAt(const Bank& b, size_t pos) {
   Rec r;
-  memcpy(&r, s_data + pos, sizeof(r));
+  memcpy(&r, b.data + pos, sizeof(r));
   return r;
 }
 size_t recSize(const Rec& r) { return sizeof(Rec) + r.key_len + r.len; }
 
-// position of the key's record, s_len = there is none
-size_t find(const char* key, size_t key_len) {
+// position of the key's record, b.len = there is none
+size_t find(const Bank& b, const char* key, size_t key_len) {
   size_t pos = 0;
-  while (pos < s_len) {
-    const Rec r = recAt(pos);
-    if (r.key_len == key_len && memcmp(s_data + pos + sizeof(Rec), key, key_len) == 0) break;
+  while (pos < b.len) {
+    const Rec r = recAt(b, pos);
+    if (r.key_len == key_len && memcmp(b.data + pos + sizeof(Rec), key, key_len) == 0) break;
     pos += recSize(r);
   }
   return pos;
 }
 
-void markChanged() {
+void markChanged(Bank& b) {
   const uint32_t now = millis();
-  if (!s_dirty) s_first_ms = now;
-  s_last_ms = now;
-  s_dirty   = true;
+  if (!b.dirty) b.first_ms = now;
+  b.last_ms = now;
+  b.dirty   = true;
 }
 
-void empty() {
-  s_len   = 0;
-  s_keys  = 0;
-  s_dirty = false;
-  s_soon  = false;
+void empty(Bank& b) {
+  b.len   = 0;
+  b.keys  = 0;
+  b.dirty = false;
+  b.soon  = false;
 }
 
 // checks what came from the file and counts the keys
-bool validData() {
-  s_keys = 0;
+bool validData(Bank& b) {
+  b.keys = 0;
   size_t pos = 0;
-  while (pos < s_len) {
-    if (s_len - pos < sizeof(Rec)) return false;
-    const Rec r = recAt(pos);
-    if (r.key_len == 0 || r.key_len > KEY_MAX || recSize(r) > s_len - pos) return false;
+  while (pos < b.len) {
+    if (b.len - pos < sizeof(Rec)) return false;
+    const Rec r = recAt(b, pos);
+    if (r.key_len == 0 || r.key_len > KEY_MAX || recSize(r) > b.len - pos) return false;
     bool ok = false;
     switch (static_cast<Type>(r.type)) {
       case Type::BOOL:  ok = r.len == 1; break;
@@ -135,7 +140,7 @@ bool validData() {
       case Type::JSON:  ok = true; break;
       default: break;
     }
-    if (!ok || ++s_keys > MAX_KEYS) return false;
+    if (!ok || ++b.keys > MAX_KEYS) return false;
     pos += recSize(r);
   }
   return true;
@@ -145,16 +150,25 @@ size_t blocks(size_t len) {
   return len ? (len + sizeof(FileHeader) + 16 + FS_BLOCK - 1) / FS_BLOCK : 0;
 }
 
-bool flushLocked() {
-  if (s_slot == NO_SLOT || !s_dirty) return true;
-  s_soon     = false;
-  s_written  = true;                      // a failed write is not repeated at once either
-  s_write_ms = millis();
-  const Name file(s_slot);
+Bank* bankAt(uint8_t i) { return s_banks && i < BANKS ? &s_banks[i] : nullptr; }
+
+// the open bank of a script, nullptr = it doesn't run
+Bank* bankOf(uint8_t slot) {
+  for (uint8_t i = 0; s_banks && i < BANKS; ++i)
+    if (s_banks[i].slot == slot) return &s_banks[i];
+  return nullptr;
+}
+
+bool flushLocked(Bank& b) {
+  if (b.slot == NO_SLOT || !b.dirty) return true;
+  b.soon     = false;
+  b.written  = true;                      // a failed write is not repeated at once either
+  b.write_ms = millis();
+  const Name file(b.slot);
   bool ok;
-  if (s_len == 0) {
+  if (b.len == 0) {
     ok = drop(file.s);
-  } else if (blocks(s_len) > blocks(s_sizes[s_slot]) &&
+  } else if (blocks(b.len) > blocks(s_sizes[b.slot]) &&
              Z2S_LuaLib::fsFree() < FS_KEEP_FREE) {   // slow, so only when the file grows
     say("z2s.storage: not saved, the gateway's file system is almost full");
     return false;
@@ -162,17 +176,17 @@ bool flushLocked() {
     FileHeader h = {};
     h.magic   = MAGIC;
     h.version = 1;
-    const Z2S_FsPart parts[] = {{&h, sizeof(h)}, {s_data, s_len}};
+    const Z2S_FsPart parts[] = {{&h, sizeof(h)}, {b.data, b.len}};
     ok = Z2S_saveFilePartsWithCRC(file.s, parts, 2);
   }
   if (!ok) {
     say("z2s.storage: not saved, the file system refused");
     return false;
   }
-  s_dirty         = false;
-  s_sizes[s_slot] = static_cast<uint16_t>(s_len);
-  log_i("[LUA] stored values saved (%u keys, %u B, %lu ms)", static_cast<unsigned>(s_keys),
-        static_cast<unsigned>(s_len), static_cast<unsigned long>(millis() - s_write_ms));
+  b.dirty         = false;
+  s_sizes[b.slot] = static_cast<uint16_t>(b.len);
+  log_i("[LUA] stored values saved (%u keys, %u B, %lu ms)", static_cast<unsigned>(b.keys),
+        static_cast<unsigned>(b.len), static_cast<unsigned long>(millis() - b.write_ms));
   return true;
 }
 
@@ -182,8 +196,11 @@ bool flushLocked() {
 
 void begin(uint32_t used_slots, bool running, uint8_t running_slot) {
   if (!s_mtx) s_mtx = xSemaphoreCreateMutexStatic(&s_mtx_buf);
-  if (!s_data) s_data = static_cast<uint8_t*>(heap_caps_malloc(MAX_BYTES, Z2S_LUA_MALLOC_CAPS));
-  if (!s_data) log_e("[LUA] no memory for z2s.storage");
+  if (!s_banks) {
+    s_banks = static_cast<Bank*>(heap_caps_calloc(BANKS, sizeof(Bank), Z2S_LUA_MALLOC_CAPS));
+    for (uint8_t i = 0; s_banks && i < BANKS; ++i) s_banks[i].slot = NO_SLOT;
+  }
+  if (!s_banks) log_e("[LUA] no memory for z2s.storage");
   Lock lock;
   if (!lock) return;
 
@@ -208,12 +225,16 @@ void begin(uint32_t used_slots, bool running, uint8_t running_slot) {
   }
 }
 
-bool open(uint8_t slot) {
+bool open(uint8_t slot, uint8_t bank) {
   Lock lock;
-  if (!lock || !s_data || slot >= PLACES) return false;
-  flushLocked();                                      // nothing to do after close()
-  empty();
-  s_slot = NO_SLOT;
+  Bank* bp = bankAt(bank);
+  if (!lock || !bp || slot >= PLACES) return false;
+  Bank& b = *bp;
+  flushLocked(b);                                     // nothing to do after close()
+  empty(b);
+  b.slot = NO_SLOT;
+  if (!b.data) b.data = static_cast<uint8_t*>(heap_caps_malloc(MAX_BYTES, Z2S_LUA_MALLOC_CAPS));
+  if (!b.data) return false;
 
   const Name file(slot);
   Z2S_FsLoadResult st = Z2S_FsLoadResult::IO_ERROR;
@@ -229,9 +250,9 @@ bool open(uint8_t slot) {
       if (st == Z2S_FsLoadResult::OK) {
         FileHeader h;
         memcpy(&h, buf, sizeof(h));
-        s_len = size - sizeof(h);
-        memcpy(s_data, buf + sizeof(h), s_len);
-        damaged = h.magic != MAGIC || h.version != 1 || !validData();
+        b.len = size - sizeof(h);
+        memcpy(b.data, buf + sizeof(h), b.len);
+        damaged = h.magic != MAGIC || h.version != 1 || !validData(b);
       }
       heap_caps_free(buf);
     }
@@ -241,99 +262,117 @@ bool open(uint8_t slot) {
 
   if (damaged) {
     say("z2s.storage: the stored values are damaged, starting without them");
-    empty();
+    empty(b);
   }
-  s_slot        = slot;
-  s_sizes[slot] = static_cast<uint16_t>(s_len);
+  b.slot        = slot;
+  s_sizes[slot] = static_cast<uint16_t>(b.len);
   return true;
 }
 
-void close() {
+void close(uint8_t bank) {
   Lock lock;
-  if (!lock) return;
-  flushLocked();
-  empty();
-  s_slot = NO_SLOT;
+  Bank* b = bankAt(bank);
+  if (!lock || !b) return;
+  flushLocked(*b);
+  empty(*b);
+  b->slot = NO_SLOT;
 }
 
-Type get(const char* key, size_t key_len, void* dst, size_t& len) {
+void close() {
+  for (uint8_t i = 0; i < BANKS; ++i) close(i);
+}
+
+Type get(const char* key, size_t key_len, void* dst, size_t& len, uint8_t bank) {
   len = 0;
   Lock lock;
-  if (!lock || s_slot == NO_SLOT) return Type::NONE;
-  const size_t pos = find(key, key_len);
-  if (pos >= s_len) return Type::NONE;
-  const Rec r = recAt(pos);
+  const Bank* bp = bankAt(bank);
+  if (!lock || !bp || bp->slot == NO_SLOT) return Type::NONE;
+  const Bank& b = *bp;
+  const size_t pos = find(b, key, key_len);
+  if (pos >= b.len) return Type::NONE;
+  const Rec r = recAt(b, pos);
   len = r.len;
-  memcpy(dst, s_data + pos + sizeof(Rec) + key_len, len);
+  memcpy(dst, b.data + pos + sizeof(Rec) + key_len, len);
   return static_cast<Type>(r.type);
 }
 
-const char* set(const char* key, size_t key_len, Type type, const void* data, size_t len) {
+const char* set(const char* key, size_t key_len, Type type, const void* data, size_t len,
+                uint8_t bank) {
   Lock lock;
   if (!lock) return "busy";
-  if (s_slot == NO_SLOT) return "the stored values are not available";
+  Bank* bp = bankAt(bank);
+  if (!bp || bp->slot == NO_SLOT) return "the stored values are not available";
+  Bank& b = *bp;
 
-  const size_t pos    = find(key, key_len);
-  const bool   exists = pos < s_len;
-  const size_t old    = exists ? recSize(recAt(pos)) : 0;
+  const size_t pos    = find(b, key, key_len);
+  const bool   exists = pos < b.len;
+  const size_t old    = exists ? recSize(recAt(b, pos)) : 0;
 
   if (type == Type::NONE) {
     if (!exists) return nullptr;
   } else {
     if (exists) {
-      const Rec r = recAt(pos);
+      const Rec r = recAt(b, pos);
       if (r.type == static_cast<uint8_t>(type) && r.len == len &&
-          memcmp(s_data + pos + sizeof(Rec) + key_len, data, len) == 0) {
+          memcmp(b.data + pos + sizeof(Rec) + key_len, data, len) == 0) {
         return nullptr;                               // nothing changed
       }
-    } else if (s_keys >= MAX_KEYS) {
+    } else if (b.keys >= MAX_KEYS) {
       return "too many keys";
     }
-    if (len > MAX_BYTES || s_len - old + sizeof(Rec) + key_len + len > MAX_BYTES) return "full";
+    if (len > MAX_BYTES || b.len - old + sizeof(Rec) + key_len + len > MAX_BYTES) return "full";
   }
 
   if (exists) {
-    memmove(s_data + pos, s_data + pos + old, s_len - pos - old);
-    s_len -= old;
-    s_keys--;
+    memmove(b.data + pos, b.data + pos + old, b.len - pos - old);
+    b.len -= old;
+    b.keys--;
   }
   if (type != Type::NONE) {
     const Rec r = {static_cast<uint8_t>(key_len), static_cast<uint8_t>(type),
                    static_cast<uint16_t>(len)};
-    memcpy(s_data + s_len, &r, sizeof(r));
-    memcpy(s_data + s_len + sizeof(r), key, key_len);
-    memcpy(s_data + s_len + sizeof(r) + key_len, data, len);
-    s_len += recSize(r);
-    s_keys++;
+    memcpy(b.data + b.len, &r, sizeof(r));
+    memcpy(b.data + b.len + sizeof(r), key, key_len);
+    memcpy(b.data + b.len + sizeof(r) + key_len, data, len);
+    b.len += recSize(r);
+    b.keys++;
   }
-  markChanged();
+  markChanged(b);
   return nullptr;
 }
 
-void saveSoon() {
-  if (s_dirty) s_soon = true;
+void saveSoon(uint8_t bank) {
+  Bank* b = bankAt(bank);
+  if (b && b->dirty) b->soon = true;
 }
 
 void tick(uint32_t now) {
-  if (!s_dirty) return;
-  // signed: a change from another task may be a moment newer than now
-  auto since = [now](uint32_t t) { return static_cast<int32_t>(now - t); };
-  if (s_written && since(s_write_ms) < static_cast<int32_t>(s_soon ? SOON_GAP_MS : MIN_GAP_MS)) return;
-  if (!s_soon && since(s_last_ms) < static_cast<int32_t>(QUIET_MS) &&
-      since(s_first_ms) < static_cast<int32_t>(LATEST_MS)) return;
-  flush();
+  for (uint8_t i = 0; s_banks && i < BANKS; ++i) {
+    Bank& b = s_banks[i];
+    if (!b.dirty) continue;
+    // signed: a change from another task may be a moment newer than now
+    auto since = [now](uint32_t t) { return static_cast<int32_t>(now - t); };
+    if (b.written && since(b.write_ms) < static_cast<int32_t>(b.soon ? SOON_GAP_MS : MIN_GAP_MS)) continue;
+    if (!b.soon && since(b.last_ms) < static_cast<int32_t>(QUIET_MS) &&
+        since(b.first_ms) < static_cast<int32_t>(LATEST_MS)) continue;
+    Lock lock;
+    if (lock) flushLocked(b);
+  }
 }
 
 bool flush() {
   Lock lock;
-  return lock && flushLocked();
+  bool ok = static_cast<bool>(lock);
+  for (uint8_t i = 0; ok && s_banks && i < BANKS; ++i) ok = flushLocked(s_banks[i]) && ok;
+  return ok;
 }
 
 /*****************************************************************************/
 
 size_t used(uint8_t slot) {
   if (slot >= PLACES) return 0;
-  return slot == s_slot ? s_len : s_sizes[slot];      // only shown, no lock needed
+  const Bank* b = bankOf(slot);
+  return b ? b->len : s_sizes[slot];                  // only shown, no lock needed
 }
 
 bool clear(uint8_t slot) {
@@ -341,16 +380,16 @@ bool clear(uint8_t slot) {
   if (!lock || slot >= PLACES) return false;
   if (!drop(Name(slot).s)) return false;
   s_sizes[slot] = 0;
-  if (slot == s_slot) empty();
+  if (Bank* b = bankOf(slot)) empty(*b);
   return true;
 }
 
 void forget(uint8_t slot) {
   Lock lock;
   if (!lock || slot >= PLACES) return;
-  if (slot == s_slot) {
-    empty();
-    s_slot = NO_SLOT;
+  if (Bank* b = bankOf(slot)) {
+    empty(*b);
+    b->slot = NO_SLOT;
   }
   drop(Name(slot).s);                                 // else begin() deletes it
   s_sizes[slot] = 0;
@@ -363,7 +402,7 @@ void move(uint8_t from, uint8_t to) {
     log_w("[LUA] could not rename the stored values");  // begin() tries again
   s_sizes[to]   = s_sizes[from];
   s_sizes[from] = 0;
-  if (from == s_slot) s_slot = to;
+  if (Bank* b = bankOf(from)) b->slot = to;
 }
 
 }  // namespace Z2S_LuaStorage

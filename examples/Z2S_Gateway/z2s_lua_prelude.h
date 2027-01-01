@@ -16,7 +16,7 @@ local function watch_once(ch, evt, lvl)
   local k = tostring(ch) .. ":" .. tostring(evt)
   if not watched[k] then
     if not z2s.watch(ch, evt) then
-      error("z2s.watch(" .. k .. ") failed - too many watches (max 32)",
+      error("z2s.watch(" .. k .. ") failed - too many watches",
             lvl or 3)
     end
     watched[k] = true
@@ -216,9 +216,12 @@ function z2s._sync_windows()
   eval_windows(t, z2s.sun(), t.hour * 60 + t.minute)
 end
 
-function z2s._dispatch(ch, evt)
+-- from: only the handlers added since z2s._mark(), for a script just merged
+function z2s._mark() return #routes + 1 end
+
+function z2s._dispatch(ch, evt, from)
   local handled = false
-  for i = 1, #routes do
+  for i = from or 1, #routes do
     local r = routes[i]
     if r.ch == ch and r.evt == evt then
       handled = true

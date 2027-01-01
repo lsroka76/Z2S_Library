@@ -8,6 +8,7 @@
 
 #if Z2S_ENABLE_LUA
 
+#include <cstddef>
 #include <cstdint>
 #include <Z2S_Lua_API.h>
 
@@ -40,6 +41,14 @@ int Z2S_luaTftTextWidth(lua_State* L);
 // Lua worker task, inside the event pcall: runs the handler for the touch
 // waiting in <slot>. True if a handler ran.
 bool Z2S_luaTftTapDispatch(lua_State* L, uint8_t slot);
+
+// A merged script (Merge & Run): puts its own page and touch functions into the
+// table on top of the stack. <owner> 1.. = the script; the first one is 0 and
+// uses the plain functions. A page belongs to the script that filled it.
+void Z2S_luaTftAddOwned(lua_State* L, uint8_t owner);
+// name of a script for messages (z2s_lua_engine.cpp; the PC simulator has its own)
+void Z2S_luaScriptName(uint8_t owner, char* out, size_t cap);
+void Z2S_luaTftForgetOwner(uint8_t owner);   // the script failed: free its pages
 
 void Z2S_luaTftVmClosed();     // no more taps for this VM
 void Z2S_luaTftClearPages();   // new script, or the script was deleted

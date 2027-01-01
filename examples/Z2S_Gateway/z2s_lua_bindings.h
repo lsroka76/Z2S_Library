@@ -71,7 +71,8 @@ inline int16_t Z2S_luaSetpointCool(uint32_t packed) {
 class Z2S_LuaBridge {
  public:
   static constexpr size_t CMD_QUEUE_DEPTH = 32;
-  static constexpr size_t MAX_WATCHES     = 32;
+  // distinct (channel, event) pairs, for all scripts that run together
+  static constexpr size_t MAX_WATCHES     = Z2S_LUA_LEAN ? 48 : 64;
 
   static Z2S_LuaBridge& instance() {
     static Z2S_LuaBridge inst;

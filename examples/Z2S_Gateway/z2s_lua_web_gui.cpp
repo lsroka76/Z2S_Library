@@ -269,11 +269,13 @@ void sendResult(AsyncWebServerRequest* request, Z2S_LuaLib::Res r) {
   request->send(code, "text/plain", Z2S_LuaLib::resText(r));
 }
 
-bool scriptRuns() {
+// not inlined: the async_tcp stack of a C6 is small, Z2S_LuaStatus isn't
+__attribute__((noinline)) Z2S_LuaState engineState() {
   Z2S_LuaStatus st{};
   Z2S_LuaEngine::instance().getStatus(st);
-  return st.state == Z2S_LuaState::RUNNING;
+  return st.state;
 }
+bool scriptRuns() { return engineState() == Z2S_LuaState::RUNNING; }
 
 // one JSON string; dst has room for 2 * cap + 1 bytes
 void jsonEscape(const char* src, char* dst, size_t dst_cap) {
@@ -293,7 +295,7 @@ void sendScriptList(AsyncWebServerRequest* request) {
     sendResult(request, Z2S_LuaLib::Res::BUSY);
     return;
   }
-  constexpr size_t CAP = 700 + Z2S_LuaLib::SLOTS * 160;
+  constexpr size_t CAP = 940 + Z2S_LuaLib::SLOTS * 180;
   std::unique_ptr<char, decltype(&free)> json(
       static_cast<char*>(z2s_gui_malloc(CAP)), &free);
   if (!json) {
@@ -307,12 +309,19 @@ void sendScriptList(AsyncWebServerRequest* request) {
     const int n = snprintf(buf + off, CAP - off, fmt, args...);
     off = (n < 0) ? CAP : off + static_cast<size_t>(n);
   };
+  bool runs;
   {
     Z2S_LuaStatus st{};
     Z2S_LuaEngine::instance().getStatus(st);
     char err[2 * sizeof(st.last_error) + 1];
     jsonEscape(st.last_error, err, sizeof(err));
     put("{\"state\":\"%s\",\"error\":\"%s\"", luaStateName(st.state), err);
+    runs = st.state == Z2S_LuaState::RUNNING;
+    // why a script of a merged set does not run
+    if (st.set_note[0]) {
+      jsonEscape(st.set_note, err, sizeof(err));
+      put(",\"note\":\"%s\"", err);
+    }
   }
   put(",\"slots\":%u,\"max\":%u,\"free\":%u,\"reserve\":%u",
       static_cast<unsigned>(Z2S_LuaLib::SLOTS),
@@ -340,7 +349,17 @@ void sendScriptList(AsyncWebServerRequest* request) {
     if (const size_t n = Z2S_LuaStorage::used(i)) put(",\"data\":%u", static_cast<unsigned>(n));
 #endif
     // saved without Run: the gateway still runs the version before
-    if (active && (e.len != run.len || e.fnv != run.fnv)) put(",\"newer\":1");
+    bool newer = active && (e.len != run.len || e.fnv != run.fnv);
+    if (Z2S_LuaLib::isMerged(i)) {
+      put(",\"merged\":1");
+      uint32_t len, fnv;
+      if (!Z2S_LuaEngine::instance().startedText(i, len, fnv)) {
+        if (runs) put(",\"failed\":1");
+      } else if (!active) {
+        newer = e.len != len || e.fnv != fnv;
+      }
+    }
+    if (newer) put(",\"newer\":1");
     put("}");
     first = false;
   }
@@ -355,6 +374,39 @@ void sendScriptList(AsyncWebServerRequest* request) {
   request->send(resp);
 }
 
+// Adds a script to the running one(s)
+Z2S_LuaLib::Res mergeScript(uint8_t slot) {
+  using Res = Z2S_LuaLib::Res;
+  Z2S_LuaLib::Running run;
+  if (!Z2S_LuaLib::running(run)) return Res::BUSY;
+  Z2S_LuaEngine& engine = Z2S_LuaEngine::instance();
+  if (!run.exists) {                         // nothing to merge with
+    const Res r = Z2S_LuaLib::setRunning(slot);
+    return r == Res::OK && !engine.reloadSavedScript() ? Res::BUSY : r;
+  }
+  const Res r = Z2S_LuaLib::merge(slot);
+  if (r != Res::OK || engine.startMerged(slot)) return r;
+  Z2S_LuaLib::unmerge(slot);
+  return Res::BUSY;
+}
+
+// Takes a script out of the set; the others start again without it
+Z2S_LuaLib::Res unmergeScript(uint8_t slot) {
+  using Res = Z2S_LuaLib::Res;
+  Z2S_LuaEngine& engine = Z2S_LuaEngine::instance();
+  Z2S_LuaLib::Running run;
+  if (!Z2S_LuaLib::running(run)) return Res::BUSY;
+  uint32_t len, fnv;
+  const bool started = run.slot == slot || engine.startedText(slot, len, fnv);
+  const Z2S_LuaState state = engineState();
+  const Res r = Z2S_LuaLib::unmerge(slot);
+  if (r != Res::OK) return r;
+  if (!started) engine.clearSetNote();       // it did not run, the others did
+  else if (state == Z2S_LuaState::RUNNING || state == Z2S_LuaState::ERROR)
+    return engine.reloadSavedScript() ? Res::OK : Res::BUSY;
+  return Res::OK;
+}
+
 void handleScriptAction(AsyncWebServerRequest* request) {
   using Res = Z2S_LuaLib::Res;
   Z2S_LuaEngine& engine = Z2S_LuaEngine::instance();
@@ -367,6 +419,10 @@ void handleScriptAction(AsyncWebServerRequest* request) {
   if (what == "run") {
     r = Z2S_LuaLib::setRunning(slot);
     if (r == Res::OK && !engine.reloadSavedScript()) r = Res::BUSY;
+  } else if (what == "merge") {
+    r = mergeScript(slot);
+  } else if (what == "unmerge") {
+    r = unmergeScript(slot);
   } else if (what == "rename") {
     r = Z2S_LuaLib::rename(slot, name.c_str());
   } else if (what == "copy") {
@@ -382,6 +438,9 @@ void handleScriptAction(AsyncWebServerRequest* request) {
     Z2S_LuaLib::Running run;
     if (!Z2S_LuaLib::running(run)) {
       r = Res::BUSY;
+    } else if (slot && Z2S_LuaLib::isMerged(slot)) {
+      r = unmergeScript(slot);               // the others go on
+      if (r == Res::OK) r = Z2S_LuaLib::remove(slot);
     } else if (run.exists && run.slot == slot) {
       // the running script: stop it, then forget its library entry
       if (!engine.deleteScriptAndStop()) r = Res::BUSY;
@@ -704,7 +763,7 @@ void Z2S_registerLuaHttpEndpoints() {
   // GET /api/lua/scripts - the library as JSON
   srv->on("/api/lua/scripts", HTTP_GET, sendScriptList);
 
-  // POST /api/lua/scripts?do=run|rename|copy|delete|cleardata&id=N[&name=...]
+  // POST /api/lua/scripts?do=run|merge|unmerge|rename|copy|delete|cleardata&id=N[&name=...]
   // id=0: the running script while it is not in the library
   srv->on("/api/lua/scripts", HTTP_POST, handleScriptAction);
 
@@ -995,11 +1054,20 @@ void Z2S_loopLuaWebGUI(bool force) {
     escapeHtml(st.last_error[0] ? st.last_error : "none",
                err_esc, sizeof(err_esc));
 
+    char size_line[48];
+    if (st.scripts > 1) {
+      snprintf(size_line, sizeof(size_line), "Scripts: %u merged, %u B",
+               st.scripts, static_cast<unsigned>(st.script_size));
+    } else {
+      snprintf(size_line, sizeof(size_line), "Script:  %u / %u B",
+               static_cast<unsigned>(st.script_size),
+               static_cast<unsigned>(Z2S_LuaEngine::maxScriptBytes()));
+    }
     char tel_buf[768];
     int tel_len = snprintf(
         tel_buf, sizeof(tel_buf),
         "State:   %s | Autostart: %s\n"
-        "Script:  %u / %u B\n"
+        "%s\n"
 #if Z2S_LUA_LEAN
         "Arena:   %u B used | %u B peak | %u B size (largest free: %u B)\n"
 #else
@@ -1012,8 +1080,7 @@ void Z2S_loopLuaWebGUI(bool force) {
         "Error:   %s",
         luaStateName(st.state),
         st.autostart_enabled ? "ON" : "OFF",
-        static_cast<unsigned>(st.script_size),
-        static_cast<unsigned>(Z2S_LuaEngine::maxScriptBytes()),
+        size_line,
         static_cast<unsigned>(st.used_bytes),
         static_cast<unsigned>(st.peak_bytes),
         static_cast<unsigned>(st.arena_bytes),
