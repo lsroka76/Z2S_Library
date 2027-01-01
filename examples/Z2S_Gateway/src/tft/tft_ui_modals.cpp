@@ -242,10 +242,14 @@ void buildHvac() {
   lv_obj_add_event_cb(s_h_arc, hvacArcCb, LV_EVENT_RELEASED, nullptr);
 
   s_h_sp = mkLabel(s_h_card, &z2s_font_48, COL_TEXT, "--");
+  // fixed width: lv_obj_align_to() places the label once, the text changes later
+  lv_obj_set_width(s_h_sp, 164);
+  lv_obj_set_style_text_align(s_h_sp, LV_TEXT_ALIGN_CENTER, 0);
   lv_obj_align_to(s_h_sp, s_h_arc, LV_ALIGN_CENTER, 0, -6);
   s_h_room = mkLabel(s_h_card, &z2s_font_14, COL_MUTED, "");
-  lv_obj_align_to(s_h_room, s_h_arc, LV_ALIGN_CENTER, 0, 34);
+  lv_obj_set_width(s_h_room, 150);
   lv_obj_set_style_text_align(s_h_room, LV_TEXT_ALIGN_CENTER, 0);
+  lv_obj_align_to(s_h_room, s_h_arc, LV_ALIGN_CENTER, 0, 34);
 
   s_h_minus = mkButton(s_h_card, 232, 56, 90, 64, LV_SYMBOL_MINUS, &z2s_font_28,
                        COL_PANEL_HI, hvacStepCb, reinterpret_cast<void*>(static_cast<intptr_t>(-1)));
