@@ -812,6 +812,8 @@ static int remoteScreens(const char* dir) {
   tap(240, 90); runFar(300); expect("a sensor stays read-only", g_far.commands == 1);
   runFar(3000);
   tap(400, 90); runFar(500); shot(dir, "thermostat");
+  g_far.ch[3].s.v[3] = 45; g_far.ch[3].s.v_valid |= 8; runFar(1500); shot(dir, "thermostat_valve");
+  expect("the valve opening arrives", tftRemoteRead(1, 3, s) && s.has(3) && s.v[3] == 45.0f);
   tap(20 + 332 + 45, 26 + 56 + 32); runFar(1500);
   expect("+ raises the set temperature by 0.5", g_far.commands == 2 && g_far.ch[3].s.v[1] == 23.5f);
   tap(430, 50); runFar(300);
@@ -2608,6 +2610,7 @@ int main(int argc, char** argv) {
   nav(1);  shot(dir, "page1_grid2x2");
   tap(124, 32 + 63);  run(300);  shot(dir, "page1_relay_toggled");
   tap(124, 32 + 181); run(300);  shot(dir, "hvac_modal");
+  setV(3, 3, 45); run(600);      shot(dir, "hvac_modal_valve");
   tap(398, 115); tap(398, 115);  // "+" twice: one debounced send
   run(1200); shot(dir, "hvac_modal_set");
   tap(431, 50); run(300);        // close (X, top right of the card)

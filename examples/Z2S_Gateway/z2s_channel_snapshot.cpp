@@ -17,6 +17,7 @@
 #include <Z2S_control/Z2S_rgbcct_interface.h>
 #include <Z2S_control/Z2S_suplan_remote.h>
 
+#include "z2s_channel_value.h"
 #include "z2s_devices_table.h"
 
 static constexpr uint8_t NO_CHANNEL = 0xFF;
@@ -329,6 +330,8 @@ static bool readChannelLocked(uint8_t ch_num, TftChSnap& s) {
       int cool = hvac->getTemperatureSetpointCool();
       if (heat != INT16_MIN) setV(s, 1, heat * 0.01);
       if (cool != INT16_MIN) setV(s, 2, cool * 0.01);
+      const int valve = Z2S_valveOpening(hvac, core);
+      if (valve >= 0) setV(s, 3, valve);
       s.hvac_mode     = static_cast<uint8_t>(hvac->getMode());
       s.on            = s.hvac_mode != SUPLA_HVAC_MODE_OFF &&
                         s.hvac_mode != SUPLA_HVAC_MODE_NOT_SET;

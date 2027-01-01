@@ -52,6 +52,14 @@ static bool hvacOutputKnown(Supla::Control::HvacBase* hvac, Z2S_Core* core) {
   return !hvac->isWeeklyScheduleStartupDelay();
 }
 
+int Z2S_valveOpening(Supla::Control::HvacBase* hvac, Z2S_Core* core) {
+  if (!hvac || !core || !core->isHvacChannel()) return -1;
+  auto* trv = static_cast<Supla::Control::Z2S_TRVInterface*>(
+    core->getZ2SElementPtr());
+  if (!trv || trv->isOnOffOnly() || !hvacOutputKnown(hvac, core)) return -1;
+  return trv->getOutputValue();
+}
+
 // Setpoint of a PI / PID controller; a thermostat as its source decides. Only
 // reads: getEffectiveSetpoint() is for the main loop.
 static Z2S_ValSnapshot controllerSetpoint(Supla::Sensor::CalculatedGPM* c) {
@@ -254,16 +262,10 @@ Z2S_ValSnapshot Z2S_readChannelValue(
                                            ? ch->isHvacFlagHeating()
                                            : ch->isHvacFlagCooling());
       }
-      // opening of a Zigbee valve that reports a percentage
       if (fieldEq(field, "valve")) {
-        auto* trv = (core && core->isHvacChannel())
-          ? static_cast<Supla::Control::Z2S_TRVInterface*>(
-              core->getZ2SElementPtr())
-          : nullptr;
-        if (!trv || trv->isOnOffOnly() || !hvacOutputKnown(hvac, core)) {
-          return Z2S_ValSnapshot::makeNil();
-        }
-        return Z2S_ValSnapshot::makeInt(trv->getOutputValue());
+        const int valve = Z2S_valveOpening(hvac, core);
+        return valve < 0 ? Z2S_ValSnapshot::makeNil()
+                         : Z2S_ValSnapshot::makeInt(valve);
       }
       if (fieldEq(field, "cool")) {
         int sp = hvac->getTemperatureSetpointCool();

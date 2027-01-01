@@ -313,7 +313,9 @@ bool fmtField(char* buf, size_t n, const TftChSnap& s, uint8_t field,
       else        fmtNum(buf, n, v, 0, "%", with_unit);
       return true;
     case TFT_CK_HVAC:
-      fmtNum(buf, n, v, 1, "\xC2\xB0" "C", with_unit); return true;
+      if (i == 3) fmtNum(buf, n, v, 0, "%", with_unit);    // valve opening
+      else        fmtNum(buf, n, v, 1, "\xC2\xB0" "C", with_unit);
+      return true;
     case TFT_CK_PRESSURE:
       fmtNum(buf, n, v, 0, "hPa", with_unit); return true;
     case TFT_CK_DIMMER:

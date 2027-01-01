@@ -19,7 +19,8 @@ enum TftChKind : uint8_t {
   TFT_CK_RGB,          // v0 = colour brightness %
   TFT_CK_DIMMER_RGB,   // v0 = white brightness %, v1 = colour brightness %
   TFT_CK_SHUTTER,      // v0 = closing % (0 = open, 100 = closed)
-  TFT_CK_HVAC,         // v0 = room °C, v1 = heat setpoint, v2 = cool setpoint
+  TFT_CK_HVAC,         // v0 = room °C, v1 = heat setpoint, v2 = cool setpoint,
+                       // v3 = valve opening % (only valves that report it)
   TFT_CK_EM,           // v0 = W (all phases), v1 = A, v2 = V (phase 1), v3 = kWh
   TFT_CK_LOGIC,        // logic gate (no Supla channel): on = last result
   TFT_CK_OTHER         // anything else: shown by name only

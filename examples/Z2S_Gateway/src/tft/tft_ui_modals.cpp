@@ -43,6 +43,7 @@ lv_obj_t* s_h_arc     = nullptr;
 lv_obj_t* s_h_sp      = nullptr;
 lv_obj_t* s_h_room    = nullptr;
 lv_obj_t* s_h_state   = nullptr;
+lv_obj_t* s_h_valve   = nullptr;  // only for valves that report their opening
 lv_obj_t* s_h_mode[3] = {};
 lv_obj_t* s_h_minus   = nullptr;
 lv_obj_t* s_h_plus    = nullptr;
@@ -178,6 +179,7 @@ void hvacRefresh(bool force) {
   TftChSnap s;
   if (!readChannel(s_gw, s_ch, s) || s.kind != TFT_CK_HVAC) {
     setText(s_h_state, "channel missing");
+    setHidden(s_h_valve, true);
     return;
   }
 
@@ -193,6 +195,13 @@ void hvacRefresh(bool force) {
   else if (s.readonly) snprintf(buf, sizeof(buf), "%s", s.view_only ? "view only" : "follows master thermostat");
   setText(s_h_state, buf);
   setTextColor(s_h_state, s.hvac_heating ? COL_HEAT : (s.hvac_cooling ? COL_COOL : COL_MUTED));
+  const bool valve = s.has(3) && s.online && !trouble;    // otherwise it is old
+  if (valve) {
+    fmtField(room, sizeof(room), s, TFT_FLD_QUATERNARY, true);
+    snprintf(buf, sizeof(buf), "Valve %s", room);
+    setText(s_h_valve, buf);
+  }
+  setHidden(s_h_valve, !valve);
   hvacMarkMode(s);
 
   if (force) {
@@ -267,6 +276,9 @@ void buildHvac() {
   s_h_state = mkLabel(s_h_card, &z2s_font_16, COL_MUTED, "");
   setOneLine(s_h_state, 190);
   lv_obj_set_pos(s_h_state, 232, 200);
+  s_h_valve = mkLabel(s_h_card, &z2s_font_16, COL_TEXT, "");
+  lv_obj_set_pos(s_h_valve, 232, 226);
+  lv_obj_add_flag(s_h_valve, LV_OBJ_FLAG_HIDDEN);
 }
 
 // ---------------------------------------------------------------------------
