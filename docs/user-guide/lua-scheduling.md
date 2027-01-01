@@ -31,7 +31,7 @@ z2s.on(z2s.GATEWAY, "sunset", function()
 end)
 ```
 
-A script can subscribe to at most **32** different channel-and-event pairs. `z2s.window()` and `z2s.at()` together use one of them (`"minute"`). Going over the limit stops the script with the error `too many watches (max 32)`.
+The running scripts can subscribe to at most **64** different channel-and-event pairs (48 on a C6, 32 before firmware 1.9.91). `z2s.window()` and `z2s.at()` together use one of them (`"minute"`). Going over the limit stops the script with the error `too many watches`.
 
 ## z2s.window — keep a state during a period
 

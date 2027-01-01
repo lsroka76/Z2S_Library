@@ -462,6 +462,12 @@ bool valueBuf() {
   return s_value != nullptr;
 }
 
+// The bank of the calling script: a merged script gets its own functions with
+// the number as upvalue, the first script has the plain ones (nil = 0).
+uint8_t bank(lua_State* L) {
+  return static_cast<uint8_t>(lua_tointeger(L, lua_upvalueindex(1)));
+}
+
 const char* checkKey(lua_State* L, size_t& len) {
   const char* key = luaL_checklstring(L, 1, &len);
   luaL_argcheck(L, len >= 1 && len <= Z2S_LuaStorage::KEY_MAX, 1, "a key has 1 to 32 bytes");
@@ -473,7 +479,7 @@ int l_get(lua_State* L) {
   const char* key = checkKey(L, key_len);
   lua_settop(L, 2);                          // the default, or nil
   size_t     len = 0;
-  const Type t = valueBuf() ? Z2S_LuaStorage::get(key, key_len, s_value, len) : Type::NONE;
+  const Type t = valueBuf() ? Z2S_LuaStorage::get(key, key_len, s_value, len, bank(L)) : Type::NONE;
   switch (t) {
     case Type::BOOL:
       lua_pushboolean(L, s_value[0]);
@@ -552,7 +558,8 @@ int l_set(lua_State* L) {
     default:
       return setFailed(L, "only numbers, texts, true/false and tables can be stored");
   }
-  if (const char* err = Z2S_LuaStorage::set(key, key_len, t, data, len)) return setFailed(L, err);
+  if (const char* err = Z2S_LuaStorage::set(key, key_len, t, data, len, bank(L)))
+    return setFailed(L, err);
   lua_pushboolean(L, 1);
   return 1;
 }
@@ -560,7 +567,7 @@ int l_set(lua_State* L) {
 // The file is written when this handler has ended, so the time it takes does
 // not count against the script.
 int l_save(lua_State* L) {
-  Z2S_LuaStorage::saveSoon();
+  Z2S_LuaStorage::saveSoon(bank(L));
   lua_pushboolean(L, 1);
   return 1;
 }
@@ -582,6 +589,13 @@ void newLib(lua_State* L, const luaL_Reg* funcs) {
 }
 
 }  // namespace
+
+void Z2S_luaPushStorage(lua_State* L, uint8_t bank) {
+  luaL_checkstack(L, 2, nullptr);
+  lua_createtable(L, 0, 3);
+  lua_pushinteger(L, bank);
+  luaL_setfuncs(L, STORAGE_FUNCS, 1);
+}
 
 void Z2S_luaAddDataLibs(lua_State* L) {
   newLib(L, JSON_FUNCS);

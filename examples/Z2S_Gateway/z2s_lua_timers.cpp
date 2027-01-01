@@ -18,7 +18,7 @@ struct Timer {
   int      ref;      // the function, in the registry of the VM
 };
 
-constexpr uint8_t  MAX_TIMERS = Z2S_LUA_LEAN ? 8 : 16;
+constexpr uint8_t  MAX_TIMERS = Z2S_LUA_LEAN ? 12 : 32;   // for all scripts that run together
 constexpr uint32_t MIN_MS = 50, MAX_MS = 24UL * 60 * 60 * 1000;
 
 Timer    s_timers[MAX_TIMERS] = {};

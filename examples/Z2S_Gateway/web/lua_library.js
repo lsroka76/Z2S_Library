@@ -137,16 +137,18 @@ function draw(){
   if(list.other)all[0].data=list.otherdata;
 <!--Z2S:END_S3_ONLY-->
   listMsg.textContent="";
+  if(list.note)listMsg.textContent="Not running - "+list.note;
   rows.replaceChildren(...all.map(s=>{
     const name=el("b",{textContent:s.name});
     name.style.cssText="overflow-wrap:anywhere";
     const state=el("span");
     let t=kb(s.size),color="var(--muted)";
     if(s.damaged){t="damaged";color="var(--bad)";}
-    else if(s.active){
-      t+=" - "+list.state.toLowerCase()+(s.newer?" (an older version, Run starts the saved one)":"");
-      color=list.state==="RUNNING"?"var(--ok)":list.state==="STOPPED"?"var(--warn)":"var(--bad)";
-      if(list.error&&list.state!=="RUNNING")listMsg.textContent=s.name+": "+list.error;
+    else if(s.active||s.merged){
+      t+=" - "+(s.failed?"not running":list.state.toLowerCase())+(s.merged?", merged":"")+
+        (s.newer?" (an older version, "+(s.merged?"Restart":"Run")+" starts the saved one)":"");
+      color=s.failed?"var(--bad)":list.state==="RUNNING"?"var(--ok)":list.state==="STOPPED"?"var(--warn)":"var(--bad)";
+      if(s.active&&list.error&&list.state!=="RUNNING")listMsg.textContent=s.name+": "+list.error;
     }
 <!--Z2S:S3_ONLY-->
     if(s.data)t+=" - "+kb(s.data)+" of stored data";
@@ -157,7 +159,12 @@ function draw(){
     text.style.cssText="flex:1 1 180px;min-width:0";
     const row=el("div",{},text);
     if(!s.damaged){
-      if(s.id)row.append(button(s.active?"Restart":"Run","emerald",()=>start(s)));
+      if(s.id)row.append(button(s.merged?"Restart all":s.active?"Restart":"Run","emerald",()=>start(s)));
+      if(s.id&&!s.active&&!s.merged&&list.state==="RUNNING")
+        row.append(button("Merge & Run","emerald",()=>merge(s)));
+    }
+    if(s.merged)row.append(button("Unmerge & Stop","",()=>unmerge(s)));
+    if(!s.damaged){
       row.append(button("Edit","",()=>mayDrop()&&edit(s)));
       if(s.id)row.append(button("Rename","",()=>rename(s)));
       row.append(button(s.id?"Copy":"Add to library","",()=>copy(s)));
@@ -167,7 +174,7 @@ function draw(){
 <!--Z2S:END_S3_ONLY-->
     row.append(button("Delete","alizarin",()=>remove(s)));
     row.style.cssText="display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:6px 8px;"+
-      "border-radius:4px;background:var(--shade);border-left:3px solid "+(s.active?color:"transparent");
+      "border-radius:4px;background:var(--shade);border-left:3px solid "+(s.active||s.merged?color:"transparent");
     return row;
   }));
   if(!all.length)rows.textContent="No scripts yet.";
@@ -208,7 +215,24 @@ async function edit(s){
 async function start(s){
   if(open&&open.id===s.id&&changed()&&
      !confirm("The changes in the editor are not saved. Start the saved version?"))return;
+  if(!mayReplace(s.id))return;
   await action("run",s);
+  await refreshAfterStart();
+}
+// Run stops all other scripts
+const mayReplace=id=>{
+  const set=list?list.scripts.filter(x=>x.merged):[];
+  return !set.length||set.some(x=>x.id===id)||
+    confirm("This stops the "+set.length+" merged scripts and runs only this one. Go on?\n\nMerge & Run adds it to them.");
+};
+async function merge(s){
+  if(open&&open.id===s.id&&changed()&&
+     !confirm("The changes in the editor are not saved. Start the saved version?"))return;
+  await action("merge",s);
+  await refreshAfterStart();
+}
+async function unmerge(s){
+  await action("unmerge",s);
   await refreshAfterStart();
 }
 async function rename(s){
@@ -231,21 +255,23 @@ async function copy(s){
 <!--Z2S:S3_ONLY-->
 async function clearData(s){
   if(!confirm("Delete the values that \""+s.name+"\" stored with z2s.storage?"+
-    (s.active?"\n\nThe script goes on with the values in its variables. Restart it to start without them.":"")))return;
+    (s.active||s.merged?"\n\nThe script goes on with the values in its variables. Restart it to start without them.":"")))return;
   await action("cleardata",s);
   await refresh();
 }
 <!--Z2S:END_S3_ONLY-->
 async function remove(s){
-  if(!confirm("Delete \""+s.name+"\"?"+(s.active?"\n\nThis script is the running one: it will be stopped.":"")))return;
+  if(!confirm("Delete \""+s.name+"\"?"+(s.merged?"\n\nIt is stopped, the scripts merged with it start again.":
+    s.active?"\n\nThis script is the running one: it will be stopped.":"")))return;
   await action("delete",s);
   // its text stays in the editor as a new, unsaved script
   if(open&&open.id===s.id){open=null;saved="";showTitle();}
   await refresh();
-  if(s.active){await wait(500);await refresh();}
+  if(s.active||s.merged){await wait(500);await refresh();}
 }
 async function save(start){
   if(!area.value.trim()){edMsg.textContent="Empty script";return;}
+  if(start&&!mayReplace(open?open.id:-1))return;
   let q="",name=open?open.name:"";
   if(open&&open.id)q="?id="+open.id;
   else if(!(open&&start)){           // new, or the running one that has no entry yet

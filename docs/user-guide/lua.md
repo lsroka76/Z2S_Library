@@ -51,15 +51,16 @@ Clock and sun events start by themselves once the clock is synchronised; you don
 
 ### The script library
 
-From version 1.9.64 the gateway keeps many saved scripts, and **one of them runs at a time**. The `Lua Scripts` panel lists them with their size; the running one is marked with its state.
+From version 1.9.64 the gateway keeps many saved scripts. One of them runs, or from 1.9.91 [several together](#running-several-scripts-together). The `Lua Scripts` panel lists them with their size; what runs is marked with its state.
 
 Each script has these buttons:
 
-- `Run`: stops the running script and starts this one. On the running script the button says `Restart`.
+- `Run`: stops what is running and starts this script alone. On the running script the button says `Restart`.
+- `Merge & Run` (from 1.9.91): starts this script next to the running one. You see it while a script is running. On merged scripts the buttons are `Restart all` and `Unmerge & Stop`.
 - `Edit`: opens the script in the editor below the list. Clicking into an empty editor opens the running script.
 - `Rename`, `Copy`: names have up to 31 bytes; letters such as `ą` or `ż` take 2.
 - `Clear data` (S3): deletes the values the script stored with [`z2s.storage`](lua-api.md#stored-values). You see it only when there are some.
-- `Delete`: deletes the script, with its stored values, after a question. Deleting the running script also stops it.
+- `Delete`: deletes the script, with its stored values, after a question. Deleting a running script also stops it; scripts merged with it go on.
 
 Below the editor:
 
@@ -73,7 +74,7 @@ A syntax error is shown with its line number, and then nothing is saved. On an S
 - Devices keep the state the last script left them in. Its timers are gone: a light it was going to turn off in 5 minutes stays on.
 - Variables are lost, as with every reload. What a script put into [`z2s.storage`](lua-api.md#stored-values) stays (S3).
 - The Lua pages of the TFT are cleared. A page the new script doesn't draw stays empty.
-- If the new script stops with an error at its start, nothing runs. The list shows the error; click `Run` on another script to go back.
+- If a script started with `Run` stops with an error at its start, nothing runs. The list shows the error; click `Run` on another script to go back.
 - Safe mode ends.
 
 **Limits:** 16 scripts on an S3, 8 on a C6. They share the gateway's file system with its settings and the TFT's pictures. A save is refused when it would leave less than 256 KB free (about 290 KB on an S3 with 8 MB of PSRAM from firmware 1.9.74, 100 KB on a C6). A script of 200 KB or more takes up to four times its size there (library, running copy, the version before the last save, compiled copy), so a board with 8 MB of flash has room for one script that big; a board with 16 MB for several.
@@ -82,18 +83,39 @@ A syntax error is shown with its line number, and then nothing is saved. On an S
 
 The other buttons in the panel:
 
-- `Reload from Flash`: restarts the saved script.
-- `Stop VM`: stops the script and removes its event subscriptions. The script stays saved.
+- `Reload from Flash`: restarts the saved script, or all merged ones.
+- `Stop VM`: stops all running scripts and removes their event subscriptions. They stay saved.
 - `Autostart on Boot`: whether the script that ran last starts when the gateway starts. It's on by default and independent of the other buttons: turning it off doesn't stop a running script, but after the next restart the engine stays `STOPPED`.
 
 !!! tip "Testing a new script"
     Turn `Autostart on Boot` off while you test. If the script misbehaves, `Stop VM` or a restart gets you out, and the test version won't start again by itself.
 
+### Running several scripts together
+
+From firmware 1.9.91. Start one script with `Run`, then click `Merge & Run` on the others. Each stays a script of its own: you edit, save and unmerge it separately, and an error message names the script and its line, for example `Weather:12: ...`.
+
+| | S3 | C6 |
+| --- | --- | --- |
+| `Merge & Run` | The script starts next to the others. They keep their timers and variables. | All scripts start again, because compiling needs the engine's memory. |
+| `Unmerge & Stop` | The other scripts start again without it. | The same |
+
+- **If the script fails at its start**, it is taken out again and the others go on. The reason is shown below the list. If it had already run some of its code, the others start again, because what it set up can't be taken apart.
+- **After a restart** of the gateway all merged scripts start again, in the order you merged them. One that fails then stays in the list as `not running`; the others run.
+- **Variables and functions** are separate, also global ones, so two scripts can use the same names. To share a value on purpose, write it with `_G.`, see [Sharing values between scripts](lua-api.md#sharing-values-between-scripts).
+- **Errors** in a handler of one script don't stop the handlers of the others. Safe mode, `Stop VM` and the heap guard of a C6 stop all of them.
+- **`Save & Run`** on a merged script starts all of them again, with the new version.
+- **Shared limits:** all scripts together have the event subscriptions, timers, HTTP requests and waiting events of one engine, and its memory. The size limit of a script applies to each one. A time limit applies to one event, with the handlers of all scripts for it.
+- **`z2s.storage`** and the **pages of the TFT** belong to one script each: see [Stored values](lua-api.md#stored-values) and [Pages on the TFT display](lua-api.md#pages-on-the-tft-display).
+- Older firmware runs only the first script of the set.
+
+!!! tip "On a C6"
+    Merging helps most here. Each script is compiled alone, and compiling is what needs the most memory. So several short scripts can run where one long script with the same content fails with `not enough memory`. While they run, they need about the same memory as one script. If a script fits but would leave less than 3 KB free, it is taken out again. A bigger [arena](#limits-on-a-c6) makes room for more.
+
 ## How the engine keeps the gateway safe
 
-- **One running script.** Put all automations that have to work at the same time into one script. The gateway runs a copy of it (`lua_script_v1.z2s` in its file system, with a checksum); the saved scripts are in `lua_lib_01.z2s` and so on. If the copy is damaged, the gateway restores it from the library when it starts.
+- **One engine.** All running scripts share it. The gateway runs a copy of the script you started with `Run` (`lua_script_v1.z2s` in its file system, with a checksum); the saved scripts are in `lua_lib_01.z2s` and so on. If the copy is damaged, the gateway restores it from the library when it starts.
 - **Size:** at most **256 KB** (262,144 bytes) on an S3 with 8 MB of PSRAM (128 KB before firmware 1.9.74, 64 KB before 1.9.62), **64 KB** (65,536 bytes) on an S3 with 2 MB of PSRAM, **12 KB** (12,288 bytes) on a C6 (8 KB before firmware 1.9.52). The built-in helpers (`z2s.on`, `z2s.window`, `z2s.at`) are stored in the firmware and don't count towards this limit.
-- **Compiled copy:** after a script has started once, the gateway keeps a compiled copy (`lua_script_v1.bc`). Later starts load that copy instead of compiling the script again, which is faster and needs less memory. Saving a new script or installing new firmware makes a fresh copy by itself.
+- **Compiled copy:** after a script has started once, the gateway keeps a compiled copy (`lua_script_v1.bc`, and `lua_bc_01.bc` and so on for merged scripts). Later starts load that copy instead of compiling the script again, which is faster and needs less memory. Saving a new script or installing new firmware makes a fresh copy by itself.
 - **Own memory:** the engine runs in a separate block of memory, its *arena*. A script that runs out of memory gets an error; the gateway keeps working.
     - S3: 2 MB of PSRAM, or 384 KB on a board with 2 MB of PSRAM (on the bigger boards 1 MB before firmware 1.9.74, 512 KB before 1.9.62). The last 16 KB are kept free. It never takes the internal RAM that Wi-Fi, Supla, Zigbee and TLS need.
     - C6: 32 KB of internal RAM by default (24–48 KB), taken only while a script is loaded. A guard stops the script when the gateway itself runs short of memory; see [Limits on a C6](#limits-on-a-c6).
@@ -114,7 +136,7 @@ The other buttons in the panel:
 - **Numbers:** 32-bit integers and 32-bit floats. Integers go up to about 2.1 billion. Floats have about 7 significant digits, which is plenty for temperatures, but don't add up energy in Wh over years in one variable.
 - **Nesting:** the engine's internal stack is small. Very deep nesting, such as recursion through `pcall()` or code nested dozens of levels deep, stops with a "C stack overflow" error. Keep recursion shallow.
 - **Queues:**
-    - at most **32** event subscriptions per script;
+    - at most **64** event subscriptions of all running scripts together (48 on a C6, 32 before firmware 1.9.91);
     - up to 32 incoming events can wait for the script (16 on a C6);
     - up to 32 outgoing commands can wait for the gateway, which carries out up to 16 of them per main-loop pass.
 

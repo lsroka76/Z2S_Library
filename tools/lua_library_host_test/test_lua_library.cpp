@@ -400,8 +400,111 @@ static void powerCuts() {
   }
 }
 
+// Merge & Run: the scripts that run together
+static std::vector<uint8_t> set() {             // the running one first
+  uint8_t m[SLOTS];
+  std::vector<uint8_t> v;
+  if (now().exists) v.push_back(now().slot);
+  const uint8_t n = merged(m);
+  v.insert(v.end(), m, m + n);
+  return v;
+}
+typedef std::vector<uint8_t> Set;
+
+static void mergedScripts() {
+  wipe();
+  const Str A(5000, 'a'), B(6000, 'b'), C(3000, 'c');
+  uint8_t a = put("A", A), b = put("B", B), c = put("C", C), d = put("D", "d()");
+  CHECK(merge(b) == Res::NOT_FOUND);            // nothing runs
+  CHECK(setRunning(a) == Res::OK && !isMerged(a) && unmerge(a) == Res::NOT_MERGED);
+  CHECK(merge(a) == Res::IS_RUNNING && merge(0) == Res::NOT_FOUND);
+  CHECK(merge(b) == Res::OK && merge(c) == Res::OK && merge(c) == Res::OK);
+  CHECK(set() == Set({a, b, c}) && isMerged(a) && isMerged(c) && !isMerged(d));
+  restart();
+  CHECK(set() == Set({a, b, c}) && runs() == A);
+  CHECK(remove(b) == Res::IS_RUNNING && remove(a) == Res::IS_RUNNING);
+
+  // Restart of one of them, also with new text: the set stays
+  long w = g_changes;
+  CHECK(setRunning(b) == Res::OK && set() == Set({a, b, c}) && g_changes == w);
+  CHECK(save(a, "a(2)", 4) == Res::OK && runs() == A);
+  CHECK(setRunning(c) == Res::OK && runs() == "a(2)" && set() == Set({a, b, c}));
+  CHECK(save(a, A.data(), A.size()) == Res::OK && setRunning(a) == Res::OK);
+
+  // taking out: a middle one, then the first
+  g_files[DIR + CacheFile(b).name] = Bytes(100);
+  g_files[DIR + CacheFile(c).name] = Bytes(100);
+  CHECK(unmerge(b) == Res::OK && set() == Set({a, c}) && !g_files.count(DIR + CacheFile(b).name));
+  CHECK(unmerge(b) == Res::NOT_MERGED);
+  CHECK(merge(b) == Res::OK && set() == Set({a, c, b}));
+  CHECK(unmerge(a) == Res::OK && set() == Set({c, b}) && runs() == C);
+  CHECK(!g_files.count(DIR + CacheFile(c).name));
+  CHECK(remove(a) == Res::OK);
+  restart();
+  CHECK(set() == Set({c, b}) && runs() == C);
+  CHECK(unmerge(c) == Res::OK && set() == Set({b}) && !isMerged(b) && runs() == B);
+  CHECK(!g_files.count(DIR + MERGED_FILE));
+
+  // Run another one: it runs alone. Delete the running one: nothing is left
+  CHECK(merge(c) == Res::OK && setRunning(d) == Res::OK && set() == Set({d}));
+  CHECK(merge(c) == Res::OK && deleteRunning() && set().empty());
+  restart();
+  CHECK(set().empty() && !g_files.count(DIR + MERGED_FILE));
+
+  // a running script that is not in the library is added to it
+  CHECK(setRunning(c) == Res::OK);
+  oldFirmwareSave("old()");
+  restart();
+  CHECK(now().slot == 0 && merge(c) == Res::OK);
+  CHECK(text(now().slot) == "old()" && set() == Set({byName("My script"), c}));
+  // ... and older firmware that starts another script ends the set
+  oldFirmwareSave("older()");
+  restart();
+  CHECK(now().slot == 0 && set() == Set({0}));
+
+  // all slots, damaged files
+  wipe();
+  for (int i = 0; i < SLOTS; ++i) put("s" + std::to_string(i), "x=" + std::to_string(i));
+  CHECK(setRunning(3) == Res::OK);
+  for (uint8_t i = 1; i <= SLOTS; ++i) CHECK(merge(i) == (i == 3 ? Res::IS_RUNNING : Res::OK));
+  restart();
+  CHECK(set().size() == SLOTS);
+  CHECK(unmerge(3) == Res::OK && set().size() == SLOTS - 1 && now().slot == 1);
+  g_files[DIR + SlotFile(2).name][64] ^= 1;
+  CHECK(unmerge(4) == Res::OK);
+  restart();
+  CHECK(set().size() == SLOTS - 2u);
+  g_files[DIR + MERGED_FILE][20] ^= 1;
+  restart();
+  CHECK(set() == Set({1}) && runs() == "x=0");
+
+  // power cuts
+  wipe();
+  a = put("A", A); b = put("B", B); c = put("C", C);
+  CHECK(setRunning(a) == Res::OK);
+  cuts("merge", [&] { CHECK(merge(b) == Res::OK); }, [&] {
+    CHECK(runs() == A && (set() == Set({a}) || set() == Set({a, b})));
+  });
+  CHECK(merge(c) == Res::OK);
+  Files base = g_files;
+  cuts("unmerge", [&] { CHECK(unmerge(c) == Res::OK); }, [&] {
+    CHECK(runs() == A && (set() == Set({a, b, c}) || set() == Set({a, b})));
+  });
+  g_files = base; restart();
+  cuts("unmerge the first", [&] { CHECK(unmerge(a) == Res::OK); }, [&] {
+    CHECK((runs() == A && now().slot == a && set().size() == 3) || (runs() == B && set() == Set({b, c})));
+    CHECK(text(a) == A && text(b) == B && text(c) == C);
+  });
+  g_files = base; restart();
+  put("D", "d()");
+  cuts("run another one alone", [&] { CHECK(setRunning(byName("D")) == Res::OK); }, [&] {
+    CHECK(runs() == A ? set() == Set({a, b, c}) || set() == Set({a}) : runs() == "d()" && set().size() == 1);
+  });
+}
+
 int main() {
   normalUse();
+  mergedScripts();
   namesAndLimits();
   otherFirmwareAndDamage();
   powerCuts();

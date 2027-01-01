@@ -23,6 +23,8 @@ int  Z2S_luaOnSet(lua_State* L)       { return noDisplay(L); }
 int  Z2S_luaTftTitle(lua_State* L)    { return noDisplay(L); }
 int  Z2S_luaTftTextWidth(lua_State* L) { lua_pushinteger(L, 0); return 1; }
 bool Z2S_luaTftTapDispatch(lua_State*, uint8_t) { return false; }
+void Z2S_luaTftAddOwned(lua_State*, uint8_t) {}
+void Z2S_luaTftForgetOwner(uint8_t) {}
 void Z2S_luaTftVmClosed() {}
 void Z2S_luaTftClearPages() {}
 
@@ -44,9 +46,20 @@ void Z2S_luaTftClearPages() {}
 
 namespace {
 
-// registry keys, one per TftLpTouch: table page -> handler, 0 = every page
-// (z2s.on_set also "page:id" -> handler)
+// registry keys, one per TftLpTouch: table key -> handler, key = page + 16 x
+// script, page 0 = every page of that script (z2s.on_set also "key:id")
 char s_touch_key[TFT_LP_TOUCH_COUNT];
+
+// Which of the scripts that run together filled a page
+constexpr uint8_t NOBODY = 0xFF;
+uint8_t s_owner[TFT_MAX_PAGES + 1] = {};     // [1..12]; 0 = the first script
+
+// the calling script: upvalue of Z2S_luaTftAddOwned(), none (0) = the first one
+uint8_t caller(lua_State* L) {
+  return static_cast<uint8_t>(lua_tointeger(L, lua_upvalueindex(1)));
+}
+uint8_t ownerOf(uint8_t page) { return s_owner[page] == NOBODY ? 0 : s_owner[page]; }
+int touchKey(uint8_t owner, int page) { return page + 16 * owner; }
 
 struct Name { const char* name; uint32_t v; };
 
@@ -1050,6 +1063,17 @@ int fail(lua_State* L, const char* err) {
   return 2;
 }
 
+bool mine(lua_State* L, uint8_t page) {
+  return s_owner[page] == NOBODY || s_owner[page] == caller(L);
+}
+int notMine(lua_State* L, uint8_t page) {
+  char name[32];
+  Z2S_luaScriptName(s_owner[page], name, sizeof(name));
+  lua_pushboolean(L, 0);
+  lua_pushfstring(L, "page %d is used by %s", static_cast<int>(page), name);
+  return 2;
+}
+
 // Stored: true, or false + a hint when the page can't be seen yet
 int stored(lua_State* L, uint8_t page) {
   if (!tftLpPageEnabled(page))
@@ -1064,8 +1088,10 @@ int stored(lua_State* L, uint8_t page) {
 
 int Z2S_luaTftPage(lua_State* L) {
   const uint8_t page = checkPage(L, 1);
+  if (!mine(L, page)) return notMine(L, page);
   if (lua_isnoneornil(L, 2)) {
     tftLpClearPage(page);
+    s_owner[page] = NOBODY;
     lua_pushboolean(L, 1);
     return 1;
   }
@@ -1151,6 +1177,7 @@ int Z2S_luaTftPage(lua_State* L) {
   p->n = static_cast<uint8_t>(n);
 
   if (!tftLpStorePage(page, *p)) return fail(L, "low memory");
+  s_owner[page] = caller(L);
   return stored(L, page);
 }
 
@@ -1158,6 +1185,7 @@ int Z2S_luaTftSet(lua_State* L) {
   const uint8_t page = checkPage(L, 1);
   const char* id = luaL_checkstring(L, 2);
   luaL_checktype(L, 3, LUA_TTABLE);
+  if (!mine(L, page)) return notMine(L, page);
   lua_settop(L, 3);
   TftLpBlock* b = tftLpScratchBlock();
   if (!b) return fail(L, "low memory");
@@ -1182,6 +1210,7 @@ int Z2S_luaTftShow(lua_State* L) {
 int Z2S_luaTftTitle(lua_State* L) {
   const uint8_t page = checkPage(L, 1);
   luaL_checkany(L, 2);
+  if (!mine(L, page)) return notMine(L, page);
   lua_settop(L, 3);
   char title[TFT_LP_TITLE_LEN];
   uint32_t color = 0;
@@ -1221,13 +1250,15 @@ static int setTouchHandler(lua_State* L, TftLpTouch kind) {
     lua_rawsetp(L, LUA_REGISTRYINDEX, &s_touch_key[kind]);
   }
   lua_pushvalue(L, fn);
-  lua_rawseti(L, -2, page);
+  lua_rawseti(L, -2, touchKey(caller(L), page));
 
   constexpr uint16_t ALL_PAGES = (1U << (TFT_MAX_PAGES + 1)) - 2U;   // bits 1..12
   uint16_t mask = 0;
-  for (int p = 0; p <= TFT_MAX_PAGES; ++p) {
-    if (lua_rawgeti(L, -1, p) == LUA_TFUNCTION) mask |= p ? (1U << p) : ALL_PAGES;
+  lua_pushnil(L);
+  while (lua_next(L, -2) != 0) {
     lua_pop(L, 1);
+    const int p = static_cast<int>(lua_tointeger(L, -1)) & 15;
+    mask |= p ? (1U << p) : ALL_PAGES;
   }
   tftLpSetTouchMask(kind, mask);
   lua_pushboolean(L, 1);
@@ -1253,8 +1284,9 @@ int Z2S_luaOnSet(lua_State* L) {
     lua_pushvalue(L, -1);
     lua_rawsetp(L, LUA_REGISTRYINDEX, &s_touch_key[TFT_LP_SET]);
   }
-  if (one) lua_pushfstring(L, "%d:%s", page, lua_tostring(L, 2));
-  else     lua_pushinteger(L, page);
+  const int key = touchKey(caller(L), page);
+  if (one) lua_pushfstring(L, "%d:%s", key, lua_tostring(L, 2));
+  else     lua_pushinteger(L, key);
   lua_pushvalue(L, fn);
   lua_rawset(L, -3);
 
@@ -1262,8 +1294,8 @@ int Z2S_luaOnSet(lua_State* L) {
   lua_pushnil(L);
   while (lua_next(L, -2) != 0) {
     lua_pop(L, 1);
-    const int p = lua_type(L, -1) == LUA_TSTRING ? atoi(lua_tostring(L, -1))
-                                                 : static_cast<int>(lua_tointeger(L, -1));
+    const int p = (lua_type(L, -1) == LUA_TSTRING ? atoi(lua_tostring(L, -1))
+                                                  : static_cast<int>(lua_tointeger(L, -1))) & 15;
     mask |= p ? (1U << p) : (1U << (TFT_MAX_PAGES + 1)) - 2U;
   }
   tftLpSetTouchMask(TFT_LP_SET, mask);
@@ -1276,10 +1308,11 @@ static bool setDispatch(lua_State* L, const TftLpTap& t) {
   const int top = lua_gettop(L);
   if (lua_rawgetp(L, LUA_REGISTRYINDEX, &s_touch_key[TFT_LP_SET]) != LUA_TTABLE) { lua_settop(L, top); return false; }
   const int tab = top + 1;
-  lua_pushfstring(L, "%d:%s", static_cast<int>(t.page), t.id);
+  const uint8_t owner = ownerOf(t.page);
+  lua_pushfstring(L, "%d:%s", touchKey(owner, t.page), t.id);
   bool found = lua_rawget(L, tab) == LUA_TFUNCTION;
-  if (!found) found = lua_rawgeti(L, tab, t.page) == LUA_TFUNCTION;
-  if (!found) found = lua_rawgeti(L, tab, 0) == LUA_TFUNCTION;
+  if (!found) found = lua_rawgeti(L, tab, touchKey(owner, t.page)) == LUA_TFUNCTION;
+  if (!found) found = lua_rawgeti(L, tab, touchKey(owner, 0)) == LUA_TFUNCTION;
   if (found) {
     switch (t.value_kind) {
       case TFT_LP_V_WHOLE: lua_pushinteger(L, lroundf(t.value)); break;
@@ -1298,11 +1331,13 @@ static bool setDispatch(lua_State* L, const TftLpTap& t) {
 bool Z2S_luaTftTapDispatch(lua_State* L, uint8_t slot) {
   TftLpTap t;
   if (!tftLpTakeTap(slot, t)) return false;
+  if (t.page > TFT_MAX_PAGES) return false;
   if (t.kind == TFT_LP_SET) return setDispatch(L, t);
   if (lua_rawgetp(L, LUA_REGISTRYINDEX, &s_touch_key[t.kind]) != LUA_TTABLE) { lua_pop(L, 1); return false; }
-  if (lua_rawgeti(L, -1, t.page) != LUA_TFUNCTION) {
+  const uint8_t owner = ownerOf(t.page);
+  if (lua_rawgeti(L, -1, touchKey(owner, t.page)) != LUA_TFUNCTION) {
     lua_pop(L, 1);
-    if (lua_rawgeti(L, -1, 0) != LUA_TFUNCTION) { lua_pop(L, 2); return false; }
+    if (lua_rawgeti(L, -1, touchKey(owner, 0)) != LUA_TFUNCTION) { lua_pop(L, 2); return false; }
   }
   lua_pushinteger(L, t.page);
   if (t.kind == TFT_LP_SWIPE) {
@@ -1337,8 +1372,29 @@ bool Z2S_luaTftTapDispatch(lua_State* L, uint8_t slot) {
   return true;
 }
 
+void Z2S_luaTftAddOwned(lua_State* L, uint8_t owner) {
+  static constexpr luaL_Reg FUNCS[] = {
+    {"tft_page", Z2S_luaTftPage}, {"tft_set", Z2S_luaTftSet}, {"tft_title", Z2S_luaTftTitle},
+    {"on_tap", Z2S_luaOnTap},     {"on_double_tap", Z2S_luaOnDoubleTap},
+    {"on_swipe", Z2S_luaOnSwipe}, {"on_set", Z2S_luaOnSet}, {nullptr, nullptr}
+  };
+  lua_pushinteger(L, owner);
+  luaL_setfuncs(L, FUNCS, 1);
+}
+
+void Z2S_luaTftForgetOwner(uint8_t owner) {
+  for (uint8_t p = 1; p <= TFT_MAX_PAGES; ++p) {
+    if (s_owner[p] != owner) continue;
+    tftLpClearPage(p);
+    s_owner[p] = NOBODY;
+  }
+}
+
 void Z2S_luaTftVmClosed()   { tftLpClearTouchMasks(); }
-void Z2S_luaTftClearPages() { tftLpClearAll(); }
+void Z2S_luaTftClearPages() {
+  tftLpClearAll();
+  memset(s_owner, NOBODY, sizeof(s_owner));
+}
 
 #endif  // USE_TFT_DISPLAY
 #endif  // Z2S_ENABLE_LUA

@@ -36,7 +36,8 @@ struct Z2S_LuaStatus {
   size_t       used_bytes;
   size_t       peak_bytes;
   size_t       largest_free_block;
-  size_t       script_size;
+  size_t       script_size;        // of all running scripts
+  uint8_t      scripts;            // how many of them
   size_t       stack_free_min;     // worker task stack high-water mark (B)
   uint32_t     events_processed;
   uint32_t     events_dropped;
@@ -47,6 +48,7 @@ struct Z2S_LuaStatus {
   char         max_instr_what[24];      // and which events those were
   char         max_ms_what[24];
   char         last_error[128];
+  char         set_note[112];      // why a merged script doesn't run ("" = all do)
   char         auto_note[72];      // lean: heap-guard auto-restart status ("" = none)
 };
 
@@ -169,6 +171,17 @@ class Z2S_LuaEngine {
   bool requestReloadFromFS(bool clear_safe_mode = false, bool is_boot = false);
   bool stopVM();
 
+  // Merge & Run: starts a script that Z2S_LuaLib::merge() added to the list.
+  // S3: next to the running ones, which go on. C6: all of them start again, the
+  // compiler needs the arena. A script that fails at its start is taken off the
+  // list, and the others run without it.
+  bool startMerged(uint8_t slot);
+  // The text a library script was started with; false = it doesn't run now
+  bool startedText(uint8_t slot, uint32_t& len, uint32_t& fnv);
+  void clearSetNote();
+  // Name of the i-th running script (0 = the first), for messages
+  void scriptName(uint8_t i, char* out, size_t cap);
+
   // Lean (C6): before a firmware download, stop the script and free its
   // arena so the update's TLS session gets the memory. Blocks up to wait_ms
   // until the arena is freed (call from a worker task, not the Lua task).
@@ -212,13 +225,15 @@ class Z2S_LuaEngine {
     VALIDATE_SYNTAX,
     CLEAR_SCRIPT,
     PAUSE_UPDATE,
+    MERGE,
     STOP
   };
 
   struct WorkerMsg {
     MsgType      type;
     uint8_t      flags;        // bit 0: 1 = boot load (respect NVS autostart)
-    uint8_t      reserved[2];
+    uint8_t      slot;         // RELOAD_FS, MERGE: a script just merged, 0 = none
+    uint8_t      reserved;
     Z2S_LuaEvent ev;
   };
 
@@ -250,6 +265,7 @@ class Z2S_LuaEngine {
   // (reported). what: name for the statistics
   bool runProtected(lua_CFunction fn, void* arg, const char* what);
   void noteRun(const char* what, int64_t max_wall_us);   // what = nullptr: top level
+  void noteLoad(bool first);                             // the same for each script
   void runTimer();                                       // z2s.after(), at most one
 
   // Boot-loop crash guard helpers (RTC_NOINIT_ATTR)
@@ -274,9 +290,10 @@ class Z2S_LuaEngine {
   // Worker-task-only methods (single owner of _lua and _ctx.heap)
   static void workerEntry(void* arg);
   void        workerLoop();
-  bool        resetVM();
+  bool        resetVM(bool bare = false);   // bare: only to compile, no libraries
   void        closeVM(bool keep_arena = false);
-  void        handleReloadFromFS(bool is_boot, bool is_auto = false);
+  void        handleReloadFromFS(bool is_boot, bool is_auto = false, uint8_t new_slot = 0);
+  void        handleMerge(uint8_t slot);
   void        handleStopVM();
   void        handlePauseForUpdate();
   void        handleSetAutostart(bool enabled);
@@ -299,20 +316,50 @@ class Z2S_LuaEngine {
   void        flushStaleEvents();
   void        publishHeapSnapshot();
 
-  int  compileScript(const char* name);
-  bool _bc_written = false;  // last compileScript() parsed the source and wrote the cache
-  bool _bc_skip_save = false;  // compileScript(): don't write the cache (rebuild after a failed write)
+  // The scripts that run together, the first one is Z2S_LuaLib::running().
+  // Written by the worker task only, under _stats_mux.
+  struct Script {
+    uint8_t  slot;
+    uint8_t  state;          // IDLE, RUNS, FAILED
+    uint32_t len, fnv;       // the text it was started with
+  };
+  static constexpr uint8_t IDLE = 0, RUNS = 1, FAILED = 2;
+  Script  _set[Z2S_LuaLib::SLOTS + 1] = {};
+  uint8_t _set_n   = 0;
+  uint8_t _idx     = 0;      // the script being loaded
+  bool    _own_env = false;  // every script has its own global variables
+  char    _set_note[112] = {};
 
+  uint8_t _only_script = 0;  // sendStarted(): for one script only
+  int     _from_route  = 0;
+  // free Lua memory that a merged script must leave on a C6
+  static constexpr size_t MERGE_KEEP_FREE = 3 * 1024;
+
+  enum class Load : uint8_t { OK, NOT_RUN, FAILED };   // NOT_RUN: nothing of it was executed
+  void readSet();
+  void setState(uint8_t i, uint8_t state);
+  bool startSet(uint8_t new_slot);
+  void forgetFailed(uint8_t slot);
+  Load loadScript(uint8_t i);
+  bool identify(uint8_t i);
+  bool prepareCaches();      // lean: compile each script alone
+  void chunkName(uint8_t i, char (&out)[Z2S_LuaLib::NAME_CAP + 1]);
+  const char* cacheFile(uint8_t i);
+  void noteFailure(uint8_t i);
+  void sendStarted(uint8_t only, int from_route);
+  void publishRunning();
+
+  int  compileScript(uint8_t i, bool save);
   // The stored script being loaded. Lean keeps only its size and hash (enough
   // for the bytecode cache) and reads the text when it has to be compiled.
   bool        identifyStoredScript();
   const char* scriptSource();
   void        releaseScriptBuf();
+  char*       _lib_block = nullptr;   // text of a merged script, while it is compiled
   size_t      _src_len = 0;
   uint32_t    _src_fnv = 0;
   bool        _src_oom = false;
 
-  bool        loadScriptChunk(const char* name);
   void        captureLuaError(const char* stage);
   void        collectIfHigh(bool force);
   void        setErrorStatus(Z2S_LuaState st, const char* msg);

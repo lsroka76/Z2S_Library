@@ -196,9 +196,10 @@ static void boot() {
   saveMutex = &s_fs_mtx;
   St::s_mtx = nullptr;
   St::s_mtx_buf = {};
-  St::empty();
-  St::s_slot = St::NO_SLOT;
-  St::s_written = false;
+  for (uint8_t i = 0; St::s_banks && i < St::BANKS; ++i) {
+    St::Bank& b = St::s_banks[i];
+    b = {b.data, 0, 0, St::NO_SLOT, false, false, false, 0, 0, 0};
+  }
   uint32_t used = 0;
   Lib::Running r = {};
   Lib::running(r);
@@ -252,9 +253,9 @@ static void testStorage() {
     for i = 4, 63 do S.set("k" .. i, nil) end
   )");
   // when it is written
-  CHECK(!has(a) && St::s_dirty);
+  CHECK(!has(a) && St::s_banks[0].dirty);
   St::tick(g_now += 9000);  CHECK(!has(a));
-  St::tick(g_now += 1100);  CHECK(has(a) && !St::s_dirty);
+  St::tick(g_now += 1100);  CHECK(has(a) && !St::s_banks[0].dirty);
   long w = g_changes;
   RUN("z2s.storage.set('no', false) z2s.storage.set('zz', nil)");
   St::tick(g_now += 200000); CHECK(g_changes == w);        // nothing changed
@@ -272,7 +273,7 @@ static void testStorage() {
   g_now += 100000; CHECK(St::flush());
   RUN("z2s.storage.set('n', -1) assert(z2s.storage.save())");
   w = g_changes; St::tick(g_now += 100);   CHECK(g_changes == w);   // too soon after the last write
-  St::tick(g_now += 10000); CHECK(g_changes != w && !St::s_dirty);
+  St::tick(g_now += 10000); CHECK(g_changes != w && !St::s_banks[0].dirty);
 
   // restart: what was saved is there, what was not is lost
   RUN("z2s.storage.set('n', -2)");
@@ -331,7 +332,7 @@ static void testStorage() {
   // the Clear button, with the script running
   CHECK(openRunning() == z);
   RUN("z2s.storage.set('n', 5)");
-  CHECK(St::clear(z) && !has(z) && St::used(z) == 0 && !St::s_dirty);
+  CHECK(St::clear(z) && !has(z) && St::used(z) == 0 && !St::s_banks[0].dirty);
   RUN("assert(z2s.storage.get('n') == nil and z2s.storage.set('n', 6))");
   CHECK(St::flush() && has(z));
   RUN("z2s.storage.set('n', nil)");
@@ -374,7 +375,7 @@ static void testStorage() {
   RUN("assert(#z2s.storage.get('big') == 7000)");
   g_total = total;
   w = g_changes; St::tick(g_now += 30000); CHECK(g_changes == w);
-  St::tick(g_now += 31000); CHECK(g_changes != w && !St::s_dirty);
+  St::tick(g_now += 31000); CHECK(g_changes != w && !St::s_banks[0].dirty);
 
   // values as Lua errors out of memory
   int errors = 0;
@@ -406,7 +407,7 @@ static void testStorage() {
     if (i % 500 == 0) { St::close(); CHECK(St::open(z)); }
     size_t sum = 0;
     for (auto& p : want) sum += 4 + p.first.size() + p.second.size();
-    CHECK(sum == St::used(z) && sum <= St::MAX_BYTES && St::s_keys == want.size() && want.size() <= St::MAX_KEYS);
+    CHECK(sum == St::used(z) && sum <= St::MAX_BYTES && St::s_banks[0].keys == want.size() && want.size() <= St::MAX_KEYS);
     static char buf[St::MAX_BYTES];
     size_t n;
     const St::Type t = St::get(k.data(), k.size(), buf, n);

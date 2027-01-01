@@ -73,9 +73,9 @@ z2s.after(500, function() log[#log + 1] = "b" z2s.after(100, function() log[#log
 z2s.after(60, function() log[#log + 1] = "a" end)
 eq(z2s.cancel(gone), true, "cancel") eq(z2s.cancel(gone), false, "cancel twice") eq(z2s.cancel(nil), false, "cancel nil")
 local ids = {}
-for k = 1, 14 do ids[k] = assert(z2s.after(1e6, print)) end
+for k = 1, 30 do ids[k] = assert(z2s.after(1e6, print)) end
 eq(select(2, z2s.after(1000, print)), "too many timers", "limit")
-for k = 1, 14 do z2s.cancel(ids[k]) end
+for k = 1, 30 do z2s.cancel(ids[k]) end
 z2s.on(z2s.GATEWAY, "check_timers", function() eq(table.concat(log, " "), "a b c", "timers") end)
 
 local function bad(t, page)

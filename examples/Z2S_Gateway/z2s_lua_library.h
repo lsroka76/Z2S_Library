@@ -11,6 +11,10 @@
 //   lua_active.z2s      which slot the running script came from, with its size
 //                       and hash. If they don't match the file (saved by older
 //                       firmware), the running script is "not in the library".
+//   lua_merged.z2s      the scripts merged with the running one (Merge & Run),
+//                       in the order they start. They run from their library
+//                       files. Older firmware ignores it and runs the first one.
+//   lua_bc_01.bc ...    compiled copy of a merged script, written by the engine
 //
 // Every file has the usual CRC header and is replaced in one step (written to
 // *.tmp, then renamed).
@@ -35,7 +39,7 @@ constexpr size_t  FS_RESERVE = (Z2S_LUA_LEAN ? 100 : 256) * 1024;
 
 enum class Res : uint8_t {
   OK = 0, BUSY, NO_MEMORY, NO_SPACE, FULL, NOT_FOUND, DAMAGED,
-  BAD_NAME, NAME_TAKEN, IS_RUNNING, KEEP_FAILED, BAD_SIZE, IO_ERROR
+  BAD_NAME, NAME_TAKEN, IS_RUNNING, KEEP_FAILED, BAD_SIZE, IO_ERROR, NOT_MERGED
 };
 const char* resText(Res r);
 
@@ -89,11 +93,25 @@ Res add(const char* name, const char* text, size_t len, uint8_t& slot);
 Res load(uint8_t slot, Text& out);                             // 0 = the running script
 Res rename(uint8_t slot, const char* name);
 Res copy(uint8_t slot, const char* name, uint8_t& new_slot);   // 0 = the running script
-Res remove(uint8_t slot);                       // IS_RUNNING: stop and delete that first
+Res remove(uint8_t slot);                       // IS_RUNNING: stop or unmerge it first
 
 // Makes the slot's script the running one. A running script that is not in the
-// library yet is added to it first, so it can't be lost.
+// library yet is added to it first, so it can't be lost. The scripts merged
+// with the running one are forgotten, except when this is one of them.
 Res setRunning(uint8_t slot);
+
+// Scripts that run together with the running one. These calls only change the
+// list; the engine starts or stops them.
+Res     merge(uint8_t slot);                    // put it at the end of the list
+// Takes it out. If it is the running script, the next one takes its place.
+Res     unmerge(uint8_t slot);                  // NOT_MERGED: nothing else runs
+uint8_t merged(uint8_t (&slots)[SLOTS]);        // their number, without the running one
+bool    isMerged(uint8_t slot);                 // one of a set of two or more
+
+struct CacheFile {                              // compiled copy of a merged script
+  char name[16];
+  explicit CacheFile(uint8_t slot);
+};
 
 // Saves the running script, and its library entry if it has one.
 Res saveRunning(const char* text, size_t len);
