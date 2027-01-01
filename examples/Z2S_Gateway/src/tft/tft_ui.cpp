@@ -137,7 +137,7 @@ bool isDigitsOnly(const char* s) {
   return true;
 }
 
-void toast(const char* text) {
+void toast(const char* text, uint32_t ms) {
   if (!s_toast) {
     s_toast = lv_label_create(lv_layer_top());
     lv_obj_set_style_text_font(s_toast, &z2s_font_16, 0);
@@ -154,7 +154,7 @@ void toast(const char* text) {
   lv_obj_align(s_toast, LV_ALIGN_BOTTOM_MID, 0, -(NAV_H + 8));
   setHidden(s_toast, false);
   lv_obj_move_foreground(s_toast);
-  s_toast_until = lv_tick_get() + 2500;
+  s_toast_until = lv_tick_get() + ms;
 }
 
 static void twoTapLook(TwoTapBtn& b, const char* text, uint32_t bg) {

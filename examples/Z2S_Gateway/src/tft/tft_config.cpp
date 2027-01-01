@@ -12,7 +12,7 @@ uint8_t tftTemplateSlotCount(uint8_t template_id) {
   }
 }
 
-static void terminateUtf8(char* s, size_t cap) {
+void tftTerminateUtf8(char* s, size_t cap) {
   s[cap - 1] = '\0';
   size_t n = strlen(s);
   // drop a multi-byte sequence cut by the size limit
@@ -46,7 +46,7 @@ bool tftConfigSanitize(TftConfigFile& cfg) {
   for (uint8_t p = 0; p < TFT_MAX_PAGES; ++p) {
     TftPageConfig& page = cfg.pages[p];
     if (page.template_id >= TFT_TPL_COUNT) page.template_id = TFT_TPL_DISABLED;
-    terminateUtf8(page.title, sizeof(page.title));
+    tftTerminateUtf8(page.title, sizeof(page.title));
 
     for (uint8_t s = 0; s < TFT_MAX_SLOTS; ++s) {
       TftSlotConfig& slot = page.slots[s];
@@ -55,7 +55,7 @@ bool tftConfigSanitize(TftConfigFile& cfg) {
       if (slot.tap_action  >= TFT_TAP_COUNT)  slot.tap_action  = TFT_TAP_AUTO;
       if (slot.hold_action >= TFT_TAP_COUNT)  slot.hold_action = TFT_TAP_AUTO;
       if (slot.gateway > TFT_REMOTE_MAX)      slot.gateway     = 0;
-      terminateUtf8(slot.label, sizeof(slot.label));
+      tftTerminateUtf8(slot.label, sizeof(slot.label));
     }
   }
   return true;

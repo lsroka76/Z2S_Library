@@ -48,6 +48,7 @@ struct TftChSnap {
   bool    online      = false;
   bool    on          = false;     // relay ON, valve open, binary active, light lit, HVAC not off
   bool    readonly    = false;     // HVAC following a master thermostat, sensors
+  bool    gate        = false;     // gate, garage door or door lock: not for scenes; not sent to other gateways
   bool    view_only   = false;     // remote SUPLA channel that can't be controlled; not sent to other gateways
   uint8_t battery     = 0xFF;      // 0..100, 0xFF = unknown / mains
   int8_t  rssi        = 0;         // dBm, 0 = unknown

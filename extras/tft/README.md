@@ -156,6 +156,8 @@ Tests: `tools/touch_host_test/run.sh`, simulator argument `touch`.
 | `tft_images.h/.cpp` | store of the uploaded pictures (LittleFS, loaded into PSRAM on demand) | files: loopTask, reads: any |
 | `tft_ui_image.cpp` | draws a picture, scaled down to fit | UI task |
 | `tft_icons.h/.cpp` | weather icons 24 / 40 / 64 px (generated, 455 KB of flash) | - |
+| `tft_scenes.h/.cpp` | scenes: the file `tft_scenes_v1.z2s`, the runner | loopTask; names and progress from the UI and web tasks |
+| `tft_ui_scenes.cpp` | the scenes panel, and what the scene tile shows | UI task |
 | `tft_web.h/.cpp`, `tft_web_assets.h` | `/tft` editor, `/api/tft/*`, ESPUI tab | async_tcp |
 | `tft_font_*.cpp`, `tft_fonts.h` | Montserrat + Font Awesome subsets with Polish letters | - |
 
@@ -249,6 +251,14 @@ nothing. Simulator: `z2s_tft_sim <dir> nozb`.
   of the record, so older firmware skips it). Checked in the simulator only (26 Dec 2026).
 * **Light panel** (1.9.63): `TFT_ACT_SET_COLOR`, `TFT_ACT_SET_WHITE` and `TFT_ACT_SET_VALUE`. The field is a picture made
   once per kind (360 x 140 and 360 x 184, 230 KB of PSRAM for both) and freed with the page; without PSRAM it stays empty.
+* **Scenes** (1.9.98): up to 18, each a name, an icon and up to 32 of this gateway's own channels with the state they
+  get. `Panel: scenes` has six buttons, the tile kind `Scene` has one; both only store the scene's number
+  (`TftSlotConfig::param`), and a tap sends `TFT_ACT_SCENE`. `tft_scenes.cpp` sends one command every 150 ms, then waits up
+  to 5 s: a Zigbee device counts as answering when anything was heard from it after its command. Thermostats (they sleep),
+  LAN and local channels aren't waited for. Offline channels, deleted ones and those of another kind than when chosen are
+  skipped, and the button names them (hold it for the list). Another scene replaces the one that runs. Gates, garage doors
+  and door locks can't be in a scene (`TftChSnap::gate`), and the runner checks that again.
+  Checked in the simulator only (1 Jan 2027).
 * **Blinds panel** (1.9.62): roller shutters in slots 0..5 as windows, `TFT_ACT_SET_VALUE` and `TFT_ACT_STOP`.
   The window and the vertical slider are no LVGL sliders: one plain object draws itself
   (`uprightDrawCb()`), its touches end in the same code as the others. Firmware before 1.9.62 shows
@@ -325,6 +335,12 @@ nothing. Simulator: `z2s_tft_sim <dir> nozb`.
 ## Web editor
 
 `http://<gateway>/tft`, also embedded in the "TFT Display" tab of the control panel.
+The `Scenes` button opens the scenes: add channels, set what each gets, read the current values, test, save. Binary
+layout as in `tft_scenes.h`: `GET` / `POST /api/tft/scenes`, one scene to try `POST /api/tft/scene_test`, progress and the
+state of the save `GET /api/tft/scene_status`. `/api/tft/channels` says under `set` what a channel can do in a scene and
+what it is now. Export / Import there is JSON. The icons come from `tools/gen_scene_icons.py`, same order as in
+`tft_ui_scenes.cpp`.
+
 It reads and writes the binary layout (`GET` / `POST /api/tft/config`) and lists
 channels from `/api/tft/channels`. Export / Import save the layout as a .bin file (without the
 pictures; the layout refers to the screensaver by its slot number).
@@ -361,6 +377,7 @@ make LVGL=/tmp/lvgl
 ./out/z2s_tft_sim out remote # tiles and the list with channels of another gateway, with checks
 ./out/z2s_tft_sim out scripts # the script library on the Lua page, with checks
 ./out/z2s_tft_sim out color  # colour of a light: panel and Lua blocks, with checks
+./out/z2s_tft_sim out scenes # scenes: panel, tile, runner, with checks
 ./out/z2s_tft_sim out blinds # roller shutters: panel and Lua blocks, tap to confirm, with checks
 ./out/z2s_tft_sim out controls # knob, slider, gauge, button of a Lua page, with checks
 ./out/z2s_tft_sim out panel  # ready-made panels, with checks
@@ -404,7 +421,7 @@ NODE_PATH=<that folder>/node_modules node extras/tft/tools/gen_icons.mjs
 
 * Online update from the display: checked in the simulator only.
 
-* Panels (also blinds and light) and the controls of Lua pages: checked in the simulator only (25 Dec 2026).
+* Panels (also blinds, light and scenes) and the controls of Lua pages: checked in the simulator only (25 Dec 2026).
 
 * Pictures: display side checked in the simulator, the editor in a desktop browser against a
   fake gateway (23 Dec 2026). Page backgrounds and pictures over HTTP are not included.

@@ -46,6 +46,7 @@
 #include "../../z2s_version_info.h"
 
 #include "tft_z2s_bridge.h"
+#include "tft_scenes.h"
 #include "tft_scripts.h"
 
 static constexpr time_t     TFT_MIN_VALID_TIME = 1704067200;  // 2024-01-01
@@ -680,6 +681,10 @@ void tftBridgeExecute(const TftUiCommand& cmd) {
       tftScriptsExecute(cmd.action, static_cast<uint8_t>(cmd.value));
       break;
 
+    case TFT_ACT_SCENE:
+      tftScenesStart(static_cast<uint8_t>(cmd.value));
+      break;
+
     // loopTask, like the Update Center's GUI commands
     case TFT_ACT_OTA_CHECK:
       if (!tftBridgeOtaSupported() || !Z2S_otaStartCheck()) {
@@ -702,6 +707,47 @@ void tftBridgeExecute(const TftUiCommand& cmd) {
       break;
   }
   if (cmd.channel_id != TFT_CH_NONE) tftMarkChannelDirty(cmd.channel_id);
+}
+
+// Nothing says whether a command arrived, but a Zigbee device answers it, and
+// every message of a device counts as "seen". Battery thermostats sleep and
+// take it later: no waiting for them.
+uint8_t tftBridgeSceneSend(const TftSceneRow& r, const TftChSnap& now) {
+  bool ok = false;
+  switch (r.action) {
+    case TFT_SC_OFF:
+    case TFT_SC_ON:
+      if (now.kind == TFT_CK_HVAC)
+        ok = Z2S_channelSetHvacMode(r.ch, r.action == TFT_SC_ON ? SUPLA_HVAC_MODE_CMD_TURN_ON : SUPLA_HVAC_MODE_OFF);
+      else {
+        ok = Z2S_channelTurn(r.ch, r.action == TFT_SC_ON);
+        // a light that is off already gets no command
+        const bool light = now.kind != TFT_CK_RELAY && now.kind != TFT_CK_VALVE;
+        if (ok && light && !now.on && r.action == TFT_SC_OFF) return TFT_SR_OK;
+      }
+      break;
+    case TFT_SC_LEVEL:    ok = Z2S_channelSetValue(r.ch, r.level, false); break;
+    case TFT_SC_WHITE:
+      ok = r.level ? Z2S_channelSetWhite(r.ch, r.level, r.cct <= 100 ? r.cct : -1, true) : Z2S_channelTurn(r.ch, false);
+      break;
+    case TFT_SC_COLOR:
+      ok = r.level ? Z2S_channelSetColour(r.ch, r.rgb, r.level) : Z2S_channelTurn(r.ch, false);
+      break;
+    case TFT_SC_TEMP:     ok = Z2S_channelSetHvacTemp(r.ch, r.temp); break;
+    case TFT_SC_SCHEDULE: ok = Z2S_channelSetHvacMode(r.ch, SUPLA_HVAC_MODE_CMD_WEEKLY_SCHEDULE); break;
+    default: break;
+  }
+  if (!ok) return TFT_SR_SKIPPED;
+  if (now.kind == TFT_CK_HVAC) return TFT_SR_OK;
+  Z2S_Core* core = Z2S_Core::getZ2SCoreByChannelNumber(r.ch);
+  const bool zigbee = core && core->getZ2SLocalChannelType() == 0 && core->getZbDeviceModelId() != 0;
+  return zigbee ? TFT_SR_WAIT : TFT_SR_OK;
+}
+
+bool tftBridgeSceneHeard(uint8_t ch, uint32_t sent_ms) {
+  Z2S_Core* core = Z2S_Core::getZ2SCoreByChannelNumber(ch);
+  const uint32_t seen = core ? core->getZbDeviceLastSeenMs() : 0;
+  return seen && static_cast<int32_t>(seen - sent_ms) > 0;
 }
 
 void tftBridgeOnNetworkOpen(uint8_t permit_duration_s) {

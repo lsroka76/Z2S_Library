@@ -101,6 +101,7 @@ uint8_t effectiveTap(uint8_t configured, uint8_t tile_kind, bool hold) {
     case TFT_TILE_THERMOSTAT:
     case TFT_TILE_SLIDER:     return hold ? TFT_TAP_TOGGLE : TFT_TAP_MODAL;
     case TFT_TILE_SYS_ACTION: return hold ? TFT_TAP_READONLY : TFT_TAP_SYS_CMD;
+    case TFT_TILE_SCENE:      return TFT_TAP_SYS_CMD;      // see tileEventCb()
     default:                  return TFT_TAP_READONLY;
   }
 }
@@ -172,6 +173,29 @@ void refreshSysTile(Tile& t) {
   }
 }
 
+void refreshSceneTile(Tile& t) {
+  SceneLook k;
+  sceneLook(t.param, isArmed(t), k);
+  char sub[72];
+  if (k.state == SCENE_IDLE || k.state == SCENE_RUNS) {
+    setValue(t, k.missing ? "--" : (k.state == SCENE_RUNS ? k.line1 : "Start"), k.missing ? COL_DIM : COL_TEXT);
+    snprintf(sub, sizeof(sub), "%s", k.state == SCENE_RUNS ? k.line2 : k.line1);
+  } else if (k.state == SCENE_ARMED) {
+    setValue(t, "Sure?", k.color);
+    snprintf(sub, sizeof(sub), "tap again to start");
+  } else if (k.state == SCENE_OK) {
+    setValue(t, k.line1, k.color);
+    sub[0] = '\0';
+  } else {
+    char n[16];
+    snprintf(n, sizeof(n), "%u failed", k.failed);
+    setValue(t, n, k.color);
+    snprintf(sub, sizeof(sub), "%s", k.line1);
+  }
+  setText(t.sub, sub);
+  setBorder(t, k.state == SCENE_RUNS || k.state == SCENE_ARMED);
+}
+
 void refreshClockTile(Tile& t) {
   const TftSysSnap& sy = sys();
   char hhmm[12], ampm[4], date[32];
@@ -191,6 +215,7 @@ void refreshClockTile(Tile& t) {
 void refreshTile(Tile& t) {
   if (t.kind == TFT_TILE_CLOCK)      { refreshClockTile(t); return; }
   if (t.kind == TFT_TILE_SYS_ACTION) { refreshSysTile(t);   return; }
+  if (t.kind == TFT_TILE_SCENE)      { refreshSceneTile(t); return; }
   if (t.ch == TFT_CH_NONE)           return;
 
   TftChSnap s;
@@ -347,6 +372,12 @@ void tileEventCb(lv_event_t* e) {
   if (i >= s_tile_count) return;
   Tile& t = s_tiles[i];
   const lv_event_code_t code = lv_event_get_code(e);
+  if (t.kind == TFT_TILE_SCENE) {              // tap and hold settings don't apply
+    if (code == LV_EVENT_SHORT_CLICKED) sceneTap(t.param, (t.flags & TFT_SLOT_FLAG_CONFIRM_TAP) != 0, t.armed_until);
+    else                                sceneReport(t.param);
+    refreshTile(t);
+    return;
+  }
   if (code == LV_EVENT_SHORT_CLICKED)      runAction(t, t.tap);
   else if (code == LV_EVENT_LONG_PRESSED)  runAction(t, t.hold);
 }
@@ -389,7 +420,8 @@ void buildTile(lv_obj_t* parent, uint8_t tpl, uint8_t index, const TftSlotConfig
   if (t.kind == TFT_TILE_AUTO) {
     t.kind = have_ch ? defaultTileKind(s) : static_cast<uint8_t>(TFT_TILE_SENSOR);
   }
-  if (t.kind != TFT_TILE_CLOCK && t.kind != TFT_TILE_SYS_ACTION && t.ch == TFT_CH_NONE) {
+  const bool scene = t.kind == TFT_TILE_SCENE && t.param;
+  if (t.kind != TFT_TILE_CLOCK && t.kind != TFT_TILE_SYS_ACTION && !scene && (t.ch == TFT_CH_NONE || t.kind == TFT_TILE_SCENE)) {
     // empty slot: leave a quiet placeholder so the grid keeps its shape
     lv_obj_t* ph = mkPanel(parent, x, y, w, h, COL_BG);
     lv_obj_set_style_border_color(ph, lv_color_hex(0x1A222C), 0);
@@ -402,10 +434,19 @@ void buildTile(lv_obj_t* parent, uint8_t tpl, uint8_t index, const TftSlotConfig
   t.tap  = effectiveTap(sc.tap_action, t.kind, false);
   t.hold = effectiveTap(sc.hold_action, t.kind, true);
   t.accent = accentColor(sc.color_id, t.kind == TFT_TILE_SWITCH ? COL_ON : COL_ACCENT);
+  TftSceneInfo info = {};
+  if (scene) {                                 // it has no channel
+    t.ch = t.ch2 = TFT_CH_NONE;
+    tftSceneInfo(t.param, info);
+    if (!sc.color_id) t.accent = accentColor(info.color_id, COL_ACCENT);
+  }
 
   // title: label override, channel name, or a fixed text
   if (sc.label[0]) {
     snprintf(t.title, sizeof(t.title), "%s", sc.label);
+  } else if (scene) {
+    if (info.name[0]) snprintf(t.title, sizeof(t.title), "%s", info.name);
+    else              snprintf(t.title, sizeof(t.title), "Scene %u", t.param);
   } else if (t.kind == TFT_TILE_CLOCK) {
     snprintf(t.title, sizeof(t.title), "Clock");
   } else if (t.kind == TFT_TILE_SYS_ACTION) {
@@ -425,7 +466,7 @@ void buildTile(lv_obj_t* parent, uint8_t tpl, uint8_t index, const TftSlotConfig
                       reinterpret_cast<void*>(static_cast<uintptr_t>(index)));
 
   const bool show_icon = !(sc.flags & TFT_SLOT_FLAG_HIDE_ICON) &&
-                         t.kind != TFT_TILE_CLOCK;
+                         t.kind != TFT_TILE_CLOCK && !(scene && !info.icon);
 
   if (t.size == 3) {
     // ---- list row: icon | name / sub | value -----------------------------
@@ -489,6 +530,10 @@ void buildTile(lv_obj_t* parent, uint8_t tpl, uint8_t index, const TftSlotConfig
 
   if (t.kind == TFT_TILE_SYS_ACTION && t.icon) {
     setText(t.icon, t.param == TFT_ACT_REBOOT ? LV_SYMBOL_REFRESH : LV_SYMBOL_PLUS);
+  }
+  if (scene && t.icon) {
+    setText(t.icon, sceneIcon(info.icon));
+    setTextColor(t.icon, t.accent);
   }
   refreshTile(t);
 }

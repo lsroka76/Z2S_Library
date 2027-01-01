@@ -34,6 +34,7 @@ enum TftUiAction : uint8_t {
   TFT_ACT_LUA_RUN       = 17, // script library, value = slot: only this one
   TFT_ACT_LUA_MERGE     = 18, // next to the running ones
   TFT_ACT_LUA_STOP      = 19, // one of several
+  TFT_ACT_SCENE         = 20, // value = scene number 1..18 (tft_scenes.h)
   TFT_ACT_COUNT
 };
 

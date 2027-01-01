@@ -65,6 +65,7 @@ enum TftTemplate : uint8_t {
   TFT_TPL_PANEL_GAUGES = 9, // 3 gauges: slots 0..2 (range in icon_id / param), tiles 3..5
   TFT_TPL_PANEL_BLINDS = 10, // Up to 6 roller shutters and all of them together: slots 0..5
   TFT_TPL_PANEL_LIGHT  = 11, // Colour, white and brightness of one light: slot 0
+  TFT_TPL_PANEL_SCENES = 12, // 6 scene buttons: slots 0..5, param = scene number, 0 = none
   TFT_TPL_COUNT
 };
 
@@ -77,6 +78,7 @@ enum TftTileKind : uint8_t {
   TFT_TILE_BINARY     = 5, // Door / window / motion / flood / logic gate
   TFT_TILE_CLOCK      = 6, // Clock & date widget (ideal for SPLIT_1_2 slot 0)
   TFT_TILE_SYS_ACTION = 7, // Gateway action (Permit Join, Reboot)
+  TFT_TILE_SCENE      = 8, // Starts a scene (tft_scenes.h), param = its number 1..18
   TFT_TILE_COUNT
 };
 
@@ -138,7 +140,7 @@ struct TftSlotConfig {
   uint8_t color_id;                    // 6:  Accent palette index (0 = auto)
   uint8_t field_sel;                   // 7:  low nibble = primary, high = secondary
   uint8_t flags;                       // 8:  TFT_SLOT_FLAG_* bitmask
-  uint8_t param;                       // 9:  Kind-specific (HVAC step*10, sys cmd ID)
+  uint8_t param;                       // 9:  Kind-specific (HVAC step*10, sys cmd ID, scene number)
   uint8_t gateway;                     // 10: 0 = own channels, 1..4 = another gateway (tft_remote.h)
   uint8_t reserved;                    // 11
   char    label[TFT_SLOT_LABEL_LEN];   // 12..31: Empty = fallback to Z2S channel name
@@ -165,7 +167,7 @@ constexpr float tftGaugeEnd(uint8_t code) {
 }
 
 constexpr bool tftIsPanel(uint8_t tpl) {
-  return tpl >= TFT_TPL_PANEL_CTL && tpl <= TFT_TPL_PANEL_LIGHT;
+  return tpl >= TFT_TPL_PANEL_CTL && tpl <= TFT_TPL_PANEL_SCENES;
 }
 
 // Exactly 212 bytes per page
@@ -253,6 +255,9 @@ inline void tftConfigSetDefaults(TftConfigFile& cfg) {
 // damaged file or a bad upload can never index outside a table. Returns
 // false only when magic / version do not match (nothing was changed then).
 bool tftConfigSanitize(TftConfigFile& cfg);
+
+// Ends the string and drops a character cut by the size limit
+void tftTerminateUtf8(char* s, size_t cap);
 
 // Tiles of a template (0 for TFT_TPL_DISABLED, Lua pages and panels)
 uint8_t tftTemplateSlotCount(uint8_t template_id);

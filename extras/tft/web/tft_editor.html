@@ -6,7 +6,7 @@
 <title>Z2S TFT layout</title>
 <style>
 :root{--bg:#0f172a;--card:#1e293b;--line:#334155;--txt:#e2e8f0;--mut:#94a3b8;--acc:#38bdf8;--ok:#22c55e;--err:#ef4444}
-*{box-sizing:border-box}
+*{box-sizing:border-box}[hidden]{display:none!important}
 body{margin:0;background:var(--bg);color:var(--txt);font:14px/1.4 system-ui,Segoe UI,Roboto,sans-serif}
 header{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:10px 14px;background:var(--card);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5}
 header h1{font-size:16px;margin:0 12px 0 0}
@@ -40,12 +40,36 @@ button:disabled{opacity:.5;cursor:default}
 #new{display:flex;gap:16px;flex-wrap:wrap}
 #new canvas{background:#000;border:1px solid var(--line);border-radius:4px;max-width:100%;align-self:flex-start}
 .muted{color:var(--mut);font-size:12px}
-@media(max-width:560px){.prev{transform:scale(.66);margin-bottom:-80px}}
+#sv h2{margin:0}
+.ic{display:inline-flex;width:22px;height:22px;justify-content:center;flex:none}.ic svg{height:100%;max-width:100%;fill:currentColor}
+.scl{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:8px;margin:10px 0}
+.scl button{display:flex;gap:10px;align-items:center;text-align:left;padding:10px;background:#0b1220;border:1px solid var(--line);min-height:58px}
+.scl button.free{color:var(--mut);border-style:dashed;background:none}
+.scl b{display:block;overflow-wrap:anywhere}
+.scl small,.rw small,#al small{color:var(--mut)}
+.icp{display:flex;flex-wrap:wrap;gap:4px;margin:10px 0}.icp button{padding:7px;line-height:0;background:#0b1220;border:1px solid var(--line)}
+.icp button.on,.seg button.on{background:var(--acc);color:#000}
+.bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:10px 0}
+.rw{display:flex;gap:8px 12px;align-items:center;flex-wrap:wrap;padding:8px;border:1px solid var(--line);border-radius:6px;margin-bottom:6px;background:var(--card)}
+.rw.bad{border-color:#f59e0b}.rw.drag{opacity:.6;outline:2px solid var(--acc)}
+.rw .h{cursor:grab;touch-action:none;padding:4px 6px;color:var(--mut);user-select:none}
+.rw .n{flex:1 1 200px;min-width:0;overflow-wrap:anywhere}.rw .c{flex:2 1 300px;display:flex;gap:6px 12px;align-items:center;flex-wrap:wrap}
+.rw input[type=range]{width:150px;padding:0}.rw input[type=color]{width:44px;height:30px;padding:2px}
+.rw output{min-width:76px;display:inline-block}
+.seg{display:inline-flex;gap:2px}.seg button{padding:5px 10px}
+.rw.bad .w{color:#f59e0b}
+dialog{background:var(--card);color:var(--txt);border:1px solid var(--line);border-radius:8px;width:min(640px,96vw);max-height:90vh;padding:14px}
+dialog::backdrop{background:#000a}
+#al{height:50vh;overflow:auto;border:1px solid var(--line);border-radius:6px}
+#al label{flex-direction:row;align-items:center;gap:10px;padding:7px 9px;border-bottom:1px solid var(--line);font-size:14px;color:var(--txt)}
+#al label>span{flex:1;min-width:0;overflow-wrap:anywhere}#al .dis{opacity:.5}
+@media(max-width:560px){.rw .n{flex-basis:140px}.rw .c{order:1;flex-basis:100%}.prev{transform:scale(.66);margin-bottom:-80px}}
 </style>
 </head>
 <body>
-<header>
+<header id="lh">
 <h1>TFT layout</h1>
+<button id="bScn">Scenes</button>
 <button id="bLoad">Reload</button>
 <button id="bSave" class="ok" disabled>Save to gateway</button>
 <button id="bExp">Export</button>
@@ -53,7 +77,18 @@ button:disabled{opacity:.5;cursor:default}
 <input id="fImp" type="file" accept=".bin" hidden>
 <span id="st">Loading...</span>
 </header>
-<main>
+<header id="sh" hidden>
+<h1>Scenes</h1>
+<button id="bBack">Back to layout</button>
+<button id="bSSave" class="ok" disabled>Save scenes</button>
+<button id="bSExp">Export</button>
+<button id="bSImp">Import</button>
+<input id="fSImp" type="file" accept=".json" hidden>
+<span id="sst" class="muted" style="margin-left:auto"></span>
+</header>
+<main id="sv" hidden></main>
+<dialog id="ad"></dialog>
+<main id="lv">
 <section>
 <h2>Display</h2>
 <div class="grid" id="disp"></div>
@@ -82,12 +117,12 @@ button:disabled{opacity:.5;cursor:default}
 <script>
 "use strict";
 const SZ=2568,MAGIC=0x54465431,VER=2,NP=12,NS=6,PG=24,PGS=212,SL=20,SLS=32;
-const TPL=["Disabled","Grid 2x2","Grid 3x2","Hero + 2","List (4 rows)","Lua page","Panel: controller","Panel: thermostat","Panel: level","Panel: gauges","Panel: blinds","Panel: light"],TPLN=[0,4,6,3,4,0,3,4,4,6,6,1];
+const TPL=["Disabled","Grid 2x2","Grid 3x2","Hero + 2","List (4 rows)","Lua page","Panel: controller","Panel: thermostat","Panel: level","Panel: gauges","Panel: blinds","Panel: light","Panel: scenes"],TPLN=[0,4,6,3,4,0,3,4,4,6,6,1,6];
 // panels (tft_ui_panel.cpp): what the big control takes
 const PK={6:c=>c.ctl,7:c=>c.kind==12,8:c=>[8,9,10,11].includes(c.kind),10:c=>c.kind==11,11:c=>[8,9,10].includes(c.kind)};
 const PH={6:"Calculated GPM (PI, PID, linear map)",7:"Thermostat",8:"Local PWM, dimmer or roller shutter",10:"Roller shutter",11:"Light (RGB, white or dimmer)"};
-const isPanel=t=>t>=6&&t<=11;
-const TILE=["Auto","Switch","Sensor","Thermostat","Slider","Binary","Clock","Gateway action"];
+const isPanel=t=>t>=6&&t<=12;
+const TILE=["Auto","Switch","Sensor","Thermostat","Slider","Binary","Clock","Gateway action","Scene"];
 const TAP=["Auto","Toggle","Open control","Ignore","Gateway action"];
 const FLD={0:"Main value",1:"2nd value",2:"3rd value",3:"4th value",4:"Battery",5:"RSSI",15:"Nothing"};
 const COL=["Auto","Blue","Green","Amber","Red","Violet","Pink","Teal","White"];
@@ -107,7 +142,7 @@ const GEO={1:[[8,8,228,110],[244,8,228,110],[8,126,228,110],[244,126,228,110]],
 9:[[7,8,149,136],[164,8,149,136],[321,8,149,136],[7,152,149,84],[164,152,149,84],[321,152,149,84]],
 10:[0,1,2,3,4,5].map(i=>[8+i*67,8,62,168]),
 11:[[8,8,464,228]]};
-GEO[8]=GEO[7];
+GEO[8]=GEO[7];GEO[12]=GEO[2];
 // ends of a gauge in one byte (tftGaugeEnd): sign, unit 1 / 5 / 50 / 500, count 0..31
 const GU=[1,5,50,500];
 const gDec=c=>(c&128?-1:1)*(c&31)*GU[c>>5&3];
@@ -180,8 +215,8 @@ function drawPreview(){const pv=$("prev");if(!pv)return;pv.innerHTML="";const o=
  if(!tp){pv.append(el("div",{style:"left:120px;top:100px;width:240px;height:40px;text-align:center",textContent:"Page disabled"}));return}
  if(tp==5){pv.append(el("div",{style:"left:80px;top:90px;width:320px;height:64px;text-align:center;cursor:default"},el("b",{textContent:"Filled by the Lua script"}),"z2s.tft_page("+(curPage+1)+", {...})"));return}
  GEO[tp].forEach((g,s)=>{const b=so(curPage,s),ch=u8(b),kind=u8(b+2),lab=rstr(b+12,20),gw=u8(b+10);
-  let n=lab||chName(ch,gw);if(kind==6)n=n||"Clock";if(kind==7)n=n||SYS[u8(b+9)]||"Action";
-  if(isPanel(tp)&&ch==255)n=tp==11?"Choose a light":tp==10?(s?"":"Choose a blind"):s==0&&tp!=9?"Choose a channel":tp==6?["","(source temperature)","(setpoint)"][s]:tp==7?["","(room)","","(state)"][s]:"";
+  let n=lab||chName(ch,gw);if(kind==6)n=n||"Clock";if(kind==7)n=n||SYS[u8(b+9)]||"Action";if(tp==12)n=u8(b+9)?scnName(u8(b+9)):"";else if(kind==8)n=n||(u8(b+9)?scnName(u8(b+9)):"Choose a scene");
+  if(isPanel(tp)&&tp<12&&ch==255)n=tp==11?"Choose a light":tp==10?(s?"":"Choose a blind"):s==0&&tp!=9?"Choose a channel":tp==6?["","(source temperature)","(setpoint)"][s]:tp==7?["","(room)","","(state)"][s]:"";
   const d=el("div",{className:s==curSlot?"sel":"",style:`left:${g[0]}px;top:${g[1]}px;width:${g[2]}px;height:${g[3]}px`,on:{click:()=>{curSlot=s;drawPage()}}},
    el("b",{textContent:n||"(empty)"}),ch!=255?(gw?gwName(gw)+" ":"")+"#"+ch+" "+(KIND[(chGet(ch,gw)||{}).kind]||""):"");
   if(tp==9&&s<3&&ch!=255){const l=gDec(u8(b+5)),h=gDec(u8(b+9));d.append(el("br"),h>l?l+" .. "+h:"automatic scale")}
@@ -216,10 +251,19 @@ function drawPanelSlot(s,tp){const b=so(curPage,s),g=el("div",{className:"grid"}
  if(tp==11)note="Colour field, brightness, 8 ready colours and on/off over the whole page. For a lamp with white: colour temperature and brightness in one touch. Colours need a Zigbee light."
  return el("div",{className:"slot sel"},el("h3",null,tp==9?"Gauge "+(s+1):tp==10?"Blind "+(s+1):"Main control"),g,note?el("p",{className:"muted",textContent:note}):null)}
 
+// Scene number of a slot: page "Panel: scenes" and the tile
+function scnSel(b){const o=[[0,"(none)"]];scn.forEach((s,i)=>{if(s)o.push([i+1,(i+1)+": "+scnName(i+1)])});
+ const v=u8(b+9);if(v&&!scn[v-1])o.push([v,v+": deleted"]);return sel(o,v,v=>{w8(b+9,v);drawPreview()})}
+function drawSceneSlot(s){return el("div",{className:"slot sel"},el("h3",null,"Button "+(s+1)),el("div",{className:"grid"},el("label",null,"Scene",scnSel(so(curPage,s)))),
+ el("p",null,el("button",{textContent:"Edit scenes",on:{click:()=>showScn(true)}})),
+ el("p",{className:"muted",textContent:"A tap starts the scene, the button shows its progress and then Done, or which channel failed. Hold the button to read the whole list. Name, icon and colour belong to the scene."}))}
+
 // Another layout: what only the old one stored in the slots goes
 function setTpl(o,v){const old=u8(o),clr=b=>{const a=new Uint8Array(buf,b,SLS);a.fill(0);a[0]=255;a[1]=255;a[7]=0x10;a[8]=3};
  if((old==6)!=(v==6))clr(so(curPage,5));
  if(old==9&&v!=9)for(let s=0;s<3;s++){w8(so(curPage,s)+5,0);w8(so(curPage,s)+9,0)}
+ if((old==12)!=(v==12)){for(let s=0;s<NS;s++)clr(so(curPage,s));
+  if(v==12)scn.map((x,i)=>x?i+1:0).filter(Boolean).slice(0,NS).forEach((n,s)=>w8(so(curPage,s)+9,n))}
  if(isPanel(v))for(let s=0;s<NS;s++)if(u8(so(curPage,s)+10))clr(so(curPage,s));
  if(v==9&&old!=9)for(let s=0;s<3;s++)w8(so(curPage,s)+9,0);
  if(v==10)for(let s=1;s<NS;s++){const c=chMap[u8(so(curPage,s))];if(!c||!PK[v](c))clr(so(curPage,s))}
@@ -227,15 +271,17 @@ function setTpl(o,v){const old=u8(o),clr=b=>{const a=new Uint8Array(buf,b,SLS);a
  if(PK[v]){const c=chMap[u8(so(curPage,0))];if(!c||!PK[v](c))clr(so(curPage,0))}
  w8(o,v)}
 
-function drawSlot(s){const tp=u8(PG+curPage*PGS);if(isPanel(tp)&&(tp==10||(tp==9?s<3:!s)))return drawPanelSlot(s,tp);
+function drawSlot(s){const tp=u8(PG+curPage*PGS);if(tp==12)return drawSceneSlot(s);if(isPanel(tp)&&(tp==10||(tp==9?s<3:!s)))return drawPanelSlot(s,tp);
  const b=so(curPage,s),kind=u8(b+2),fs=u8(b+7),gw=u8(b+10);
  const g=el("div",{className:"grid"});
  const add=(t,i)=>g.append(el("label",null,t,i));
  if(gw&&!rst[gw])loadRemote(gw);
  if(kind<6&&!isPanel(tp)&&(gw||gws.gateways.some(g=>g.host)))add("Gateway",sel([[0,"This gateway"],...gws.gateways.map((g,k)=>[k+1,g.host]).filter(o=>o[1]||o[0]==gw).map(o=>[o[0],o[1]||"(not set)"])],gw,
   v=>{w8(b+10,v);w8(b,255);w8(b+1,255);drawPage()}));
- add(gw&&rst[gw]!="ok"?(rst[gw]=="failed"?"Channel (no answer from "+gwName(gw)+")":"Channel (loading...)"):"Channel",sel(chOpts("(empty)",gw),u8(b),v=>{w8(b,v);drawPreview()}));
- add("Tile",sel(TILE.map((t,i)=>[i,t]),kind,v=>{w8(b+2,v);drawPage()}));
+ if(kind!=8)add(gw&&rst[gw]!="ok"?(rst[gw]=="failed"?"Channel (no answer from "+gwName(gw)+")":"Channel (loading...)"):"Channel",sel(chOpts("(empty)",gw),u8(b),v=>{w8(b,v);drawPreview()}));
+ // the parameter means something else in each kind; a scene has no channel
+ add("Tile",sel(TILE.map((t,i)=>[i,t]),kind,v=>{w8(b+2,v);w8(b+9,v==8?scn.findIndex(x=>x)+1:0);if(v==8){w8(b,255);w8(b+1,255);w8(b+10,0)}drawPage()}));
+ if(kind==8)add("Scene",scnSel(b));else
  if(kind==7){add("Action",sel(Object.entries(SYS).map(([k,v])=>[+k,v]),u8(b+9),v=>{w8(b+9,v);w8(b+3,4);drawPreview()}))}
  else if(kind!=6){
   add("Value",sel(Object.entries(FLD).filter(e=>e[0]!=15).map(([k,v])=>[+k,v]),fs&15,v=>w8(b+7,(u8(b+7)&0xF0)|v)));
@@ -245,7 +291,7 @@ function drawSlot(s){const tp=u8(PG+curPage*PGS);if(isPanel(tp)&&(tp==10||(tp==9
   if(!gw)add("Long press",sel(TAP.slice(0,4).map((t,i)=>[i,t]),u8(b+4),v=>w8(b+4,v)));
  }
  add("Colour",sel(COL.map((t,i)=>[i,t]),u8(b+6),v=>{w8(b+6,v);drawPreview()}));
- const lt=txt(rstr(b+12,20),20,v=>wstr(b+12,20,v));lt.dataset.p=1;add("Label (max 19 bytes)",lt);
+ const lt=txt(rstr(b+12,20),20,v=>wstr(b+12,20,v));lt.dataset.p=1;if(kind==8)lt.placeholder="(name of the scene)";add("Label (max 19 bytes)",lt);
  for(const [m,t] of SF)g.append(ck(t,!!(u8(b+8)&m),on=>w8(b+8,on?u8(b+8)|m:u8(b+8)&~m)));
  const again=gw&&rst[gw]=="failed"?el("button",{textContent:"Ask again",on:{click:()=>{rst[gw]="";drawPage()}}}):null;
  const clr=el("button",{textContent:"Clear slot",on:{click:()=>{const a=new Uint8Array(buf,b,SLS);a.fill(0);a[0]=255;a[1]=255;a[7]=0x10;a[8]=3;mark();drawPage()}}});
@@ -323,6 +369,145 @@ function drawNew(){const b=$("new");b.innerHTML="";b.hidden=!pic;if(!pic)return;
 $("bPic").onclick=()=>$("fPic").click();
 $("fPic").onchange=e=>{const f=e.target.files[0];if(f)openPic(f);e.target.value=""};
 
+// ---- scenes ----------------------------------------------------------------
+// Binary layout: tft_scenes.h. Actions: 1 off, 2 on, 3 level, 4 white, 5 colour, 6 temperature, 7 weekly schedule
+const NSC=18,NSR=32,SCB=424,SCF=16+NSC*SCB,SMAGIC=0x31435354;
+const SI=[["star",576,"M259 18Q268 0 288 0Q308 0 317 18L382 150L528 172Q548 174 554 193Q560 212 546 226L440 329L465 475Q468 494 452 506Q436 517 419 508L288 440L157 508Q140 518 124 506Q108 494 111 475L136 329L30 226Q16 212 22 193Q28 174 48 172L194 150Z"],["film",512,"M488 64Q498 64 505 71Q512 78 512 88V424Q512 434 505 441Q498 448 488 448H480V428Q480 416 468 416H428Q416 416 416 428V448H96V428Q96 416 84 416H44Q32 416 32 428V448H24Q14 448 7 441Q0 434 0 424V88Q0 78 7 71Q14 64 24 64H32V84Q32 96 44 96H84Q96 96 96 84V64H416V84Q416 96 428 96H468Q480 96 480 84V64ZM96 372V332Q96 320 84 320H44Q32 320 32 332V372Q32 384 44 384H84Q96 384 96 372ZM96 276V236Q96 224 84 224H44Q32 224 32 236V276Q32 288 44 288H84Q96 288 96 276ZM96 180V140Q96 128 84 128H44Q32 128 32 140V180Q32 192 44 192H84Q96 192 96 180ZM368 388V292Q368 280 356 280H156Q144 280 144 292V388Q144 400 156 400H356Q368 400 368 388ZM368 220V124Q368 112 356 112H156Q144 112 144 124V220Q144 232 156 232H356Q368 232 368 220ZM480 372V332Q480 320 468 320H428Q416 320 416 332V372Q416 384 428 384H468Q480 384 480 372ZM480 276V236Q480 224 468 224H428Q416 224 416 236V276Q416 288 428 288H468Q480 288 480 276ZM480 180V140Q480 128 468 128H428Q416 128 416 140V180Q416 192 428 192H468Q480 192 480 180Z"],["tv",640,"M592 0Q612 0 626 14Q640 28 640 48V368Q640 388 626 402Q612 416 592 416H357V448H517Q530 448 540 458Q549 467 549 480Q549 493 540 502Q530 512 517 512H133Q120 512 110 502Q101 493 101 480Q101 467 110 458Q120 448 133 448H293V416H48Q28 416 14 402Q0 388 0 368V48Q0 28 14 14Q28 0 48 0ZM576 352V64H64V352Z"],["music",512,"M512 32V384Q512 411 484 430Q456 448 416 448Q376 448 348 430Q320 411 320 384Q320 357 348 338Q376 320 416 320Q431 320 448 324V139L192 214V448Q192 475 164 494Q136 512 96 512Q56 512 28 494Q0 475 0 448Q0 421 28 402Q56 384 96 384Q111 384 128 388V126Q128 103 150 96L470 2Q486 -3 499 6Q512 16 512 32Z"],["food",416,"M208 15Q224 110 224 144Q224 182 206 210Q187 237 155 249L168 487Q169 497 162 504Q154 512 144 512H80Q70 512 62 504Q55 497 56 487L69 249Q48 241 32 226Q17 212 8 191Q0 170 0 144Q0 110 16 15Q18 0 40 0Q62 0 64 16V158Q65 160 72 160Q79 160 80 158Q81 147 83 112Q85 76 86 46Q88 17 88 16Q90 0 112 0Q134 0 136 16Q137 24 144 158Q145 160 152 160Q159 160 160 158V16Q162 0 184 0Q206 0 208 15ZM327 301Q283 266 266 223Q249 180 258 142Q268 104 289 71Q310 38 338 19Q367 0 392 0Q402 0 409 7Q416 14 416 24V488Q416 498 409 505Q402 512 392 512H336Q325 512 318 504Q311 496 312 486Z"],["coffee",640,"M192 384Q152 384 124 356Q96 328 96 288V56Q96 46 103 39Q110 32 120 32H512Q565 32 602 70Q640 107 640 160Q640 213 602 250Q565 288 512 288H480Q480 328 452 356Q424 384 384 384ZM512 96H480V224H512Q538 224 557 205Q576 186 576 160Q576 134 557 115Q538 96 512 96ZM560 480H48Q15 480 3 448Q-6 424 7 417Q9 416 12 416H596Q611 416 607 439Q602 468 576 477Q568 480 560 480Z"],["moon",512,"M283 512Q214 512 155 478Q96 443 62 384Q27 326 27 256Q27 150 102 75Q177 0 283 0Q307 0 330 4Q338 6 340 14Q341 22 334 27Q287 53 260 100Q232 147 232 201Q232 295 305 356Q378 416 471 398Q479 396 483 404Q487 411 482 417Q458 447 427 468Q396 489 359 500Q322 512 283 512Z"],["bed",640,"M232 232Q209 256 176 256Q143 256 120 232Q96 209 96 176Q96 143 120 120Q143 96 176 96Q209 96 232 120Q256 143 256 176Q256 209 232 232ZM528 128Q574 128 607 161Q640 194 640 240V432Q640 439 636 444Q631 448 624 448H592Q585 448 580 444Q576 439 576 432V384H64V432Q64 439 60 444Q55 448 48 448H16Q9 448 4 444Q0 439 0 432V80Q0 73 4 68Q9 64 16 64H48Q55 64 60 68Q64 73 64 80V288H288V144Q288 137 292 132Q297 128 304 128Z"],["sun",512,"M188 188Q216 160 256 160Q296 160 324 188Q352 216 352 256Q352 296 324 324Q296 352 256 352Q216 352 188 324Q160 296 160 256Q160 216 188 188ZM502 240Q512 245 512 256Q512 267 502 272L408 319L441 419Q444 429 436 437Q429 445 419 441L319 408L271 502Q267 512 256 512Q245 512 240 502L193 408L93 441Q83 445 75 438Q67 430 71 419L104 319L10 272Q0 267 0 256Q0 245 10 240L104 193L71 93Q67 83 74 75Q82 67 93 71L193 104L240 10Q245 0 256 0Q267 0 272 10L319 104L419 71Q429 67 437 75Q445 83 441 93L408 193ZM256 384Q309 384 346 346Q384 309 384 256Q384 203 346 166Q309 128 256 128Q203 128 166 166Q128 203 128 256Q128 309 166 346Q203 384 256 384Z"],["home",576,"M280 148Q284 146 288 146Q292 146 296 148L480 300V464Q480 471 476 476Q471 480 464 480H352Q345 480 340 475Q336 470 336 464V368Q336 364 334 360Q332 356 328 354Q324 352 320 352H256Q249 352 244 356Q240 361 240 368V464Q240 470 236 475Q231 480 224 480H112Q105 480 100 476Q96 471 96 464V300ZM572 251Q576 255 576 261Q576 265 573 268L548 299Q544 304 539 304Q534 304 531 301L296 107Q292 105 288 105Q284 105 280 107L45 301Q42 304 38 304Q32 304 28 299L3 268Q0 265 0 261Q0 255 4 251L257 43Q271 32 288 32Q305 32 318 43L408 117V44Q408 39 412 36Q415 32 420 32H476Q481 32 484 36Q488 39 488 44V183Z"],["walk",320,"M242 82Q228 96 208 96Q188 96 174 82Q160 68 160 48Q160 28 174 14Q188 0 208 0Q228 0 242 14Q256 28 256 48Q256 68 242 82ZM302 245Q314 251 318 264Q323 276 317 288Q311 300 298 304Q286 308 274 302L251 291Q228 279 219 254L214 237L197 306L242 356Q253 367 257 383L279 472Q282 485 276 496Q269 508 256 511Q243 514 232 508Q220 501 217 488L199 414Q195 399 184 387L124 321Q101 296 109 262L124 202L98 213Q86 217 81 228L74 242Q68 253 56 258Q44 262 32 256Q20 250 16 238Q12 225 18 213L24 199Q40 167 74 153Q78 152 88 148Q99 143 102 142Q106 140 114 137Q123 134 128 133Q132 132 139 130Q146 129 153 128Q160 128 167 128Q202 128 230 149Q258 170 270 204L279 233ZM74 386 94 334Q102 344 142 388L128 422Q123 434 114 443L55 503Q45 512 32 512Q19 512 10 502Q0 493 0 480Q0 467 9 457L59 407Q69 398 74 386Z"],["car",512,"M500 176Q506 176 510 180Q513 185 512 191L506 215Q503 224 494 224H474Q496 243 496 272V320Q496 344 480 362V416Q480 429 470 438Q461 448 448 448H416Q403 448 394 438Q384 429 384 416V384H128V416Q128 429 118 438Q109 448 96 448H64Q51 448 42 438Q32 429 32 416V362Q16 344 16 320V272Q16 243 38 224H18Q9 224 6 215L0 191Q-1 185 2 180Q6 176 12 176H72L89 134Q95 119 106 106Q116 92 130 83Q143 74 159 69Q175 64 192 64H320Q354 64 382 83Q411 102 423 134L440 176ZM148 158 128 208H384L364 158Q359 145 346 136Q334 128 320 128H192Q178 128 166 136Q153 145 148 158ZM96 320Q98 320 104 320Q111 320 114 320Q117 320 122 320Q128 319 131 318Q134 317 138 316Q141 314 142 311Q144 308 144 304Q144 289 127 272Q110 256 96 256Q82 256 73 265Q64 274 64 288Q64 302 73 311Q82 320 96 320ZM416 320Q430 320 439 311Q448 302 448 288Q448 274 439 265Q430 256 416 256Q407 256 396 264Q384 272 376 284Q368 295 368 304Q368 308 370 311Q371 314 374 316Q378 317 381 318Q384 319 390 320Q395 320 398 320Q401 320 408 320Q414 320 416 320Z"],["door",640,"M624 448Q631 448 636 452Q640 457 640 464V496Q640 503 636 508Q631 512 624 512H16Q9 512 4 508Q0 503 0 496V464Q0 457 4 452Q9 448 16 448H128V51Q128 30 142 15Q156 0 176 0H464Q484 0 498 15Q512 30 512 51V448ZM394 278Q403 288 416 288Q429 288 438 278Q448 269 448 256Q448 243 438 234Q429 224 416 224Q403 224 394 234Q384 243 384 256Q384 269 394 278Z"],["lock",448,"M400 224Q420 224 434 238Q448 252 448 272V464Q448 484 434 498Q420 512 400 512H48Q28 512 14 498Q0 484 0 464V272Q0 252 14 238Q28 224 48 224H72V152Q72 89 116 44Q161 0 224 0Q287 0 332 44Q376 89 376 152V224ZM296 224V152Q296 122 275 101Q254 80 224 80Q194 80 173 101Q152 122 152 152V224Z"],["bulb",352,"M96 454V416H256V454Q256 464 251 472L234 498Q224 512 207 512H145Q128 512 119 498L101 472Q96 464 96 454ZM0 176Q0 105 50 52Q100 0 175 0Q249 0 300 52Q352 103 352 176Q352 242 308 292Q271 335 256 383Q256 383 256 384H96Q96 383 96 383Q81 335 44 292Q0 242 0 176ZM176 96Q183 96 188 92Q192 87 192 80Q192 73 188 68Q183 64 176 64Q130 64 97 97Q64 130 64 176Q64 183 68 188Q73 192 80 192Q87 192 92 188Q96 183 96 176Q96 143 120 120Q143 96 176 96Z"],["lamp",24,"M15 22H13C11.9 22 11 21.1 11 20V15H17V20C17 21.1 16.1 22 15 22M7 14H21L15 9.71V6C15 4.39 13.94 2 11 2S7 4.39 7 6C7 6.45 6.81 7 6 7H5V3H3V12H5V9H6C8.2 9 9 7.21 9 6C9 5.67 9.1 4 11 4C12.83 4 13 5.54 13 6V9.71L7 14Z"],["power",512,"M400 54Q448 88 476 142Q504 195 504 256Q504 359 432 432Q359 504 256 504Q189 504 132 471Q75 438 42 381Q8 324 8 256Q8 215 21 177Q34 139 57 108Q80 77 112 54Q121 48 132 50Q142 53 147 62L163 90Q167 98 165 107Q163 116 156 121Q140 133 128 148Q115 162 106 179Q98 196 93 216Q88 235 88 256Q88 325 137 374Q186 424 256 424Q325 424 374 375Q424 326 424 255Q424 216 406 180Q388 145 356 121Q349 116 347 107Q345 98 349 90L365 62Q370 53 380 50Q391 48 400 54ZM296 264Q296 274 289 281Q282 288 272 288H240Q230 288 223 281Q216 274 216 264V24Q216 14 223 7Q230 0 240 0H272Q282 0 289 7Q296 14 296 24Z"],["broom",640,"M256 217 343 326Q343 330 342 337Q340 344 334 364Q327 385 320 403Q312 421 298 442Q283 463 267 476Q240 497 174 506Q107 514 53 512L0 510Q4 487 11 455L106 343Q109 339 106 335Q103 331 99 333L39 355Q64 281 93 258Q120 236 160 226Q201 216 229 216ZM637 31Q646 44 634 53L402 231L436 274Q439 279 437 285Q435 291 429 292L370 304L284 195L309 141Q312 135 318 134Q324 133 328 138L362 181L594 3Q607 -6 617 6Z"],["bath",512,"M488 256Q498 256 505 263Q512 270 512 280V296Q512 306 505 313Q498 320 488 320H480V352Q480 395 448 424V456Q448 466 441 473Q434 480 424 480H408Q398 480 391 473Q384 466 384 456V448H128V456Q128 466 121 473Q114 480 104 480H88Q78 480 71 473Q64 466 64 456V424Q32 395 32 352V320H24Q14 320 7 313Q0 306 0 296V280Q0 270 7 263Q14 256 24 256H32V112Q32 79 56 56Q79 32 112 32Q154 32 178 66Q214 56 242 82Q250 74 258 82L270 94Q278 102 270 111L175 206Q166 214 158 206L146 194Q138 186 146 178Q130 161 128 138Q126 114 139 95Q130 80 112 80Q99 80 90 90Q80 99 80 112V256Z"],["couch",640,"M160 224Q160 198 141 179Q122 160 96 160H64Q64 120 92 92Q120 64 160 64H480Q520 64 548 92Q576 120 576 160H544Q518 160 499 179Q480 198 480 224V288H160ZM576 192Q602 192 621 211Q640 230 640 256Q640 292 608 311V432Q608 439 604 444Q599 448 592 448H528Q521 448 516 444Q512 439 512 432V416H128V432Q128 439 124 444Q119 448 112 448H48Q41 448 36 444Q32 439 32 432V311Q0 292 0 256Q0 230 19 211Q38 192 64 192H96Q109 192 118 202Q128 211 128 224V320H512V224Q512 211 522 202Q531 192 544 192Z"],["people",640,"M141 205Q122 224 96 224Q70 224 51 205Q32 186 32 160Q32 134 51 115Q70 96 96 96Q122 96 141 115Q160 134 160 160Q160 186 141 205ZM589 205Q570 224 544 224Q518 224 499 205Q480 186 480 160Q480 134 499 115Q518 96 544 96Q570 96 589 115Q608 134 608 160Q608 186 589 205ZM576 256Q602 256 621 275Q640 294 640 320V352Q640 365 630 374Q621 384 608 384H542Q539 361 529 340Q519 319 503 302Q487 286 467 275Q486 256 512 256ZM399 223Q366 256 320 256Q274 256 241 223Q208 190 208 144Q208 98 241 65Q274 32 320 32Q366 32 399 65Q432 98 432 144Q432 190 399 223ZM397 288Q445 288 478 322Q512 355 512 403V432Q512 452 498 466Q484 480 464 480H176Q156 480 142 466Q128 452 128 432V403Q128 355 162 322Q195 288 243 288H252Q285 304 320 304Q355 304 388 288ZM173 275Q143 291 123 320Q103 349 98 384H32Q19 384 10 374Q0 365 0 352V320Q0 294 19 275Q38 256 64 256H128Q154 256 173 275Z"],["book",448,"M448 360Q448 372 439 379Q436 390 436 416Q436 442 439 453Q448 461 448 472V488Q448 498 441 505Q434 512 424 512H96Q56 512 28 484Q0 456 0 416V96Q0 56 28 28Q56 0 96 0H424Q434 0 441 7Q448 14 448 24ZM128 134V154Q128 160 134 160H346Q352 160 352 154V134Q352 128 346 128H134Q128 128 128 134ZM128 198V218Q128 224 134 224H346Q352 224 352 218V198Q352 192 346 192H134Q128 192 128 198ZM381 448Q378 416 381 384H96Q83 384 74 394Q64 403 64 416Q64 429 74 438Q83 448 96 448Z"],["heart",512,"M462 63Q509 103 512 165Q515 227 472 270L279 470Q269 480 256 480Q243 480 233 470L40 270Q-3 227 0 165Q3 103 50 63Q91 28 144 32Q198 37 236 76L256 96L276 76Q314 37 368 32Q421 28 462 63Z"],["fire",384,"M216 24Q216 52 234 77Q251 102 276 124Q300 146 324 171Q349 196 366 234Q384 273 384 320Q384 399 328 456Q271 512 192 512Q113 512 56 456Q0 399 0 320Q0 242 55 185Q66 173 81 179Q96 185 96 202V287Q96 314 114 333Q133 352 159 352Q186 352 205 334Q224 315 224 288Q224 271 214 255Q205 239 192 226Q179 213 164 199Q150 185 140 168Q131 151 128 130Q125 109 136 78Q146 48 172 11Q182 -4 199 1Q216 6 216 24Z"],["cold",448,"M440 345Q446 348 448 354Q449 361 446 366L430 393Q423 406 409 399L376 379L382 405Q384 411 381 416Q378 422 372 424L357 428Q351 430 345 426Q339 423 338 417L319 346L256 310V388L309 441Q314 446 314 452Q314 459 309 464L298 475Q293 480 286 480Q280 480 276 475L256 456V496Q256 503 251 508Q246 512 240 512H208Q201 512 196 508Q192 503 192 496V456L172 475Q167 480 160 480Q154 480 150 475L138 464Q133 459 133 452Q133 446 138 442L192 388V310L129 346L110 417Q108 423 102 426Q97 430 91 428L76 424Q70 423 67 417Q64 411 65 405L72 379L39 399Q25 406 18 393L2 366Q-6 353 8 345L42 326L16 319Q9 317 6 312Q3 306 5 300L9 285Q10 279 16 276Q21 272 28 274L98 293L162 256L98 219L28 238Q21 240 16 236Q10 233 9 227L5 212Q3 206 6 200Q9 195 16 193L42 186L8 167Q-6 159 2 146L18 119Q25 106 39 113L72 133L66 107Q64 103 66 99Q67 95 70 92Q72 89 76 88L91 84Q95 83 99 84Q103 85 106 88Q109 91 110 95L129 166L192 202V124L138 71Q134 66 134 60Q134 53 138 48L150 37Q161 25 172 37L192 56V16Q192 9 196 4Q201 0 208 0H240Q247 0 252 4Q256 9 256 16V56L276 37Q280 32 287 32Q294 32 298 37L310 48Q314 53 314 60Q314 66 310 71L256 124V202L319 166L338 95Q339 89 345 86Q351 82 357 84L372 88Q378 90 381 96Q384 101 382 107L376 133L409 113Q423 106 430 119L446 146Q453 159 440 167L406 186L432 193Q439 195 442 200Q445 206 443 212L439 227Q438 233 432 236Q427 240 420 238L350 219L286 256L350 293L420 274Q427 272 432 276Q438 279 439 285L443 300Q445 306 442 312Q439 317 432 319L406 326Z"],["blind",24,"M3 4H21V8H19V20H17V8H7V20H5V8H3V4M8 9H16V11H8V9M8 12H16V14H8V12M8 15H16V17H8V15M8 18H16V20H8V18Z"],["blind-open",24,"M3 4H21V8H19V20H17V8H7V20H5V8H3V4M8 9H16V11H8V9Z"],["plane",576,"M480 192Q510 192 543 212Q576 231 576 256Q576 281 543 300Q510 320 480 320H366L261 504Q256 512 247 512H181Q173 512 168 506Q164 499 166 492L215 320H112L69 378Q64 384 56 384H16Q8 384 4 378Q-1 372 0 364L32 256L0 148Q-1 140 4 134Q8 128 16 128H56Q64 128 69 134L112 192H215L166 20Q165 17 166 13Q166 9 168 6Q171 3 174 2Q177 0 181 0H247Q256 0 261 8L366 192Z"],["gift",512,"M32 448V320H224V480H64Q51 480 42 470Q32 461 32 448ZM288 480V320H480V448Q480 461 470 470Q461 480 448 480ZM480 160Q493 160 502 170Q512 179 512 192V272Q512 279 508 284Q503 288 496 288H16Q9 288 4 284Q0 279 0 272V192Q0 179 10 170Q19 160 32 160H76Q66 141 66 120Q66 84 92 58Q118 32 154 32Q184 32 207 48Q230 64 257 100Q284 64 307 48Q330 32 360 32Q396 32 422 58Q448 84 448 120Q448 140 438 160ZM154 160H240Q205 107 188 94Q172 80 154 80Q143 80 134 86Q125 91 120 100Q114 109 114 120Q114 137 126 148Q137 160 154 160ZM360 160Q377 160 388 148Q400 137 400 120Q400 103 388 92Q377 80 360 80Q348 80 340 84Q331 87 315 105Q299 123 274 160Z"],["bell",448,"M160 448H288Q288 475 269 494Q250 512 224 512Q198 512 179 494Q160 475 160 448ZM439 362Q448 372 448 384Q448 397 439 406Q430 416 416 416H32Q23 416 16 412Q8 407 4 400Q0 392 0 384Q0 372 9 362Q10 361 12 358Q27 343 36 331Q44 319 54 286Q64 252 64 208Q64 150 100 107Q136 64 192 53V32Q192 19 202 10Q211 0 224 0Q237 0 246 10Q256 19 256 32V53Q293 60 322 82Q351 104 368 137Q384 170 384 208Q384 252 394 286Q404 319 412 331Q421 343 436 358Q438 361 439 362Z"]];
+const SACT=["","off","on","level","white","color","temperature","schedule"];
+const SCAN={1:[1,2],2:[1,2],8:[1,4],9:[1,5],10:[1,4,5],11:[3],12:[1,2,6,7]};
+const SRES=["","waiting...","done","offline","no answer","skipped"];
+const SFLT=[["All",()=>1],["Lights",c=>c.kind>=8&&c.kind<=10||c.kind==1&&c.style==1],["Relays",c=>c.kind==1],["Blinds",c=>c.kind==11],["Thermostats",c=>c.kind==12],["Valves",c=>c.kind==2]];
+let scn=Array(NSC).fill(null),sdirty=false,scur=-1,sbusy=false,scnErr="";
+const hex=v=>"#"+v.toString(16).padStart(6,"0");
+function sst(t,c){const s=$("sst");s.textContent=t;s.style.color=c||""}
+function smark(){sdirty=true;$("bSSave").disabled=sbusy;$("bScn").textContent="Scenes (not saved)";sst("Not saved","#f59e0b")}
+function scnName(n){const s=scn[n-1];return s?s.name||"Scene "+n:"scene "+n+" deleted"}
+function ico(i){const s=el("span",{className:"ic"}),x=SI[i-1];if(x)s.innerHTML=`<svg viewBox="0 0 ${x[1]} ${x[1]==24?24:512}"><path d="${x[2]}"/></svg>`;return s}
+const CSS=["#38bdf8","#38bdf8","#22c55e","#f59e0b","#ef4444","#a78bfa","#f472b6","#2dd4bf","#e2e8f0"];
+function sDec(ab){const v=new DataView(ab);if(ab.byteLength!=SCF||v.getUint32(0,true)!=SMAGIC||v.getUint16(4,true)!=1)throw"another format of scenes";
+ return Array.from({length:NSC},(_,i)=>{const o=16+i*SCB,a=new Uint8Array(ab,o,32);let e=a.indexOf(0);if(e<0)e=32;const n=v.getUint8(o+35);if(!e&&!n)return null;
+  const rows=[];for(let k=0;k<Math.min(n,NSR);k++){const r=o+40+k*12;rows.push({ch:v.getUint8(r),kind:v.getUint8(r+1),act:v.getUint8(r+2),lv:v.getUint8(r+3),cct:v.getUint8(r+4),t:v.getInt16(r+6,true),rgb:v.getUint32(r+8,true)})}
+  return{name:td.decode(a.subarray(0,e)),icon:v.getUint8(o+32),color:v.getUint8(o+33),ask:!!(v.getUint8(o+34)&1),rows}})}
+function cut(s,n){let b=te.encode(s);if(b.length>n){let k=n;while(k>0&&(b[k]&0xC0)==0x80)k--;b=b.subarray(0,k)}return b}
+function sPut(v,o,s,n){new Uint8Array(v.buffer,o,32).set(cut(s.name||"Scene "+n,31));v.setUint8(o+32,s.icon);v.setUint8(o+33,s.color);v.setUint8(o+34,s.ask?1:0);v.setUint8(o+35,s.rows.length);
+ s.rows.forEach((x,k)=>{const r=o+40+k*12;v.setUint8(r,x.ch);v.setUint8(r+1,x.kind);v.setUint8(r+2,x.act);v.setUint8(r+3,x.lv);v.setUint8(r+4,x.cct);v.setInt16(r+6,x.t,true);v.setUint32(r+8,x.rgb,true)})}
+function sEnc(){const v=new DataView(new ArrayBuffer(SCF));v.setUint32(0,SMAGIC,true);v.setUint16(4,1,true);scn.forEach((s,i)=>{if(s)sPut(v,16+i*SCB,s,i+1)});return v.buffer}
+async function loadScn(){const r=await fetch("/api/tft/scenes",{cache:"no-store"});if(!r.ok)throw"HTTP "+r.status;
+ scn=sDec(await r.arrayBuffer());scnErr="";sdirty=false;$("bSSave").disabled=true;$("bScn").textContent="Scenes";sst("")}
+async function loadChans(){const r=await fetch("/api/tft/channels",{cache:"no-store"});if(!r.ok)throw"HTTP "+r.status;
+ chans=(await r.json()).channels||[];chMap={};for(const x of chans)chMap[x.ch]=x}
+function showScn(on){$("lh").hidden=$("lv").hidden=on;$("sh").hidden=$("sv").hidden=!on;scur=-1;if(on){drawScn();if(scnErr)sst(scnErr,"#ef4444")}else if(buf)drawPage();scrollTo(0,0)}
+// what a channel does in words
+function sWord(x){switch(x.act){case 1:return x.kind==2?"closed":"off";case 2:return x.kind==2?"open":"on";case 3:return x.lv==0?"open":x.lv==100?"closed":x.lv+" % closed";
+ case 4:return x.lv+" %";case 5:return"colour, "+x.lv+" %";case 6:return(x.t/100).toFixed(1)+" °C";case 7:return"weekly schedule"}return"state not known"}
+// the row that would bring the channel back to what it is now; its state not known: something to start from
+function sNow(c,guess){const s=c.set,x={ch:c.ch,kind:c.kind,act:s.act,lv:s.lv,cct:s.cct,t:s.t,rgb:s.rgb};
+ if(!x.act&&guess)Object.assign(x,{1:{act:2},2:{act:1},8:{act:4,lv:50},9:{act:5,lv:50,rgb:0xffffff},10:{act:4,lv:50},11:{act:3,lv:0},12:{act:6,t:2100}}[c.kind]);return x}
+// why the gateway would skip the row
+function sBad(x){const c=chMap[x.ch];return!c?"deleted, will be skipped":c.kind!=x.kind?"now it is: "+(KIND[c.kind]||"?")+", will be skipped":!c.set?"can't be used in scenes, will be skipped":""}
+function drawScn(){const v=$("sv");v.innerHTML="";if(scur>=0&&scn[scur])return drawScene(v,scn[scur]);scur=-1;
+ const l=el("div",{className:"scl"});
+ scn.forEach((s,i)=>{if(!s){l.append(el("button",{className:"free",textContent:(i+1)+": + New scene",disabled:!!scnErr,on:{click:()=>{scn[i]={name:"",icon:1,color:0,ask:false,rows:[]};scur=i;smark();drawScn()}}}));return}
+  const bad=s.rows.filter(sBad).length,ic=ico(s.icon);ic.style.color=CSS[s.color];
+  l.append(el("button",{on:{click:()=>{scur=i;drawScn()}}},ic,el("span",null,el("b",{textContent:(i+1)+": "+scnName(i+1)}),el("small",{textContent:s.rows.length+(s.rows.length==1?" channel":" channels")+(bad?", "+bad+" can't be used":"")+(s.ask?", asks first":"")}))))});
+ v.append(el("section",null,el("h2",{textContent:"Scenes of this gateway"}),l,el("p",{className:"muted",textContent:"A scene sets up to 32 channels of this gateway with one tap. To have it on the display, give a page the layout \"Panel: scenes\", or a tile of another page the kind \"Scene\". Changes are on the gateway after \"Save scenes\"."})))}
+function rng(v,lo,hi,cb,word){const o=el("output",{textContent:word(v)}),i=el("input",{type:"range",min:lo,max:hi,value:v});
+ i.oninput=()=>{cb(+i.value);o.textContent=word(+i.value);smark()};return[i,o]}
+function sCtl(x,redraw){const c=el("div",{className:"c"}),can=SCAN[x.kind]||[],s=(chMap[x.ch]||{}).set||{},
+ T={1:x.kind==2?"Closed":"Off",2:x.kind==2?"Open":"On",4:"White",5:"Colour",6:"Temperature",7:"Weekly schedule"};
+ if(x.kind==8)T[4]="On";if(x.kind==9)T[5]="On";
+ if(can.length>1)c.append(el("span",{className:"seg"},...can.map(a=>el("button",{className:a==x.act?"on":"",textContent:T[a],on:{click:()=>{
+  x.act=a;if((a==4||a==5)&&!x.lv)x.lv=50;if(a==5&&!x.rgb)x.rgb=0xffffff;if(a==6&&!x.t)x.t=2100;smark();redraw()}}}))));
+ if(x.act==3)c.append(...rng(x.lv,0,100,v=>x.lv=v,v=>v+" % closed"));
+ if(x.act==5){const p=el("input",{type:"color",value:hex(x.rgb),title:"Colour"});p.oninput=()=>{x.rgb=parseInt(p.value.slice(1),16);smark()};c.append(p)}
+ if(x.act==4||x.act==5)c.append(...rng(x.lv,1,100,v=>x.lv=v,v=>v+" %"));
+ if(x.act==4&&(x.cct<=100||s.cct<=100)){const on=x.cct<=100,k=el("input",{type:"checkbox",checked:on});k.onchange=()=>{x.cct=k.checked?(s.cct<=100?s.cct:50):255;smark();redraw()};
+  c.append(el("label",{className:"ck",title:"Not ticked: the lamp keeps its white temperature"},k,"Warm / cool"));if(on)c.append(...rng(x.cct,0,100,v=>x.cct=v,v=>v+" % cool"))}
+ if(x.act==6){const lo=s.hi>s.lo?s.lo:500,hi=s.hi>s.lo?s.hi:3500,o=el("output",{textContent:sWord(x),style:"text-align:center"}),
+  step=d=>()=>{x.t=Math.min(hi,Math.max(lo,Math.round((x.t+d)/50)*50));o.textContent=sWord(x);smark()};
+  c.append(el("span",{style:"white-space:nowrap"},el("button",{textContent:"\u2212",title:"Colder",on:{click:step(-50)}}),o,el("button",{textContent:"+",title:"Warmer",on:{click:step(50)}})))}
+ return c}
+function drawRows(box,s){box.innerHTML="";const all=()=>drawRows(box,s);
+ if(!s.rows.length)box.append(el("p",{className:"muted",textContent:"No channels yet."}));
+ s.rows.forEach(x=>{const bad=sBad(x),ch=chMap[x.ch],h=el("span",{className:"h",textContent:"\u2630",title:"Drag to change the order"}),
+  r=el("div",{className:"rw"+(bad||x.res>2?" bad":"")},h,
+   el("div",{className:"n"},ch?ch.name||"#"+x.ch:"Channel "+x.ch,el("br"),el("small",{textContent:"#"+x.ch+" "+(KIND[x.kind]||"?")+(ch&&ch.dev?" - "+ch.dev:"")+(ch&&ch.off?" - offline now":"")})),
+   bad?el("div",{className:"c w",textContent:bad}):sCtl(x,all),x.res?el("span",{className:"w",textContent:SRES[x.res],style:x.res==2?"color:#22c55e":""}):null,
+   el("button",{textContent:"\u2715",title:"Remove from the scene",on:{click:()=>{s.rows.splice(s.rows.indexOf(x),1);smark();drawScn()}}}));
+  r._x=x;
+  h.onpointerdown=e=>{e.preventDefault();h.setPointerCapture(e.pointerId);r.classList.add("drag");
+   h.onpointermove=m=>{const p=r.previousElementSibling,n=r.nextElementSibling;
+    if(p&&m.clientY<p.getBoundingClientRect().top+p.offsetHeight/2)box.insertBefore(r,p);
+    else if(n&&m.clientY>n.getBoundingClientRect().top+n.offsetHeight/2)box.insertBefore(n,r)};
+   h.onpointerup=h.onpointercancel=()=>{h.onpointermove=h.onpointerup=h.onpointercancel=null;r.classList.remove("drag");
+    const now=[...box.children].map(d=>d._x);if(now.some((y,i)=>y!=s.rows[i])){s.rows=now;smark()}}};
+  box.append(r)})}
+function drawScene(v,s){const n=scur+1,rows=el("div"),head=el("span"),
+ title=()=>{head.textContent=n+": "+scnName(n)};title();
+ const nm=el("input",{type:"text",value:s.name,placeholder:"Scene "+n});nm.oninput=()=>{s.name=nm.value;title();smark();if(te.encode(s.name).length>31)sst("The name is too long, its end will be cut","#f59e0b")};
+ nm.onchange=()=>{s.name=nm.value=td.decode(cut(nm.value.trim(),31));title()};
+ const col=sel(COL.map((t,i)=>[i,t]),s.color,()=>{});col.onchange=()=>{s.color=+col.value;smark()};
+ const ask=el("input",{type:"checkbox",checked:s.ask});ask.onchange=()=>{s.ask=ask.checked;smark()};
+ const ip=el("div",{className:"icp"});[0,...SI.map((_,i)=>i+1)].forEach(i=>{const b=el("button",{className:i==s.icon?"on":"",title:i?SI[i-1][0]:"no icon",on:{click:()=>{s.icon=i;smark();for(const q of ip.children)q.className=q==b?"on":""}}},i?ico(i):el("span",{className:"ic",style:"line-height:22px",textContent:"\u2013"}));ip.append(b)});
+ const B=(t,cb,o)=>el("button",{textContent:t,...o,on:{click:cb}}),free=scn.findIndex(x=>!x);
+ v.append(el("section",null,el("div",{className:"bar"},B("All scenes",()=>{scur=-1;drawScn()}),el("h2",null,head)),
+  el("div",{className:"grid"},el("label",null,"Name (max 31 bytes)",nm),el("label",null,"Colour",col),el("label",{className:"ck"},ask,"Ask to confirm (second tap)")),ip,
+  el("div",{className:"bar"},B("+ Add channels",()=>openAdd(s),{className:"pri",disabled:s.rows.length>=NSR}),B("Read current values",()=>readNow(s),{disabled:!s.rows.length,title:"Set every channel below to what it is now"}),
+   B("Test scene",()=>testScn(s),{disabled:!s.rows.length||sbusy,id:"bTest",title:"Runs it now, also without saving"}),el("span",{className:"muted",textContent:s.rows.length+" of "+NSR+" channels"})),rows,
+  el("p",{className:"muted",textContent:"The commands go out from top to bottom, about 7 a second. Battery thermostats take theirs when they wake up. A thermostat with \"On\" keeps the temperature it was set to."}),
+  el("div",{className:"bar"},B("Duplicate",()=>{scn[free]={...s,name:td.decode(cut(s.name||"Scene "+n,26))+" copy",rows:s.rows.map(x=>({...x,res:0}))};scur=free;smark();drawScn()},{disabled:free<0}),
+   B("Delete scene",()=>{if(confirm("Delete "+scnName(n)+"? Pages that show it will have an empty button."))
+    {scn[scur]=null;scur=-1;smark();drawScn()}}))));
+ drawRows(rows,s)}
+function openAdd(s){const d=$("ad"),pick=new Set(),q=el("input",{type:"search",placeholder:"Search by name, device or number",style:"flex:1;min-width:180px"}),list=el("div",{id:"al"}),go=el("button",{className:"ok"});
+ let f=0;const seg=el("span",{className:"seg",style:"flex-wrap:wrap"}),have=new Set(s.rows.map(x=>x.ch)),all=chans.filter(c=>c.set),left=NSR-s.rows.length;
+ const upd=()=>{go.textContent=pick.size?"Add "+pick.size+(pick.size>left?" (only "+left+" left)":""):"Add";go.disabled=!pick.size||pick.size>left};
+ const shown=()=>{const t=q.value.trim().toLowerCase();return all.filter(c=>SFLT[f][1](c)&&(!t||("#"+c.ch+" "+c.name+" "+c.dev).toLowerCase().includes(t)))};
+ const draw=()=>{list.innerHTML="";seg.innerHTML="";SFLT.forEach(([t,fn],i)=>{if(!i||all.some(fn))seg.append(el("button",{className:i==f?"on":"",textContent:t,on:{click:()=>{f=i;draw()}}}))});
+  const l=shown();if(!l.length)list.append(el("p",{className:"muted",style:"padding:8px",textContent:"Nothing found."}));
+  for(const c of l){const k=el("input",{type:"checkbox",checked:have.has(c.ch)||pick.has(c.ch),disabled:have.has(c.ch)});k.onchange=()=>{k.checked?pick.add(c.ch):pick.delete(c.ch);upd()};
+   list.append(el("label",{className:have.has(c.ch)?"dis":""},k,el("span",null,c.name||"#"+c.ch,el("br"),el("small",{textContent:"#"+c.ch+" "+(KIND[c.kind]||"?")+" - "+c.dev})),el("small",{textContent:have.has(c.ch)?"already added":c.off?"offline":sWord(sNow(c))})))}upd()};
+ q.oninput=draw;go.onclick=()=>{for(const c of all)if(pick.has(c.ch))s.rows.push(sNow(c,true));d.close();smark();drawScn()};
+ d.innerHTML="";d.append(el("h2",{textContent:"Add channels"}),el("div",{className:"bar"},q),el("div",{className:"bar"},seg),list,
+  el("div",{className:"bar"},go,el("button",{textContent:"Tick all shown",on:{click:()=>{shown().forEach(c=>have.has(c.ch)||pick.add(c.ch));draw()}}}),el("button",{textContent:"Cancel",on:{click:()=>d.close()}})),
+  el("p",{className:"muted",textContent:"They are added with their current state. Gates, garage doors and door locks are left out on purpose, and so are channels of other gateways."}));
+ draw();d.showModal();
+ loadChans().then(()=>{if(!d.open)return;all.splice(0,all.length,...chans.filter(c=>c.set));draw()}).catch(()=>{})}
+async function readNow(s){sst("Reading...");try{await loadChans();let n=0;const miss=[];
+ for(const x of s.rows){const c=chMap[x.ch];if(sBad(x)||!c.set.act){miss.push(c?c.name:"channel "+x.ch);continue}const y=sNow(c);
+  if(y.cct<=100&&x.act==4&&x.cct>100)y.cct=255;Object.assign(x,y,{res:0});n++}
+ smark();drawScn();sst(n+" read, not saved yet"+(miss.length?". Not known: "+miss.join(", "):""),"#f59e0b")}catch(e){sst("Failed: "+e,"#ef4444")}}
+async function sStat(){const r=await fetch("/api/tft/scene_status",{cache:"no-store"});if(!r.ok)throw"HTTP "+r.status;return r.json()}
+async function testScn(s){if(sbusy)return;sbusy=true;const was=$("bSSave").disabled;$("bSSave").disabled=$("bTest").disabled=true;
+ const show=j=>{const m=new Map(j.rows);for(const x of s.rows)x.res=m.get(x.ch)||0;if(scn[scur]==s){const b=$("sv").querySelector(".rw");if(b)drawRows(b.parentNode,s)}};
+ try{const old=(await sStat()).seq,v=new DataView(new ArrayBuffer(SCB));sPut(v,0,s,0);sst("Testing...");
+  const r=await fetch("/api/tft/scene_test",{method:"POST",headers:{"Content-Type":"application/octet-stream"},body:v.buffer});if(!r.ok)throw await r.text()||"HTTP "+r.status;
+  let j;for(let k=0;k<60;k++){await wait(300);j=await sStat();if(j.seq==old)continue;if(j.scene!=0)throw"another scene was started on the display";show(j);if(j.state==3)break;sst("Testing... "+j.sent+"/"+j.total)}
+  if(!j||j.seq==old||j.state!=3)throw"no result";
+  sst((j.failed?"Test: "+j.failed+" of "+j.total+" failed":"Test: all "+j.total+" done")+(sdirty?" (scene not saved)":""),j.failed?"#f59e0b":"#22c55e")}
+ catch(e){sst("Test failed: "+e,"#ef4444")}
+ sbusy=false;$("bSSave").disabled=was&&!sdirty;const b=$("bTest");if(b)b.disabled=false}
+async function saveScn(){if(sbusy)return;sbusy=true;$("bSSave").disabled=true;sst("Saving...");sdirty=false;try{
+ const r=await fetch("/api/tft/scenes",{method:"POST",headers:{"Content-Type":"application/octet-stream"},body:sEnc()});if(!r.ok)throw await r.text()||"HTTP "+r.status;
+ let j={save:1};for(let k=0;k<40&&j.save==1;k++){await wait(250);j=await sStat()}
+ if(j.save)throw j.save==2?"the gateway couldn't write the file":"the gateway is still busy";
+ if(!sdirty){sst("Saved","#22c55e");$("bScn").textContent="Scenes"}}
+ catch(e){sdirty=true;sst("Save failed: "+e,"#ef4444")}sbusy=false;$("bSSave").disabled=!sdirty}
+// JSON, readable: for a copy or for another gateway (channel numbers differ there)
+function expScn(){const j={z2s_scenes:1,scenes:scn.map((s,i)=>s&&{number:i+1,name:s.name,icon:s.icon?SI[s.icon-1][0]:"",color:s.color,ask:s.ask,channels:s.rows.map(x=>{const o={ch:x.ch,name:(chMap[x.ch]||{}).name||"",kind:x.kind,action:SACT[x.act]};
+  if(x.act>=3&&x.act<=5)o.level=x.lv;if(x.act==4&&x.cct<=100)o.cool=x.cct;if(x.act==5)o.rgb=hex(x.rgb);if(x.act==6)o.temperature=x.t/100;return o})}).filter(Boolean)};
+ el("a",{href:URL.createObjectURL(new Blob([JSON.stringify(j,null,1)],{type:"application/json"})),download:"tft_scenes.json"}).click()}
+function impScn(t){const j=JSON.parse(t);if(j.z2s_scenes!=1||!Array.isArray(j.scenes))throw"not a file of Z2S scenes";const out=Array(NSC).fill(null),int=(v,lo,hi,d)=>{v=Math.round(Number(v));return v>=lo&&v<=hi?v:d};
+ for(const s of j.scenes){const n=int(s.number,1,NSC,0);if(!n)throw"wrong scene number";const seen=new Set(),rows=[];
+  for(const c of s.channels||[]){const act=SACT.indexOf(c.action),ch=int(c.ch,0,254,-1);if(ch<0||act<1||!(SCAN[c.kind]||[]).includes(act)||seen.has(ch)||rows.length>=NSR)continue;seen.add(ch);
+   rows.push({ch,kind:c.kind,act,lv:int(c.level,0,100,act==3?0:50),cct:int(c.cool,0,100,255),t:int(c.temperature*100,-5000,15000,2100),rgb:act==5?parseInt(String(c.rgb).slice(1),16)&0xffffff:0})}
+  out[n-1]={name:td.decode(cut(String(s.name||""),31)),icon:SI.findIndex(x=>x[0]==s.icon)+1,color:int(s.color,0,8,0),ask:!!s.ask,rows}}
+ return out}
+$("bScn").onclick=()=>showScn(true);$("bBack").onclick=()=>showScn(false);
+$("bSSave").onclick=saveScn;$("bSExp").onclick=expScn;$("bSImp").onclick=()=>$("fSImp").click();
+$("fSImp").onchange=async e=>{const f=e.target.files[0];e.target.value="";if(!f)return;try{const n=impScn(await f.text());
+ if(scn.some(x=>x)&&!confirm("Replace all scenes with those of the file?"))return;scn=n;scur=-1;smark();drawScn()}catch(x){sst("Import failed: "+x,"#ef4444")}};
+
 function drawAll(){drawDisplay();drawTabs();drawPage()}
 function setBuf(ab){if(ab.byteLength!=SZ)throw"size "+ab.byteLength;const v=new DataView(ab);
  if(v.getUint32(0,true)!=MAGIC||v.getUint16(4,true)!=VER)throw"not a TFT layout v2";buf=ab;dv=v}
@@ -331,6 +516,7 @@ async function load(){st("Loading...");try{
  if(!c.ok||!l.ok)throw"HTTP "+(c.ok?l.status:c.status);
  chans=(await c.json()).channels||[];chMap={};for(const x of chans)chMap[x.ch]=x;
  try{await loadImgs()}catch(e){imgs={images:[]};ist("Images: "+e,"#ef4444")}
+ try{await loadScn()}catch(e){scn=Array(NSC).fill(null);scnErr="Scenes: "+e}
  rch={};rst={};try{await loadGws();drawGws();gst("")}catch(e){gst("Gateways: "+e,"#ef4444")}
  setBuf(await l.arrayBuffer());dirty=false;$("bSave").disabled=true;drawAll();if(imgs.max)drawImgs();st("Loaded ("+chans.length+" channels)","#22c55e")}
  catch(e){st("Load failed: "+e,"#ef4444")}}
@@ -338,12 +524,12 @@ async function save(){$("bSave").disabled=true;st("Saving...");try{
  const r=await fetch("/api/tft/config",{method:"POST",headers:{"Content-Type":"application/octet-stream"},body:buf});
  const t=await r.text();if(!r.ok)throw t||("HTTP "+r.status);dirty=false;st(t||"Saved","#22c55e")}
  catch(e){$("bSave").disabled=false;st("Save failed: "+e,"#ef4444")}}
-$("bLoad").onclick=()=>{if(!dirty||confirm("Drop unsaved changes?"))load()};
+$("bLoad").onclick=()=>{if(!(dirty||sdirty)||confirm("Drop unsaved changes?"))load()};
 $("bSave").onclick=save;
 $("bExp").onclick=()=>{if(!buf)return;const a=el("a",{href:URL.createObjectURL(new Blob([buf])),download:"tft_layout_v2.bin"});a.click()};
 $("bImp").onclick=()=>$("fImp").click();
 $("fImp").onchange=async e=>{const f=e.target.files[0];if(!f)return;try{setBuf(await f.arrayBuffer());mark();drawAll()}catch(x){st("Import failed: "+x,"#ef4444")}e.target.value=""};
-window.addEventListener("beforeunload",e=>{if(dirty){e.preventDefault();e.returnValue=""}});
+window.addEventListener("beforeunload",e=>{if(dirty||sdirty){e.preventDefault();e.returnValue=""}});
 load();
 </script>
 </body>
