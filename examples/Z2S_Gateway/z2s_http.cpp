@@ -33,7 +33,9 @@ using namespace z2s_http;
 
 namespace {
 
-constexpr uint32_t WORKER_STACK      = 8192;
+// The deepest path is the signature check of a certificate: about 6.6 KB used with
+// SolarEdge, and a P-384 ECDSA signature needs about 1.1 KB more than an RSA one.
+constexpr uint32_t WORKER_STACK      = 10240;
 constexpr uint16_t TLS_RX_SMALL      = 1024;
 constexpr uint16_t TLS_RX_BIG        = 16384;
 constexpr uint16_t TLS_TX            = 512;
@@ -891,7 +893,7 @@ void runRequest(const Req &q, Z2S_HttpResult *r) {
     else same_origin = same_origin && u.tls == first.tls && u.port == first.port &&
                        strcasecmp(u.host, first.host) == 0;
 
-    // the parser holds 512 B of line buffers: keep it off the 8 KB stack
+    // the parser holds 512 B of line buffers: keep it off the 10 KB stack
     ResponseParser *parser = nullptr;
     BodyBuffer *bodyp = nullptr;
     // save: 16 KB at once. With 1 KB a bigger record would end the request after
@@ -1136,7 +1138,7 @@ void worker(void *) {
   }
 #else
   runQueue();
-  Z2S_endTask();   // 8 KB of internal RAM the C6 needs back
+  Z2S_endTask();   // 10 KB of internal RAM the C6 needs back
 #endif
 }
 
@@ -1149,7 +1151,7 @@ bool startWorker() {
   }
   return xTaskCreate(worker, "z2s_http", WORKER_STACK, nullptr, 1, &s_worker) == pdPASS;
 #else
-  Z2S_deleteEndedTasks();   // the 8 KB of the last one, if loop() was busy
+  Z2S_deleteEndedTasks();   // the 10 KB of the last one, if loop() was busy
   return xTaskCreate(worker, "z2s_http", WORKER_STACK, nullptr, 1, nullptr) == pdPASS;
 #endif
 }
