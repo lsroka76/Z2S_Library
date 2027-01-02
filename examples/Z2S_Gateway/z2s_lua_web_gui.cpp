@@ -350,7 +350,9 @@ void sendScriptList(AsyncWebServerRequest* request) {
         static_cast<unsigned>(i), name, static_cast<unsigned>(e.len));
     if (e.damaged) put(",\"damaged\":1");
     if (active)    put(",\"active\":1");
-#if !Z2S_LUA_LEAN
+#if Z2S_LUA_LEAN
+    if (e.settings) put(",\"settings\":1");
+#else
     if (const size_t n = Z2S_LuaStorage::used(i)) put(",\"data\":%u", static_cast<unsigned>(n));
     // used(): a script that older firmware saved has no mark in its file
     if (e.settings || Z2S_LuaSettings::used(i)) put(",\"settings\":1");
@@ -715,18 +717,18 @@ void handleKeyAction(AsyncWebServerRequest* request) {
   request->send(400, "text/plain", msg);
 }
 
-#if !Z2S_LUA_LEAN
-/*****************************************************************************/
-// Settings of a script (z2s.settings). The browser reads the fields from the
-// script's text and builds the form; here are only the values.
-/*****************************************************************************/
-
 void sendNoStore(AsyncWebServerRequest* request, const char* json) {
   AsyncWebServerResponse* resp = request->beginResponse(200, "application/json", json);
   resp->addHeader("Cache-Control", "no-store");
   resp->addHeader("Connection", "close");
   request->send(resp);
 }
+
+#if !Z2S_LUA_LEAN
+/*****************************************************************************/
+// Settings of a script (z2s.settings). The browser reads the fields from the
+// script's text and builds the form; here are only the values.
+/*****************************************************************************/
 
 void handleSettingsGet(AsyncWebServerRequest* request) {
   using Z2S_LuaSettings::Load;
@@ -789,6 +791,8 @@ void handleSettingsPost(AsyncWebServerRequest* request) {
   request->send(200, "text/plain", msg);
 }
 
+#endif
+
 // GET /api/lua/channels: {"channels":[{"ch":3,"kind":1,"style":0,"name":"..."}]},
 // kind and style as in z2s_channel_snapshot.h
 void handleChannelList(AsyncWebServerRequest* request) {
@@ -817,7 +821,6 @@ void handleChannelList(AsyncWebServerRequest* request) {
   snprintf(json.get() + off, cap - off, "]}");
   sendNoStore(request, json.get());
 }
-#endif
 
 }  // namespace
 
@@ -849,8 +852,8 @@ void Z2S_registerLuaHttpEndpoints() {
   srv->on("/api/lua/settings", HTTP_GET, handleSettingsGet);
   // POST /api/lua/settings?id=N - replaces them; a running script gets them or restarts
   srv->on("/api/lua/settings", HTTP_POST, handleSettingsPost, nullptr, handleSettingsBody);
-  srv->on("/api/lua/channels", HTTP_GET, handleChannelList);
 #endif
+  srv->on("/api/lua/channels", HTTP_GET, handleChannelList);
 
   // The script list and editor of the Lua tab
   srv->on("/lua_library.js", HTTP_GET, [](AsyncWebServerRequest* request) {

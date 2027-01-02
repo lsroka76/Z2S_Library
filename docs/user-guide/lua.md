@@ -59,7 +59,7 @@ Each script has these buttons:
 - `Merge & Run` (from 1.9.91): starts this script next to the running one. You see it while a script is running. On merged scripts the buttons are `Restart all` and `Unmerge & Stop`.
 - `Edit`: opens the script in the editor below the list. Clicking into an empty editor opens the running script.
 - `Rename`, `Copy`: names have up to 31 bytes; letters such as `ą` or `ż` take 2.
-- `Settings` (S3, from 1.9.100): opens the form of a script that has [settings](lua-api.md#script-settings): its channels, temperatures, times. `Save settings` starts a running script again with the new values, unless the script can take them over while it runs. You see the button only on scripts with such a form.
+- `Settings` (S3 from 1.9.100, C6 from 1.9.101): opens the form of a script that has [settings](lua-api.md#script-settings): its channels, temperatures, times. `Save settings` starts a running script again with the new values, unless the script can take them over while it runs. You see the button only on scripts with such a form.
 - `Clear data` (S3): deletes the values the script stored with [`z2s.storage`](lua-api.md#stored-values). You see it only when there are some.
 - `Delete`: deletes the script, with its settings and stored values, after a question. Deleting a running script also stops it; scripts merged with it go on.
 

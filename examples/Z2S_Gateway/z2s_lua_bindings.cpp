@@ -1353,6 +1353,18 @@ int Z2S_LuaBridge::l_tft_clear(lua_State* L) {
   return 0;
 }
 
+#if Z2S_LUA_LEAN
+// z2s.settings on a C6: saving the form turns this call into a plain table (see
+// withValues() in web/lua_library.js), so it only runs before that.
+static int l_settings_not_saved(lua_State* L) {
+  lua_pushliteral(L, "click Settings, fill in the form and save it");
+  return lua_error(L);
+}
+
+// z2s.on_setting: nothing to do, every save starts the script again
+static int l_on_setting_unused(lua_State*) { return 0; }
+#endif
+
 // The z2s.* function table, kept in flash. Shared by registerBindings() and
 // functionName() so the GUI channel list always matches the firmware.
 const luaL_Reg* Z2S_LuaBridge::bindingsTable() {
@@ -1401,6 +1413,10 @@ const luaL_Reg* Z2S_LuaBridge::bindingsTable() {
     {"send",           Z2S_luaSend},
     {"send_fast",      Z2S_luaSendFast},
     {"on_message",     Z2S_luaOnMessage},
+#if Z2S_LUA_LEAN
+    {"settings",       l_settings_not_saved},
+    {"on_setting",     l_on_setting_unused},
+#endif
     {nullptr,          nullptr}
   };
   return funcs;

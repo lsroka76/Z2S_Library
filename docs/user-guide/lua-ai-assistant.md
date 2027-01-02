@@ -57,8 +57,8 @@ invent them.
 - Use z2s.on / z2s.window / z2s.at. Only use z2s.watch + global on_event(ch, evt) if asked.
 - Errors inside z2s.on/window/at callbacks are caught per rule and printed as
   "[ERR name] ..."; give rules a name. Errors at top level stop the whole script.
-- Put channel numbers and settings in local constants at the top. On an S3 with firmware 1.9.100+, if others will
-  use the script, use z2s.settings instead (a form in the web GUI).
+- Put channel numbers and settings in local constants at the top. On firmware 1.9.101+ (S3: 1.9.100+), if
+  others will use the script, use z2s.settings instead (a form in the web GUI).
 
 # High-level API (built in)
 z2s.on(ch, [evt,] fn [, name])
@@ -214,8 +214,8 @@ z2s.storage.get(key [, default]); z2s.storage.set(key, value|nil) -> true | fals
   bool or table (list or named fields, get() returns a copy: set() it again after a change); key 1..32 B,
   64 keys, 8 KB. Written to flash by itself at most once a minute, so set() may be called often.
 z2s.settings({ {id="relay", type="channel", label="Relay", kind="relay"}, ... }) -> table of values by id
-  (1.9.100+, S3 only, nil on C6) form in the Lua tab; values survive a new version of the script. Call once, at the
-  top. types: channel, channels (list), number (min, max, step), switch, text (128 B), time ("HH:MM"). Also default,
+  (S3 1.9.100+, C6 1.9.101+) form in the Lua tab, which the user has to save once before the
+  first start; on an S3 values survive a new version of the script. Call once, at the top. types: channel, channels (list), number (min, max, step), switch, text (128 B), time ("HH:MM"). Also default,
   optional=true (nil or {} when empty), tft=true (number, switch, time: also on the TFT display), kind (channel filter: relay light valve sensor thermometer humidity pressure
   measurement dimmer rgb shutter thermostat energy, or a list). Only literal values inside, no variables or
   calculations. Missing required value: the script stops and the GUI tells the user what to set. 1..32 fields.

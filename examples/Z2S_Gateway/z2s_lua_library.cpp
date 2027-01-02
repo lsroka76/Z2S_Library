@@ -6,6 +6,7 @@
 #include <LittleFS.h>
 #include <cstdio>
 #include <cstring>
+#include <string_view>
 #include <esp_heap_caps.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
@@ -131,12 +132,14 @@ bool drop(const char* name) {
 }
 
 // The values a script stored (z2s.storage, S3 only) go with its place, and so do
-// its settings
+// its settings. On a C6 the settings are in the script's text (web/lua_library.js).
 #if Z2S_LUA_LEAN
 void storageForget(uint8_t) {}
 void storageMove(uint8_t, uint8_t) {}
 void settingsCopy(uint8_t, uint8_t) {}
-uint8_t settingsFlags(const char*, size_t) { return 0; }
+uint8_t settingsFlags(const char* text, size_t len) {
+  return std::string_view(text, len).find("z2s.settings") != std::string_view::npos ? HAS_SETTINGS : 0;
+}
 #else
 void storageForget(uint8_t slot) {
   Z2S_LuaStorage::forget(slot);

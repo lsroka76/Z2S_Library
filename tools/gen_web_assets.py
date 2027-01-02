@@ -21,7 +21,8 @@ Parts of a page that only the S3 host gets are marked in the page source:
   <!--Z2S:S3_ONLY--> ... <!--Z2S:END_S3_ONLY-->
 
 Such a page gets two arrays, one with and one without those parts, chosen
-by CONFIG_IDF_TARGET_ESP32S3 at compile time.
+by CONFIG_IDF_TARGET_ESP32S3 at compile time. In the same way
+<!--Z2S:C6_ONLY--> ... <!--Z2S:END_C6_ONLY--> marks parts for the C6.
 
 web/config_update.html, the update page of the config mode, goes into
 core/HTTPUpdateServer.h instead, which the build copies over the file of the
@@ -52,6 +53,7 @@ CONFIG_PAGE = os.path.join(WEB, "config_update.html")
 CORE_OUT = os.path.join(ROOT, "core", "HTTPUpdateServer.h")
 CORE_RE = re.compile(r"(// GENERATED BEGIN\n)(.*?)(// GENERATED END\n)", re.S)
 
+C6_RE = re.compile(r"<!--Z2S:C6_ONLY-->(.*?)<!--Z2S:END_C6_ONLY-->", re.S)
 S3_RE = re.compile(r"<!--Z2S:S3_ONLY-->(.*?)<!--Z2S:END_S3_ONLY-->", re.S)
 
 
@@ -82,14 +84,15 @@ def page_variants():
     result = []
     for source, name in ASSETS:
         text = read_text(os.path.join(WEB, source))
-        if S3_RE.search(text):
-            s3 = S3_RE.sub(lambda m: m.group(1), text).encode("utf-8")
-            other = S3_RE.sub("", text).encode("utf-8")
+        rest = C6_RE.sub("", S3_RE.sub("", text))
+        if "<!--Z2S:" in rest:
+            sys.exit(f"{source}: unmatched Z2S marker")
+        if S3_RE.search(text) or C6_RE.search(text):
+            s3 = C6_RE.sub("", S3_RE.sub(lambda m: m.group(1), text)).encode("utf-8")
+            other = C6_RE.sub(lambda m: m.group(1), S3_RE.sub("", text)).encode("utf-8")
             result.append((name, "s3", source + " (S3 host)", s3))
             result.append((name, "other", source, other))
         else:
-            if "Z2S:S3_ONLY" in text or "Z2S:END_S3_ONLY" in text:
-                sys.exit(f"{source}: unmatched Z2S:S3_ONLY marker")
             result.append((name, None, source, text.encode("utf-8")))
     return result
 

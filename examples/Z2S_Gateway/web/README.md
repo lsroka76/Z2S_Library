@@ -23,7 +23,8 @@ or `core/HTTPUpdateServer.h`.
 The build checks that the header matches the pages.
 
 Text between `<!--Z2S:S3_ONLY-->` and `<!--Z2S:END_S3_ONLY-->` is sent only
-by the S3 host build.
+by the S3 host build, text between `<!--Z2S:C6_ONLY-->` and `<!--Z2S:END_C6_ONLY-->`
+only by the C6 build.
 
 ## Light and dark theme
 

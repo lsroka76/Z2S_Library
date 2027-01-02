@@ -87,10 +87,13 @@ mainBar.style.cssText=bar.style.cssText+";display:none";
 mainSel.style.cssText="width:auto;max-width:100%";
 mainMin.style.cssText="width:80px";
 mainSel.onchange=mainMin.oninput=()=>{mainBar.dataset.edited="1";};
+<!--Z2S:END_S3_ONLY-->
 const formBox=el("div");
 formBox.style.cssText="display:none;margin:10px 0;padding:10px 12px;border-radius:4px;background:var(--shade);border-left:3px solid var(--accent)";
-<!--Z2S:END_S3_ONLY-->
 box.replaceChildren(rows,info,listMsg,title,area,bar,keys,ca);
+<!--Z2S:C6_ONLY-->
+listMsg.after(formBox);
+<!--Z2S:END_C6_ONLY-->
 <!--Z2S:S3_ONLY-->
 listMsg.after(formBox,mainBar);
 <!--Z2S:END_S3_ONLY-->
@@ -179,9 +182,7 @@ function draw(){
         row.append(button("Merge & Run","emerald",()=>merge(s)));
     }
     if(s.merged)row.append(button("Unmerge & Stop","",()=>unmerge(s)));
-<!--Z2S:S3_ONLY-->
     if(s.settings&&s.id&&!s.damaged)row.append(button("Settings","",()=>settings(s)));
-<!--Z2S:END_S3_ONLY-->
     if(!s.damaged){
       row.append(button("Edit","",()=>mayDrop()&&edit(s)));
       if(s.id)row.append(button("Rename","",()=>rename(s)));
@@ -295,7 +296,6 @@ async function clearData(s){
   await refresh();
 }
 <!--Z2S:END_S3_ONLY-->
-<!--Z2S:S3_ONLY-->
 // --- settings of a script: a form for the fields in its z2s.settings{...} ---
 // The fields are read from the saved text, so the script doesn't have to run.
 // Plain values only: a field list with calculated values can't be read.
@@ -354,19 +354,57 @@ function luaFields(src){
       take(/[,;]/y);
     }
   }
+<!--Z2S:C6_ONLY-->
+  // settings already saved: --[==[z2s.settings({fields})]==]{values}
+  const w=/--\[==\[(?=z2s\.settings\b)/.exec(src);
+  if(w){
+    const from=w.index,at=i=from+w[0].length;
+    take(/z2s\.settings\s*\(?/y);
+    space();
+    if(src[i]!=="{")fail("the field list is missing");
+    const list=table().list,end=src.indexOf("]==]",i);
+    if(end<0)fail("]==] is missing");
+    i=end+4;
+    space();
+    const values=src[i]==="{"?table().map:fail("the saved values are missing");
+    return {list,values,call:src.slice(at,end),from,to:i};
+  }
+<!--Z2S:END_C6_ONLY-->
   while(space(),i<src.length){
     if(quoted()!==null||long()!==null)continue;
     const w=take(/[A-Za-z_][\w]*/y);
     if(!w){i++;continue;}
+<!--Z2S:C6_ONLY-->
+    const from=i-3;
+<!--Z2S:END_C6_ONLY-->
     if(w[0]!=="z2s"||!take(/\s*\.\s*settings\b/y))continue;
     space();
     const bracket=take(/\(/y);
     space();
+<!--Z2S:S3_ONLY-->
     if(src[i]==="{")return table().list.map(f=>f&&f.map?f.map:{});
+<!--Z2S:END_S3_ONLY-->
+<!--Z2S:C6_ONLY-->
+    if(src[i]==="{"){
+      const list=table().list;
+      if(bracket){space();take(/\)/y);}
+      return {list,values:{},call:src.slice(from,i),from,to:i};
+    }
+<!--Z2S:END_C6_ONLY-->
     if(bracket)fail("write the fields directly in the call: z2s.settings{ ... }");
   }
   return null;
 }
+<!--Z2S:C6_ONLY-->
+// The script's text with new values. A C6 keeps them in the text: the field list
+// becomes a comment, and the gateway sees only a plain table. No line is added.
+function withValues(src,pairs){
+  if(src.call.includes("]==]"))throw new Error("]==] is not possible in the field list");
+  const lua=v=>Array.isArray(v)?"{"+v+"}":typeof v==="string"?'"'+v.replace(/["\\]/g,"\\$&").replace(/\n/g,"\\n")+'"':String(v);
+  return src.text.slice(0,src.from)+"--[==["+src.call+"]==]{"+
+    pairs.filter(([,v])=>v!==undefined).map(([k,v])=>'["'+k+'"]='+lua(v)).join(", ")+"}"+src.text.slice(src.to);
+}
+<!--Z2S:END_C6_ONLY-->
 // kinds and styles of z2s_channel_snapshot.h
 const KINDS={relay:c=>c.kind===1,light:c=>(c.kind>=8&&c.kind<=10)||(c.kind===1&&c.style===1),valve:c=>c.kind===2,
   sensor:c=>c.kind===3,thermometer:c=>c.kind===4||c.kind===5,humidity:c=>c.kind===5,pressure:c=>c.kind===6,
@@ -449,14 +487,27 @@ async function settings(s){
   const text=await r.text();
   if(!r.ok)throw new Error(s.name+": "+text);
   let list;
+<!--Z2S:S3_ONLY-->
   try{list=luaFields(text);}catch(e){throw new Error(s.name+": "+e.message);}
+<!--Z2S:END_S3_ONLY-->
+<!--Z2S:C6_ONLY-->
+  let src;
+  try{src=luaFields(text);}catch(e){throw new Error(s.name+": "+e.message);}
+  if(src){list=src.list.map(f=>f&&f.map?f.map:{});src.text=text;}
+<!--Z2S:END_C6_ONLY-->
   if(!list||!list.length)throw new Error(s.name+": no z2s.settings{ ... } with fields in this script");
   const answer=async url=>{
     r=await call(url,{cache:"no-store"});
     if(!r.ok)throw new Error(s.name+": "+await r.text());
     return r.json();
   };
+<!--Z2S:S3_ONLY-->
   const values=await answer("/api/lua/settings?id="+s.id),channels=(await answer("/api/lua/channels")).channels;
+<!--Z2S:END_S3_ONLY-->
+<!--Z2S:C6_ONLY-->
+  const values=src.values,channels=(await answer("/api/lua/channels")).channels;
+  for(const k in values)if(values[k].list)values[k]=values[k].list;
+<!--Z2S:END_C6_ONLY-->
   const msg=el("span");
   msg.style.cssText=edMsg.style.cssText;
   const fields=list.map(f=>{
@@ -469,7 +520,12 @@ async function settings(s){
     box.style.cssText="display:block;margin:10px 0";
     return {...c,f,err,box};
   });
+<!--Z2S:S3_ONLY-->
   form={s,fields,msg};
+<!--Z2S:END_S3_ONLY-->
+<!--Z2S:C6_ONLY-->
+  form={s,fields,msg,src};
+<!--Z2S:END_C6_ONLY-->
   const head=el("div",{textContent:"Settings: "+s.name});
   head.style.cssText="font-weight:700";
   const buttons=el("div",{},button("Save settings","emerald",saveForm),
@@ -493,6 +549,7 @@ async function saveForm(){
       if(v!==undefined)values[x.f.id]=v;
     }catch(e){bad++;x.err.textContent=e.message;}
   }
+<!--Z2S:S3_ONLY-->
   const {s,msg}=form;
   if(bad){msg.textContent="Not saved: check the marked fields";return;}
   msg.textContent="Saving...";
@@ -504,13 +561,33 @@ async function saveForm(){
   await refreshAfterStart();
 }
 <!--Z2S:END_S3_ONLY-->
+<!--Z2S:C6_ONLY-->
+  const {s,msg,src,fields}=form;
+  if(bad){msg.textContent="Not saved: check the marked fields";return;}
+  const mine=open&&open.id===s.id;
+  if(mine&&changed()&&!confirm("The changes in the editor are not saved. Discard them?"))return;
+  let text;
+  try{text=withValues(src,fields.map(({f})=>[f.id,values[f.id]??defaultOf(f)]));}
+  catch(e){msg.textContent="Not saved: "+e.message;return;}
+  const run=(s.active||s.merged)&&(list.state==="RUNNING"||list.state==="ERROR");
+  msg.textContent="Saving...";
+  try{
+    const r=await call("/api/lua/script?id="+s.id+(run?"&run=1":""),
+      {method:"POST",headers:{"Content-Type":"text/x-lua"},body:text}),t=await r.text();
+    msg.textContent=t;
+    if(!r.ok&&!r.headers.get("X-Script-Id"))return;
+    src.text=text;
+    Object.assign(src,(({from,to,call})=>({from,to,call}))(luaFields(text)));
+    if(mine)setEditor({id:s.id,name:s.name},text);
+  }catch(e){msg.textContent="No answer from the gateway: open the settings again to see if they were saved";return;}
+  await refreshAfterStart();
+}
+<!--Z2S:END_C6_ONLY-->
 async function remove(s){
   if(!confirm("Delete \""+s.name+"\"?"+(s.merged?"\n\nIt is stopped, the scripts merged with it start again.":
     s.active?"\n\nThis script is the running one: it will be stopped.":"")))return;
   await action("delete",s);
-<!--Z2S:S3_ONLY-->
   if(form&&form.s.id===s.id)closeForm();
-<!--Z2S:END_S3_ONLY-->
   // its text stays in the editor as a new, unsaved script
   if(open&&open.id===s.id){open=null;saved="";showTitle();}
   await refresh();
@@ -539,9 +616,7 @@ async function save(start){
     if(id)open={id,name};
     saved=text;
     showTitle();
-<!--Z2S:S3_ONLY-->
     if(form&&form.s.id===id)closeForm();      // it may have other fields now
-<!--Z2S:END_S3_ONLY-->
   }
   edMsg.textContent=t;
   await (start?refreshAfterStart():refresh());

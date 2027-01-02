@@ -39,7 +39,7 @@ Everything the gateway adds to Lua lives in the `z2s` table. Channel numbers (`c
 | [`z2s.http(request [, callback])`](#http-requests) | request id, or `nil, error` |
 | [`z2s.urlencode(text)`](#http-requests) | string |
 | [`z2s.storage.get(key [, default])`, `z2s.storage.set(key, value)`, `z2s.storage.save()`](#stored-values) (S3) | value; `true`, or `false, error`; `true` |
-| [`z2s.settings({...})`, `z2s.on_setting(fn)`](#script-settings) (S3) | table with the values; — |
+| [`z2s.settings({...})`, `z2s.on_setting(fn)`](#script-settings) | table with the values; — |
 | [`z2s.json.decode(text)`, `z2s.json.encode(value)`, `z2s.json.array([table])`](#json) (S3) | value, or `nil, error`; text, or `nil, error`; table |
 | [`z2s.send(to, name, value [, callback])`](#messages-between-gateways) | `true`, or `nil, error` |
 | [`z2s.send_fast(to, name, value)`](#fast-messages) | `true`, or `nil, error` |
@@ -895,7 +895,7 @@ z2s.settings({ {id = ..., type = ..., label = ..., ...}, ... }) -> table with th
 z2s.on_setting(function(id, value) ... end)
 ```
 
-A script can have a form in the `Lua` tab. Whoever uses it picks the channels and temperatures there and doesn't edit the code. S3 only, from firmware 1.9.100.
+A script can have a form in the `Lua` tab. Whoever uses it picks the channels and temperatures there and doesn't edit the code. On an S3 from firmware 1.9.100, on a C6 from 1.9.101 with [some differences](#script-settings-on-a-c6).
 
 ```lua
 local set = z2s.settings({
@@ -956,7 +956,23 @@ end)
 
 Rules made with `z2s.on(set.relay, ...)` or `z2s.at(set.from, ...)` keep the channel or time they started with. If your script has such rules for a field, leave `z2s.on_setting` out. If you have changed the script in the library since it started, `Save settings` starts the new version.
 
-On a C6 `z2s.settings` is `nil`. A script for both can check with `if z2s.settings then`.
+### Script settings on a C6
+
+From firmware 1.9.101 the same script works on a C6. To save memory, the browser writes the values into the script's text: the field list becomes a comment, and a plain table with the values follows it.
+
+```lua
+local set = --[==[z2s.settings({ ...your fields... })]==]{["relay"]=50, ["temp"]=18.5}
+```
+
+The line numbers stay the same, and the form still reads the fields and the values from this text. What is different from an S3:
+
+- **Save the form once before the first `Run`**, also when every field has a `default`. Until then the script stops with `click Settings, fill in the form and save it`.
+- **`Save settings` always starts a running script again**, with all scripts merged with it. `z2s.on_setting` may be in the script, but its function never runs. Saving the settings of a script that isn't running also starts the running ones again, as saving its text does.
+- **The values are part of the script.** If you paste a newer version over it, fill in the form again.
+- The field list counts towards the 12 KB a script may have, but doesn't use Lua memory once the form was saved.
+- The field list can't contain `]==]`.
+- To move a script to an S3, take its original text, not the one with saved values: the form of an S3 can't read those.
+- A script that was saved with firmware older than 1.9.101 gets the `Settings` button when you save it again.
 
 ## JSON
 
