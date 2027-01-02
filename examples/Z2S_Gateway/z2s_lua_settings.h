@@ -1,6 +1,7 @@
 #pragma once
 
-// Settings of a Lua script (z2s.settings). S3 only.
+// Settings of a Lua script (z2s.settings). S3 only: on a C6 the browser writes
+// the values into the script's text, see withValues() in web/lua_library.js.
 //
 // The script lists its fields, the Lua tab shows them as a form, and the values
 // are kept here, apart from the script's text and from z2s.storage:

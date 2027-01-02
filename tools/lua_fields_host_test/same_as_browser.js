@@ -1,6 +1,7 @@
 // The fields the display shows = those the web form shows with tft = true
 const fs=require("fs"),[,,lib,dir]=process.argv;
-const src=fs.readFileSync(lib,"utf8");
+// as the S3 gets it
+const src=fs.readFileSync(lib,"utf8").replace(/<!--Z2S:C6_ONLY-->[^]*?<!--Z2S:END_C6_ONLY-->/g,"").replace(/<!--Z2S:\w+-->/g,"");
 const luaFields=eval("("+src.slice(src.indexOf("function luaFields"),src.indexOf("// kinds and styles"))+")");
 let bad=0,n=0;
 for(const f of fs.readdirSync(dir).filter(x=>x.endsWith(".lua"))){
