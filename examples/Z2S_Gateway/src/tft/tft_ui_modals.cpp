@@ -195,7 +195,7 @@ void hvacRefresh(bool force) {
   else if (s.readonly) snprintf(buf, sizeof(buf), "%s", s.view_only ? "view only" : "follows master thermostat");
   setText(s_h_state, buf);
   setTextColor(s_h_state, s.hvac_heating ? COL_HEAT : (s.hvac_cooling ? COL_COOL : COL_MUTED));
-  const bool valve = s.has(3) && s.online && !trouble;    // otherwise it is old
+  const bool valve = (s.has(3) || s.valve_wait) && s.online && !trouble;    // otherwise it is old
   if (valve) {
     fmtField(room, sizeof(room), s, TFT_FLD_QUATERNARY, true);
     snprintf(buf, sizeof(buf), "Valve %s", room);

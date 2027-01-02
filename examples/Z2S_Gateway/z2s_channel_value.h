@@ -33,7 +33,7 @@ class Z2S_Core;
 namespace Supla { namespace Control { class HvacBase; } }
 
 // Opening of a Zigbee valve that reports a percentage, 0..100; -1 = it
-// doesn't, or its state isn't known yet. Takes no lock: the caller holds it.
+// doesn't, -2 = it hasn't yet. Takes no lock: the caller holds it.
 int Z2S_valveOpening(Supla::Control::HvacBase* hvac, Z2S_Core* core);
 
 Z2S_ValSnapshot Z2S_readGatePinValue(uint8_t gate_ch, uint8_t pin);

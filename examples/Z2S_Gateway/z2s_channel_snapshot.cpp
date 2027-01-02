@@ -347,6 +347,7 @@ static bool readChannelLocked(uint8_t ch_num, TftChSnap& s) {
       if (cool != INT16_MIN) setV(s, 2, cool * 0.01);
       const int valve = Z2S_valveOpening(hvac, core);
       if (valve >= 0) setV(s, 3, valve);
+      s.valve_wait = valve == -2;
       s.hvac_mode     = static_cast<uint8_t>(hvac->getMode());
       s.on            = s.hvac_mode != SUPLA_HVAC_MODE_OFF &&
                         s.hvac_mode != SUPLA_HVAC_MODE_NOT_SET;

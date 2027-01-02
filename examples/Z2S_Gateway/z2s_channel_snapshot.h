@@ -59,6 +59,7 @@ struct TftChSnap {
   bool    hvac_heating  = false;
   bool    hvac_cooling  = false;
   bool    hvac_schedule = false;
+  bool    valve_wait    = false;   // reports its opening, but hasn't yet; not sent to other gateways
   int16_t hvac_min    = 500;       // 0.01 °C
   int16_t hvac_max    = 3000;
   // General purpose measurement

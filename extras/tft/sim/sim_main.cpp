@@ -2966,6 +2966,8 @@ int main(int argc, char** argv) {
   nav(1);  shot(dir, "page1_grid2x2");
   tap(124, 32 + 63);  run(300);  shot(dir, "page1_relay_toggled");
   tap(124, 32 + 181); run(300);  shot(dir, "hvac_modal");
+  findCh(3)->s.valve_wait = true; run(600); shot(dir, "hvac_modal_valve_wait");
+  findCh(3)->s.valve_wait = false;
   setV(3, 3, 45); run(600);      shot(dir, "hvac_modal_valve");
   tap(398, 115); tap(398, 115);  // "+" twice: one debounced send
   run(1200); shot(dir, "hvac_modal_set");
