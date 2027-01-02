@@ -7,6 +7,8 @@
 #include <cstring>
 #include <string_view>
 #include <esp_heap_caps.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
 
 #include <z2s_little_fs.h>
 #include "z2s_lua_library.h"
@@ -47,6 +49,14 @@ constexpr uint8_t BANKS = Z2S_LuaLib::SLOTS + 1;
 Bank s_banks[BANKS];
 
 }  // namespace
+
+static SemaphoreHandle_t mutex() {
+  static StaticSemaphore_t buf;
+  static SemaphoreHandle_t m = xSemaphoreCreateMutexStatic(&buf);
+  return m;
+}
+Lock::Lock()  { xSemaphoreTake(mutex(), portMAX_DELAY); }
+Lock::~Lock() { xSemaphoreGive(mutex()); }
 
 bool mentionedIn(const char* text, size_t len) {
   return std::string_view(text, len).find("z2s.settings") != std::string_view::npos;

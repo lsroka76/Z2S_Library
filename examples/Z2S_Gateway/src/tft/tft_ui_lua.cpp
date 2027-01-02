@@ -330,6 +330,8 @@ void consoleBuild(lv_obj_t* parent) {
 // ---------------------------------------------------------------------------
 // Scripts tab: the library, with buttons as in the web GUI
 // ---------------------------------------------------------------------------
+void fillAsyncCb(void*);                 // below
+
 constexpr uint8_t ST_RUNNING = 2, ST_ERROR = 3;    // Z2S_LuaState
 
 void scriptSub(char* buf, size_t n, const TftScript& t) {
@@ -378,6 +380,13 @@ void scriptMergeCb(lv_event_t* e) {
 void scriptStopCb(lv_event_t* e) {
   const TftScript* t = rowScript(e);
   if (t && sendCmd(0xFF, TFT_ACT_LUA_STOP, t->slot)) toast("Stopping...");
+}
+
+void scriptSettingsCb(lv_event_t* e) {
+  const TftScript* t = rowScript(e);
+  if (!t) return;
+  if (settingsOpen(t->slot, t->name)) lv_async_call(fillAsyncCb, nullptr);
+  else                                toast("The gateway is busy, try again");
 }
 
 uint8_t scriptPages() { return (s_scripts.count + ROWS - 1) / ROWS; }
@@ -432,6 +441,7 @@ void scriptsBuild(lv_obj_t* parent) {
           add(112, "Merge & Run", scriptMergeCb);
         }
       }
+      if (t.settings) add(44, LV_SYMBOL_SETTINGS, scriptSettingsCb);
     }
     lv_obj_t* name = mkLabel(row, &z2s_font_16, COL_TEXT, t.name);
     setOneLine(name, x - 40);
@@ -559,10 +569,16 @@ void clearCb(lv_event_t*) {
 
 void luaFill() {
   lv_obj_clean(s_parent);
+  s_safe = safeModeOn();
+  if (s_safe) settingsClose();
   s_pagelbl = s_prev = s_next = s_state = s_empty = nullptr;
   s_status = s_error = s_cons_box = s_cons_lbl = nullptr;
   for (MsgRow& r : s_rows) r = MsgRow();
   for (ScriptRow& r : s_srows) r = ScriptRow();
+  if (settingsIsOpen()) {
+    settingsBuild(s_parent);
+    return;
+  }
 
   static const char* const TABS[TAB_COUNT] = { "Messages", "Console", "Scripts" };
   for (uint8_t i = 0; i < TAB_COUNT; ++i) {
@@ -572,7 +588,6 @@ void luaFill() {
                            reinterpret_cast<void*>(static_cast<intptr_t>(i)));
     if (on) setTextColor(lv_obj_get_child(b, 0), COL_BG);
   }
-  s_safe = safeModeOn();
   if (s_safe) {
     safeBuild(s_parent);
     return;
@@ -613,10 +628,15 @@ void luaFill() {
 void luaBuild(lv_obj_t* parent) {
   s_parent = parent;
   bannerHide();
+  settingsClose();                        // left without Save
   luaFill();
 }
 
 void luaPoll() {
+  if (settingsIsOpen()) {
+    if (settingsPoll()) luaFill();
+    return;
+  }
   if (s_tab == TAB_MSGS && s_rows[0].row &&
       tftLuaMsgChangeCount() != s_view_changes) {
     msgsRefresh();
@@ -628,6 +648,7 @@ void luaTick1s() {
     luaFill();
     return;
   }
+  if (settingsIsOpen()) return;
   if (s_tab == TAB_MSGS) {
     if (s_rows[0].row && tftLuaMsgCount(tftLuaUptimeS()) != s_view_live) msgsRefresh();
   } else if (s_tab == TAB_SCRIPTS) {
@@ -643,7 +664,7 @@ void luaTick1s() {
 void luaGlobalPoll() {
   if (const char* what = tftScriptsMessage()) {
     toast(what);
-    if (activeView() == VIEW_LUA && s_tab == TAB_SCRIPTS && !s_safe) luaFill();
+    if (activeView() == VIEW_LUA && s_tab == TAB_SCRIPTS && !s_safe && !settingsIsOpen()) luaFill();
   }
 
   if (s_banner_until && static_cast<int32_t>(lv_tick_get() - s_banner_until) >= 0) {

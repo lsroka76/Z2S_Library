@@ -14,8 +14,12 @@
 #include <Arduino.h>
 #include <Preferences.h>
 #include <atomic>
+#include <memory>
+
+#include <esp_heap_caps.h>
 
 #include "../../z2s_lua_scripts.h"
+#include "../../z2s_lua_settings.h"
 #include "tft_driver.h"
 
 using Z2S_LuaLib::Res;
@@ -86,6 +90,7 @@ bool tftScriptsRead(TftScripts& out) {
     t.merged  = t.current && o.merged_n;
     t.damaged = e.damaged;
     t.main    = i == main_slot;
+    t.settings = e.tft;
     t.size    = e.len;
     memcpy(t.name, e.name, sizeof(e.name));
     uint32_t len, fnv;
@@ -99,9 +104,124 @@ const char* tftScriptsMessage() {
 }
 
 // ---------------------------------------------------------------------------
+// Settings of a script. s_form belongs to loopTask in LOAD and SAVE, else to the
+// UI task.
+// ---------------------------------------------------------------------------
+enum FormState : uint8_t { FORM_IDLE = 0, FORM_LOAD, FORM_LOADED, FORM_SAVE, FORM_SAVED, FORM_FAILED };
+static std::atomic<uint8_t> s_form_state{FORM_IDLE};
+static LuaForm*             s_form = nullptr;        // PSRAM, kept once made
+
+static bool formMine() {
+  const uint8_t st = s_form_state.load(std::memory_order_acquire);
+  if (st == FORM_LOAD || st == FORM_SAVE) return false;
+  if (!s_form) s_form = static_cast<LuaForm*>(heap_caps_calloc(1, sizeof(LuaForm), MALLOC_CAP_SPIRAM));
+  return s_form != nullptr;
+}
+
+bool tftSettingsAsk(uint8_t slot) {
+  if (!formMine()) return false;
+  s_form->slot = slot;
+  s_form_state.store(FORM_LOAD, std::memory_order_release);
+  return true;
+}
+
+bool tftSettingsTake(LuaForm& out) {
+  if (s_form_state.load(std::memory_order_acquire) != FORM_LOADED) return false;
+  out = *s_form;
+  s_form_state.store(FORM_IDLE, std::memory_order_relaxed);
+  return true;
+}
+
+bool tftSettingsPut(const LuaForm& form) {
+  if (!formMine()) return false;
+  *s_form = form;
+  s_form_state.store(FORM_SAVE, std::memory_order_release);
+  return true;
+}
+
+void tftSettingsCancel() { s_form_state.store(FORM_IDLE, std::memory_order_relaxed); }
+
+TftFormSaved tftSettingsSaved() {
+  const uint8_t st = s_form_state.load(std::memory_order_acquire);
+  if (st != FORM_SAVED && st != FORM_FAILED) return TFT_FORM_WAIT;
+  s_form_state.store(FORM_IDLE, std::memory_order_relaxed);
+  return st == FORM_SAVED ? TFT_FORM_SAVED : TFT_FORM_FAILED;
+}
+
+using JsonBuf = std::unique_ptr<char, decltype(&heap_caps_free)>;
+static JsonBuf jsonBuf() {
+  return JsonBuf(static_cast<char*>(heap_caps_malloc(Z2S_LuaSettings::MAX_JSON + 1, MALLOC_CAP_SPIRAM)),
+                 &heap_caps_free);
+}
+
+static void formLoad(LuaForm& f) {
+  using Z2S_LuaSettings::Load;
+  const uint8_t slot = f.slot;
+  memset(&f, 0, sizeof(f));
+  f.slot = slot;
+  Z2S_LuaLib::Entry e;
+  Z2S_LuaLib::Text  text;
+  const Res r = !Z2S_LuaLib::entry(slot, e) ? Res::BUSY : !e.used ? Res::NOT_FOUND : Z2S_LuaLib::load(slot, text);
+  if (r != Res::OK) { snprintf(f.err, sizeof(f.err), "%s", Z2S_LuaLib::resText(r)); return; }
+  Z2S_luaFormParse(text.c_str(), f);
+  f.len = e.len;
+  f.fnv = e.fnv;
+  memcpy(f.name, e.name, sizeof(e.name));
+  JsonBuf json = jsonBuf();
+  size_t  len;
+  const Load l = json ? Z2S_LuaSettings::load(slot, json.get(), len) : Load::FAILED;
+  if (l == Load::OK) Z2S_luaFormValues(f, json.get());
+  // never the defaults in place of values that only can't be read now
+  if (l == Load::FAILED) { f.count = 0; snprintf(f.err, sizeof(f.err), "%s", Z2S_LuaLib::resText(Res::BUSY)); }
+}
+
+// nullptr = saved
+static const char* formStore(const LuaForm& f) {
+  using Z2S_LuaSettings::Load;
+  Z2S_LuaLib::Entry e;
+  if (!Z2S_LuaLib::entry(f.slot, e)) return Z2S_LuaLib::resText(Res::BUSY);
+  if (!e.used || e.len != f.len || e.fnv != f.fnv) return "Not saved: the script was changed, open its settings again";
+  JsonBuf old = jsonBuf(), now = jsonBuf();
+  if (!old || !now) return Z2S_LuaLib::resText(Res::NO_MEMORY);
+  Z2S_LuaSettings::Lock lock;
+  size_t len;
+  const Load l = Z2S_LuaSettings::load(f.slot, old.get(), len);
+  if (l == Load::FAILED) return Z2S_LuaLib::resText(Res::BUSY);
+  len = Z2S_luaFormMerge(f, l == Load::OK ? old.get() : "", now.get(), Z2S_LuaSettings::MAX_JSON + 1);
+  if (!len) return "Not saved: too many settings";
+  return Z2S_LuaSettings::save(f.slot, now.get(), len) ? "Not saved: no room in the gateway's file system" : nullptr;
+}
+
+static const char* formSave(const LuaForm& f, bool& ok) {
+  using Z2S_LuaScripts::Applied;
+  const char* err = formStore(f);
+  ok = !err;
+  if (err) return err;
+  switch (Z2S_LuaScripts::settingsSaved(f.slot)) {
+    case Applied::NOT_RUNNING: return "Saved for the next start of the script";
+    case Applied::LIVE:        return "Saved, the script uses it now";
+    case Applied::RESTARTED:   return "Saved, the script starts again";
+    default:                   return "Saved, but the script did not get it. Restart it.";
+  }
+}
+
+// ---------------------------------------------------------------------------
 // loopTask
 // ---------------------------------------------------------------------------
 void tftScriptsExecute(uint8_t action, uint8_t slot) {
+  if (action == TFT_ACT_LUA_FORM) {
+    if (s_form_state.load(std::memory_order_acquire) != FORM_LOAD) return;
+    formLoad(*s_form);
+    s_form_state.store(FORM_LOADED, std::memory_order_release);
+    return;
+  }
+  if (action == TFT_ACT_LUA_FORM_SAVE) {
+    if (s_form_state.load(std::memory_order_acquire) != FORM_SAVE) return;
+    bool ok;
+    s_message.store(formSave(*s_form, ok), std::memory_order_release);
+    s_form_state.store(ok ? FORM_SAVED : FORM_FAILED, std::memory_order_release);
+    return;
+  }
   Res r;
   const char* done;
   switch (action) {
@@ -156,6 +276,11 @@ void tftScriptsLoop() {}
 uint8_t  tftScriptsMain() { return 0; }
 uint16_t tftScriptsReturnMin() { return 0; }
 bool     tftScriptsSetMain(uint8_t, uint16_t) { return false; }
+bool tftSettingsAsk(uint8_t) { return false; }
+bool tftSettingsTake(LuaForm&) { return false; }
+bool tftSettingsPut(const LuaForm&) { return false; }
+void tftSettingsCancel() {}
+TftFormSaved tftSettingsSaved() { return TFT_FORM_WAIT; }
 
 #endif  // Z2S_ENABLE_LUA
 #endif  // USE_TFT_DISPLAY && !TFT_HOST_SIM

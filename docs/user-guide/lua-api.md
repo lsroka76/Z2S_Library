@@ -901,7 +901,7 @@ A script can have a form in the `Lua` tab. Whoever uses it picks the channels an
 local set = z2s.settings({
   {id = "relay",       type = "channel",  label = "Holiday mode relay", kind = "relay"},
   {id = "thermostats", type = "channels", label = "Thermostats", kind = "thermostat"},
-  {id = "temp",        type = "number",   label = "Temperature (°C)", min = 5, max = 30, step = 0.5, default = 16},
+  {id = "temp",        type = "number",   label = "Temperature (°C)", min = 5, max = 30, step = 0.5, default = 16, tft = true},
   {id = "from",        type = "time",     label = "Start at", default = "22:00"},
   {id = "keep",        type = "switch",   label = "Undo manual changes", default = true},
 })
@@ -932,7 +932,7 @@ Every field needs an `id` (1 to 24 letters, digits or `_`, not starting with a d
 - `min`, `max`, `step`: for numbers.
 - `kind`: shows only some channels, one name or a list such as `{"light", "dimmer"}`. The names are `relay`, `light`, `valve`, `sensor`, `thermometer`, `humidity`, `pressure`, `measurement`, `dimmer`, `rgb`, `shutter`, `thermostat` and `energy`. It only filters the list of the form.
 - `optional = true`: the field may stay empty. The value is then `nil`, or an empty list for `"channels"`.
-- `tft = true`: marks a field for a settings page on the TFT display. Firmware 1.9.100 accepts it, but doesn't show such a page yet.
+- `tft = true`: the field is also on the [TFT display](lua.md#settings-on-the-tft-display), for the types `number`, `switch` and `time`. Other types are only in the web form.
 
 **Rules:**
 

@@ -185,6 +185,11 @@ static void settingsTests() {
   const uint8_t b = put("Live", "NAME = 'l' " + l + live);
   Lib::Entry e;
   CHECK(Lib::entry(a, e) && e.settings);
+#if defined(USE_TFT_DISPLAY)
+  CHECK(e.tft);                                 // "temp" is for the display
+  const uint8_t w = put("Web only", "z2s.settings{ {id='a', type='number', default=1} } z2s.tft_page(1, {})");
+  CHECK(Lib::entry(w, e) && e.settings && !e.tft && Lib::remove(w) == Res::OK);
+#endif
 
   // nothing chosen yet: the script says what is missing
   log();

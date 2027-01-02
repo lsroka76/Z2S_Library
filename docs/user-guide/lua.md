@@ -98,7 +98,20 @@ From firmware 1.9.93, on a gateway with the TFT display. Tap `Lua` at the bottom
 - `Merge & Run` starts a script next to the running ones, and `Stop` takes it out again. Use this for a game or a page you want to see for a while: your main script goes on.
 - `Run` stops what is running and starts this script alone, so it asks for a second tap.
 
+- The gear (from 1.9.100) opens the [settings](#settings-on-the-tft-display) of a script. You see it only on scripts that have some for the display.
+
 Adding, editing and deleting scripts stays in the web GUI.
+
+#### Settings on the TFT display
+
+From firmware 1.9.100. A script can offer some of its [settings](lua-api.md#script-settings) on the display: numbers, switches and times with `tft = true`. Tap the gear next to the script in the `Scripts` list.
+
+- `-` and `+` change a number by one step. Hold the button to go faster. A time has its own buttons for the hour and for the minutes.
+- `x` empties a field that may stay empty.
+- Changed fields are blue. Nothing happens until you tap `Save`. Then a running script gets the new values, or starts again with them, as after `Save settings` in the web GUI.
+- The arrow at the top left goes back to the list. With unsaved changes it asks for a second tap.
+
+Channels and texts are chosen in the web GUI, `Lua` tab.
 
 **Back to the main script by itself.** Below the list in the `Lua Scripts` panel, choose the `Main script` and after how many minutes it starts again (1 to 1440, 0 = never), then click `Save`. When other scripts run without it, the gateway waits until nobody has touched the display for that long, and then starts the main script alone.
 
