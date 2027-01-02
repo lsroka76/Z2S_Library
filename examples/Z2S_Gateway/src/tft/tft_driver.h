@@ -74,6 +74,12 @@ void tftMarkChannelDirty(uint8_t channel_id);
 void tftRequestLayoutReload();
 void tftSetBacklightPct(uint8_t pct);
 void tftRequestWake();               // alert / pairing: wake the backlight
+// Brightness set by a script: % or TFT_BL_SETTING = as in the display settings.
+// Any task; the UI task follows within 50 ms.
+static constexpr uint8_t TFT_BL_SETTING = 0xFF;
+struct TftBrightness { uint8_t active, dimmed, clock; };
+void          tftSetBrightness(const TftBrightness& b);
+TftBrightness tftGetBrightness();
 uint32_t tftLastTouchMs();           // lv_tick of the last touch, 0 = none yet
 
 // UI task <-> loopTask static command queue (12 x 8 B)

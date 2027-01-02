@@ -21,6 +21,7 @@ int  Z2S_luaOnDoubleTap(lua_State* L) { return noDisplay(L); }
 int  Z2S_luaOnSwipe(lua_State* L)     { return noDisplay(L); }
 int  Z2S_luaOnSet(lua_State* L)       { return noDisplay(L); }
 int  Z2S_luaTftTitle(lua_State* L)    { return noDisplay(L); }
+int  Z2S_luaTftBrightness(lua_State* L) { return noDisplay(L); }
 int  Z2S_luaTftTextWidth(lua_State* L) { lua_pushinteger(L, 0); return 1; }
 int  Z2S_luaTftSize(lua_State* L) { lua_pushinteger(L, 0); lua_pushinteger(L, 0); return 2; }
 bool Z2S_luaTftTapDispatch(lua_State*, uint8_t) { return false; }
@@ -37,6 +38,7 @@ void Z2S_luaTftClearPages() {}
 #include <cstring>
 #include <utility>
 
+#include "src/tft/tft_driver.h"
 #include "src/tft/tft_pages.h"
 
 /*****************************************************************************/
@@ -54,6 +56,7 @@ char s_touch_key[TFT_LP_TOUCH_COUNT];
 // Which of the scripts that run together filled a page
 constexpr uint8_t NOBODY = 0xFF;
 uint8_t s_owner[TFT_MAX_PAGES + 1] = {};     // [1..12]; 0 = the first script
+uint8_t s_bright_owner = NOBODY;             // whose z2s.tft_brightness() is in force
 
 // the calling script: upvalue of Z2S_luaTftAddOwned(), none (0) = the first one
 uint8_t caller(lua_State* L) {
@@ -1252,6 +1255,50 @@ int Z2S_luaTftSize(lua_State* L) {
   return 2;
 }
 
+// One level: absent = as it is, false = back to the setting. A number out of
+// range is no bug: it may be computed from a light sensor.
+static void readLevel(lua_State* L, const char* name, uint8_t lo, uint8_t& out) {
+  const int type = lua_getfield(L, 1, name);
+  if (type == LUA_TBOOLEAN && !lua_toboolean(L, -1)) {
+    out = TFT_BL_SETTING;
+  } else if (type == LUA_TNUMBER) {
+    const float v = static_cast<float>(lua_tonumber(L, -1));
+    if (std::isnan(v)) luaL_error(L, "tft_brightness: %s is not a number", name);
+    out = v <= lo ? lo : v >= 100 ? 100 : static_cast<uint8_t>(lroundf(v));
+  } else if (type != LUA_TNIL) {
+    luaL_error(L, "tft_brightness: %s must be a number or false", name);
+  }
+  lua_pop(L, 1);
+}
+
+static void resetBrightness() {
+  tftSetBrightness({TFT_BL_SETTING, TFT_BL_SETTING, TFT_BL_SETTING});
+  s_bright_owner = NOBODY;
+}
+
+int Z2S_luaTftBrightness(lua_State* L) {
+  if (lua_isnoneornil(L, 1)) {
+    resetBrightness();
+  } else {
+    luaL_checktype(L, 1, LUA_TTABLE);
+    lua_pushnil(L);
+    while (lua_next(L, 1) != 0) {          // a typing error would go unnoticed
+      lua_pop(L, 1);
+      const char* k = lua_type(L, -1) == LUA_TSTRING ? lua_tostring(L, -1) : "?";
+      if (strcmp(k, "active") && strcmp(k, "dimmed") && strcmp(k, "clock"))
+        return luaL_error(L, "tft_brightness: unknown field \"%s\" (active, dimmed, clock)", k);
+    }
+    TftBrightness b = tftGetBrightness();
+    readLevel(L, "active", 10, b.active);
+    readLevel(L, "dimmed", 0, b.dimmed);
+    readLevel(L, "clock", 0, b.clock);
+    tftSetBrightness(b);
+    s_bright_owner = caller(L);
+  }
+  lua_pushboolean(L, 1);
+  return 1;
+}
+
 // z2s.on_tap() and its relatives: [page,] fn | nil
 static int setTouchHandler(lua_State* L, TftLpTouch kind) {
   int page = 0;                                     // 0 = every page
@@ -1392,6 +1439,7 @@ bool Z2S_luaTftTapDispatch(lua_State* L, uint8_t slot) {
 void Z2S_luaTftAddOwned(lua_State* L, uint8_t owner) {
   static constexpr luaL_Reg FUNCS[] = {
     {"tft_page", Z2S_luaTftPage}, {"tft_set", Z2S_luaTftSet}, {"tft_title", Z2S_luaTftTitle},
+    {"tft_brightness", Z2S_luaTftBrightness},
     {"on_tap", Z2S_luaOnTap},     {"on_double_tap", Z2S_luaOnDoubleTap},
     {"on_swipe", Z2S_luaOnSwipe}, {"on_set", Z2S_luaOnSet}, {nullptr, nullptr}
   };
@@ -1400,6 +1448,7 @@ void Z2S_luaTftAddOwned(lua_State* L, uint8_t owner) {
 }
 
 void Z2S_luaTftForgetOwner(uint8_t owner) {
+  if (s_bright_owner == owner) resetBrightness();
   for (uint8_t p = 1; p <= TFT_MAX_PAGES; ++p) {
     if (s_owner[p] != owner) continue;
     tftLpClearPage(p);
@@ -1407,7 +1456,10 @@ void Z2S_luaTftForgetOwner(uint8_t owner) {
   }
 }
 
-void Z2S_luaTftVmClosed()   { tftLpClearTouchMasks(); }
+void Z2S_luaTftVmClosed() {
+  tftLpClearTouchMasks();
+  resetBrightness();
+}
 void Z2S_luaTftClearPages() {
   tftLpClearAll();
   memset(s_owner, NOBODY, sizeof(s_owner));

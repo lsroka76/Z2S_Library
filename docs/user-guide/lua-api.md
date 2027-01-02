@@ -33,6 +33,7 @@ Everything the gateway adds to Lua lives in the `z2s` table. Channel numbers (`c
 | [`z2s.tft_title(page, title [, color])`](#pages-on-the-tft-display) | `true`, or `false, error` |
 | [`z2s.tft_text_width(text [, size [, "mono"]])`](#text-styles) | pixels |
 | [`z2s.tft_size(page [, id])`](#full-screen) | width, height in pixels, or `false, error` |
+| [`z2s.tft_brightness({...})`](#display-brightness) | `true`, or `false, error` |
 | [`z2s.on_tap([page,] fn)`, `z2s.on_double_tap([page,] fn)`, `z2s.on_swipe([page,] fn)`](#taps-and-swipes) | `true`, or `false, error` |
 | [`z2s.on_set([page, [id,]] fn)`](#controls) | `true`, or `false, error` |
 | [`z2s.after(ms, fn)`, `z2s.cancel(id)`](#timers) | timer id, or `nil, error`; `boolean` |
@@ -525,6 +526,32 @@ z2s.tft_set(1, "logo", {src = "photo"})   -- another picture, false = none
 - If there is no picture of that name, the block says so. The script goes on, and the picture appears once you upload it.
 
 The same pictures work as a **screensaver**: choose one under **Display** > **Screensaver** in the TFT editor. It wanders slowly over the black screen instead of the night clock. The night clock brightness (3 % by default) applies to it too; 10–20 % suits most logos.
+
+### Display brightness
+
+From 1.9.102 the display can dim to another brightness between two hours, for example at night. No script is needed: in the TFT editor, under **Display**, set `Other dimmed brightness from` and `until`, in steps of 15 minutes, and `Dimmed brightness % in these hours`. The hours may go over midnight. The same time twice switches this off.
+
+For anything else, such as a light sensor or sunset, a script sets the brightness:
+
+```lua
+z2s.tft_brightness({dimmed = 5})                            -- only this one changes
+z2s.tft_brightness({active = 60, dimmed = 10, clock = 2})
+z2s.tft_brightness({dimmed = false})                        -- as in the settings again
+z2s.tft_brightness()                                        -- all three as in the settings
+```
+
+| Field | Brightness in % | Range |
+| --- | --- | --- |
+| `active` | While the display is in use | 10–100 |
+| `dimmed` | After `Dim after` seconds without a touch | 0–100 |
+| `clock` | Of the night clock or screensaver; 0 = black | 0–100 |
+
+- A number outside the range is set to the nearest limit, so a value computed from a sensor needs no check.
+- The script's brightness goes before the settings, also before the hours. It isn't saved and ends with the script. With several scripts, the last call counts.
+- It doesn't wake the display and doesn't change when it dims. A display that is dimmed at the moment follows at once.
+- Without a display the function returns `false, "no display"`.
+
+Example: [Display brightness by a light sensor](lua-examples.md#display-brightness-by-a-light-sensor).
 
 ### Taps and swipes
 

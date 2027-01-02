@@ -41,6 +41,11 @@ int Z2S_luaTftTextWidth(lua_State* L);
 // z2s.tft_size(page [, id]) -> width, height in pixels      0, 0 without a display
 int Z2S_luaTftSize(lua_State* L);
 
+// z2s.tft_brightness({active=, dimmed=, clock=}) -> true | false, err
+//   % for the three states of the backlight until the script ends; false = as in
+//   the display settings again, z2s.tft_brightness() = all three.
+int Z2S_luaTftBrightness(lua_State* L);
+
 // Lua worker task, inside the event pcall: runs the handler for the touch
 // waiting in <slot>. True if a handler ran.
 bool Z2S_luaTftTapDispatch(lua_State* L, uint8_t slot);

@@ -195,10 +195,18 @@ function loadRemote(n){if(rst[n]=="loading")return;rst[n]="loading";
 $("bGw").onclick=saveGws;
 
 function drawDisplay(){const D=8,d=$("disp");d.innerHTML="";
+ // hours in quarters: 0..95
+ const on=()=>u8(D+14)!=u8(D+15),d2=num(u8(D+7),0,50,v=>w8(D+7,v));d2.disabled=!on();
+ const hm=q=>String(q>>2).padStart(2,"0")+":"+String(q%4*15).padStart(2,"0");
+ const qt=o=>sel(Array.from({length:96},(_,q)=>[q,hm(q)]),u8(D+o),v=>{const was=on();w8(D+o,v);
+  if(!was&&on()&&!u8(D+7)){const n=Math.min(5,u8(D+5));w8(D+7,n);d2.value=n}d2.disabled=!on()});
  const f=[["Dim after (s, 0 = never)",num(u16(D),0,3600,v=>w16(D,v))],
  ["Sleep after (s, 0 = never)",num(u16(D+2),0,36000,v=>w16(D+2,v))],
  ["Active brightness %",num(u8(D+4),10,100,v=>w8(D+4,v))],
  ["Dimmed brightness %",num(u8(D+5),0,50,v=>w8(D+5,v))],
+ ["Other dimmed brightness from",qt(14)],
+ ["until (same time = not used)",qt(15)],
+ ["Dimmed brightness % in these hours",d2],
  ["Night clock / screensaver brightness % (0 = off)",num(u8(D+12),0,30,v=>w8(D+12,v))],
  ["Screensaver",sel(saverOpts(),u8(D+13),v=>w8(D+13,v))],
  ["Rotation",sel([[1,"Landscape"],[3,"Landscape, flipped"]],u8(D+6),v=>w8(D+6,v))],
