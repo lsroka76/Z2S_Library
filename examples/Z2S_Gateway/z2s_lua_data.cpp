@@ -590,6 +590,17 @@ void newLib(lua_State* L, const luaL_Reg* funcs) {
 
 }  // namespace
 
+bool Z2S_luaJsonDecode(lua_State* L, const char* text, size_t len) {
+  const int top = lua_gettop(L);
+  Decoder   d   = {L, text, text + len, nullptr};
+  if (d.value(0)) {
+    d.space();
+    if (d.p == d.end) return true;
+  }
+  lua_settop(L, top);
+  return false;
+}
+
 void Z2S_luaPushStorage(lua_State* L, uint8_t bank) {
   luaL_checkstack(L, 2, nullptr);
   lua_createtable(L, 0, 3);
@@ -604,6 +615,7 @@ void Z2S_luaAddDataLibs(lua_State* L) {
   lua_setfield(L, -2, "json");
   newLib(L, STORAGE_FUNCS);
   lua_setfield(L, -2, "storage");
+  Z2S_luaAddSettings(L, 0);
 }
 
 #endif

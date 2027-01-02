@@ -46,6 +46,8 @@ const char* resText(Res r);
 struct Entry {
   bool     used;
   bool     damaged;          // the file can't be read
+  bool     settings;         // the text mentions z2s.settings (S3 only)
+  bool     tft;              // some of them are for the display
   uint32_t len;
   uint32_t fnv;
   char     name[NAME_CAP];

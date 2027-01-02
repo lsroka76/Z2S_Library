@@ -255,6 +255,8 @@ void tftBridgeExecute(const TftUiCommand& cmd) {
     case TFT_ACT_LUA_RUN:
     case TFT_ACT_LUA_MERGE:
     case TFT_ACT_LUA_STOP:
+    case TFT_ACT_LUA_FORM:
+    case TFT_ACT_LUA_FORM_SAVE:
       tftScriptsExecute(cmd.action, static_cast<uint8_t>(cmd.value));
       break;
     case TFT_ACT_TOGGLE:
@@ -389,7 +391,36 @@ bool tftScriptsRead(TftScripts& out) {
   return true;
 }
 const char* tftScriptsMessage() { const char* m = g_script_msg; g_script_msg = nullptr; return m; }
+// settings of a script: the real parser, the saved values in a string
+static LuaForm     g_form;
+static std::string g_form_text, g_form_json;
+static int         g_form_state = 0;              // 1 asked, 2 loaded, 3 put, 4 saved, 5 failed
+static bool        g_form_fails = false, g_form_slow = false;
+bool tftSettingsAsk(uint8_t slot) { if (g_form_state == 1 || g_form_state == 3) return false; g_form.slot = slot; g_form_state = 1; return true; }
+bool tftSettingsTake(LuaForm& out) { if (g_form_state != 2 || g_form_slow) return false; out = g_form; g_form_state = 0; return true; }
+bool tftSettingsPut(const LuaForm& f) { if (g_form_state == 1 || g_form_state == 3) return false; g_form = f; g_form_state = 3; return true; }
+void tftSettingsCancel() { g_form_state = 0; }
+TftFormSaved tftSettingsSaved() {
+  if (g_form_state < 4) return TFT_FORM_WAIT;
+  const bool ok = g_form_state == 4;
+  g_form_state = 0;
+  return ok ? TFT_FORM_SAVED : TFT_FORM_FAILED;
+}
+
 void tftScriptsExecute(uint8_t action, uint8_t slot) {
+  if (action == TFT_ACT_LUA_FORM) {
+    Z2S_luaFormParse(g_form_text.c_str(), g_form);
+    Z2S_luaFormValues(g_form, g_form_json.c_str());
+    g_form_state = 2;
+    return;
+  }
+  if (action == TFT_ACT_LUA_FORM_SAVE) {
+    static char out[4097];
+    if (!g_form_fails && Z2S_luaFormMerge(g_form, g_form_json.c_str(), out, sizeof(out))) g_form_json = out;
+    g_form_state = g_form_fails ? 5 : 4;
+    g_script_msg = g_form_fails ? "Not saved: no room in the gateway's file system" : "Saved, the script starts again";
+    return;
+  }
   const char* what = action == TFT_ACT_LUA_RUN ? "run" : action == TFT_ACT_LUA_MERGE ? "merge" : "stop";
   g_script_cmds += std::string(what) + " " + std::to_string(slot) + " ";
   int n = 0;
@@ -2602,6 +2633,8 @@ static int touchScreens(const char* dir) {
   return errors ? 1 : 0;
 }
 
+namespace tftui { bool settingsIsOpen(); }
+static bool settingsOpenNow() { return tftui::settingsIsOpen(); }
 static int scriptScreens(const char* dir) {
   int errors = 0;
   auto expect = [&](const char* what, bool ok) {
@@ -2645,6 +2678,55 @@ static int scriptScreens(const char* dir) {
   lv_mem_monitor_t m0, m1;
   for (int i = 0; i < 40; ++i) { tap(448, 53); run(200); if (i == 9) lv_mem_monitor(&m0); }
   lv_mem_monitor(&m1); expect("no memory left behind", m1.free_size + 512 >= m0.free_size);
+
+  // settings of a script
+  cmds();
+  g_scripts[0].settings = g_scripts[1].settings = true;
+  g_form_text = R"x(-- z2s.settings{ {id="no", type="switch", tft=true} }
+    local set = z2s.settings({
+      {id = "relay", type = "channel",  label = "Przekaźnik", tft = true},
+      {id = "temp",  type = "number", label = "Temperatura podczas urlopu", min = 5, max = 30, step = 0.5, default = 16, tft = true},
+      {id = "after", type = "number", label = "Temperatura po urlopie", min = 5, max = 30, optional = true, tft = true},
+      {id = "from",  type = "time",   label = "Początek nocy", default = "22:00", tft = true},
+      {id = "keep",  type = "switch", label = "Cofaj ręczne zmiany", default = true, tft = true},
+      {id = "power", type = "number", label = "Próg mocy pralki (W)", min = 0, max = 3000, tft = true},
+      {id = "web",   type = "number", default = 1},
+      {id = "offset", type = "number", label = "Korekta", step = 0.1, default = 0, tft = true},
+    }))x";
+  g_form_json = "{\"relay\":7,\"temp\":17.5,\"old\":[1,2],\"keep\":false}";
+  for (TftScript& x : g_scripts) x.current = x.slot == 1, x.merged = false;
+  run(1200); shot(dir, "settings_list");
+  g_form_slow = true;
+  tap(364, 96); run(400); shot(dir, "settings_wait");
+  expect("the gear opens the settings, nothing is started", settingsOpenNow() && cmds().empty());
+  g_form_slow = false; run(400); shot(dir, "settings");
+  const std::string before = g_form_json;
+  tap(440, 53); run(300); expect("Save without a change writes nothing", g_form_json == before);
+  tap(440, 96); tap(440, 96); tap(440, 96);           // 17.5 + 3 x 0.5
+  tap(440, 146);                                      // empty: starts at its minimum
+  tap(440, 196); tap(317, 196);                       // 22:01, 23:01
+  tap(420, 246); run(200); shot(dir, "settings_changed");
+  tap(32, 53); run(300); expect("Back asks first", settingsOpenNow());
+  tap(370, 53); run(300); shot(dir, "settings_page2");
+  tap(440, 96, 2600); run(200); shot(dir, "settings_held");
+  tap(320, 53); run(300);
+  g_form_fails = true; tap(440, 53); run(600); shot(dir, "settings_failed");
+  expect("not saved: the page stays, the values too", settingsOpenNow() && g_form_json == before);
+  g_form_fails = false; tap(440, 53); run(600); shot(dir, "settings_saved");
+  printf("  %s\n", g_form_json.c_str());
+  expect("saved: back in the list", !settingsOpenNow());
+  expect("changed values are stored, the others stay",
+         g_form_json.find("\"relay\":7") != std::string::npos && g_form_json.find("\"temp\":19,") != std::string::npos &&
+         g_form_json.find("\"old\":[1,2]") != std::string::npos && g_form_json.find("\"keep\":true") != std::string::npos &&
+         g_form_json.find("\"after\":5") != std::string::npos && g_form_json.find("\"from\":\"23:01\"") != std::string::npos &&
+         g_form_json.find("web") == std::string::npos && g_form_json.find("offset") == std::string::npos);
+  run(3000); tap(364, 96); run(600); tap(254, 146); run(200); shot(dir, "settings_cleared");
+  tap(32, 53); run(200); expect("an emptied field is a change too", settingsOpenNow()); tap(32, 53); run(400); expect("the second tap on Back leaves", !settingsOpenNow());
+  g_form_text = "z2s.settings{\n {id='a', type='number', default=60*5, tft=true} }";
+  run(3000); tap(364, 96); run(600); shot(dir, "settings_error");
+  nav(0); run(300); nav(4); run(300); expect("another view closes them", !settingsOpenNow());
+  for (int i = 0; i < 40; ++i) { tap(364, 96); run(500); tap(32, 53); run(200); if (i == 9) lv_mem_monitor(&m0); }
+  lv_mem_monitor(&m1); expect("no memory left behind by them", m1.free_size + 512 >= m0.free_size);
 
   // back to the main script
   TftReturnTimer t;

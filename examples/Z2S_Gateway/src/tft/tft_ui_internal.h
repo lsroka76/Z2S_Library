@@ -365,6 +365,13 @@ void luaTick1s();               // 1 s while VIEW_LUA is shown
 void luaGlobalPoll();           // 250 ms on every view
 void luaBadgeRefresh();         // 1 s on every view
 
+// Settings of a script, in place of the Scripts list (tft_ui_settings.cpp)
+bool settingsOpen(uint8_t slot, const char* name);   // false = busy
+bool settingsIsOpen();
+void settingsBuild(lv_obj_t* parent);
+bool settingsPoll();            // 250 ms while it is shown; true = build the view again
+void settingsClose();
+
 // ---------------------------------------------------------------------------
 // Animations (tft_ui_anim.cpp). Without them (switched off in the settings,
 // display dimmed or asleep) everything goes straight to its end state.

@@ -11,6 +11,8 @@
 #include <freertos/semphr.h>
 
 #include <z2s_little_fs.h>
+#include "z2s_lua_fields.h"
+#include "z2s_lua_settings.h"
 #include "z2s_lua_storage.h"
 
 namespace Z2S_LuaLib {
@@ -36,9 +38,11 @@ struct LibHeader {
   uint32_t text_len;
   uint32_t text_fnv;
   uint8_t  version;
-  uint8_t  reserved[3];
+  uint8_t  flags;                      // HAS_SETTINGS, HAS_TFT; 0 when older firmware saved it
+  uint8_t  reserved[2];
   char     name[NAME_CAP];
 };
+constexpr uint8_t HAS_SETTINGS = 0x01, HAS_TFT = 0x02;
 static_assert(sizeof(LibHeader) == 48, "LibHeader is stored in flash");
 
 struct ActiveRecord {
@@ -126,12 +130,26 @@ bool drop(const char* name) {
   return there > 0 && Z2S_deleteFile(name);
 }
 
-// The values a script stored (z2s.storage, S3 only) go with its place
+// The values a script stored (z2s.storage, S3 only) go with its place, and so do
+// its settings
 #if Z2S_LUA_LEAN
 void storageForget(uint8_t) {}
 void storageMove(uint8_t, uint8_t) {}
+void settingsCopy(uint8_t, uint8_t) {}
+uint8_t settingsFlags(const char*, size_t) { return 0; }
 #else
-void storageForget(uint8_t slot) { Z2S_LuaStorage::forget(slot); }
+void storageForget(uint8_t slot) {
+  Z2S_LuaStorage::forget(slot);
+  Z2S_LuaSettings::forget(slot);
+}
+void settingsCopy(uint8_t from, uint8_t to) { Z2S_LuaSettings::copy(from, to); }
+uint8_t settingsFlags(const char* text, size_t len) {
+  if (!Z2S_LuaSettings::mentionedIn(text, len)) return 0;
+#if defined(USE_TFT_DISPLAY)
+  if (Z2S_luaHasDisplayFields(text)) return HAS_SETTINGS | HAS_TFT;
+#endif
+  return HAS_SETTINGS;
+}
 void storageMove(uint8_t from, uint8_t to) { Z2S_LuaStorage::move(from, to); }
 #endif
 
@@ -225,12 +243,15 @@ struct Impl {
     h.version  = 1;
     h.text_len = len;
     h.text_fnv = fnv1a(text, len);
+    h.flags    = settingsFlags(text, len);
     snprintf(h.name, sizeof(h.name), "%s", name);
     const Z2S_FsPart parts[] = {{&h, sizeof(h)}, {text, len}};
     if (!Z2S_saveFilePartsWithCRC(SlotFile(slot).name, parts, 2)) return Res::IO_ERROR;
     Entry& e  = at(slot);
     e.used    = true;
     e.damaged = false;
+    e.settings = h.flags & HAS_SETTINGS;
+    e.tft      = h.flags & HAS_TFT;
     e.len     = len;
     e.fnv     = h.text_fnv;
     memcpy(e.name, h.name, sizeof(e.name));
@@ -406,6 +427,8 @@ struct Impl {
         h.name[NAME_CAP - 1] = '\0';
         e.len = h.text_len;
         e.fnv = h.text_fnv;
+        e.settings = h.flags & HAS_SETTINGS;
+        e.tft = h.flags & HAS_TFT;
         memcpy(e.name, h.name, sizeof(e.name));
       } else {
         e.damaged = true;   // shown in the list, can be deleted
@@ -582,6 +605,7 @@ void begin(size_t max_script_bytes) {
   uint32_t used_slots = 0;
   for (uint8_t i = 1; i <= SLOTS; ++i) if (at(i).used) used_slots |= 1UL << i;
   Z2S_LuaStorage::begin(used_slots, s->run.exists, s->run.slot);
+  Z2S_LuaSettings::begin(used_slots);
 #endif
   bool empty = true;
   for (const Entry& e : s->slots) empty = empty && !e.used;
@@ -628,7 +652,8 @@ Res save(uint8_t slot, const char* text, size_t len) {
   if (!valid(slot) || !at(slot).used) return Res::NOT_FOUND;
   if (!text || len == 0 || len > s->max_script) return Res::BAD_SIZE;
   const Entry old = at(slot);
-  if (!old.damaged && old.len == len && old.fnv == fnv1a(text, len)) {
+  if (!old.damaged && old.len == len && old.fnv == fnv1a(text, len) &&
+      (old.settings ? HAS_SETTINGS : 0) + (old.tft ? HAS_TFT : 0) == settingsFlags(text, len)) {
     return Res::OK;                                   // nothing changed
   }
   Res r = Impl::roomFor(len, old.len, !old.damaged);
@@ -669,6 +694,7 @@ Res copy(uint8_t slot, const char* name, uint8_t& new_slot) {
   Res r = slot == 0 ? Impl::loadFile(RUNNING_FILE, 0, t) : Impl::loadSlot(slot, t);
   if (r != Res::OK) return r;
   r = Impl::add(name, t.c_str(), t.size(), new_slot);
+  if (r == Res::OK && slot) settingsCopy(slot, new_slot);
   if (r == Res::OK && slot == 0 && s->run.slot == 0) {
     if (s->merged_n) Impl::writeMerged(new_slot, 0);
     s->run.slot = new_slot;                           // now it is in the library

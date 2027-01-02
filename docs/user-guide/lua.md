@@ -59,8 +59,9 @@ Each script has these buttons:
 - `Merge & Run` (from 1.9.91): starts this script next to the running one. You see it while a script is running. On merged scripts the buttons are `Restart all` and `Unmerge & Stop`.
 - `Edit`: opens the script in the editor below the list. Clicking into an empty editor opens the running script.
 - `Rename`, `Copy`: names have up to 31 bytes; letters such as `ą` or `ż` take 2.
+- `Settings` (S3, from 1.9.100): opens the form of a script that has [settings](lua-api.md#script-settings): its channels, temperatures, times. `Save settings` starts a running script again with the new values, unless the script can take them over while it runs. You see the button only on scripts with such a form.
 - `Clear data` (S3): deletes the values the script stored with [`z2s.storage`](lua-api.md#stored-values). You see it only when there are some.
-- `Delete`: deletes the script, with its stored values, after a question. Deleting a running script also stops it; scripts merged with it go on.
+- `Delete`: deletes the script, with its settings and stored values, after a question. Deleting a running script also stops it; scripts merged with it go on.
 
 Below the editor:
 
@@ -97,7 +98,20 @@ From firmware 1.9.93, on a gateway with the TFT display. Tap `Lua` at the bottom
 - `Merge & Run` starts a script next to the running ones, and `Stop` takes it out again. Use this for a game or a page you want to see for a while: your main script goes on.
 - `Run` stops what is running and starts this script alone, so it asks for a second tap.
 
+- The gear (from 1.9.100) opens the [settings](#settings-on-the-tft-display) of a script. You see it only on scripts that have some for the display.
+
 Adding, editing and deleting scripts stays in the web GUI.
+
+#### Settings on the TFT display
+
+From firmware 1.9.100. A script can offer some of its [settings](lua-api.md#script-settings) on the display: numbers, switches and times with `tft = true`. Tap the gear next to the script in the `Scripts` list.
+
+- `-` and `+` change a number by one step. Hold the button to go faster. A time has its own buttons for the hour and for the minutes.
+- `x` empties a field that may stay empty.
+- Changed fields are blue. Nothing happens until you tap `Save`. Then a running script gets the new values, or starts again with them, as after `Save settings` in the web GUI.
+- The arrow at the top left goes back to the list. With unsaved changes it asks for a second tap.
+
+Channels and texts are chosen in the web GUI, `Lua` tab.
 
 **Back to the main script by itself.** Below the list in the `Lua Scripts` panel, choose the `Main script` and after how many minutes it starts again (1 to 1440, 0 = never), then click `Save`. When other scripts run without it, the gateway waits until nobody has touched the display for that long, and then starts the main script alone.
 
@@ -121,6 +135,7 @@ From firmware 1.9.91. Start one script with `Run`, then click `Merge & Run` on t
 - **Errors** in a handler of one script don't stop the handlers of the others. Safe mode, `Stop VM` and the heap guard of a C6 stop all of them.
 - **`Save & Run`** on a merged script starts all of them again, with the new version.
 - **Shared limits:** all scripts together have the event subscriptions, timers, HTTP requests and waiting events of one engine, and its memory. The size limit of a script applies to each one. A time limit applies to one event, with the handlers of all scripts for it.
+- **Settings** belong to one script each. `Save settings` on a merged script starts all of them again, unless that script takes new values over while it runs.
 - **`z2s.storage`** and the **pages of the TFT** belong to one script each: see [Stored values](lua-api.md#stored-values) and [Pages on the TFT display](lua-api.md#pages-on-the-tft-display).
 - Older firmware runs only the first script of the set.
 

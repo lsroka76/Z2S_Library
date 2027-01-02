@@ -14,6 +14,8 @@
 #include "z2s_lua_link.h"
 #include "z2s_lua_tft.h"
 #include "z2s_lua_timers.h"
+#include "z2s_lua_scripts.h"
+#include "z2s_lua_settings.h"
 #if defined(USE_TFT_DISPLAY)
 #include "src/tft/tft_driver.h"
 #include "src/tft/tft_icons.h"
@@ -143,6 +145,156 @@ static bool running() { return E()._state == Z2S_LuaState::RUNNING; }
 static int scripts() { Z2S_LuaStatus st{}; E().getStatus(st); return st.scripts; }
 static bool note(const char* text) { return Str(E()._set_note).find(text) != Str::npos; }
 static bool cached(uint8_t id) { return g_files.count(DIR + Lib::CacheFile(id).name) != 0; }
+
+#if !Z2S_LUA_LEAN
+// the Save button of the form
+static Z2S_LuaScripts::Applied form(uint8_t id, const Str& json) {
+  CHECK(!Z2S_LuaSettings::save(id, json.data(), json.size()));
+  const auto r = Z2S_LuaScripts::settingsSaved(id);
+  work();
+  return r;
+}
+static bool error(const char* text) {
+  return E()._state == Z2S_LuaState::ERROR && Str(E()._last_error).find(text) != Str::npos;
+}
+
+static void settingsTests() {
+  using Z2S_LuaScripts::Applied;
+  namespace Set = Z2S_LuaSettings;
+  CHECK(Lib::deleteRunning());
+  const Str fields = R"(
+    local cfg = z2s.settings{
+      { id="relay", type="channel", label="Holiday relay" },
+      { id="rooms", type="channels", label="Thermostats", kind="thermostat" },
+      { id="temp", type="number", label="Temperature", min=5, max=30, default=16, tft=true },
+      { id="keep", type="switch", default=true },
+      { id="name", type="text" },
+      { id="from", type="time", default="22:00" },
+      { id="lamp", type="channel", optional=true },
+    }
+    local function show() z2s.t(NAME .. cfg.relay .. "/" .. table.concat(cfg.rooms, "+") .. "/" .. cfg.temp .. "/" ..
+      tostring(cfg.keep) .. "/" .. cfg.name .. "/" .. cfg.from .. "/" .. tostring(cfg.lamp)) end
+    show()
+    z2s.on(5, "turn_on", show)
+  )";
+  const Str live = "z2s.on_setting(function(id, v) z2s.t(id .. '=' .. (type(v) == 'table' and #v or tostring(v)) .. "
+                   "(' ' .. tostring(v == cfg[id])):sub(1, 2)) if id == 'temp' and v == 9 then error('nine') end end)";
+  const uint8_t a = put("Form", "NAME = 'f' " + fields);
+  Str l = fields;
+  l.replace(l.find("local cfg"), 9, "cfg");
+  const uint8_t b = put("Live", "NAME = 'l' " + l + live);
+  Lib::Entry e;
+  CHECK(Lib::entry(a, e) && e.settings);
+#if defined(USE_TFT_DISPLAY)
+  CHECK(e.tft);                                 // "temp" is for the display
+  const uint8_t w = put("Web only", "z2s.settings{ {id='a', type='number', default=1} } z2s.tft_page(1, {})");
+  CHECK(Lib::entry(w, e) && e.settings && !e.tft && Lib::remove(w) == Res::OK);
+#endif
+
+  // nothing chosen yet: the script says what is missing
+  log();
+  run(a);
+  CHECK(error("click Settings and set: Holiday relay, Thermostats") && log().empty() && g_watches.empty());
+  // saving starts it
+  CHECK(form(a, R"({"relay":3,"rooms":[],"temp":16})") == Applied::RESTARTED && error("set: Thermostats"));
+  CHECK(form(a, R"({"relay":3,"rooms":[7,8],"temp":21.5,"keep":false,"name":"\u017c","from":"06:30","lamp":0})")
+        == Applied::RESTARTED);
+  CHECK(running() && log() == "f3/7+8/21.5/false/\u017c/06:30/0 ");
+  // without on_setting: a restart
+  CHECK(form(a, R"({"relay":3,"rooms":[7]})") == Applied::RESTARTED);
+  CHECK(log() == "f3/7/16/true//22:00/nil ");
+
+  // values that don't fit (any more), and a damaged file: the defaults
+  CHECK(form(a, R"({"relay":3,"rooms":[7],"temp":31,"keep":1,"from":"24:00","lamp":"x","old":5})") == Applied::RESTARTED);
+  CHECK(log() == "f3/7/16/true//22:00/nil " && console().find("temp: the saved value doesn't fit") != Str::npos);
+  CHECK(form(a, R"({"relay":254,"rooms":[7,"8"]})") == Applied::RESTARTED && error("set: Holiday relay, Thermostats"));
+  CHECK(form(a, R"([1,2])") == Applied::RESTARTED && error("set: Holiday relay"));
+  CHECK(form(a, R"({"relay":3)") == Applied::RESTARTED && error("set: Holiday relay"));
+  g_files[DIR + "lua_cf_0" + std::to_string(a) + ".z2s"].back() ^= 1;
+  run(a);
+  CHECK(error("set: Holiday relay"));
+
+  // the script's text changes: the values stay
+  form(a, R"({"relay":3,"rooms":[7],"temp":20})");
+  log();
+  edit(a, "NAME = 'F' " + fields);
+  run(a);
+  CHECK(log() == "F3/7/20/true//22:00/nil ");
+
+  // two scripts, each with its own; one gets new values while both run
+  CHECK(form(b, R"({"relay":4,"rooms":[9],"temp":20})") == Applied::NOT_RUNNING);
+  merge(b);
+  CHECK(running() && scripts() == 2 && log() == "l4/9/20/true//22:00/nil ");
+  CHECK(Set::live(b) && !Set::live(a) && Set::used(a));
+  CHECK(form(b, R"({"relay":4,"rooms":[9,10],"temp":22,"lamp":1})") == Applied::LIVE);
+  CHECK(log() == "rooms=2 t temp=22 t lamp=1 t ");
+  event(5);
+  CHECK(log() == "F3/7/20/true//22:00/nil l4/9+10/22/true//22:00/1 ");
+  CHECK(form(b, R"({"relay":4,"rooms":[9,10],"temp":22,"lamp":1})") == Applied::LIVE && log().empty());
+  // an error in the handler does not stop the next one; empty required fields stay
+  CHECK(form(b, R"({"rooms":[],"temp":9})") == Applied::LIVE);
+  CHECK(log() == "temp=9 t lamp=nil t " && console().find("[ERR on_setting] Live:") != Str::npos && running());
+  // the other one has no handler: both start again
+  form(b, R"({"relay":4,"rooms":[9]})");
+  log();
+  CHECK(form(a, R"({"relay":5,"rooms":[7]})") == Applied::RESTARTED);
+  CHECK(log() == "F5/7/16/true//22:00/nil l4/9/16/true//22:00/nil ");
+  // a newer text is saved but the older one runs: its fields may be different
+  edit(b, "NAME = 'L' " + l + live);
+  CHECK(form(b, R"({"relay":6,"rooms":[9]})") == Applied::RESTARTED);
+  CHECK(log() == "F5/7/16/true//22:00/nil L6/9/16/true//22:00/nil ");
+  // a merged script with something missing is taken out, the others go on
+  unmerge(b);
+  form(b, "{}");
+  log();
+  merge(b);
+  CHECK(running() && scripts() == 1 && note("Live: click Settings and set: Holiday relay") && !Lib::isMerged(b));
+  // stopped by the user: stays stopped
+  CHECK(E().stopVM()); work();
+  CHECK(form(a, R"({"relay":5,"rooms":[7]})") == Applied::NOT_RUNNING && !running());
+
+  // a copy takes the settings along, a new script in the same place has none
+  uint8_t copy = 0;
+  CHECK(Lib::copy(a, "Copy", copy) == Res::OK);
+  log();
+  run(copy);
+  CHECK(log() == "F5/7/16/true//22:00/nil ");
+  run(b);
+  CHECK(Lib::remove(copy) == Res::OK);
+  CHECK(put("New", "NAME = 'n' " + fields) == copy);
+  run(copy);
+  CHECK(error("set: Holiday relay"));
+  CHECK(Lib::remove(b) == Res::OK);
+
+  // what the author can get wrong
+  const struct { const char* code; const char* err; } BAD[] = {
+    {"z2s.settings{{id='1x', type='text'}}", "New:1: settings: field 1: id must be"},
+    {"z2s.settings{{id='x', type='colour'}}", "New:1: settings: x: unknown type 'colour'"},
+    {"z2s.settings{{id='x'}}", "x: unknown type '?'"},
+    {"z2s.settings{{id='x', type='number', max=5, default=6}}", "x: the default doesn't fit"},
+    {"z2s.settings{{id='x', type='number', max='5'}}", "x: max must be a number"},
+    {"z2s.settings{{id='x', type='text'}, {id='x', type='text'}}", "id 'x' is used twice"},
+    {"z2s.settings{'x'}", "field 1 is not a table"},
+    {"z2s.settings{}", "1 to 32 fields"},
+    {"z2s.settings()", "table expected"},
+    {"local f = {{id='x', type='text'}} z2s.settings(f) z2s.settings(f)", "call it only once"},
+    {"z2s.on_setting(5)", "function expected"},
+  };
+  for (const auto& t : BAD) {
+    edit(copy, t.code);
+    run(copy);
+    CHECK(error(t.err));
+  }
+  edit(copy, "local c = z2s.settings{{id='n', type='number'}, {id='w', type='channels', default={4, 5}}} z2s.t(c.n .. #c.w)");
+  log();
+  run(copy);
+  CHECK(error("set: n"));
+  form(copy, R"({"n":-2})");
+  CHECK(log() == "-22 ");
+  CHECK(Lib::deleteRunning() && Lib::remove(copy) == Res::OK && Lib::remove(a) == Res::OK);
+  for (const auto& f : g_files) CHECK(f.first.find("lua_cf_") == Str::npos);
+}
+#endif
 
 static void tests() {
   saveMutex = &s_fs_mtx;
@@ -320,6 +472,8 @@ static void tests() {
   log();
   run(s1);
   CHECK(log() == "s5 s6 ");
+
+  settingsTests();
 
 #if defined(USE_TFT_DISPLAY)
   // a page belongs to the script that filled it, and its taps too

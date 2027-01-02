@@ -306,7 +306,7 @@ void buildHeaderLine(RowWriter &w, uint8_t line, bool &more) {
         w.raw(name);
       }
 #if !Z2S_LUA_LEAN
-      w.raw(", storage.get, storage.set, storage.save, json.decode, json.encode, json.array");
+      w.raw(", settings, on_setting, storage.get, storage.set, storage.save, json.decode, json.encode, json.array");
 #endif
       w.raw("; from the prelude: on, window, at; constant z2s.GATEWAY");
 #else

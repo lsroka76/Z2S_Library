@@ -13,6 +13,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "tft_config.h"
+#include "../../z2s_lua_fields.h"
 
 // When to go back to the main script. Plain numbers, tested in the simulator.
 // The time starts again with every touch and whenever other scripts run.
@@ -53,6 +54,7 @@ struct TftScript {
   bool     failed;          // of a set: this one doesn't run
   bool     damaged;
   bool     main;
+  bool     settings;        // some of its settings are for the display
   uint32_t size;
   char     name[32];
 };
@@ -69,6 +71,19 @@ struct TftScripts {
 bool tftScriptsRead(TftScripts& out);
 // What became of the last command, once; nullptr = nothing new
 const char* tftScriptsMessage();
+
+// Settings of a script (fields with tft = true of its z2s.settings). One form at
+// a time goes back and forth; loopTask reads and writes the files.
+//   Ask, then send TFT_ACT_LUA_FORM; Take is true once the fields are there.
+//   Put, then send TFT_ACT_LUA_FORM_SAVE; Saved tells the end, the text comes
+//   from tftScriptsMessage().
+// false = loopTask is still busy with the one before. Cancel: nothing was sent.
+enum TftFormSaved : uint8_t { TFT_FORM_WAIT = 0, TFT_FORM_SAVED, TFT_FORM_FAILED };
+bool tftSettingsAsk(uint8_t slot);
+bool tftSettingsTake(LuaForm& out);
+bool tftSettingsPut(const LuaForm& form);
+void tftSettingsCancel();
+TftFormSaved tftSettingsSaved();
 
 // --- loopTask ---------------------------------------------------------------
 void tftScriptsBegin();

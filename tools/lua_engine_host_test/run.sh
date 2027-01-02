@@ -1,6 +1,6 @@
 #!/bin/sh
 # Host test for the Lua engine with several scripts (Merge & Run): the real
-# engine, script library, file system code, prelude, timers and storage; the
+# engine, script library, file system code, prelude, timers, storage and settings; the
 # rest of the gateway is replaced by the test. S3 and C6 (lean) variants.
 # M32=1: also with 32-bit pointers (needs g++-multilib), as on the gateway.
 set -e
@@ -19,6 +19,7 @@ one() {   # lean, more flags, KB of the lean arena
   ${CC:-gcc} $F -w -c "$R/src/Z2S_Lua_Unity.c" -o "$O/lua.o" &
   for f in "$HERE/test_lua_engine.cpp" "$G/z2s_lua_engine.cpp" "$G/z2s_lua_library.cpp" \
            "$G/z2s_lua_storage.cpp" "$G/z2s_lua_data.cpp" "$G/z2s_lua_timers.cpp" \
+           "$G/z2s_lua_settings.cpp" "$G/z2s_lua_settings_api.cpp" "$G/z2s_lua_fields.cpp" "$G/z2s_lua_scripts.cpp" \
            "$G/z2s_lua_tft.cpp" "$G/src/tft/tft_pages.cpp" "$R/src/z2s_little_fs.cpp"; do
     ${CXX:-g++} -std=gnu++17 $F -w -c "$f" -o "$O/$(basename "$f").o" &
   done

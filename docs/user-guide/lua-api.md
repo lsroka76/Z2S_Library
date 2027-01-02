@@ -39,6 +39,7 @@ Everything the gateway adds to Lua lives in the `z2s` table. Channel numbers (`c
 | [`z2s.http(request [, callback])`](#http-requests) | request id, or `nil, error` |
 | [`z2s.urlencode(text)`](#http-requests) | string |
 | [`z2s.storage.get(key [, default])`, `z2s.storage.set(key, value)`, `z2s.storage.save()`](#stored-values) (S3) | value; `true`, or `false, error`; `true` |
+| [`z2s.settings({...})`, `z2s.on_setting(fn)`](#script-settings) (S3) | table with the values; — |
 | [`z2s.json.decode(text)`, `z2s.json.encode(value)`, `z2s.json.array([table])`](#json) (S3) | value, or `nil, error`; text, or `nil, error`; table |
 | [`z2s.send(to, name, value [, callback])`](#messages-between-gateways) | `true`, or `nil, error` |
 | [`z2s.send_fast(to, name, value)`](#fast-messages) | `true`, or `nil, error` |
@@ -886,6 +887,76 @@ end)
 - The values are not encrypted, so don't store passwords in them. For keys and tokens use [this](#keys-and-tokens-outside-the-script).
 
 On a C6 `z2s.storage` and `z2s.json` are `nil`. A script for both can check with `if z2s.storage then`.
+
+## Script settings
+
+```lua
+z2s.settings({ {id = ..., type = ..., label = ..., ...}, ... }) -> table with the values
+z2s.on_setting(function(id, value) ... end)
+```
+
+A script can have a form in the `Lua` tab. Whoever uses it picks the channels and temperatures there and doesn't edit the code. S3 only, from firmware 1.9.100.
+
+```lua
+local set = z2s.settings({
+  {id = "relay",       type = "channel",  label = "Holiday mode relay", kind = "relay"},
+  {id = "thermostats", type = "channels", label = "Thermostats", kind = "thermostat"},
+  {id = "temp",        type = "number",   label = "Temperature (°C)", min = 5, max = 30, step = 0.5, default = 16, tft = true},
+  {id = "from",        type = "time",     label = "Start at", default = "22:00"},
+  {id = "keep",        type = "switch",   label = "Undo manual changes", default = true},
+})
+
+z2s.on(set.relay, "on", function()
+  for _, ch in ipairs(set.thermostats) do
+    z2s.action(ch, "manual")
+    z2s.set_setpoint(ch, set.temp)
+  end
+end)
+```
+
+Save the script in the library, click `Settings` next to it, fill in the form and click `Save settings`. Then click `Run`.
+
+| Type | In the form | Value in the script | Empty field without a `default` |
+| --- | --- | --- | --- |
+| `"channel"` | One channel from a list | channel number | The script doesn't start |
+| `"channels"` | Several channels to tick, up to 64 | list of channel numbers | The script doesn't start |
+| `"number"` | A number | number | The script doesn't start |
+| `"time"` | A time of day | text `"HH:MM"`, as for `z2s.at` | The script doesn't start |
+| `"switch"` | A tick box | `true` or `false` | `false` |
+| `"text"` | A line of text, up to 128 bytes | text | `""` |
+
+Every field needs an `id` (1 to 24 letters, digits or `_`, not starting with a digit) and a `type`. The rest is optional:
+
+- `label`: the text in the form. Without it the form shows the `id`.
+- `default`: the value until the user saves another one.
+- `min`, `max`, `step`: for numbers.
+- `kind`: shows only some channels, one name or a list such as `{"light", "dimmer"}`. The names are `relay`, `light`, `valve`, `sensor`, `thermometer`, `humidity`, `pressure`, `measurement`, `dimmer`, `rgb`, `shutter`, `thermostat` and `energy`. It only filters the list of the form.
+- `optional = true`: the field may stay empty. The value is then `nil`, or an empty list for `"channels"`.
+- `tft = true`: the field is also on the [TFT display](lua.md#settings-on-the-tft-display), for the types `number`, `switch` and `time`. Other types are only in the web form.
+
+**Rules:**
+
+- **Write plain values in the list**: texts, numbers, `true`, `false` and lists. The form is made from the saved text of the script, without running it, so variables and calculations don't work there. The form then shows the line with the mistake.
+- Call `z2s.settings` once, near the top of the script, with 1 to 32 fields.
+- **If something required is missing**, the script stops and the list shows what to set, for example `click Settings and set: Holiday mode relay`.
+- **The values are kept apart from the code.** Paste a newer version of the script over the old one and they stay. A new field starts with its `default`. A value that no longer fits, for example above a new `max`, is replaced by the `default`, with a line in the console.
+- Each script has its own values, also when several run together. A copy of a script takes its values along. Deleting the script deletes them.
+- The values are not encrypted. For keys and tokens use [this](#keys-and-tokens-outside-the-script).
+- Only a script in the library has a form.
+
+**Changes while the script runs.** Without `z2s.on_setting`, `Save settings` starts the script again, and with it all scripts merged with it. With `z2s.on_setting` the script goes on: the table from `z2s.settings` gets all new values first, and then the function runs once for each one that changed.
+
+```lua
+z2s.on_setting(function(id, value)
+  if id == "temp" and z2s.get(set.relay) then
+    for _, ch in ipairs(set.thermostats) do z2s.set_setpoint(ch, value) end
+  end
+end)
+```
+
+Rules made with `z2s.on(set.relay, ...)` or `z2s.at(set.from, ...)` keep the channel or time they started with. If your script has such rules for a field, leave `z2s.on_setting` out. If you have changed the script in the library since it started, `Save settings` starts the new version.
+
+On a C6 `z2s.settings` is `nil`. A script for both can check with `if z2s.settings then`.
 
 ## JSON
 

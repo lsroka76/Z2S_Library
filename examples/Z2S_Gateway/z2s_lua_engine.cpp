@@ -26,6 +26,7 @@
 #include "z2s_lua_http.h"
 #include "z2s_secrets.h"
 #include "z2s_lua_link.h"
+#include "z2s_lua_settings.h"
 #include "z2s_lua_storage.h"
 #include "z2s_lua_tft.h"
 #include "z2s_lua_timers.h"
@@ -1096,6 +1097,19 @@ bool Z2S_LuaEngine::startMerged(uint8_t slot) {
   return sendControlMsg(msg, /*to_front=*/false);
 }
 
+bool Z2S_LuaEngine::settingsChanged(uint8_t slot) {
+#if Z2S_LUA_LEAN
+  (void)slot;
+  return false;
+#else
+  if (!_started || !_msg_queue || _worker_stopped) return false;
+  WorkerMsg msg{};
+  msg.type = MsgType::SETTINGS;
+  msg.slot = slot;
+  return xQueueSend(_msg_queue, &msg, pdMS_TO_TICKS(100)) == pdTRUE;
+#endif
+}
+
 bool Z2S_LuaEngine::startedText(uint8_t slot, uint32_t& len, uint32_t& fnv) {
   bool found = false;
   taskENTER_CRITICAL(&_stats_mux);
@@ -1660,6 +1674,11 @@ void Z2S_LuaEngine::workerLoop() {
         publishHeapSnapshot();
         break;
 
+      case MsgType::SETTINGS:
+        handleSettings(msg.slot);
+        publishHeapSnapshot();
+        break;
+
       case MsgType::STOP_VM:
         handleStopVM();
         publishHeapSnapshot();
@@ -1725,6 +1744,7 @@ void Z2S_LuaEngine::closeVM(bool keep_arena) {
     Z2S_luaTftVmClosed();      // the TFT keeps the pages but takes no more taps
 #if !Z2S_LUA_LEAN
     Z2S_LuaStorage::close();   // writes what z2s.storage has not saved yet
+    Z2S_LuaSettings::unbind();
 #endif
   }
   for (uint8_t i = 0; i < _set_n; ++i) if (_set[i].state == RUNS) setState(i, IDLE);
@@ -2337,9 +2357,10 @@ int startThunk(lua_State* L) {
     lua_setfield(L, 3, "_G");
 
 #if !Z2S_LUA_LEAN
-    if (c->idx) {                            // z2s with its own storage and TFT pages
-      lua_createtable(L, 0, 8);
+    if (c->idx) {                            // z2s with its own storage, settings and TFT pages
+      lua_createtable(L, 0, 10);
       Z2S_luaTftAddOwned(L, c->idx);
+      Z2S_luaAddSettings(L, c->idx);
       Z2S_luaPushStorage(L, c->idx);
       lua_setfield(L, -2, "storage");
       lua_createtable(L, 0, 1);
@@ -2580,6 +2601,18 @@ void Z2S_LuaEngine::handleMerge(uint8_t slot) {
 #endif
 }
 
+void Z2S_LuaEngine::handleSettings(uint8_t slot) {
+#if Z2S_LUA_LEAN
+  (void)slot;
+#else
+  if (!_lua || _state != Z2S_LuaState::RUNNING || _ctx.force_abort) return;
+  const int bank = Z2S_LuaSettings::bankOf(slot);
+  if (bank < 0) return;                                // a start since then has read them
+  uint8_t arg = static_cast<uint8_t>(bank);
+  runProtected(Z2S_luaSettingsChanged, &arg, "settings");
+#endif
+}
+
 #if Z2S_LUA_LEAN
 // Compiles each script that has no up-to-date bytecode, alone in an empty VM,
 // and writes its cache. The parser's temporary blocks would otherwise add to
@@ -2767,6 +2800,7 @@ Z2S_LuaEngine::Load Z2S_LuaEngine::loadScript(uint8_t i) {
       known = Z2S_LuaLib::running(run) && run.exists && run.slot == _set[0].slot &&
               run.len == _src_len && run.fnv == _src_fnv;
     }
+    Z2S_LuaSettings::bind(i, known ? _set[i].slot : Z2S_LuaSettings::NO_SLOT);
     if (!known || !Z2S_LuaStorage::open(_set[i].slot, i)) {
       static constexpr char kMsg[] =
           "[LUA] z2s.storage: the stored values can't be read now, reload the script\n";
