@@ -519,7 +519,8 @@ z2s.tft_set(1, "logo", {src = "photo"})   -- another picture, false = none
 
 - The picture is centred in the block, and made smaller when it doesn't fit, never bigger. It looks best at the size of the block: one cell is 110 × 51 pixels, 2 × 2 cells 228 × 110, the whole page 464 × 228.
 - Transparent areas stay transparent. Without `title` and `sub` the block has no panel around it.
-- Up to 8 pictures, 1 MB together; 2.5 MB on a board with 16 MB of flash (from firmware 1.9.99), enough for 8 full-screen ones. A pixel takes 2 bytes, or 3 with transparency: 100 × 100 is 20 or 30 KB, a full screen (480 × 320) 300 KB. On a board with 2 MB of PSRAM, large pictures may not fit in memory; the editor shows the current limit.
+- Up to 16 pictures (8 before firmware 1.9.99), 1 MB of flash together, or 2.5 MB on a board with 16 MB of flash. The browser compresses them without loss: a full-screen floor plan (480 × 320) takes about 80–130 KB, a photo more. Pictures stored by older firmware have a `Compress` button in the editor.
+- While it is loaded, a picture takes 2 bytes of memory (PSRAM) per pixel, or 3 with transparency, compressed or not: 100 × 100 is 20 or 30 KB, a full screen 300 KB. When memory runs short, the gateway unloads the pictures used longest ago and loads them again when they are shown. On a board with 2 MB of PSRAM, large pictures may not fit in memory; the editor shows the current limit.
 - If there is no picture of that name, the block says so. The script goes on, and the picture appears once you upload it.
 
 The same pictures work as a **screensaver**: choose one under **Display** > **Screensaver** in the TFT editor. It wanders slowly over the black screen instead of the night clock. The night clock brightness (3 % by default) applies to it too; 10–20 % suits most logos.

@@ -26,6 +26,7 @@
 #include "tft_pages.h"
 #include "tft_images.h"
 #include "sim_lua.h"
+#include <zlib.h>
 #include "tft_remote.h"
 #include "tft_scenes.h"
 #include "tft_scripts.h"
@@ -1399,10 +1400,11 @@ static int weatherScreens(const char* dir, bool frames) {
 extern size_t g_sim_img_ram;          // tft_images.cpp: free PSRAM and LittleFS
 extern size_t g_sim_img_fs;
 extern size_t g_sim_img_fs_total;
+extern int    g_sim_img_low;
 
 // A test picture as the browser sends it: a ring with a bar, on nothing
 // (alpha) or on a colour gradient
-static const char* upload(const char* name, int w, int h, bool alpha) {
+static const char* upload(const char* name, int w, int h, bool alpha, int packed = 0) {   // 1 = compressed, 2 = and damaged, 3 = and cut
   TftImageInfo i;
   snprintf(i.name, sizeof(i.name), "%s", name);
   i.w = w; i.h = h; i.alpha = alpha;
@@ -1422,6 +1424,17 @@ static const char* upload(const char* name, int w, int h, bool alpha) {
       memcpy(px + (y * w + x) * 2, &p, 2);
       if (alpha) px[w * h * 2 + y * w + x] = static_cast<uint8_t>(a * 255);
     }
+  }
+  if (packed) {
+    uLongf n = compressBound(i.bytes());
+    uint8_t* z = tftImageAlloc(n);
+    compress2(z, &n, px, i.bytes(), 6);
+    if (packed == 2) memset(z + n / 2, 0xFF, n - n / 2);   // the CRC of the file is fine
+    if (packed == 3) { n /= 2; }
+    tftImageFree(px);
+    px = z;
+    i.packed = n;
+    if (const char* e = tftImageCheck(i)) { tftImageFree(px); return e; }
   }
   const char* e = tftImageSubmit(i, px);
   if (e) tftImageFree(px);
@@ -1718,7 +1731,7 @@ static int imageScreens(const char* dir) {
     all &= tftImageFind(name) == i;
   }
   expect("eight full-screen pictures", all);
-  refused("a ninth", upload("full9", 10, 10, false));
+  refused("a ninth", upload("full9", 480, 320, false));
   expect("replaced by a transparent one", !upload("full8", 480, 320, true)); run(1500);
   refused("over 2.5 MB in total", upload("full7", 480, 320, true));
   g_sim_img_fs = 700 * 1024;
@@ -1726,6 +1739,59 @@ static int imageScreens(const char* dir) {
   tftImagesStatus(st);
   expect("not stored: less than 512 KB would stay free", !st.busy && st.error[0]);
   g_sim_img_fs = 3000 * 1024;
+
+  // ---- compressed --------------------------------------------------------
+  auto load = [&](const char* name, TftImagePtr& out) {
+    TftImageState s = TFT_IMG_LOADING;
+    for (int i = 0; i < 40 && s == TFT_IMG_LOADING; ++i) { s = tftImageGet(tftImageFind(name), out); run(50); }
+    return s;
+  };
+  TftImagePtr p0, p1;
+  expect("the same picture uncompressed", load("full1", p0) == TFT_IMG_READY);
+  expect("replaced by a compressed one", !upload("full1", 480, 320, false, 1)); run(1500);
+  TftImageInfo zi;
+  tftImageInfo(1, zi);
+  printf("  480 x 320: %u of %u bytes\n", (unsigned)zi.packed, (unsigned)zi.bytes());
+  expect("loaded", load("full1", p1) == TFT_IMG_READY && p1 != p0);
+  expect("pixel for pixel the same", p0 && p1 && !memcmp(p0->px, p1->px, zi.bytes()));
+  p0.reset(); p1.reset();
+  tftImagesBegin(); run(100);
+  TftImageInfo zj;
+  expect("found again after a restart", tftImageInfo(1, zj) && zj.packed == zi.packed);
+  for (uint8_t i = 1; i <= TFT_IMAGES_MAX; ++i) { tftImageDelete(i); run(100); }
+  all = true;
+  for (int i = 1; i <= TFT_IMAGES_MAX; ++i) {
+    char name[8];
+    snprintf(name, sizeof(name), "z%d", i);
+    all &= !upload(name, 480, 320, i % 2, 1); run(1500);
+    all &= tftImageFind(name) == i && load(name, img) == TFT_IMG_READY;
+  }
+  expect("16 compressed full-screen pictures, half of them transparent", all);
+  refused("a 17th", upload("z17", 10, 10, false));
+  tftImagesStatus(st);
+  printf("  %u bytes together\n", (unsigned)st.used);
+  expect("delete slot 16", tftImageDelete(16)); run(100);
+  expect("only that one", !tftImageFind("z16") && tftImageFind("z15") == 15);
+  expect("garbage in the stream", !upload("bad", 480, 320, false, 2)); run(1500);
+  expect("damaged", load("bad", img) == TFT_IMG_DAMAGED);
+  expect("half a stream", !upload("bad", 480, 320, false, 3)); run(1500);
+  expect("damaged", load("bad", img) == TFT_IMG_DAMAGED);
+
+  // PSRAM runs short: the one asked for longest ago goes first
+  for (uint8_t i = 4; i <= TFT_IMAGES_MAX; ++i) { tftImageDelete(i); run(100); }
+  uint8_t kept = 0;
+  load("z1", img); run(3000); load("z2", img); run(3000); load("z3", img); img.reset();
+  load("z1", img); img.reset();
+  g_sim_img_low = 1;                                   // short until one was let go
+  run(12000);
+  for (int i = 1; i <= 3; ++i) {
+    char name[8];
+    snprintf(name, sizeof(name), "z%d", i);
+    if (tftImageGet(tftImageFind(name), img) == TFT_IMG_READY) kept |= 1 << i;
+    img.reset();
+  }
+  printf("  kept: %s%s%s\n", kept & 2 ? "z1 " : "", kept & 4 ? "z2 " : "", kept & 8 ? "z3" : "");
+  expect("z2 goes, z1 and z3 stay", kept == (2 | 8));
   run(500); shot(dir, "home_after");
 
   printf("\nimage errors: %d, Lua errors: %d\n", errors, simLuaErrors());

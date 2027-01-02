@@ -414,7 +414,7 @@ static void imageUploadEnd() {
 }
 
 static void handleImages(AsyncWebServerRequest* request) {
-  auto buf = std::make_shared<TftWebBuf>(2048);
+  auto buf = std::make_shared<TftWebBuf>(4096);           // 16 x about 100 B
   if (!buf->ok()) {
     request->send(503, "text/plain", "Out of memory");
     return;
@@ -428,7 +428,8 @@ static void handleImages(AsyncWebServerRequest* request) {
     first_item = false;
     buf->putf("{\"slot\":%u,\"name\":", slot);
     buf->putJsonStr(i.name);
-    buf->putf(",\"w\":%u,\"h\":%u,\"alpha\":%u}", i.w, i.h, i.alpha ? 1U : 0U);
+    buf->putf(",\"w\":%u,\"h\":%u,\"alpha\":%u", i.w, i.h, i.alpha ? 1U : 0U);
+    buf->putf(",\"packed\":%u}", static_cast<unsigned>(i.packed));
   }
   TftImagesStatus st;
   tftImagesStatus(st);
@@ -447,13 +448,13 @@ static void handleImageGet(AsyncWebServerRequest* request) {
     request->send(404, "text/plain", "No such picture");
     return;
   }
-  const size_t size = info.bytes();
+  const size_t size = info.stored();
   AsyncWebServerResponse* resp = request->beginChunkedResponse(
       "application/octet-stream",
       [slot, size](uint8_t* out, size_t max_len, size_t index) -> size_t {
         if (index >= size) return 0;
         const size_t n = (size - index < max_len) ? size - index : max_len;
-        return tftImageReadPixels(static_cast<uint8_t>(slot), index, out, n);
+        return tftImageReadStored(static_cast<uint8_t>(slot), index, out, n);
       });
   resp->addHeader("Cache-Control", "no-store");
   request->send(resp);
@@ -475,15 +476,17 @@ static void handleImagePostBody(AsyncWebServerRequest* request, uint8_t* data,
     const String name = request->hasParam("name") ? request->getParam("name")->value() : String();
     if (name.length() < sizeof(s_img_info.name)) strcpy(s_img_info.name, name.c_str());
 
+    if (queryInt(request, "packed") == 1) s_img_info.packed = total;
+
     s_img_error = tftImageCheck(s_img_info);
-    if (!s_img_error && total != s_img_info.bytes()) s_img_error = "Wrong data size";
+    if (!s_img_error && total != s_img_info.stored()) s_img_error = "Wrong data size";
     if (!s_img_error) {
       s_img_px = tftImageAlloc(total);
       if (!s_img_px) s_img_error = "Not enough free PSRAM for this picture - use a smaller size";
     }
   }
   if (s_img_owner != request || !s_img_px) return;
-  if (index != s_img_len || index + len > s_img_info.bytes()) return;   // short: refused at the end
+  if (index != s_img_len || index + len > s_img_info.stored()) return;   // short: refused at the end
   memcpy(s_img_px + index, data, len);
   s_img_len += len;
 }
@@ -495,7 +498,7 @@ static void handleImagePost(AsyncWebServerRequest* request) {
     return;
   }
   const char* error = s_img_error;
-  if (!error && s_img_len != s_img_info.bytes()) error = "Upload incomplete";
+  if (!error && s_img_len != s_img_info.stored()) error = "Upload incomplete";
   if (!error) error = tftImageSubmit(s_img_info, s_img_px);
   if (!error) s_img_px = nullptr;              // handed over
   imageUploadEnd();

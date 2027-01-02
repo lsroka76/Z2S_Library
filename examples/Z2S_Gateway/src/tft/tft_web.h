@@ -6,9 +6,11 @@
 //   GET  /tft               editor page (gzip, tft_web_assets.h)
 //   GET  /api/tft/config    TftConfigFile, 2568 B little-endian
 //   POST /api/tft/config    same, stored by loopTask (tftGatewayLoop)
-//   GET  /api/tft/images    {"images":[{"slot","name","w","h","alpha"}...], limits, state}
-//   GET  /api/tft/image     ?slot=N: its pixels, see tft_images.h
-//   POST /api/tft/image     ?name=&w=&h=&alpha=0|1, body = the pixels
+//   GET  /api/tft/images    {"images":[{"slot","name","w","h","alpha","packed"}...], limits, state}
+//                           packed = bytes of the zlib stream, 0 = not compressed
+//   GET  /api/tft/image     ?slot=N: as stored (pixels or zlib stream), see tft_images.h
+//   POST /api/tft/image     ?name=&w=&h=&alpha=0|1[&packed=1], body = the pixels,
+//                           with packed=1 as a zlib stream
 //   POST /api/tft/image_delete  ?slot=N
 //   GET  /api/tft/channels  {"channels":[{"ch","name","kind","dev"}...]}
 //   GET  /api/tft/gateways  {"key","gateways":[{"host","trouble","used"} x 4]}
