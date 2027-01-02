@@ -730,7 +730,7 @@ end)
 
 ### Display brightness by a light sensor
 
-The dimmed display follows the light in the room: 2 % in the dark, 40 % from 500 lx. It needs firmware 1.9.101. The square root makes the change even to the eye.
+The dimmed display follows the light in the room: 2 % in the dark, 40 % from 500 lx. It needs firmware 1.9.102. The square root makes the change even to the eye.
 
 ```lua
 local LUX = 12                    -- channel of the light sensor

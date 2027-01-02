@@ -529,7 +529,7 @@ The same pictures work as a **screensaver**: choose one under **Display** > **Sc
 
 ### Display brightness
 
-From 1.9.101 the display can dim to another brightness between two hours, for example at night. No script is needed: in the TFT editor, under **Display**, set `Other dimmed brightness from` and `until`, in steps of 15 minutes, and `Dimmed brightness % in these hours`. The hours may go over midnight. The same time twice switches this off.
+From 1.9.102 the display can dim to another brightness between two hours, for example at night. No script is needed: in the TFT editor, under **Display**, set `Other dimmed brightness from` and `until`, in steps of 15 minutes, and `Dimmed brightness % in these hours`. The hours may go over midnight. The same time twice switches this off.
 
 For anything else, such as a light sensor or sunset, a script sets the brightness:
 
