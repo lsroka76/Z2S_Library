@@ -354,7 +354,7 @@ function openPic(f){const im=new Image(),u=URL.createObjectURL(f);
  im.onerror=()=>{URL.revokeObjectURL(u);ist("This browser can't read "+f.name,"#ef4444")};
  im.onload=()=>{URL.revokeObjectURL(u);const svg=/svg/.test(f.type),w=im.naturalWidth||300,h=im.naturalHeight||300;
   const name=f.name.replace(/\.[^.]*$/,"").replace(/[łŁ]/g,"l").normalize("NFD").toLowerCase().replace(/[\u0300-\u036f]/g,"").replace(/[^a-z0-9_-]+/g,"-").replace(/^-+|-+$/g,"").slice(0,15)||"image";
-  pic={im,w,h,svg,name,mw:Math.min(480,svg?200:w),mh:Math.min(320,svg?200:h)};drawNew()};
+  pic={im,w,h,svg,name,zip:!!window.CompressionStream,mw:Math.min(480,svg?200:w),mh:Math.min(320,svg?200:h)};drawNew()};
  im.src=u}
 function drawNew(){const b=$("new");b.innerHTML="";b.hidden=!pic;if(!pic)return;
  const inf=el("p",{className:"muted"}),cv=el("canvas"),go=el("button",{className:"ok",textContent:"Upload"});
@@ -365,7 +365,7 @@ function drawNew(){const b=$("new");b.innerHTML="";b.hidden=!pic;if(!pic)return;
   // halve big photos step by step, one big step looks rough in some browsers
   while(!pic.svg&&w>cv.width*2&&h>cv.height*2){const t=el("canvas",{width:w>>1,height:h>>1});t.getContext("2d").drawImage(src,0,0,t.width,t.height);src=t;w=t.width;h=t.height}
   x.imageSmoothingQuality="high";x.drawImage(src,0,0,cv.width,cv.height);
-  const p=pack(cv),raw=p.data.byteLength,s=await squeeze(p.data);if(my!=turn||!pic)return;
+  const p=pack(cv),raw=p.data.byteLength,s=pic.zip?await squeeze(p.data):{data:p.data,packed:0};if(my!=turn||!pic)return;
   const n=s.data.byteLength,old=imgs.images.find(i=>i.name==pic.name),left=imgs.max_total-imgs.used+(old?stored(old):0);
   const bad=raw>imgs.ram_free?" - too big for the free memory, at most "+kb(imgs.ram_free)+" uncompressed now":n>left?" - too big, at most "+kb(left)+" now":"";
   out={...s,alpha:p.alpha};
@@ -375,8 +375,10 @@ function drawNew(){const b=$("new");b.innerHTML="";b.hidden=!pic;if(!pic)return;
  const nm=el("input",{type:"text",maxLength:15,value:pic.name});nm.oninput=()=>{nm.value=nm.value.toLowerCase().replace(/[^a-z0-9_-]/g,"");pic.name=nm.value;render()};
  go.onclick=async()=>{const p=out;if(!p)return;const q=new URLSearchParams({name:pic.name,w:cv.width,h:cv.height,alpha:p.alpha?1:0,packed:p.packed});
   go.disabled=true;if(await imgPost("/api/tft/image?"+q,p.data,"Uploading...")){pic=null;drawNew()}else go.disabled=false};
+ const zc=el("input",{type:"checkbox",checked:pic.zip,disabled:!window.CompressionStream});zc.onchange=()=>{pic.zip=zc.checked;render()};
  const f=el("div",{className:"grid",style:"flex:1;min-width:220px;align-content:start"},el("label",null,"Name (a-z 0-9 _ -)",nm),
-  el("label",null,"Max width",dim(pic.mw,480,v=>pic.mw=v)),el("label",null,"Max height",dim(pic.mh,320,v=>pic.mh=v)));
+  el("label",null,"Max width",dim(pic.mw,480,v=>pic.mw=v)),el("label",null,"Max height",dim(pic.mh,320,v=>pic.mh=v)),
+  el("label",{className:"ck",title:"Takes less space in the gateway, looks the same"},zc,"Compress (no loss of quality)"));
  b.append(cv,el("div",{style:"flex:1;min-width:240px"},f,inf,go," ",el("button",{textContent:"Cancel",on:{click:()=>{pic=null;drawNew()}}})));render()}
 $("bPic").onclick=()=>$("fPic").click();
 $("fPic").onchange=e=>{const f=e.target.files[0];if(f)openPic(f);e.target.value=""};
