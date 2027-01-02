@@ -192,7 +192,7 @@ Rules the code follows:
 * Pictures: loopTask writes them 8 KB and reads them 32 KB per `loop()` pass, so neither the
   gateway nor other file users wait for a 300 KB file. The UI asks for a picture
   (`tftImageGet()`) and gets it a few passes later. Loaded pictures are shared pointers: with
-  2 MB of PSRAM free they stay loaded (1 MB at most), otherwise only while shown. A picture is
+  2 MB of PSRAM free they stay loaded (1 MB at most, 2.5 MB with 16 MB of flash), otherwise only while shown. A picture is
   loaded or accepted only if 450 KB of PSRAM stay free, which saving a 64 KB Lua script needs.
 * A layout uploaded from the web editor is stored by loopTask, never on the
   async_tcp task.
@@ -345,7 +345,8 @@ It reads and writes the binary layout (`GET` / `POST /api/tft/config`) and lists
 channels from `/api/tft/channels`. Export / Import save the layout as a .bin file (without the
 pictures; the layout refers to the screensaver by its slot number).
 *Images*: the browser scales a picture and converts it to RGB565 (plus a plane of opacity when it
-has transparent parts), so the gateway needs no PNG or JPEG decoder. Up to 8, 1 MB in total,
+has transparent parts), so the gateway needs no PNG or JPEG decoder. Up to 8, 1 MB in total
+(2.5 MB when LittleFS has 3.5 MB or more, so with 16 MB of flash; 512 KB of it stay free then, otherwise 256 KB),
 stored as `/z2s_gateway/tft_img_N.z2s`. Routes: `tft_web.h`.
 Like the Lua editor routes, these have no authentication.
 

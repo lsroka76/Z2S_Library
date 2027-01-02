@@ -1398,6 +1398,7 @@ static int weatherScreens(const char* dir, bool frames) {
 // Uploaded pictures: "./z2s_tft_sim out image"
 extern size_t g_sim_img_ram;          // tft_images.cpp: free PSRAM and LittleFS
 extern size_t g_sim_img_fs;
+extern size_t g_sim_img_fs_total;
 
 // A test picture as the browser sends it: a ring with a bar, on nothing
 // (alpha) or on a colour gradient
@@ -1702,6 +1703,29 @@ static int imageScreens(const char* dir) {
   sleep();
   expect("no picture and no night clock: black", lit().x2 < 0 && g_backlight == 0);
   wake();
+
+  // ---- 16 MB of flash: eight full-screen pictures ------------------------
+  g_sim_img_fs_total = 3968 * 1024;
+  tftImagesBegin();
+  for (uint8_t i = 1; i <= TFT_IMAGES_MAX; ++i) { tftImageDelete(i); run(100); }
+  tftImagesStatus(st);
+  expect("limit of 2.5 MB", st.used == 0 && st.max_total == 2560 * 1024);
+  bool all = true;
+  for (int i = 1; i <= 8; ++i) {
+    char name[8];
+    snprintf(name, sizeof(name), "full%d", i);
+    all &= !upload(name, 480, 320, false); run(1500);
+    all &= tftImageFind(name) == i;
+  }
+  expect("eight full-screen pictures", all);
+  refused("a ninth", upload("full9", 10, 10, false));
+  expect("replaced by a transparent one", !upload("full8", 480, 320, true)); run(1500);
+  refused("over 2.5 MB in total", upload("full7", 480, 320, true));
+  g_sim_img_fs = 700 * 1024;
+  expect("replacing one", !upload("full8", 480, 320, false)); run(1500);
+  tftImagesStatus(st);
+  expect("not stored: less than 512 KB would stay free", !st.busy && st.error[0]);
+  g_sim_img_fs = 3000 * 1024;
   run(500); shot(dir, "home_after");
 
   printf("\nimage errors: %d, Lua errors: %d\n", errors, simLuaErrors());
