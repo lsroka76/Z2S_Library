@@ -179,6 +179,9 @@ class Z2S_LuaEngine {
   // The text a library script was started with; false = it doesn't run now
   bool startedText(uint8_t slot, uint32_t& len, uint32_t& fnv);
   void clearSetNote();
+  // The settings of a running script were saved: it gets them without a restart.
+  // S3 only, for a script with z2s.on_setting(), see Z2S_LuaSettings::live()
+  bool settingsChanged(uint8_t slot);
   // Name of the i-th running script (0 = the first), for messages
   void scriptName(uint8_t i, char* out, size_t cap);
 
@@ -226,13 +229,14 @@ class Z2S_LuaEngine {
     CLEAR_SCRIPT,
     PAUSE_UPDATE,
     MERGE,
+    SETTINGS,
     STOP
   };
 
   struct WorkerMsg {
     MsgType      type;
     uint8_t      flags;        // bit 0: 1 = boot load (respect NVS autostart)
-    uint8_t      slot;         // RELOAD_FS, MERGE: a script just merged, 0 = none
+    uint8_t      slot;         // RELOAD_FS, MERGE: a script just merged, 0 = none; SETTINGS
     uint8_t      reserved;
     Z2S_LuaEvent ev;
   };
@@ -294,6 +298,7 @@ class Z2S_LuaEngine {
   void        closeVM(bool keep_arena = false);
   void        handleReloadFromFS(bool is_boot, bool is_auto = false, uint8_t new_slot = 0);
   void        handleMerge(uint8_t slot);
+  void        handleSettings(uint8_t slot);
   void        handleStopVM();
   void        handlePauseForUpdate();
   void        handleSetAutostart(bool enabled);

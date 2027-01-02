@@ -4,6 +4,7 @@
 
 #include <memory>
 #include <Arduino.h>
+#include <ArduinoJson.h>
 #include <esp_heap_caps.h>
 #include <cstdio>
 #include <cstring>
@@ -15,7 +16,9 @@
 #include "z2s_lua_library.h"
 #include "z2s_lua_scripts.h"
 #include "src/tft/tft_scripts.h"
+#include "z2s_lua_settings.h"
 #include "z2s_lua_storage.h"
+#include "z2s_channel_snapshot.h"
 #include "z2s_tls_verify.h"
 #include "z2s_secrets.h"
 #include "z2s_secrets_core.h"
@@ -293,7 +296,7 @@ void sendScriptList(AsyncWebServerRequest* request) {
     sendResult(request, Z2S_LuaLib::Res::BUSY);
     return;
   }
-  constexpr size_t CAP = 940 + Z2S_LuaLib::SLOTS * 180;
+  constexpr size_t CAP = 940 + Z2S_LuaLib::SLOTS * 200;
   std::unique_ptr<char, decltype(&free)> json(
       static_cast<char*>(z2s_gui_malloc(CAP)), &free);
   if (!json) {
@@ -349,6 +352,8 @@ void sendScriptList(AsyncWebServerRequest* request) {
     if (active)    put(",\"active\":1");
 #if !Z2S_LUA_LEAN
     if (const size_t n = Z2S_LuaStorage::used(i)) put(",\"data\":%u", static_cast<unsigned>(n));
+    // used(): a script that older firmware saved has no mark in its file
+    if (e.settings || Z2S_LuaSettings::used(i)) put(",\"settings\":1");
 #endif
     // saved without Run: the gateway still runs the version before
     bool newer = active && (e.len != run.len || e.fnv != run.fnv);
@@ -710,6 +715,105 @@ void handleKeyAction(AsyncWebServerRequest* request) {
   request->send(400, "text/plain", msg);
 }
 
+#if !Z2S_LUA_LEAN
+/*****************************************************************************/
+// Settings of a script (z2s.settings). The browser reads the fields from the
+// script's text and builds the form; here are only the values.
+/*****************************************************************************/
+
+void sendNoStore(AsyncWebServerRequest* request, const char* json) {
+  AsyncWebServerResponse* resp = request->beginResponse(200, "application/json", json);
+  resp->addHeader("Cache-Control", "no-store");
+  resp->addHeader("Connection", "close");
+  request->send(resp);
+}
+
+void handleSettingsGet(AsyncWebServerRequest* request) {
+  using Z2S_LuaSettings::Load;
+  std::unique_ptr<char, decltype(&free)> json(
+      static_cast<char*>(z2s_gui_malloc(Z2S_LuaSettings::MAX_JSON + 1)), &free);
+  if (!json) { sendResult(request, Z2S_LuaLib::Res::NO_MEMORY); return; }
+  size_t     len = 0;
+  const Load r   = Z2S_LuaSettings::load(idParam(request), json.get(), len);
+  if (r == Load::FAILED) { sendResult(request, Z2S_LuaLib::Res::BUSY); return; }
+  sendNoStore(request, r == Load::OK ? json.get() : "{}");     // damaged: the defaults
+}
+
+void handleSettingsBody(AsyncWebServerRequest* request, uint8_t* data, size_t len,
+                        size_t index, size_t total) {
+  if (total > Z2S_LuaSettings::MAX_JSON) return;       // answered with 413
+  if (index == 0 && !request->_tempObject)
+    request->_tempObject = calloc(1, total + 1);       // freed with the request
+  if (!request->_tempObject || index + len > total) return;
+  memcpy(static_cast<char*>(request->_tempObject) + index, data, len);
+}
+
+void handleSettingsPost(AsyncWebServerRequest* request) {
+  using Z2S_LuaScripts::Applied;
+  const uint8_t slot = idParam(request);
+  const size_t  len  = request->contentLength();
+  const char*   body = static_cast<const char*>(request->_tempObject);
+  Z2S_LuaLib::Entry e;
+  if (len > Z2S_LuaSettings::MAX_JSON) {
+    request->send(413, "text/plain", "Not saved: the values are too long");
+    return;
+  }
+  if (slot < 1 || slot > Z2S_LuaLib::SLOTS) { sendResult(request, Z2S_LuaLib::Res::NOT_FOUND); return; }
+  if (!Z2S_LuaLib::entry(slot, e)) { sendResult(request, Z2S_LuaLib::Res::BUSY); return; }
+  if (!e.used) { sendResult(request, Z2S_LuaLib::Res::NOT_FOUND); return; }
+  {
+    JsonDocument doc;
+    if (!body || deserializeJson(doc, body, len) || !doc.is<JsonObject>()) {
+      request->send(400, "text/plain", "Not saved: this is not a JSON object");
+      return;
+    }
+  }
+  if (const char* err = Z2S_LuaSettings::save(slot, body, len)) {
+    char msg[96];
+    snprintf(msg, sizeof(msg), "Not saved: %s", err);
+    request->send(500, "text/plain", msg);
+    return;
+  }
+  const char* msg = "Saved";
+  switch (Z2S_LuaScripts::settingsSaved(slot)) {
+    case Applied::NOT_RUNNING: msg = "Saved. The script is not running, it uses them from its next start."; break;
+    case Applied::LIVE:        msg = "Saved. The running script uses them now."; break;
+    case Applied::RESTARTED:   msg = "Saved. The script starts again."; break;
+    case Applied::FAILED:      msg = "Saved, but the script did not get them. Restart it."; break;
+  }
+  request->send(200, "text/plain", msg);
+}
+
+// GET /api/lua/channels: {"channels":[{"ch":3,"kind":1,"style":0,"name":"..."}]},
+// kind and style as in z2s_channel_snapshot.h
+void handleChannelList(AsyncWebServerRequest* request) {
+  constexpr size_t ITEM = 48 + 2 * TFT_NAME_LEN;
+  const uint16_t total = Z2S_channelCount(-1);
+  const size_t   cap   = 32 + (total + 1) * ITEM;
+  std::unique_ptr<char, decltype(&free)> json(static_cast<char*>(z2s_gui_malloc(cap)), &free);
+  if (!json) { sendResult(request, Z2S_LuaLib::Res::NO_MEMORY); return; }
+  size_t  off = snprintf(json.get(), cap, "{\"channels\":[");
+  uint8_t ids[16];
+  bool    first = true;
+  for (uint16_t from = 0; from < total; from += sizeof(ids)) {
+    const uint8_t n = Z2S_listChannels(-1, from, ids, sizeof(ids));
+    if (n == 0) break;
+    for (uint8_t i = 0; i < n && off + ITEM + 3 <= cap; ++i) {
+      TftChSnap s;
+      char name[TFT_NAME_LEN], esc[2 * TFT_NAME_LEN + 1];
+      if (!Z2S_readChannelSnap(ids[i], s)) continue;
+      Z2S_channelSnapName(ids[i], name, sizeof(name));
+      jsonEscape(name, esc, sizeof(esc));
+      off += snprintf(json.get() + off, cap - off, "%s{\"ch\":%u,\"kind\":%u,\"style\":%u,\"name\":\"%s\"}",
+                      first ? "" : ",", ids[i], s.kind, s.style, esc);
+      first = false;
+    }
+  }
+  snprintf(json.get() + off, cap - off, "]}");
+  sendNoStore(request, json.get());
+}
+#endif
+
 }  // namespace
 
 void Z2S_registerLuaHttpEndpoints() {
@@ -734,6 +838,14 @@ void Z2S_registerLuaHttpEndpoints() {
   srv->on("/api/lua/keys", HTTP_GET, handleKeyList);
   // POST /api/lua/keys - form: do=save|delete|deleteall, name, host, value
   srv->on("/api/lua/keys", HTTP_POST, handleKeyAction);
+
+#if !Z2S_LUA_LEAN
+  // GET /api/lua/settings?id=N - the saved settings of a script, {} = none
+  srv->on("/api/lua/settings", HTTP_GET, handleSettingsGet);
+  // POST /api/lua/settings?id=N - replaces them; a running script gets them or restarts
+  srv->on("/api/lua/settings", HTTP_POST, handleSettingsPost, nullptr, handleSettingsBody);
+  srv->on("/api/lua/channels", HTTP_GET, handleChannelList);
+#endif
 
   // The script list and editor of the Lua tab
   srv->on("/lua_library.js", HTTP_GET, [](AsyncWebServerRequest* request) {
