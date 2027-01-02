@@ -967,7 +967,7 @@ local set = --[==[z2s.settings({ ...your fields... })]==]{["relay"]=50, ["temp"]
 The line numbers stay the same, and the form still reads the fields and the values from this text. What is different from an S3:
 
 - **Save the form once before the first `Run`**, also when every field has a `default`. Until then the script stops with `click Settings, fill in the form and save it`.
-- **`Save settings` always starts the script again**, with all scripts merged with it. `z2s.on_setting` may be in the script, but its function never runs. Saving the settings of a script that isn't running also starts the running ones again, as saving its text does.
+- **`Save settings` always starts a running script again**, with all scripts merged with it. `z2s.on_setting` may be in the script, but its function never runs. Saving the settings of a script that isn't running also starts the running ones again, as saving its text does.
 - **The values are part of the script.** If you paste a newer version over it, fill in the form again.
 - The field list counts towards the 12 KB a script may have, but doesn't use Lua memory once the form was saved.
 - The field list can't contain `]==]`.
