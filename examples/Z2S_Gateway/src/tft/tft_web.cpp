@@ -432,7 +432,7 @@ static void handleImages(AsyncWebServerRequest* request) {
   }
   TftImagesStatus st;
   tftImagesStatus(st);
-  buf->putf("],\"max\":%u,\"max_total\":%u", TFT_IMAGES_MAX, static_cast<unsigned>(TFT_IMG_MAX_TOTAL));
+  buf->putf("],\"max\":%u,\"max_total\":%u", TFT_IMAGES_MAX, static_cast<unsigned>(st.max_total));
   buf->putf(",\"used\":%u", static_cast<unsigned>(st.used));
   buf->putf(",\"ram_free\":%u,\"busy\":%u,\"error\":", static_cast<unsigned>(st.ram_free), st.busy ? 1U : 0U);
   buf->putJsonStr(st.error);

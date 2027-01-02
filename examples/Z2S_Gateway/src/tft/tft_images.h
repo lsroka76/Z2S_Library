@@ -24,7 +24,10 @@
 static constexpr size_t   TFT_IMG_NAME_LEN  = 16;            // incl. '\0'
 static constexpr uint16_t TFT_IMG_MAX_W     = 480;
 static constexpr uint16_t TFT_IMG_MAX_H     = 320;
-static constexpr size_t   TFT_IMG_MAX_TOTAL = 1024U * 1024U; // pixels of all pictures
+// Pixels of all pictures; the larger one with the 3.9 MB file system of a board
+// with 16 MB of flash (8 full-screen pictures)
+static constexpr size_t   TFT_IMG_MAX_TOTAL       = 1024U * 1024U;
+static constexpr size_t   TFT_IMG_MAX_TOTAL_LARGE = 2560U * 1024U;
 
 struct TftImageInfo {
   char     name[TFT_IMG_NAME_LEN] = {};    // a-z 0-9 _ -
@@ -69,6 +72,7 @@ uint32_t      tftImageChangeCount();       // a picture was stored or deleted
 // --- web task ---------------------------------------------------------------
 struct TftImagesStatus {
   size_t      used = 0;                    // pixels of all pictures
+  size_t      max_total = TFT_IMG_MAX_TOTAL;   // and how many there may be
   size_t      ram_free = 0;                // largest one that can be loaded now
   bool        busy = false;                // saving or deleting
   const char* error = "";                  // of the last change, "" = fine

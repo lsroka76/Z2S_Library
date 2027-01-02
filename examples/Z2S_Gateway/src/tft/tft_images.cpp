@@ -21,8 +21,10 @@ static constexpr uint32_t IMG_MAGIC   = 0x31474D49UL;   // "IMG1"
 static constexpr size_t   WRITE_STEP  = 8 * 1024;       // two flash sectors
 static constexpr size_t   READ_STEP   = 32 * 1024;
 static constexpr size_t   FS_RESERVE  = 256 * 1024;     // left for everything else
+static constexpr size_t   FS_LARGE    = 3500 * 1024;    // file system of a board with 16 MB of flash ...
+static constexpr size_t   FS_RESERVE_LARGE = 512 * 1024;   // ... saving a 256 KB Lua script takes 290 KB
 // left free in PSRAM: saving a 64 KB Lua script takes 448 KB for a moment (256 KB scripts:
-// 1.8 MB, but only with 8 MB of PSRAM, where RAM_ROOMY is far away)
+// 1.8 MB, but only with 8 MB of PSRAM, where RAM_ROOMY keeps them)
 static constexpr size_t   RAM_RESERVE = 450 * 1024;
 static constexpr size_t   RAM_ROOMY   = 2048 * 1024;    // with so much free, loaded pictures stay
 static constexpr uint32_t KEEP_MS     = 10000;          // otherwise until somebody took them
@@ -56,6 +58,7 @@ static void fileName(char* dst, size_t cap, uint8_t slot) {
 uint32_t tftSimMs();                                       // sim_main.cpp
 size_t   g_sim_img_ram = 4096 * 1024;                      // "free PSRAM", set by the simulator
 size_t   g_sim_img_fs  = 3000 * 1024;
+size_t   g_sim_img_fs_total = 1536 * 1024;                 // 8 MB of flash
 static std::map<std::string, std::vector<uint8_t>> s_files;
 
 #define IMG_LOCK()   do {} while (0)
@@ -67,6 +70,7 @@ static uint32_t msNow()       { return tftSimMs(); }
 static size_t   ramFree()     { return g_sim_img_ram; }
 static size_t   ramLargest()  { return g_sim_img_ram; }
 static size_t   fsFree()      { return g_sim_img_fs; }
+static size_t   fsTotal()     { return g_sim_img_fs_total; }
 uint8_t* tftImageAlloc(size_t n) { return static_cast<uint8_t*>(malloc(n)); }
 void     tftImageFree(void* p)   { free(p); }
 
@@ -133,6 +137,12 @@ static size_t fsFree() {
   Z2S_unlockFs();
   return total > used ? total - used : 0;
 }
+static size_t fsTotal() {
+  if (!Z2S_lockFs()) return 0;
+  const size_t total = LittleFS.totalBytes();
+  Z2S_unlockFs();
+  return total;
+}
 static bool fsAppend(const char* name, const uint8_t* p, size_t n, bool first) {
   return Z2S_appendFile(name, p, n, first);
 }
@@ -166,6 +176,7 @@ static uint8_t*              s_up_px = nullptr;     // waiting or being saved
 static TftImageInfo          s_up;
 static const char*           s_error = "";
 static std::atomic<uint32_t> s_changes{0};
+static std::atomic<bool>     s_large{false};        // FS_LARGE, set once by tftImagesBegin()
 
 // loopTask only
 static struct {
@@ -209,6 +220,8 @@ static size_t usedBytes() {
   return n;
 }
 
+static size_t maxTotal() { return s_large ? TFT_IMG_MAX_TOTAL_LARGE : TFT_IMG_MAX_TOTAL; }
+
 static bool ramFor(size_t n) { return ramLargest() >= n && ramFree() >= n + RAM_RESERVE; }
 
 // ---------------------------------------------------------------------------
@@ -238,6 +251,7 @@ void tftImagesBegin() {
     IMG_UNLOCK();
     ++n;
   }
+  s_large = fsTotal() >= FS_LARGE;                  // mounted by now
   if (n) log_i("[TFT] %u pictures", n);
 }
 
@@ -262,7 +276,7 @@ static void startSave() {
   IMG_UNLOCK();
   if (!slot) { uploadDone("All picture slots are taken"); return; }
   const size_t size = s_up.bytes();
-  if (fsFree() < size + FS_RESERVE) { uploadDone("Not enough space in the file system"); return; }
+  if (fsFree() < size + (s_large ? FS_RESERVE_LARGE : FS_RESERVE)) { uploadDone("Not enough space in the file system"); return; }
 
   TftImageHeader h = {};
   h.magic = IMG_MAGIC;
@@ -461,6 +475,7 @@ uint32_t tftImageChangeCount() { return s_changes.load(std::memory_order_acquire
 void tftImagesStatus(TftImagesStatus& out) {
   const size_t largest = ramLargest(), free_b = ramFree();
   out.ram_free = std::min(largest, free_b > RAM_RESERVE ? free_b - RAM_RESERVE : 0);
+  out.max_total = maxTotal();
   IMG_LOCK();
   out.used    = usedBytes();
   out.busy    = s_up_px || s_delete;
@@ -480,7 +495,7 @@ const char* tftImageCheck(const TftImageInfo& info) {
   IMG_UNLOCK();
   if (busy)                              return "The gateway is still storing the last change - try again";
   if (!slot)                             return "All 8 picture slots are taken - delete one first";
-  if (used + size > TFT_IMG_MAX_TOTAL)   return "Over 1 MB of pictures in total - delete one or use a smaller size";
+  if (used + size > maxTotal())          return "Over the limit for all pictures together - delete one or use a smaller size";
   // free space in the file system: checked by loopTask, it takes a while
   if (!ramFor(size))                     return "Not enough free PSRAM for this picture - use a smaller size";
   return nullptr;
