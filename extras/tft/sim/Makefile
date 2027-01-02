@@ -9,6 +9,7 @@
 #   ./out/z2s_tft_sim out config (config mode button and screen, with checks)
 #   ./out/z2s_tft_sim out setup (Wi-Fi and Supla data entered on the display, with checks)
 #   ./out/z2s_tft_sim out anim   (small animations, with checks)
+#   ./out/z2s_tft_sim out bright (dimming hours, z2s.tft_brightness(), with checks)
 #   ./out/z2s_tft_sim out image (uploaded pictures: screensaver, image blocks, with checks)
 #   ./out/z2s_tft_sim out grid   (tables and calendars, with checks)
 #   ./out/z2s_tft_sim out surface (page gap, tables of 24 x 18 cells as one surface, with checks)

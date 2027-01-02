@@ -1611,6 +1611,67 @@ static int fullScreens(const char* dir) {
   return errors || simLuaErrors() ? 1 : 0;
 }
 
+// Dimming hours and z2s.tft_brightness()
+static int brightScreens(const char* dir) {
+  int errors = 0;
+  auto expect = [&](const char* what, bool ok) {
+    printf("  %s: %s (backlight %u%%)\n", ok ? "ok" : "FAILED", what, g_backlight);
+    if (!ok) errors++;
+  };
+  static_assert(tftInQuarters(88, 24, 22 * 60) && tftInQuarters(88, 24, 1439) && tftInQuarters(88, 24, 0) &&
+                tftInQuarters(88, 24, 359) && !tftInQuarters(88, 24, 360) && !tftInQuarters(88, 24, 1319), "over midnight");
+  static_assert(tftInQuarters(4, 8, 60) && !tftInQuarters(4, 8, 59) && !tftInQuarters(4, 8, 120), "within a day");
+  static_assert(!tftInQuarters(0, 0, 0) && !tftInQuarters(40, 40, 600), "equal = never");
+
+  const time_t now = time(nullptr);
+  struct tm t{};
+  localtime_r(&now, &t);
+  const uint8_t q = static_cast<uint8_t>((t.tm_hour * 60 + t.tm_min) / 15);
+  auto hours = [](int from, int to, uint16_t sleep_s) {
+    TftConfigFile c;
+    tftConfigCopyOut(c);
+    c.display.dim2_brightness = 4;
+    c.display.dim2_from = static_cast<uint8_t>((from + 96) % 96);
+    c.display.dim2_to = static_cast<uint8_t>((to + 96) % 96);
+    c.display.sleep_timeout_s = sleep_s;
+    tftConfigCommit(c);
+    run(600);
+  };
+  auto wake = []() { tap(240, 160); };
+  auto event = [](const char* e) { simLuaEvent(e); run(2000); };
+
+  hours(q - 2, q + 2, 0);
+  expect("active as before", g_backlight == 85);
+  run(63000); shot(dir, "bright_in_hours");
+  expect("dimmed within the hours", g_backlight == 4);
+  hours(q + 2, q - 2, 0); run(2000);
+  expect("dimmed outside them", g_backlight == 15);
+  hours(q, q, 0); run(2000);
+  expect("equal hours: not used", g_backlight == 15);
+  hours(q - 2, q + 2, 0); run(2000);
+  expect("the hours begin while dimmed", g_backlight == 4);
+
+  simLuaLoad("lua/bright.lua");
+  event("dark");    expect("a script goes before the hours", g_backlight == 2);
+  event("light");   expect("over 100 is 100", g_backlight == 100);
+  event("partly");  expect("false: the setting again", g_backlight == 4);
+  wake();           expect("active level of the script", g_backlight == 100);
+  event("low");     expect("active is at least 10", g_backlight == 10);
+  event("wrong");   expect("errors change nothing", g_backlight == 10);
+  event("setting"); expect("everything as in the settings", g_backlight == 85);
+
+  hours(q, q, 120);
+  run(123000);      expect("night clock", g_backlight == 3);
+  event("light");   expect("its level from the script", g_backlight == 20); shot(dir, "bright_clock");
+  event("black");   expect("0: black", g_backlight == 0); shot(dir, "bright_black");
+  event("light");   expect("the clock is back", g_backlight == 20); shot(dir, "bright_clock_back");
+  wake();           expect("awake", g_backlight == 100);
+  simLuaLoad("lua/bright.lua"); run(600);
+  expect("a new script begins with the settings", g_backlight == 85);
+  printf("\nbright errors: %d, Lua errors: %d\n", errors, simLuaErrors());
+  return errors || simLuaErrors() ? 1 : 0;
+}
+
 static int imageScreens(const char* dir) {
   int errors = 0;
   auto expect = [&](const char* what, bool ok) {
@@ -2930,6 +2991,7 @@ int main(int argc, char** argv) {
   if (argc > 2 && strcmp(argv[2], "full") == 0) return fullScreens(dir);
   if (argc > 2 && strcmp(argv[2], "look") == 0) return lookScreens(dir);
   if (argc > 2 && strcmp(argv[2], "weather") == 0) return weatherScreens(dir, argc > 3);
+  if (argc > 2 && strcmp(argv[2], "bright") == 0) return brightScreens(dir);
   if (argc > 2 && strcmp(argv[2], "image") == 0) return imageScreens(dir);
   if (argc > 2 && strcmp(argv[2], "panel") == 0) return panelScreens(dir);
   if (argc > 2 && strcmp(argv[2], "blinds") == 0) return blindScreens(dir);

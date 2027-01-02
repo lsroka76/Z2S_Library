@@ -187,13 +187,14 @@ struct TftDisplaySettings {
   uint8_t  active_brightness; // 4:      Active backlight % (10..100)
   uint8_t  idle_brightness;   // 5:      Dimmed backlight % (0..50)
   uint8_t  rotation;          // 6:      ST7796 rotation (1 or 3 = landscape)
-  uint8_t  theme_id;          // 7:      0 = Dark
+  uint8_t  dim2_brightness;   // 7:      Dimmed backlight % between dim2_from and dim2_to (0..50)
   uint8_t  default_page;      // 8:      0 = Built-in Home, 1..12 = Custom Page 1..12
   uint8_t  flags;             // 9:      TFT_DISP_FLAG_* bitmask
   uint8_t  home_ch[2];        // 10..11: 2 headline Supla_channels pinned to Home & Night Clock
   uint8_t  night_brightness;  // 12:     Backlight % of the night clock / screensaver (0 = off)
   uint8_t  saver_image;       // 13:     1..16 = this picture instead of the night clock, 0 = none
-  uint8_t  reserved[2];       // 14..15
+  uint8_t  dim2_from;         // 14:     Local time in quarters of an hour (0..95)
+  uint8_t  dim2_to;           // 15:     Same; equal to dim2_from = not used
 };
 
 // Exactly 2,568 bytes (stored with CRC + .bak by z2s_little_fs). Keep it out
@@ -229,7 +230,7 @@ inline void tftDisplaySetDefaults(TftDisplaySettings& d) {
   d.idle_brightness   = 15;
   d.night_brightness  = 3;
   d.rotation          = 1; // Landscape
-  d.theme_id          = 0;
+  d.dim2_brightness   = 5; // not used until the hours are set
   d.default_page      = 0; // Built-in Home
   d.flags             = TFT_DISP_FLAG_24H_CLOCK | TFT_DISP_FLAG_NIGHT_CLOCK |
                         TFT_DISP_FLAG_AUTO_HOME;
@@ -249,6 +250,14 @@ inline void tftConfigSetDefaults(TftConfigFile& cfg) {
       tftSlotSetEmpty(cfg.pages[p].slots[s]);
     }
   }
+}
+
+// Is <minute> of the day (0..1439) between two quarters of an hour? Goes over
+// midnight when from > to; equal = never.
+constexpr bool tftInQuarters(uint8_t from, uint8_t to, int minute) {
+  return from < to ? (minute >= from * 15 && minute < to * 15)
+       : from > to ? (minute >= from * 15 || minute < to * 15)
+                   : false;
 }
 
 // Clamps every field into its valid range and terminates the strings, so a

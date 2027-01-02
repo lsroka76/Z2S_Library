@@ -728,6 +728,31 @@ z2s.on_tap(PAGE, function(page, id, item)
 end)
 ```
 
+### Display brightness by a light sensor
+
+The dimmed display follows the light in the room: 2 % in the dark, 40 % from 500 lx. It needs firmware 1.9.101. The square root makes the change even to the eye.
+
+```lua
+local LUX = 12                    -- channel of the light sensor
+local DARK, BRIGHT = 2, 40        -- dimmed brightness in %
+local FULL = 500                  -- lx at which BRIGHT is reached
+
+local function update()
+  local lux = z2s.get(LUX)
+  if not lux then                 -- no reading: as in the display settings
+    z2s.tft_brightness()
+    return
+  end
+  local part = math.min(1, math.sqrt(math.max(0, lux) / FULL))
+  z2s.tft_brightness({dimmed = DARK + (BRIGHT - DARK) * part})
+end
+
+z2s.on(z2s.GATEWAY, "script_started", update, "tft_light_start")
+z2s.on(LUX, "change", update, "tft_light")
+```
+
+For fixed hours you don't need a script: see [Display brightness](lua-api.md#display-brightness).
+
 ## Mixing with local actions
 
 ### Day/night signal for a logic gate

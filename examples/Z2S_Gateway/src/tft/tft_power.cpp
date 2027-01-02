@@ -11,6 +11,9 @@
 // image retention); the main screen is not polled, so between minute ticks
 // the panel receives no SPI traffic at all.
 //
+// The three levels come from the display settings (dimmed: another one between
+// two hours), unless a script has set them (tftSetBrightness()).
+//
 // With a screensaver picture (saver_image) that picture wanders slowly over
 // the black screen instead. The bigger it is, the slower: a step redraws all of
 // it on core 1, where Lua runs too.
@@ -35,6 +38,10 @@ enum PState : uint8_t { P_ACTIVE = 0, P_DIMMED, P_SLEEP };
 PState             s_state = P_ACTIVE;
 lv_display_t*      s_disp = nullptr;
 TftDisplaySettings s_d{};
+TftBrightness      s_lv{85, 15, 3};        // levels in use, see levelsUpdate()
+std::atomic<uint32_t> s_script_lv{0xFFFFFF};  // set by a script: active | dimmed << 8 | clock << 16
+uint32_t           s_script_seen = 0xFFFFFF;
+uint8_t            s_lv_tick = 0;
 uint32_t           s_last_activity = 0;
 std::atomic<uint32_t> s_last_touch{0};
 uint8_t            s_bl_cur = 0xFF;
@@ -162,11 +169,11 @@ void saverStop() {
 }
 
 void showClockOrBlack() {
-  if ((s_d.flags & TFT_DISP_FLAG_NIGHT_CLOCK) && s_d.night_brightness > 0) {
+  if ((s_d.flags & TFT_DISP_FLAG_NIGHT_CLOCK) && s_lv.clock > 0) {
     setHidden(s_night, false);
     setHidden(s_n_box, false);
     nightUpdate(true);
-    s_bl_target = s_d.night_brightness;
+    s_bl_target = s_lv.clock;
   } else {
     // full blackout: black layer (nothing to burn in) and backlight off
     setHidden(s_night, false);
@@ -216,11 +223,11 @@ void enterSleep() {
   modalClose();
   s_state = P_SLEEP;
   TftImageInfo info;
-  s_saver = s_d.night_brightness > 0 && tftImageInfo(s_d.saver_image, info);
+  s_saver = s_lv.clock > 0 && tftImageInfo(s_d.saver_image, info);
   if (!s_saver) { showClockOrBlack(); return; }
   setHidden(s_n_box, true);
   setHidden(s_night, false);
-  s_bl_target = s_d.night_brightness;
+  s_bl_target = s_lv.clock;
   saverTick();                           // asks for the picture
 }
 
@@ -228,13 +235,52 @@ void wakeUp() {
   const bool was_asleep = (s_state == P_SLEEP);
   s_state = P_ACTIVE;
   s_last_activity = lv_tick_get();
-  s_bl_target = s_d.active_brightness;
+  s_bl_target = s_lv.active;
   applyBacklight(s_bl_target);                 // snap up, no fade
   if (was_asleep) {
     saverStop();
     setHidden(s_night, true);
     setHidden(s_n_box, false);
     if (s_d.flags & TFT_DISP_FLAG_AUTO_HOME) goHome();
+  }
+}
+
+// Dimmed level of the settings now. Without a clock there are no hours.
+uint8_t settingsDimmed() {
+  if (s_d.dim2_from == s_d.dim2_to) return s_d.idle_brightness;
+  const time_t now = time(nullptr);        // local time, see nightUpdate()
+  if (now < 1704067200) return s_d.idle_brightness;
+  struct tm t{};
+  localtime_r(&now, &t);
+  return tftInQuarters(s_d.dim2_from, s_d.dim2_to, t.tm_hour * 60 + t.tm_min)
+             ? s_d.dim2_brightness : s_d.idle_brightness;
+}
+
+void levelsUpdate() {
+  s_script_seen = s_script_lv.load(std::memory_order_acquire);
+  s_lv_tick = 0;
+  const TftBrightness b = tftGetBrightness();
+  s_lv.active = b.active != TFT_BL_SETTING ? b.active : s_d.active_brightness;
+  s_lv.dimmed = b.dimmed != TFT_BL_SETTING ? b.dimmed : settingsDimmed();
+  s_lv.clock  = b.clock  != TFT_BL_SETTING ? b.clock  : s_d.night_brightness;
+}
+
+// A script or the hour changed a level: the state stays, only the light follows
+void levelsTick() {
+  if (s_script_lv.load(std::memory_order_acquire) == s_script_seen && ++s_lv_tick < 20) return;
+  const uint8_t clock_was = s_lv.clock;
+  levelsUpdate();
+  switch (s_state) {
+    case P_ACTIVE: s_bl_target = s_lv.active; break;
+    case P_DIMMED: s_bl_target = s_lv.dimmed; break;
+    case P_SLEEP:
+      if ((clock_was > 0) != (s_lv.clock > 0)) {   // from or to a black screen
+        saverStop();
+        enterSleep();
+      } else if (s_bl_target) {
+        s_bl_target = s_lv.clock;
+      }
+      break;
   }
 }
 
@@ -251,10 +297,11 @@ void powerInit(lv_display_t* disp) {
 
 void powerApplySettings() {
   tftConfigCopyDisplayOut(s_d);
+  levelsUpdate();
   switch (s_state) {
-    case P_ACTIVE: s_bl_target = s_d.active_brightness; break;
-    case P_DIMMED: s_bl_target = s_d.idle_brightness;   break;
-    case P_SLEEP:  wakeUp();                             break;
+    case P_ACTIVE: s_bl_target = s_lv.active; break;
+    case P_DIMMED: s_bl_target = s_lv.dimmed; break;
+    case P_SLEEP:  wakeUp();                  break;
   }
   if (s_bl_cur == 0xFF) applyBacklight(s_bl_target);
 }
@@ -286,8 +333,8 @@ bool powerFilterTouch(bool raw_pressed) {
   s_last_touch.store(s_last_activity, std::memory_order_relaxed);
   if (s_state == P_SLEEP) {
     s_wake_pending = true;
-    tftDriverApplyBacklightPct(s_d.active_brightness);   // instant feedback
-    s_bl_cur = s_d.active_brightness;
+    tftDriverApplyBacklightPct(s_lv.active);   // instant feedback
+    s_bl_cur = s_lv.active;
     // tapping a dark screen must not switch something blindly
     s_swallow = !(s_d.flags & TFT_DISP_FLAG_WAKE_TAP_PASS);
   } else if (s_state == P_DIMMED) {
@@ -301,6 +348,7 @@ void powerTick50ms() {
     s_wake_pending = false;
     wakeUp();
   }
+  levelsTick();
 
   const uint32_t idle_ms = lv_tick_get() - s_last_activity;
   const uint32_t dim_ms   = static_cast<uint32_t>(s_d.dim_timeout_s) * 1000U;
@@ -312,7 +360,7 @@ void powerTick50ms() {
         enterSleep();
       } else if (dim_ms && idle_ms >= dim_ms) {
         s_state = P_DIMMED;
-        s_bl_target = s_d.idle_brightness;
+        s_bl_target = s_lv.dimmed;
       }
       break;
     case P_DIMMED:
@@ -338,6 +386,14 @@ void powerTick50ms() {
 
 }  // namespace tftui
 
+void tftSetBrightness(const TftBrightness& b) {
+  tftui::s_script_lv.store(b.active | static_cast<uint32_t>(b.dimmed) << 8 |
+                           static_cast<uint32_t>(b.clock) << 16, std::memory_order_release);
+}
+TftBrightness tftGetBrightness() {
+  const uint32_t v = tftui::s_script_lv.load(std::memory_order_acquire);
+  return {static_cast<uint8_t>(v), static_cast<uint8_t>(v >> 8), static_cast<uint8_t>(v >> 16)};
+}
 uint32_t tftLastTouchMs() { return tftui::s_last_touch.load(std::memory_order_relaxed); }
 
 #endif  // USE_TFT_DISPLAY

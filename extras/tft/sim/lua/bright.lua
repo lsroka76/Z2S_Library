@@ -1,0 +1,13 @@
+-- brightness: "./z2s_tft_sim out bright"
+z2s.on(z2s.GATEWAY, "dark",    function() assert(z2s.tft_brightness({dimmed = 2.4})) end)
+z2s.on(z2s.GATEWAY, "light",   function() z2s.tft_brightness({active = 100, dimmed = 250, clock = 20}) end)
+z2s.on(z2s.GATEWAY, "low",     function() z2s.tft_brightness({active = -3}) end)
+z2s.on(z2s.GATEWAY, "partly",  function() z2s.tft_brightness({dimmed = false}) end)
+z2s.on(z2s.GATEWAY, "black",   function() z2s.tft_brightness({clock = 0}) end)
+z2s.on(z2s.GATEWAY, "setting", function() z2s.tft_brightness() end)
+z2s.on(z2s.GATEWAY, "wrong",   function()
+  assert(not pcall(z2s.tft_brightness, {dim = 5}))
+  assert(not pcall(z2s.tft_brightness, {dimmed = "5"}))
+  assert(not pcall(z2s.tft_brightness, {dimmed = 0/0}))
+  assert(not pcall(z2s.tft_brightness, 5))
+end)

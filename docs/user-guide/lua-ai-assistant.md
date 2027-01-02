@@ -182,6 +182,7 @@ z2s.tft_show(page [, wake]) -> true | false, err            opens the page on th
 z2s.tft_title(page, title [, color])                        top bar only (1.9.58+)
 z2s.tft_text_width(text [, size=16 [, "mono"]]) -> pixels   (1.9.58+)
 z2s.tft_size(page [, id]) -> width, height | false, err     px of the page or a block, after tft_page (1.9.95+)
+z2s.tft_brightness({active=, dimmed=, clock=}) -> true | false, err   backlight % until the script ends; false = setting; no argument = all settings (1.9.101+)
 z2s.on_tap([page,] fn(page, id, item, hold, extra))   taps on Lua pages; item = row/card number or nil;
   extra = column of a table, "YYYY-MM-DD" of a calendar; canvas: fn(page, id, shape id or nil, hold, x, y)
 z2s.on_double_tap([page,] fn(page, id, item, extra))  (1.9.58+; delays single taps by 0.35 s)

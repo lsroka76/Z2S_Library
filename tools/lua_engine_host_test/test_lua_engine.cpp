@@ -80,7 +80,7 @@ static int l_nil(lua_State*) { return 0; }
 static const luaL_Reg FUNCS[] = {
   {"t", l_t}, {"watch", l_watch}, {"time", l_nil}, {"sun", l_nil},
   {"after", Z2S_luaAfter}, {"cancel", Z2S_luaCancel},
-  {"tft_page", Z2S_luaTftPage}, {"tft_set", Z2S_luaTftSet}, {"on_tap", Z2S_luaOnTap},
+  {"tft_page", Z2S_luaTftPage}, {"tft_set", Z2S_luaTftSet}, {"tft_brightness", Z2S_luaTftBrightness}, {"on_tap", Z2S_luaOnTap},
   {nullptr, nullptr}};
 void Z2S_LuaBridge::registerBindings(lua_State* L) {
   z2s_lua_lazy_newlib(L, FUNCS, 6);
@@ -100,6 +100,9 @@ int32_t tftLpTextWidth(const char*, uint8_t, bool) { return 0; }
 uint8_t tftConfigPageTemplate(uint8_t) { return TFT_TPL_LUA; }
 uint32_t tftLuaUptimeS() { return g_now / 1000; }
 void tftRequestWake() {}
+static TftBrightness s_bright{TFT_BL_SETTING, TFT_BL_SETTING, TFT_BL_SETTING};
+void tftSetBrightness(const TftBrightness& b) { s_bright = b; }
+TftBrightness tftGetBrightness() { return s_bright; }
 bool tftSimPostTapEvent(uint8_t slot) {
   Z2S_LuaEvent ev{};
   ev.channel = GATEWAY_EVENTS_CHANNEL_NUMBER;
@@ -498,6 +501,22 @@ static void tests() {
   unmerge(w1);
   CHECK(log() == "true true nil ");             // now it gets page 1
   for (uint8_t gone : {w1, w3}) CHECK(Lib::remove(gone) == Res::OK);
+
+  // the brightness of a script ends with it, also when it fails
+  const uint8_t l1 = put("Light", "z2s.tft_brightness({dimmed = 7})");
+  const uint8_t l2 = put("Bad light", "z2s.tft_brightness({active = 50}) error('x')");
+  run(l1);
+  CHECK(s_bright.dimmed == 7 && s_bright.active == TFT_BL_SETTING);
+  run(t3);
+  CHECK(s_bright.dimmed == TFT_BL_SETTING);
+  merge(l2);
+  CHECK(running() && s_bright.active == TFT_BL_SETTING);
+  merge(l1);
+  CHECK(s_bright.dimmed == 7);
+  CHECK(E().stopVM()); work();
+  CHECK(s_bright.dimmed == TFT_BL_SETTING);
+  unmerge(l1);
+  for (uint8_t gone : {l1, l2}) CHECK(Lib::remove(gone) == Res::OK);
   run(t3);
 #endif
   // a full library, all merged

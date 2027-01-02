@@ -326,12 +326,13 @@ nothing. Simulator: `z2s_tft_sim <dir> nozb`.
   core 1, so the endless ones are small, 20 frames a second and at most 10 at a time, of
   which 4 redraw the whole icon (`pulse`, `blink`, `spin`). They stop while the display is dimmed or asleep and under
   a full-screen view. *Animations* in the web editor switches them all off.
-* **Power**: active, dimmed after `dim_timeout_s`, night clock (drifting, two pinned
+* **Power**: active, dimmed after `dim_timeout_s` (to another level between two hours, `dim2_*`), night clock (drifting, two pinned
   values) or blackout after `sleep_timeout_s`. With a *Screensaver* picture chosen in the web
   editor, that picture wanders over the black screen instead: 1 px every 0.1 s when small,
   slower when big (a step redraws all of it), and a full-screen one only drifts by a few px.
   With animations off it hops once a minute. If it can't be loaded, the night clock shows. The first tap only wakes, unless
-  "Tap while asleep also acts" is set.
+  "Tap while asleep also acts" is set. A script can replace the three levels with
+  `z2s.tft_brightness()` until it ends.
 
 ## Web editor
 
@@ -373,6 +374,7 @@ make LVGL=/tmp/lvgl
 ./out/z2s_tft_sim out look   # grid of 12, colours, fonts, texts, touch, z2s.after, with checks
 ./out/z2s_tft_sim out anim   # small animations, with checks
 ./out/z2s_tft_sim out weather  # moving weather images, with checks; "weather frames" saves them at 20 fps
+./out/z2s_tft_sim out bright # dimming hours, z2s.tft_brightness(), with checks
 ./out/z2s_tft_sim out image  # uploaded pictures: screensaver, image blocks, with checks
 ./out/z2s_tft_sim out config # config mode button and screen, with checks
 ./out/z2s_tft_sim out setup  # Wi-Fi and Supla data entered on the display, with checks
@@ -434,6 +436,6 @@ NODE_PATH=<that folder>/node_modules node extras/tft/tools/gen_icons.mjs
 * N8R2 build: first CI build and test on hardware.
 * Pushing changes from the gateway (`tftMarkChannelDirty()` is in place but no
   gateway code calls it; the 250 ms poll covers it for now).
-* Icon override (`icon_id`) and themes (`theme_id`) are stored but not used.
+* Icon override (`icon_id`) is stored but not used.
 * Alerts from the gateway itself (flood, battery low) waking the display. For now a
   Lua script can do it with `z2s.tft_msg(text, "alert")`.
