@@ -87,10 +87,12 @@ mainBar.style.cssText=bar.style.cssText+";display:none";
 mainSel.style.cssText="width:auto;max-width:100%";
 mainMin.style.cssText="width:80px";
 mainSel.onchange=mainMin.oninput=()=>{mainBar.dataset.edited="1";};
+const formBox=el("div");
+formBox.style.cssText="display:none;margin:10px 0;padding:10px 12px;border-radius:4px;background:var(--shade);border-left:3px solid var(--accent)";
 <!--Z2S:END_S3_ONLY-->
 box.replaceChildren(rows,info,listMsg,title,area,bar,keys,ca);
 <!--Z2S:S3_ONLY-->
-listMsg.after(mainBar);
+listMsg.after(formBox,mainBar);
 <!--Z2S:END_S3_ONLY-->
 box.style.textAlign="left";
 
@@ -177,6 +179,9 @@ function draw(){
         row.append(button("Merge & Run","emerald",()=>merge(s)));
     }
     if(s.merged)row.append(button("Unmerge & Stop","",()=>unmerge(s)));
+<!--Z2S:S3_ONLY-->
+    if(s.settings&&s.id&&!s.damaged)row.append(button("Settings","",()=>settings(s)));
+<!--Z2S:END_S3_ONLY-->
     if(!s.damaged){
       row.append(button("Edit","",()=>mayDrop()&&edit(s)));
       if(s.id)row.append(button("Rename","",()=>rename(s)));
@@ -290,10 +295,222 @@ async function clearData(s){
   await refresh();
 }
 <!--Z2S:END_S3_ONLY-->
+<!--Z2S:S3_ONLY-->
+// --- settings of a script: a form for the fields in its z2s.settings{...} ---
+// The fields are read from the saved text, so the script doesn't have to run.
+// Plain values only: a field list with calculated values can't be read.
+function luaFields(src){
+  let i=0;
+  const fail=m=>{throw new Error("z2s.settings, line "+src.slice(0,i).split("\n").length+": "+m);};
+  const take=re=>{re.lastIndex=i;const m=re.exec(src);if(m)i=re.lastIndex;return m;};
+  const long=()=>{                     // [[text]] or [==[text]==]
+    const m=take(/\[(=*)\[\r?\n?/y);
+    if(!m)return null;
+    const from=i,end=src.indexOf("]"+m[1]+"]",i);
+    i=end<0?src.length:end+m[1].length+2;
+    return src.slice(from,end<0?src.length:end);
+  };
+  const space=()=>{                    // and comments
+    for(;;){
+      take(/\s+/y);
+      if(!take(/--/y))return;
+      if(long()===null)take(/[^\n]*/y);
+    }
+  };
+  const quoted=()=>{
+    const m=take(/"((?:\\[\s\S]|[^"\\\n])*)"|'((?:\\[\s\S]|[^'\\\n])*)'/y);
+    return m?m[1]??m[2]:null;
+  };
+  const PLAIN="only plain values here: texts, numbers, true, false and lists";
+  function value(){
+    space();
+    let v;
+    const q=quoted();
+    if(q!==null){
+      v=q.replace(/\\([\s\S])/g,(_,c)=>({n:"\n",t:"\t"})[c]??(/\w/.test(c)?fail("\\"+c+" is not supported, write the letter itself"):c));
+    }else if((v=long())===null){
+      let m;
+      if(src[i]==="{")v=table();
+      else if((m=take(/(-?)\s*(0x[\da-f]+|(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)/iy)))v=Number(m[2])*(m[1]?-1:1);
+      else if((m=take(/(true|false|nil)\b/y)))v={true:true,false:false}[m[1]];
+      else fail(PLAIN);
+    }
+    space();
+    if(!/[,;}\])]/.test(src[i]||""))fail(PLAIN);
+    return v;
+  }
+  function table(){
+    const t={list:[],map:{}};
+    i++;
+    for(;;){
+      space();
+      if(take(/\}/y))return t;
+      if(i>=src.length)fail("} is missing");
+      let m=take(/([A-Za-z_]\w*)\s*=(?!=)/y),key=m&&m[1];
+      if(!m&&(m=take(/\[\s*(?=["'])/y))){key=quoted();if(!take(/\s*\]\s*=/y))fail(PLAIN);}
+      const v=value();
+      if(!m)t.list.push(v);
+      else if(v!==undefined)t.map[key]=v;
+      take(/[,;]/y);
+    }
+  }
+  while(space(),i<src.length){
+    if(quoted()!==null||long()!==null)continue;
+    const w=take(/[A-Za-z_][\w]*/y);
+    if(!w){i++;continue;}
+    if(w[0]!=="z2s"||!take(/\s*\.\s*settings\b/y))continue;
+    space();
+    const bracket=take(/\(/y);
+    space();
+    if(src[i]==="{")return table().list.map(f=>f&&f.map?f.map:{});
+    if(bracket)fail("write the fields directly in the call: z2s.settings{ ... }");
+  }
+  return null;
+}
+// kinds and styles of z2s_channel_snapshot.h
+const KINDS={relay:c=>c.kind===1,light:c=>(c.kind>=8&&c.kind<=10)||(c.kind===1&&c.style===1),valve:c=>c.kind===2,
+  sensor:c=>c.kind===3,thermometer:c=>c.kind===4||c.kind===5,humidity:c=>c.kind===5,pressure:c=>c.kind===6,
+  measurement:c=>c.kind===7,dimmer:c=>c.kind===8||c.kind===10,rgb:c=>c.kind===9||c.kind===10,
+  shutter:c=>c.kind===11,thermostat:c=>c.kind===12,energy:c=>c.kind===13};
+const own=(o,k)=>Object.prototype.hasOwnProperty.call(o,k)?o[k]:undefined;
+const chName=(channels,n)=>{
+  const c=channels.find(x=>x.ch===n);
+  return c?(c.name||"Channel")+" ("+n+")":"Channel "+n+" (not found)";
+};
+// one field: its elements, and get()/set() of its value; get() gives undefined
+// when nothing was entered, and throws when it is wrong
+function formField(f,channels){
+  const input=props=>el("input",props);
+  let node,get,set;
+  const want=f.kind===undefined?[]:f.kind.list||[f.kind];
+  const fits=channels.filter(c=>!want.length||want.some(k=>own(KINDS,k)?.(c)));
+  if(f.type==="channel"){
+    node=el("select");
+    const fill=more=>node.replaceChildren(new Option(f.optional?"(none)":"(choose)",""),
+      ...fits.map(c=>new Option(chName(channels,c.ch),c.ch)),...more.map(n=>new Option(chName(channels,n),n)));
+    get=()=>node.value===""?undefined:Number(node.value);
+    set=v=>{
+      const n=Number.isInteger(v)?v:null;
+      fill(n!==null&&!fits.some(c=>c.ch===n)?[n]:[]);
+      node.value=n??"";
+    };
+  }else if(f.type==="channels"){
+    node=el("div");
+    node.style.cssText="max-height:190px;overflow-y:auto;border:1px solid var(--field-b);border-radius:4px;padding:4px 8px;background:var(--field)";
+    get=()=>[...node.querySelectorAll("input:checked")].map(i=>Number(i.value));
+    set=v=>{
+      const on=Array.isArray(v)?v:[];
+      const all=[...fits.map(c=>c.ch),...on.filter(n=>!fits.some(c=>c.ch===n))];
+      node.replaceChildren(...all.map(n=>{
+        const l=el("label",{},input({type:"checkbox",value:n,checked:on.includes(n)})," "+chName(channels,n));
+        l.style.cssText="display:block;padding:3px 0";
+        return l;
+      }));
+      if(!all.length)node.textContent="No channels of this kind.";
+    };
+  }else if(f.type==="number"){
+    node=input({type:"number",step:f.step??"any"});
+    if(f.min!==undefined)node.min=f.min;
+    if(f.max!==undefined)node.max=f.max;
+    get=()=>{
+      if(node.validity.badInput)throw new Error("not a number");
+      if(node.value==="")return undefined;
+      const n=Number(node.value);
+      if(n<f.min)throw new Error("at least "+f.min);
+      if(n>f.max)throw new Error("at most "+f.max);
+      return n;
+    };
+    set=v=>{node.value=typeof v==="number"?v:"";};
+  }else if(f.type==="switch"){
+    node=input({type:"checkbox"});
+    get=()=>node.checked;
+    set=v=>{node.checked=v===true;};
+  }else if(f.type==="time"){
+    node=input({type:"time"});
+    node.style.cssText="height:34px;padding:4px 8px;border-radius:4px;background:var(--field);color:var(--strong);border:1px solid var(--field-b)";
+    get=()=>node.value===""?undefined:node.value.slice(0,5);
+    set=v=>{node.value=typeof v==="string"?v:"";};
+  }else if(f.type==="text"){
+    node=input({type:"text",maxLength:128,autocomplete:"off"});
+    get=()=>{
+      if(bytes(node.value)>128)throw new Error("too long, letters like \u0105 or \u017c count as 2");
+      return node.value;
+    };
+    set=v=>{node.value=typeof v==="string"?v:"";};
+  }else throw new Error("z2s.settings: this firmware doesn't know the type \""+f.type+"\"");
+  return {node,get,set};
+}
+const defaultOf=f=>f.default&&f.default.list?f.default.list:f.default;
+let form=null;         // the open one: {s,fields}
+function closeForm(){form=null;formBox.replaceChildren();formBox.style.display="none";}
+async function settings(s){
+  closeForm();
+  let r=await call("/api/lua/script?id="+s.id,{cache:"no-store"});
+  const text=await r.text();
+  if(!r.ok)throw new Error(s.name+": "+text);
+  let list;
+  try{list=luaFields(text);}catch(e){throw new Error(s.name+": "+e.message);}
+  if(!list||!list.length)throw new Error(s.name+": no z2s.settings{ ... } with fields in this script");
+  const answer=async url=>{
+    r=await call(url,{cache:"no-store"});
+    if(!r.ok)throw new Error(s.name+": "+await r.text());
+    return r.json();
+  };
+  const values=await answer("/api/lua/settings?id="+s.id),channels=(await answer("/api/lua/channels")).channels;
+  const msg=el("span");
+  msg.style.cssText=edMsg.style.cssText;
+  const fields=list.map(f=>{
+    const c=formField(f,channels),err=el("span"),label=el("span",{textContent:f.label||f.id});
+    c.set(own(values,f.id)??defaultOf(f));
+    err.style.cssText="color:var(--bad);font-size:12px";
+    label.style.fontWeight="600";
+    // a label around a list of check boxes would click the first one
+    const box=el(f.type==="channels"?"div":"label",{},...(f.type==="switch"?[c.node," ",label]:[label,el("br"),c.node])," ",err);
+    box.style.cssText="display:block;margin:10px 0";
+    return {...c,f,err,box};
+  });
+  form={s,fields,msg};
+  const head=el("div",{textContent:"Settings: "+s.name});
+  head.style.cssText="font-weight:700";
+  const buttons=el("div",{},button("Save settings","emerald",saveForm),
+    button("Defaults","",()=>{fields.forEach(x=>x.set(defaultOf(x.f)));msg.textContent="Not saved yet";}),
+    button("Close","",closeForm),msg);
+  buttons.style.cssText=bar.style.cssText;
+  formBox.replaceChildren(head,...fields.map(x=>x.box),buttons);
+  formBox.style.display="block";
+  formBox.scrollIntoView({block:"nearest"});
+}
+async function saveForm(){
+  const values={};
+  let bad=0;
+  for(const x of form.fields){
+    x.err.textContent="";
+    try{
+      const v=x.get();
+      if(v===undefined||(Array.isArray(v)&&!v.length)){
+        if(!x.f.optional)throw new Error(x.f.type.startsWith("channel")?"choose a channel":"enter a value");
+      }
+      if(v!==undefined)values[x.f.id]=v;
+    }catch(e){bad++;x.err.textContent=e.message;}
+  }
+  const {s,msg}=form;
+  if(bad){msg.textContent="Not saved: check the marked fields";return;}
+  msg.textContent="Saving...";
+  try{
+    const r=await call("/api/lua/settings?id="+s.id,
+      {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(values)});
+    msg.textContent=await r.text();
+  }catch(e){msg.textContent="No answer from the gateway: open the settings again to see if they were saved";return;}
+  await refreshAfterStart();
+}
+<!--Z2S:END_S3_ONLY-->
 async function remove(s){
   if(!confirm("Delete \""+s.name+"\"?"+(s.merged?"\n\nIt is stopped, the scripts merged with it start again.":
     s.active?"\n\nThis script is the running one: it will be stopped.":"")))return;
   await action("delete",s);
+<!--Z2S:S3_ONLY-->
+  if(form&&form.s.id===s.id)closeForm();
+<!--Z2S:END_S3_ONLY-->
   // its text stays in the editor as a new, unsaved script
   if(open&&open.id===s.id){open=null;saved="";showTitle();}
   await refresh();
@@ -322,6 +539,9 @@ async function save(start){
     if(id)open={id,name};
     saved=text;
     showTitle();
+<!--Z2S:S3_ONLY-->
+    if(form&&form.s.id===id)closeForm();      // it may have other fields now
+<!--Z2S:END_S3_ONLY-->
   }
   edMsg.textContent=t;
   await (start?refreshAfterStart():refresh());

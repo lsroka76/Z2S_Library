@@ -59,8 +59,9 @@ Each script has these buttons:
 - `Merge & Run` (from 1.9.91): starts this script next to the running one. You see it while a script is running. On merged scripts the buttons are `Restart all` and `Unmerge & Stop`.
 - `Edit`: opens the script in the editor below the list. Clicking into an empty editor opens the running script.
 - `Rename`, `Copy`: names have up to 31 bytes; letters such as `ą` or `ż` take 2.
+- `Settings` (S3, from 1.9.100): opens the form of a script that has [settings](lua-api.md#script-settings): its channels, temperatures, times. `Save settings` starts a running script again with the new values, unless the script can take them over while it runs. You see the button only on scripts with such a form.
 - `Clear data` (S3): deletes the values the script stored with [`z2s.storage`](lua-api.md#stored-values). You see it only when there are some.
-- `Delete`: deletes the script, with its stored values, after a question. Deleting a running script also stops it; scripts merged with it go on.
+- `Delete`: deletes the script, with its settings and stored values, after a question. Deleting a running script also stops it; scripts merged with it go on.
 
 Below the editor:
 
@@ -121,6 +122,7 @@ From firmware 1.9.91. Start one script with `Run`, then click `Merge & Run` on t
 - **Errors** in a handler of one script don't stop the handlers of the others. Safe mode, `Stop VM` and the heap guard of a C6 stop all of them.
 - **`Save & Run`** on a merged script starts all of them again, with the new version.
 - **Shared limits:** all scripts together have the event subscriptions, timers, HTTP requests and waiting events of one engine, and its memory. The size limit of a script applies to each one. A time limit applies to one event, with the handlers of all scripts for it.
+- **Settings** belong to one script each. `Save settings` on a merged script starts all of them again, unless that script takes new values over while it runs.
 - **`z2s.storage`** and the **pages of the TFT** belong to one script each: see [Stored values](lua-api.md#stored-values) and [Pages on the TFT display](lua-api.md#pages-on-the-tft-display).
 - Older firmware runs only the first script of the set.
 

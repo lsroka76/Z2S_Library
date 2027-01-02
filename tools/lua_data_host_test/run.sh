@@ -15,5 +15,6 @@ ${CC:-gcc} $SAN $DEF $INC -w -c "$R/src/Z2S_Lua_Unity.c" -o "$OUT.lua.o"
 
 ${CXX:-g++} -std=gnu++17 $SAN -Wall -Wextra -Wno-unused-function $DEF $INC \
   "$HERE/test_lua_data.cpp" "$G/z2s_lua_data.cpp" "$G/z2s_lua_library.cpp" \
+  "$G/z2s_lua_settings.cpp" "$G/z2s_lua_settings_api.cpp" \
   "$R/src/z2s_little_fs.cpp" "$OUT.lua.o" -lm -o "$OUT"
 "$OUT" "$@"

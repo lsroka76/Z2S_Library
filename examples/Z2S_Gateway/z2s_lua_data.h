@@ -21,11 +21,25 @@ inline void Z2S_luaPushJsonNull(lua_State* L) { lua_pushlightuserdata(L, &Z2S_lu
 // z2s.storage.get(key [, default]);  z2s.storage.set(key, v | nil) -> true | false, err
 // z2s.storage.save() -> true
 //
-// Adds the tables "json" and "storage" to the table on top of the stack.
+// z2s.settings({fields}) -> values;  z2s.on_setting(fn(id, value) | nil)
+//
+// Adds the tables "json" and "storage", and the functions for settings, to the
+// table on top of the stack.
 void Z2S_luaAddDataLibs(lua_State* L);
 
 // Pushes a z2s.storage table for the script with this bank of z2s_lua_storage.h
 void Z2S_luaPushStorage(lua_State* L, uint8_t bank);
+
+// Adds z2s.settings and z2s.on_setting of that script to the table on top
+// (z2s_lua_settings_api.cpp)
+void Z2S_luaAddSettings(lua_State* L, uint8_t bank);
+
+// For lua_pcall with a pointer to the script's bank: its settings were saved.
+// Changes its table of values and calls its z2s.on_setting() handler.
+int Z2S_luaSettingsChanged(lua_State* L);
+
+// Pushes the value of a JSON text; false = not JSON, nothing is pushed
+bool Z2S_luaJsonDecode(lua_State* L, const char* text, size_t len);
 
 #endif  // !Z2S_LUA_LEAN
 #endif  // Z2S_ENABLE_LUA
