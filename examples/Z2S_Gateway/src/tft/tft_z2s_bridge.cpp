@@ -678,6 +678,8 @@ void tftBridgeExecute(const TftUiCommand& cmd) {
     case TFT_ACT_LUA_RUN:
     case TFT_ACT_LUA_MERGE:
     case TFT_ACT_LUA_STOP:
+    case TFT_ACT_LUA_FORM:
+    case TFT_ACT_LUA_FORM_SAVE:
       tftScriptsExecute(cmd.action, static_cast<uint8_t>(cmd.value));
       break;
 

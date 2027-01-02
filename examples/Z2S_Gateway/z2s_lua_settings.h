@@ -9,7 +9,8 @@
 //
 // This is the part without Lua: files, and which running script uses them. The
 // script's functions are in z2s_lua_settings_api.cpp, the form in web/lua_library.js.
-// The values are written by the web server only, so the files need no lock here.
+// Two tasks change values: the web server and, for the display, loopTask. They
+// hold a Lock from the first read to the last write.
 
 #include <Z2S_Lua_Config.h>
 
@@ -28,6 +29,14 @@ bool mentionedIn(const char* text, size_t len);
 enum class Load : uint8_t { OK, NONE, DAMAGED, FAILED };
 Load        load(uint8_t slot, char* dst, size_t& len);   // dst: MAX_JSON + 1, gets a '\0'
 const char* save(uint8_t slot, const char* json, size_t len);   // nullptr = OK, else why not
+
+class Lock {
+ public:
+  Lock();
+  ~Lock();
+  Lock(const Lock&)            = delete;
+  Lock& operator=(const Lock&) = delete;
+};
 
 // Script library
 void begin(uint32_t used_slots);          // bit N = script N: deletes the other files

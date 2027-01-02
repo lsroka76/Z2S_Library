@@ -216,7 +216,7 @@ z2s.storage.get(key [, default]); z2s.storage.set(key, value|nil) -> true | fals
 z2s.settings({ {id="relay", type="channel", label="Relay", kind="relay"}, ... }) -> table of values by id
   (1.9.100+, S3 only, nil on C6) form in the Lua tab; values survive a new version of the script. Call once, at the
   top. types: channel, channels (list), number (min, max, step), switch, text (128 B), time ("HH:MM"). Also default,
-  optional=true (nil or {} when empty), kind (channel filter: relay light valve sensor thermometer humidity pressure
+  optional=true (nil or {} when empty), tft=true (number, switch, time: also on the TFT display), kind (channel filter: relay light valve sensor thermometer humidity pressure
   measurement dimmer rgb shutter thermostat energy, or a list). Only literal values inside, no variables or
   calculations. Missing required value: the script stops and the GUI tells the user what to set. 1..32 fields.
 z2s.on_setting(fn(id, value))  new values without a restart; the table is updated first. Leave it out if rules use

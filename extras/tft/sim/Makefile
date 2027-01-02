@@ -15,7 +15,7 @@
 #   ./out/z2s_tft_sim out canvas (canvas blocks, with checks; SIM_SMALL_PSRAM=1 too)
 #   ./out/z2s_tft_sim out look  (grid of 12, colours, fonts, touch, z2s.after, with checks)
 #   ./out/z2s_tft_sim out remote (tiles and the list with channels of another gateway, with checks)
-#   ./out/z2s_tft_sim out scripts (the script library on the Lua page, with checks)
+#   ./out/z2s_tft_sim out scripts (the script library on the Lua page and the settings of a script, with checks)
 #   ./out/z2s_tft_sim out panel (ready-made panels, with checks)
 #   ./out/z2s_tft_sim out color  (colour of a light: panel and Lua blocks, with checks)
 #   ./out/z2s_tft_sim out blinds (roller shutters: panel and Lua blocks, tap to confirm, with checks)
@@ -29,6 +29,8 @@ LVGL   ?= /tmp/lvgl
 # unpacks pictures: zlib behind the two functions of the S3's ROM (miniz/miniz.h)
 MINIZ_INC ?= -Iminiz
 BUILD  ?= out
+# saved settings of a script are JSON (header only library)
+ARDUINOJSON ?= $(HOME)/Arduino/libraries/ArduinoJson/src
 ROOT   := ../../..
 GW     := $(ROOT)/examples/Z2S_Gateway
 TFT    := $(GW)/src/tft
@@ -38,7 +40,8 @@ CFLAGS_COMMON := -O1 -g -Wall -Wno-unused-function -DUSE_TFT_DISPLAY=1 -DTFT_HOS
                  -DLV_CONF_INCLUDE_SIMPLE -I$(BUILD) -I$(LVGL) -I$(LVGL)/.. -I$(TFT) $(MINIZ_INC)
 CFLAGS   := $(CFLAGS_COMMON) -std=c11
 CXXFLAGS := $(CFLAGS_COMMON) -std=gnu++17 -Wextra -Wno-unused-parameter -Wno-missing-field-initializers \
-            -I$(GW) -I$(ROOT)/src -DZ2S_ENABLE_LUA=1 -DZ2S_LUA_LEAN=0
+            -I$(GW) -I$(ROOT)/src -DZ2S_ENABLE_LUA=1 -DZ2S_LUA_LEAN=0 \
+            -isystem $(ARDUINOJSON)
 
 LV_SRC  := $(shell find $(LVGL)/src -name '*.c')
 LV_OBJ  := $(patsubst $(LVGL)/%.c,$(BUILD)/lv/%.o,$(LV_SRC))
@@ -48,7 +51,8 @@ UI_OBJ  := $(patsubst $(TFT)/%.cpp,$(BUILD)/ui/%.o,$(UI_SRC))
 # Lua 5.5 as in the firmware (32-bit numbers), the real z2s.tft_page() code
 LUA_OBJ := $(patsubst %,$(BUILD)/lua/%.o,lapi lcode lctype ldebug ldo ldump lfunc lgc llex lmem lobject \
            lopcodes lparser lstate lstring ltable ltm lundump lvm lzio lauxlib lbaselib lstrlib ltablib lmathlib)
-SIM_OBJ := $(BUILD)/sim_main.o $(BUILD)/sim_lua.o $(BUILD)/z2s_lua_tft.o $(BUILD)/z2s_lua_timers.o
+SIM_OBJ := $(BUILD)/sim_main.o $(BUILD)/sim_lua.o $(BUILD)/z2s_lua_tft.o $(BUILD)/z2s_lua_timers.o \
+           $(BUILD)/z2s_lua_fields.o $(BUILD)/z2s_lua_fields_json.o
 
 all: $(BUILD)/z2s_tft_sim
 

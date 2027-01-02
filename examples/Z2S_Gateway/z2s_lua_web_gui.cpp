@@ -768,7 +768,12 @@ void handleSettingsPost(AsyncWebServerRequest* request) {
       return;
     }
   }
-  if (const char* err = Z2S_LuaSettings::save(slot, body, len)) {
+  const char* err;
+  {
+    Z2S_LuaSettings::Lock lock;
+    err = Z2S_LuaSettings::save(slot, body, len);
+  }
+  if (err) {
     char msg[96];
     snprintf(msg, sizeof(msg), "Not saved: %s", err);
     request->send(500, "text/plain", msg);

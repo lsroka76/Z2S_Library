@@ -19,7 +19,7 @@ one() {   # lean, more flags, KB of the lean arena
   ${CC:-gcc} $F -w -c "$R/src/Z2S_Lua_Unity.c" -o "$O/lua.o" &
   for f in "$HERE/test_lua_engine.cpp" "$G/z2s_lua_engine.cpp" "$G/z2s_lua_library.cpp" \
            "$G/z2s_lua_storage.cpp" "$G/z2s_lua_data.cpp" "$G/z2s_lua_timers.cpp" \
-           "$G/z2s_lua_settings.cpp" "$G/z2s_lua_settings_api.cpp" "$G/z2s_lua_scripts.cpp" \
+           "$G/z2s_lua_settings.cpp" "$G/z2s_lua_settings_api.cpp" "$G/z2s_lua_fields.cpp" "$G/z2s_lua_scripts.cpp" \
            "$G/z2s_lua_tft.cpp" "$G/src/tft/tft_pages.cpp" "$R/src/z2s_little_fs.cpp"; do
     ${CXX:-g++} -std=gnu++17 $F -w -c "$f" -o "$O/$(basename "$f").o" &
   done
