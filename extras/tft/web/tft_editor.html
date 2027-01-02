@@ -309,7 +309,11 @@ function drawPage(){const o=PG+curPage*PGS,tp=u8(o),p=$("page");p.innerHTML="";
 // ---- images ----------------------------------------------------------------
 let imgs={images:[]},pic=null,imgBusy=false;
 const kb=n=>Math.round(n/1024)+" KB",wait=ms=>new Promise(r=>setTimeout(r,ms));
-const bytes=i=>i.w*i.h*(i.alpha?3:2);
+const bytes=i=>i.w*i.h*(i.alpha?3:2),stored=i=>i.packed||bytes(i);
+// zlib stream <-> bytes, both built into the browser (not into old ones: null then)
+async function zip(ab,C){if(!C)return null;return new Response(new Blob([ab]).stream().pipeThrough(new C("deflate"))).arrayBuffer()}
+// what to send: compressed when that is smaller
+async function squeeze(ab){let z=null;try{z=await zip(ab,window.CompressionStream)}catch(e){}return z&&z.byteLength<ab.byteLength?{data:z,packed:1}:{data:ab,packed:0}}
 function ist(t,c){const s=$("ist");s.textContent=t;s.style.color=c||""}
 function saverOpts(){const v=u8(8+13),o=[[0,"Night clock"]];for(const i of imgs.images)o.push([i.slot,"Image: "+i.name]);
  if(v&&!o.some(x=>x[0]==v))o.push([v,"Image "+v+" (missing)"]);return o}
@@ -328,10 +332,11 @@ async function loadImgs(){const r=await fetch("/api/tft/images",{cache:"no-store
 async function drawImgs(){const box=$("imgs"),list=imgs.images;box.innerHTML="";
  ist(list.length?list.length+" of "+imgs.max+" images, "+kb(imgs.used)+" of "+kb(imgs.max_total)+" used":"No images yet");
  const cards=list.map(i=>{const p=el("div",{className:"pic"});
-  box.append(el("div",null,p,el("b",{textContent:i.name}),i.w+" x "+i.h+", "+kb(bytes(i)),
-   el("button",{textContent:"Delete",on:{click:()=>delImg(i)}})));return p});
+  box.append(el("div",null,p,el("b",{textContent:i.name}),i.w+" x "+i.h+", "+kb(stored(i)),
+   el("button",{textContent:"Delete",on:{click:()=>delImg(i)}}),
+   i.packed||!window.CompressionStream?"":el("button",{textContent:"Compress",title:"Takes less space in the gateway, looks the same",on:{click:()=>packImg(i)}})));return p});
  for(let k=0;k<list.length;k++){try{const r=await fetch("/api/tft/image?slot="+list[k].slot,{cache:"no-store"});if(!r.ok)continue;
-  const ab=await r.arrayBuffer();if(ab.byteLength<bytes(list[k]))continue;
+  let ab=await r.arrayBuffer();if(list[k].packed)ab=await zip(ab,window.DecompressionStream);if(!ab||ab.byteLength<bytes(list[k]))continue;
   const c=unpack(ab,list[k]);c.className="pic";cards[k].replaceWith(c)}catch(e){}}}
 // after an upload or a delete: until loopTask is done with the file
 async function settle(){for(let n=0;n<60;n++){await wait(400);try{await loadImgs();if(!imgs.busy)break}catch(e){}}
@@ -340,31 +345,40 @@ async function imgPost(url,body,t){if(imgBusy)return false;imgBusy=true;ist(t);l
  const r=await fetch(url,{method:"POST",headers:{"Content-Type":"application/octet-stream"},body});
  const x=await r.text();if(!r.ok)throw x||("HTTP "+r.status);await settle();ok=true}
  catch(e){ist("Failed: "+e,"#ef4444")}imgBusy=false;return ok}
+async function packImg(i){let s;try{const r=await fetch("/api/tft/image?slot="+i.slot,{cache:"no-store"});if(!r.ok)throw"HTTP "+r.status;
+ const ab=await r.arrayBuffer();if(ab.byteLength!=bytes(i))throw"incomplete";s=await squeeze(ab)}catch(e){ist("Failed: "+e,"#ef4444");return}
+ if(!s.packed){ist(i.name+" does not get smaller");return}
+ await imgPost("/api/tft/image?"+new URLSearchParams({name:i.name,w:i.w,h:i.h,alpha:i.alpha,packed:1}),s.data,"Compressing...")}
 async function delImg(i){if(confirm("Delete "+i.name+"?"))await imgPost("/api/tft/image_delete?slot="+i.slot,null,"Deleting...")}
 function openPic(f){const im=new Image(),u=URL.createObjectURL(f);
  im.onerror=()=>{URL.revokeObjectURL(u);ist("This browser can't read "+f.name,"#ef4444")};
  im.onload=()=>{URL.revokeObjectURL(u);const svg=/svg/.test(f.type),w=im.naturalWidth||300,h=im.naturalHeight||300;
   const name=f.name.replace(/\.[^.]*$/,"").replace(/[łŁ]/g,"l").normalize("NFD").toLowerCase().replace(/[\u0300-\u036f]/g,"").replace(/[^a-z0-9_-]+/g,"-").replace(/^-+|-+$/g,"").slice(0,15)||"image";
-  pic={im,w,h,svg,name,mw:Math.min(480,svg?200:w),mh:Math.min(320,svg?200:h)};drawNew()};
+  pic={im,w,h,svg,name,zip:!!window.CompressionStream,mw:Math.min(480,svg?200:w),mh:Math.min(320,svg?200:h)};drawNew()};
  im.src=u}
 function drawNew(){const b=$("new");b.innerHTML="";b.hidden=!pic;if(!pic)return;
  const inf=el("p",{className:"muted"}),cv=el("canvas"),go=el("button",{className:"ok",textContent:"Upload"});
- const render=()=>{let k=Math.min(pic.mw/pic.w,pic.mh/pic.h);if(!pic.svg)k=Math.min(k,1);
+ let out=null,turn=0;
+ const render=async()=>{const my=++turn;out=null;go.disabled=true;let k=Math.min(pic.mw/pic.w,pic.mh/pic.h);if(!pic.svg)k=Math.min(k,1);
   cv.width=Math.max(1,Math.round(pic.w*k));cv.height=Math.max(1,Math.round(pic.h*k));
   const x=cv.getContext("2d");let src=pic.im,w=pic.w,h=pic.h;
   // halve big photos step by step, one big step looks rough in some browsers
   while(!pic.svg&&w>cv.width*2&&h>cv.height*2){const t=el("canvas",{width:w>>1,height:h>>1});t.getContext("2d").drawImage(src,0,0,t.width,t.height);src=t;w=t.width;h=t.height}
   x.imageSmoothingQuality="high";x.drawImage(src,0,0,cv.width,cv.height);
-  const p=pack(cv),n=p.data.byteLength,old=imgs.images.find(i=>i.name==pic.name),left=imgs.max_total-imgs.used+(old?bytes(old):0);
-  const max=Math.min(left,imgs.ram_free);
-  inf.textContent=cv.width+" x "+cv.height+", "+kb(n)+(p.alpha?", transparent":"")+(n>max?" - too big, at most "+kb(max)+" now":"")+(old?" - replaces "+pic.name:"");
-  inf.style.color=n>max?"#ef4444":"";go.disabled=n>max||!pic.name};
+  const p=pack(cv),raw=p.data.byteLength,s=pic.zip?await squeeze(p.data):{data:p.data,packed:0};if(my!=turn||!pic)return;
+  const n=s.data.byteLength,old=imgs.images.find(i=>i.name==pic.name),left=imgs.max_total-imgs.used+(old?stored(old):0);
+  const bad=raw>imgs.ram_free?" - too big for the free memory, at most "+kb(imgs.ram_free)+" uncompressed now":n>left?" - too big, at most "+kb(left)+" now":"";
+  out={...s,alpha:p.alpha};
+  inf.textContent=cv.width+" x "+cv.height+", "+kb(n)+(s.packed?" ("+kb(raw)+" uncompressed)":"")+(p.alpha?", transparent":"")+bad+(old?" - replaces "+pic.name:"");
+  inf.style.color=bad?"#ef4444":"";go.disabled=!!bad||!pic.name};
  const dim=(v,max,cb)=>{const i=el("input",{type:"number",min:1,max:max,value:v});i.onchange=()=>{i.value=Math.min(max,Math.max(1,Math.round(+i.value)||1));cb(+i.value);render()};return i};
  const nm=el("input",{type:"text",maxLength:15,value:pic.name});nm.oninput=()=>{nm.value=nm.value.toLowerCase().replace(/[^a-z0-9_-]/g,"");pic.name=nm.value;render()};
- go.onclick=async()=>{const p=pack(cv),q=new URLSearchParams({name:pic.name,w:cv.width,h:cv.height,alpha:p.alpha?1:0});
+ go.onclick=async()=>{const p=out;if(!p)return;const q=new URLSearchParams({name:pic.name,w:cv.width,h:cv.height,alpha:p.alpha?1:0,packed:p.packed});
   go.disabled=true;if(await imgPost("/api/tft/image?"+q,p.data,"Uploading...")){pic=null;drawNew()}else go.disabled=false};
+ const zc=el("input",{type:"checkbox",checked:pic.zip,disabled:!window.CompressionStream});zc.onchange=()=>{pic.zip=zc.checked;render()};
  const f=el("div",{className:"grid",style:"flex:1;min-width:220px;align-content:start"},el("label",null,"Name (a-z 0-9 _ -)",nm),
-  el("label",null,"Max width",dim(pic.mw,480,v=>pic.mw=v)),el("label",null,"Max height",dim(pic.mh,320,v=>pic.mh=v)));
+  el("label",null,"Max width",dim(pic.mw,480,v=>pic.mw=v)),el("label",null,"Max height",dim(pic.mh,320,v=>pic.mh=v)),
+  el("label",{className:"ck",title:"Takes less space in the gateway, looks the same"},zc,"Compress (no loss of quality)"));
  b.append(cv,el("div",{style:"flex:1;min-width:240px"},f,inf,go," ",el("button",{textContent:"Cancel",on:{click:()=>{pic=null;drawNew()}}})));render()}
 $("bPic").onclick=()=>$("fPic").click();
 $("fPic").onchange=e=>{const f=e.target.files[0];if(f)openPic(f);e.target.value=""};

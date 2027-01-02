@@ -16,10 +16,14 @@
 #include <algorithm>
 #include <atomic>
 #include <new>
+#include <miniz.h>                                      // tinfl_decompress: in the ROM of the S3
 
-static constexpr uint32_t IMG_MAGIC   = 0x31474D49UL;   // "IMG1"
+static constexpr uint32_t IMG_MAGIC   = 0x31474D49UL;   // "IMG1": pixels
+static constexpr uint32_t IMG_MAGIC_Z = 0x32474D49UL;   // "IMG2": zlib stream, older firmware skips it
 static constexpr size_t   WRITE_STEP  = 8 * 1024;       // two flash sectors
 static constexpr size_t   READ_STEP   = 32 * 1024;
+static constexpr size_t   UNPACK_IN   = 8 * 1024;       // compressed bytes read at a time
+static constexpr size_t   UNPACK_STEP = 32 * 1024;      // pixels unpacked per step
 static constexpr size_t   FS_RESERVE  = 256 * 1024;     // left for everything else
 static constexpr size_t   FS_LARGE    = 3500 * 1024;    // file system of a board with 16 MB of flash ...
 static constexpr size_t   FS_RESERVE_LARGE = 512 * 1024;   // ... saving a 256 KB Lua script takes 290 KB
@@ -28,6 +32,7 @@ static constexpr size_t   FS_RESERVE_LARGE = 512 * 1024;   // ... saving a 256 K
 static constexpr size_t   RAM_RESERVE = 450 * 1024;
 static constexpr size_t   RAM_ROOMY   = 2048 * 1024;    // with so much free, loaded pictures stay
 static constexpr uint32_t KEEP_MS     = 10000;          // otherwise until somebody took them
+static constexpr uint32_t KEEP_MIN_MS = 2000;           // the same when another picture needs the room
 static constexpr uint32_t RETRY_MS    = 30000;          // after a failure
 static constexpr const char TMP_FILE[] = "tft_img.tmp";
 
@@ -36,10 +41,15 @@ struct TftImageHeader {
   uint16_t w, h;
   uint8_t  alpha;
   uint8_t  reserved[3];
-  uint32_t crc;                            // of the pixels
+  uint32_t crc;                            // of the bytes after the header
   char     name[TFT_IMG_NAME_LEN];
 };
 static_assert(sizeof(TftImageHeader) == 32, "TftImageHeader size mismatch");
+// "IMG2": then uint32_t, the length of the zlib stream, and the stream
+
+static size_t dataOffset(const TftImageInfo& i) {
+  return sizeof(TftImageHeader) + (i.packed ? sizeof(i.packed) : 0);
+}
 
 static void fileName(char* dst, size_t cap, uint8_t slot) {
   snprintf(dst, cap, "tft_img_%u.z2s", slot);
@@ -58,6 +68,7 @@ static void fileName(char* dst, size_t cap, uint8_t slot) {
 uint32_t tftSimMs();                                       // sim_main.cpp
 size_t   g_sim_img_ram = 4096 * 1024;                      // "free PSRAM", set by the simulator
 size_t   g_sim_img_fs  = 3000 * 1024;
+int      g_sim_img_low = 0;                                // short of PSRAM until so many blocks are freed
 size_t   g_sim_img_fs_total = 1536 * 1024;                 // 8 MB of flash
 static std::map<std::string, std::vector<uint8_t>> s_files;
 
@@ -67,12 +78,12 @@ static std::map<std::string, std::vector<uint8_t>> s_files;
 #define log_i(...)   do {} while (0)
 
 static uint32_t msNow()       { return tftSimMs(); }
-static size_t   ramFree()     { return g_sim_img_ram; }
+static size_t   ramFree()     { return g_sim_img_low > 0 ? 1024 * 1024 : g_sim_img_ram; }
 static size_t   ramLargest()  { return g_sim_img_ram; }
 static size_t   fsFree()      { return g_sim_img_fs; }
 static size_t   fsTotal()     { return g_sim_img_fs_total; }
 uint8_t* tftImageAlloc(size_t n) { return static_cast<uint8_t*>(malloc(n)); }
-void     tftImageFree(void* p)   { free(p); }
+void     tftImageFree(void* p)   { if (p && g_sim_img_low > 0) --g_sim_img_low; free(p); }
 
 static uint32_t crcAdd(uint32_t crc, const uint8_t* p, size_t n) {
   crc = ~crc;
@@ -171,7 +182,7 @@ struct Slot {
 };
 
 static Slot                  s_slots[TFT_IMAGES_MAX];
-static uint16_t              s_delete = 0;          // bit n = slot n
+static uint32_t              s_delete = 0;          // bit n = slot n
 static uint8_t*              s_up_px = nullptr;     // waiting or being saved
 static TftImageInfo          s_up;
 static const char*           s_error = "";
@@ -182,10 +193,18 @@ static std::atomic<bool>     s_large{false};        // FS_LARGE, set once by tft
 static struct {
   uint8_t   slot = 0;                               // 0 = nothing to do
   bool      load = false;
-  size_t    off = 0, size = 0;
+  size_t    off = 0, size = 0;                      // of the file, without the header
   uint32_t  crc = 0;
   TftImage* img = nullptr;                          // load
+  struct Unpack* z = nullptr;                       // load, compressed
 } s_job;
+
+struct Unpack {
+  tinfl_decompressor t;
+  size_t  out = 0;                                  // pixels written
+  size_t  pos = 0, len = 0;                         // what is left in in[]
+  uint8_t in[UNPACK_IN];
+};
 
 TftImage::~TftImage() { tftImageFree(px); }
 
@@ -216,7 +235,7 @@ static uint8_t slotFor(const char* name) {
 // Lock held
 static size_t usedBytes() {
   size_t n = 0;
-  for (const Slot& s : s_slots) if (s.info.w) n += s.info.bytes();
+  for (const Slot& s : s_slots) if (s.info.w) n += s.info.stored();
   return n;
 }
 
@@ -241,7 +260,12 @@ void tftImagesBegin() {
     info.h = h.h;
     info.alpha = h.alpha != 0;
     memcpy(info.name, h.name, sizeof(info.name));
-    if (h.magic != IMG_MAGIC || !sizeOk(info) || !nameOk(info.name)) {
+    bool ok = h.magic == IMG_MAGIC;
+    if (h.magic == IMG_MAGIC_Z) {
+      ok = fsRead(name, sizeof(h), reinterpret_cast<uint8_t*>(&info.packed), sizeof(info.packed)) ==
+               sizeof(info.packed) && info.packed && info.packed < info.bytes();
+    }
+    if (!ok || !sizeOk(info) || !nameOk(info.name)) {
       log_e("[TFT] %s is not a picture", name);
       continue;
     }
@@ -275,11 +299,11 @@ static void startSave() {
   const uint8_t slot = slotFor(s_up.name);
   IMG_UNLOCK();
   if (!slot) { uploadDone("All picture slots are taken"); return; }
-  const size_t size = s_up.bytes();
+  const size_t size = s_up.stored();
   if (fsFree() < size + (s_large ? FS_RESERVE_LARGE : FS_RESERVE)) { uploadDone("Not enough space in the file system"); return; }
 
   TftImageHeader h = {};
-  h.magic = IMG_MAGIC;
+  h.magic = s_up.packed ? IMG_MAGIC_Z : IMG_MAGIC;
   h.w = s_up.w;
   h.h = s_up.h;
   h.alpha = s_up.alpha ? 1 : 0;
@@ -290,7 +314,9 @@ static void startSave() {
   s_job.off  = 0;
   s_job.size = size;
   s_job.crc  = h.crc;
-  if (!fsAppend(TMP_FILE, reinterpret_cast<const uint8_t*>(&h), sizeof(h), true)) {
+  if (!fsAppend(TMP_FILE, reinterpret_cast<const uint8_t*>(&h), sizeof(h), true) ||
+      (s_up.packed && !fsAppend(TMP_FILE, reinterpret_cast<const uint8_t*>(&s_up.packed),
+                                sizeof(s_up.packed), false))) {
     uploadDone("Writing the file failed");
   }
 }
@@ -325,7 +351,7 @@ static void runDelete(uint8_t slot) {
   IMG_LOCK();
   if (gone) s_slots[slot - 1] = Slot();
   s_error = gone ? "" : "Deleting the file failed";
-  s_delete &= static_cast<uint16_t>(~(1U << slot));
+  s_delete &= ~(1UL << slot);
   IMG_UNLOCK();
   s_changes.fetch_add(1, std::memory_order_release);
 }
@@ -335,6 +361,8 @@ static void loadDone(TftImageState failed) {
   if (failed == TFT_IMG_LOADING) img.reset(s_job.img);
   else                           delete s_job.img;
   s_job.img = nullptr;
+  tftImageFree(s_job.z);
+  s_job.z = nullptr;
   IMG_LOCK();
   Slot& s = s_slots[s_job.slot - 1];
   s.wanted = false;
@@ -353,25 +381,84 @@ static void loadDone(TftImageState failed) {
   s_job.slot = 0;
 }
 
+// Lets go of loaded pictures, the one asked for longest ago first, until n bytes and
+// RAM_ROOMY are free. A picture that is shown stays in memory until it is not.
+static void makeRoom(size_t n, uint32_t min_age) {
+  const uint32_t now = msNow();
+  IMG_LOCK();
+  while (ramFree() < n + RAM_ROOMY) {
+    Slot* old = nullptr;
+    for (Slot& s : s_slots) {
+      if (s.keep && now - s.keep_since >= min_age &&
+          (!old || now - s.keep_since > now - old->keep_since)) old = &s;
+    }
+    if (!old) break;
+    old->keep.reset();
+  }
+  IMG_UNLOCK();
+}
+
 static void startLoad(uint8_t slot) {
   TftImageInfo info;
   tftImageInfo(slot, info);
   s_job.slot = slot;
   s_job.load = true;
   s_job.off  = 0;
-  s_job.size = info.bytes();
+  s_job.size = info.stored();
   s_job.crc  = 0;
   s_job.img  = nullptr;
-  if (ramFor(s_job.size)) {
+  makeRoom(info.bytes(), KEEP_MIN_MS);
+  if (ramFor(info.bytes())) {
     s_job.img = new (std::nothrow) TftImage();
     if (s_job.img) {
       s_job.img->w = info.w;
       s_job.img->h = info.h;
       s_job.img->alpha = info.alpha;
-      s_job.img->px = tftImageAlloc(s_job.size);
+      s_job.img->px = tftImageAlloc(info.bytes());
     }
   }
-  if (!s_job.img || !s_job.img->px) loadDone(TFT_IMG_NO_MEMORY);
+  if (!s_job.img || !s_job.img->px) { loadDone(TFT_IMG_NO_MEMORY); return; }
+  if (!info.packed) return;
+  s_job.z = reinterpret_cast<Unpack*>(tftImageAlloc(sizeof(Unpack)));
+  if (!s_job.z) { loadDone(TFT_IMG_NO_MEMORY); return; }
+  tinfl_init(&s_job.z->t);
+  s_job.z->out = s_job.z->pos = s_job.z->len = 0;
+}
+
+// One step of a compressed picture: up to UNPACK_STEP of pixels
+static void stepUnpack() {
+  Unpack& z = *s_job.z;
+  const TftImage& img = *s_job.img;
+  const size_t total = static_cast<size_t>(img.w) * img.h * (img.alpha ? 3U : 2U);
+  if (z.pos == z.len && s_job.off < s_job.size) {
+    char name[24];
+    fileName(name, sizeof(name), s_job.slot);
+    z.pos = 0;
+    z.len = std::min(UNPACK_IN, s_job.size - s_job.off);
+    if (fsRead(name, sizeof(TftImageHeader) + sizeof(uint32_t) + s_job.off, z.in, z.len) != z.len) {
+      loadDone(TFT_IMG_DAMAGED);
+      return;
+    }
+    s_job.crc = crcAdd(s_job.crc, z.in, z.len);
+    s_job.off += z.len;
+  }
+  size_t in = z.len - z.pos, out = std::min(UNPACK_STEP, total - z.out);
+  const size_t had = in;
+  const tinfl_status st = tinfl_decompress(
+      &z.t, z.in + z.pos, &in, img.px, img.px + z.out, &out,
+      TINFL_FLAG_PARSE_ZLIB_HEADER | TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF |
+          (s_job.off < s_job.size ? TINFL_FLAG_HAS_MORE_INPUT : 0));
+  z.pos += in;
+  z.out += out;
+  if (st == TINFL_STATUS_DONE) {
+    const bool ok = z.out == total && s_job.off == s_job.size && s_job.crc == s_slots[s_job.slot - 1].crc;
+    loadDone(ok ? TFT_IMG_LOADING : TFT_IMG_DAMAGED);
+  } else if (st < 0 ||                                            // not a zlib stream
+             (st == TINFL_STATUS_HAS_MORE_OUTPUT && z.out == total) ||  // more pixels than it should have
+             (st == TINFL_STATUS_NEEDS_MORE_INPUT && s_job.off == s_job.size) ||
+             (had && !in && !out)) {
+    loadDone(TFT_IMG_DAMAGED);
+  }
 }
 
 static void stepLoad() {
@@ -395,26 +482,22 @@ static void dropUnused() {
   const uint32_t now = msNow();
   if (now - last < 1000) return;
   last = now;
-  if (ramFree() >= RAM_ROOMY) return;
-  IMG_LOCK();
-  for (Slot& s : s_slots) {
-    if (s.keep && now - s.keep_since >= KEEP_MS) s.keep.reset();
-  }
-  IMG_UNLOCK();
+  makeRoom(0, KEEP_MS);
 }
 
 void tftImagesLoop() {
   dropUnused();
   if (s_job.slot) {
-    if (s_job.load) stepLoad();
-    else            stepSave();
+    if (!s_job.load)  stepSave();
+    else if (s_job.z) stepUnpack();
+    else              stepLoad();
     return;
   }
   uint8_t del = 0, load = 0;
   IMG_LOCK();
   const bool save = s_up_px != nullptr;
   for (uint8_t slot = TFT_IMAGES_MAX; slot; --slot) {
-    if (s_delete & (1U << slot)) del = slot;
+    if (s_delete & (1UL << slot)) del = slot;
     if (s_slots[slot - 1].wanted) load = slot;
   }
   IMG_UNLOCK();
@@ -455,6 +538,7 @@ TftImageState tftImageGet(uint8_t slot, TftImagePtr& out) {
     out = s.in_use.lock();
     if (out) {
       st = TFT_IMG_READY;
+      s.keep_since = msNow();
     } else {
       st = s.failed;                                // LOADING when nothing failed
       if (st == TFT_IMG_LOADING ||
@@ -486,18 +570,19 @@ void tftImagesStatus(TftImagesStatus& out) {
 const char* tftImageCheck(const TftImageInfo& info) {
   if (!nameOk(info.name)) return "Name: 1-15 characters a-z, 0-9, _ and -";
   if (!sizeOk(info))      return "Picture is bigger than 480 x 320";
-  const size_t size = info.bytes();
+  const size_t size = info.stored();
+  if (info.packed >= info.bytes()) return "Wrong data size";
   IMG_LOCK();
   const uint8_t slot = slotFor(info.name);
-  const size_t  old  = slot ? s_slots[slot - 1].info.bytes() : 0;   // 0 for an empty slot
+  const size_t  old  = slot ? s_slots[slot - 1].info.stored() : 0;   // 0 for an empty slot
   const size_t  used = usedBytes() - old;
   const bool    busy = s_up_px || s_delete;
   IMG_UNLOCK();
   if (busy)                              return "The gateway is still storing the last change - try again";
-  if (!slot)                             return "All 8 picture slots are taken - delete one first";
+  if (!slot)                             return "All picture slots are taken - delete one first";
   if (used + size > maxTotal())          return "Over the limit for all pictures together - delete one or use a smaller size";
   // free space in the file system: checked by loopTask, it takes a while
-  if (!ramFor(size))                     return "Not enough free PSRAM for this picture - use a smaller size";
+  if (!ramFor(info.bytes()))             return "Not enough free PSRAM for this picture - use a smaller size";
   return nullptr;
 }
 
@@ -518,15 +603,17 @@ bool tftImageDelete(uint8_t slot) {
   if (!slotOk(slot)) return false;
   IMG_LOCK();
   const bool ok = s_slots[slot - 1].info.w && !s_up_px;
-  if (ok) s_delete |= static_cast<uint16_t>(1U << slot);
+  if (ok) s_delete |= 1UL << slot;
   IMG_UNLOCK();
   return ok;
 }
 
-size_t tftImageReadPixels(uint8_t slot, size_t offset, uint8_t* dst, size_t len) {
+size_t tftImageReadStored(uint8_t slot, size_t offset, uint8_t* dst, size_t len) {
+  TftImageInfo info;
+  if (!tftImageInfo(slot, info)) return 0;
   char name[24];
   fileName(name, sizeof(name), slot);
-  return fsRead(name, sizeof(TftImageHeader) + offset, dst, len);
+  return fsRead(name, dataOffset(info) + offset, dst, len);
 }
 
 #endif  // USE_TFT_DISPLAY

@@ -23,9 +23,11 @@
 #   ./out/z2s_tft_sim out controls (knob, slider, gauge, button of a Lua page, with checks)
 #   ./out/z2s_tft_sim out lua    (pages filled by Lua scripts, see lua/ and ../lua/)
 #
-# Needs g++ / gcc (C++17). python3 + Pillow only for the PNG conversion.
+# Needs g++ / gcc (C++17) and zlib (zlib1g-dev). python3 + Pillow only for the PNG conversion.
 
 LVGL   ?= /tmp/lvgl
+# unpacks pictures: zlib behind the two functions of the S3's ROM (miniz/miniz.h)
+MINIZ_INC ?= -Iminiz
 BUILD  ?= out
 ROOT   := ../../..
 GW     := $(ROOT)/examples/Z2S_Gateway
@@ -33,7 +35,7 @@ TFT    := $(GW)/src/tft
 LUA    := $(ROOT)/extras/lua55
 
 CFLAGS_COMMON := -O1 -g -Wall -Wno-unused-function -DUSE_TFT_DISPLAY=1 -DTFT_HOST_SIM=1 \
-                 -DLV_CONF_INCLUDE_SIMPLE -I$(BUILD) -I$(LVGL) -I$(LVGL)/.. -I$(TFT)
+                 -DLV_CONF_INCLUDE_SIMPLE -I$(BUILD) -I$(LVGL) -I$(LVGL)/.. -I$(TFT) $(MINIZ_INC)
 CFLAGS   := $(CFLAGS_COMMON) -std=c11
 CXXFLAGS := $(CFLAGS_COMMON) -std=gnu++17 -Wextra -Wno-unused-parameter -Wno-missing-field-initializers \
             -I$(GW) -I$(ROOT)/src -DZ2S_ENABLE_LUA=1 -DZ2S_LUA_LEAN=0
@@ -74,7 +76,7 @@ $(BUILD)/sim_%.o: sim_%.cpp sim_lua.h $(BUILD)/lv_conf.h $(wildcard $(TFT)/*.h)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
 $(BUILD)/z2s_tft_sim: $(LV_OBJ) $(UI_OBJ) $(LUA_OBJ) $(SIM_OBJ)
-	$(CXX) -o $@ $^ -lm -lpthread
+	$(CXX) -o $@ $^ -lm -lpthread -lz
 
 clean:
 	rm -rf $(BUILD)
