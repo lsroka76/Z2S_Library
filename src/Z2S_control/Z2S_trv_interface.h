@@ -2017,6 +2017,14 @@ public Z2S_Core {
       (_restored_output.active && (getOutputValue() > 0)));
   }
 
+  //the shown value is a valve opening: reported as one, or from before a
+  //planned restart. Only on/off reported so far (Danfoss): false.
+  bool isTRVValveOpeningKnown() const {
+
+    return !isOnOffOnly() && 
+      (_trv_percentage_known || _restored_output.active);
+  }
+
   //TRV-ZBT: only newer firmware reports the valve opening. On/off until the
   //first one arrives, a percentage from then on.
   bool isOnOffOnly() const override {

@@ -412,8 +412,13 @@ void processTuyaHvacDataReport(
       
       uint32_t pi_heating_demand_dp_value = Tuya_read_dp_result.dp_value;
 
-      if  (pi_heating_demand_dp_value > 100)
+      //TRV602Z: always 0.1 %, so 50 is 5 %. Rounded up to stay "heating".
+      if (ts0601_command_set->ts0601_cmd_set_id == trv602z_cmd_set)
+        pi_heating_demand_dp_value = (pi_heating_demand_dp_value + 9) / 10;
+      else if (pi_heating_demand_dp_value > 100)
         pi_heating_demand_dp_value /= 10;
+
+      log_i("valve opening %lu%%", (unsigned long)pi_heating_demand_dp_value);
 
       msgZ2SDeviceHvac(
         element_2, TRV_RUNNING_STATE_MSG, pi_heating_demand_dp_value);

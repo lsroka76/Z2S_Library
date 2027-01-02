@@ -56,7 +56,9 @@ int Z2S_valveOpening(Supla::Control::HvacBase* hvac, Z2S_Core* core) {
   if (!hvac || !core || !core->isHvacChannel()) return -1;
   auto* trv = static_cast<Supla::Control::Z2S_TRVInterface*>(
     core->getZ2SElementPtr());
-  if (!trv || trv->isOnOffOnly() || !hvacOutputKnown(hvac, core)) return -1;
+  if (!trv || trv->isOnOffOnly()) return -1;
+  // off: closed, whatever was reported before
+  if (!hvac->isThermostatDisabled() && !trv->isTRVValveOpeningKnown()) return -2;
   return trv->getOutputValue();
 }
 
